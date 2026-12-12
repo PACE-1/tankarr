@@ -182,6 +182,9 @@ class Settings(BaseSettings):
     # archive.org as a direct-download book source (whole volumes only).
     internet_archive_enabled: bool = True
     prowlarr_categories: str = "7000,7020,7030"
+    prowlarr_preferred_terms: str = Field(default="", max_length=2000)
+    prowlarr_required_terms: str = Field(default="", max_length=2000)
+    prowlarr_blocked_terms: str = Field(default="", max_length=2000)
     qbittorrent_url: str | None = None
     # The address a browser on the LAN can reach; qbittorrent_url is often a
     # Docker service name Tankarr resolves internally but a browser cannot.

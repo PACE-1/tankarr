@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from tankarr.config import Settings
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.volume_hunt import (
     hunt_volumes,
@@ -352,6 +353,7 @@ async def test_archive_only_book_probe_keeps_its_offer_without_indexer_queries()
             return {"id": 1}
 
     torrents = ArchiveOnly()
+    torrents.settings = Settings(prowlarr_blocked_terms="digital")
     offers = await probe_offers(
         torrents,
         manga={"id": "work", "title": "A Work"},
@@ -744,3 +746,45 @@ def test_the_authors_name_in_the_release_corroborates_a_one_word_title():
         )
         is not None
     )
+
+
+@pytest.mark.parametrize(
+    ("terms", "expected"),
+    [
+        ({"preferred": " Team B , Team C "}, ["second"]),
+        ({"blocked": "digital"}, ["second"]),
+        ({"required": "team b, Scan"}, ["second"]),
+        ({"required": "team b, digital"}, []),
+        ({"blocked": "team b", "preferred": "team b"}, ["first"]),
+        ({"blocked": "tea"}, ["first"]),
+        ({"required": ".*"}, []),
+        ({"preferred": "No Seeds"}, ["first"]),
+        ({"preferred": "Team A, team a, Team B, Scan"}, ["second"]),
+        ({"blocked": "Team A,Team B", "preferred": "No Seeds"}, []),
+    ],
+)
+async def test_volume_hunt_respects_configured_title_terms(
+    monkeypatch, terms, expected
+):
+    for key, value in terms.items():
+        monkeypatch.setenv(f"TANKARR_PROWLARR_{key.upper()}_TERMS", value)
+    torrents = FakeTorrents()
+    torrents.settings = Settings(_env_file=None)
+    releases = [
+        rel("BECK v02 (Kodansha) (Digital) [Team A]", 2, ident="first"),
+        rel("BECK v02 (Kodansha) (Scan) [Team B]", 2, ident="second"),
+        rel("BECK v02 (Kodansha) [No Seeds]", 2, protocol="torrent", ident="dead"),
+    ]
+
+    async def search(*args, **kwargs):
+        return {"results": releases}
+
+    torrents.search = search
+    await hunt_volumes(
+        torrents,
+        manga={"id": "test", "title": "BECK"},
+        missing_volumes=[2],
+        publisher="Kodansha",
+    )
+    assert torrents.grabbed == expected
+    assert all("_preferred_terms" not in release for release in releases)

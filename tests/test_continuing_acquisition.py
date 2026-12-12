@@ -188,3 +188,45 @@ async def test_indexers_try_chapters_before_books(tmp_path, monkeypatch, mapped)
     await monitor._recover_one_chapter(manga, row)
     assert events[0] == "chapter" and events[-1] == "book"
     assert events.count("book") == 1
+
+
+async def test_chapter_recovery_applies_indexer_terms_before_ranking(
+    tmp_path, monkeypatch
+):
+    from tests.test_torrents import release
+
+    database = prepare(tmp_path, "ongoing")
+    monkeypatch.setenv("TANKARR_PROWLARR_PREFERRED_TERMS", "Blue")
+    monkeypatch.setenv("TANKARR_PROWLARR_BLOCKED_TERMS", "Draft")
+    settings = Settings(data_dir=tmp_path / "data", library_dir=tmp_path / "library")
+    monitor = ReleaseMonitor(
+        settings, database, FakeService(database, []), RecordingWorker()
+    )
+    manga = database.get_manga("manga-1")
+    manga["title"] = "Galaxy Express 999"
+    candidates = [
+        {
+            **release(info_hash=f"{i:040x}"),
+            "id": str(i),
+            "provider": "prowlarr",
+            "title": f"Galaxy Express 999 c003 {tags}",
+            "volume": None,
+            "chapter": "3",
+            "size_bytes": 20 * 1024 * 1024,
+            "seeders": 10 - i,
+        }
+        for i, tags in enumerate(
+            ["(Digital) [Blue] [Draft]", "(Digital) [Red]", "[Blue]"]
+        )
+    ]
+
+    async def grab(manga_id, provider, release_id):
+        return database.create_torrent_download(manga_id, candidates[int(release_id)])
+
+    monitor.torrents = FakeTorrents()
+    monitor.torrents.search = AsyncMock(return_value={"results": candidates})
+    monitor.torrents.grab = grab
+    await monitor._recover_one_chapter(manga, chapter(3))
+    assert [job["title"] for job in database.list_torrent_downloads()] == [
+        "Galaxy Express 999 c003 [Blue]"
+    ]

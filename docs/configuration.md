@@ -229,7 +229,31 @@ searched and downloaded directly.
 | `TANKARR_PROWLARR_API_KEY` | *unset* | Prowlarr API key, from Prowlarr → Settings → General → Security. Secret; stored in the secrets file. Settings → Indexers & torrents. |
 | `TANKARR_PROWLARR_INDEXER_IDS` | *empty* | Comma-separated Prowlarr indexer IDs to search. Empty: every indexer enabled in Prowlarr; the category filter still applies. Settings → Indexers & torrents. |
 | `TANKARR_PROWLARR_CATEGORIES` | `7000,7020,7030` | Comma-separated Newznab category IDs to search. Results in other categories are ignored. The default covers Books, Books/EBook and Books/Comics. Settings → Indexers & torrents. |
+| `TANKARR_PROWLARR_PREFERRED_TERMS` | *empty* | Rank titles with more distinct matching terms first within the same volume coverage and protocol, before digital and publisher bonuses. See [title filters](#automatic-release-title-filters). |
+| `TANKARR_PROWLARR_REQUIRED_TERMS` | *empty* | Require every listed term. See [title filters](#automatic-release-title-filters). |
+| `TANKARR_PROWLARR_BLOCKED_TERMS` | *empty* | Exclude a release if any listed term matches, even a preferred one. See [title filters](#automatic-release-title-filters). |
 | `TANKARR_INTERNET_ARCHIVE_ENABLED` | `true` | Use archive.org as a source of whole volumes (CBZ, CBR, PDF), searched by title in the series release search and the Wanted book search. Tankarr downloads the file itself, without a download client, and applies the same identity, language and page-quality checks as to any release. archive.org ranks below every indexer. Settings → Indexers & torrents. |
+
+### Automatic release title filters
+
+Set these optional environment variables and restart Tankarr to filter automatic
+Prowlarr chapter and volume searches, including packs. Interactive searches,
+manual grabs and other providers are unchanged. Existing match, language and
+seeder checks still apply. The defaults leave selection unchanged.
+
+Use comma-separated literal words or phrases, up to 2,000 characters per
+setting. Matching ignores case and requires a boundary on both sides.
+Spaces, punctuation and underscores count as boundaries. For example, `raw`
+matches `[RAW]` but not `drawing`. Regular expressions are not evaluated.
+
+```dotenv
+TANKARR_PROWLARR_PREFERRED_TERMS=Digital,Group A
+TANKARR_PROWLARR_REQUIRED_TERMS=CBZ
+TANKARR_PROWLARR_BLOCKED_TERMS=Raw,Draft
+```
+
+This example skips releases without `CBZ` in the title, even when the file
+itself is a CBZ. Leave required terms empty if titles omit the format.
 
 ## qBittorrent
 

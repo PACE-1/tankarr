@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
@@ -69,9 +70,42 @@ def book_queries(title: str, volume: int) -> list[str]:
 MAX_VOLUME_QUERIES_PER_PASS = 6
 
 
+def automatic_candidates(
+    results: list[dict[str, Any]], settings: Any
+) -> Iterator[dict[str, Any]]:
+    """Apply operator title rules only to automatic Prowlarr grabs."""
+
+    # Match whole literal phrases. Treat underscores as separators, like spaces.
+    def patterns(key: str) -> list[re.Pattern[str]]:
+        raw = getattr(settings, key, "") or ""
+        terms = dict.fromkeys(term.strip().casefold() for term in raw.split(","))
+        return [
+            re.compile(r"(?<![^\W_])" + re.escape(term) + r"(?![^\W_])")
+            for term in terms
+            if term
+        ]
+
+    required = patterns("prowlarr_required_terms")
+    blocked = patterns("prowlarr_blocked_terms")
+    preferred = patterns("prowlarr_preferred_terms")
+    for release in results:
+        if release.get("provider") != "prowlarr" or not (
+            required or blocked or preferred
+        ):
+            yield release
+            continue
+        title = str(release.get("title") or "").casefold()
+        if any(term.search(title) for term in blocked):
+            continue
+        if not all(term.search(title) for term in required):
+            continue
+        score = sum(bool(term.search(title)) for term in preferred)
+        yield {**release, "_preferred_terms": score}
+
+
 def rank_release(
     release: dict[str, Any], publisher: str | None
-) -> tuple[int, int, int, int]:
+) -> tuple[int, int, int, int, int]:
     title = str(release.get("title") or "")
     protocol = str(release.get("protocol") or "torrent")
     usenet = protocol == "usenet"
@@ -80,10 +114,11 @@ def rank_release(
     from_publisher = bool(publisher and publisher.casefold() in title.casefold())
     seeders = int(release.get("seeders") or 0)
     if not usenet and not direct and seeders <= 0:
-        return (-1, 0, 0, 0)  # a dead torrent is never a candidate
+        return (-1, 0, 0, 0, 0)  # a dead torrent is never a candidate
     indexer_priority = int(release.get("indexer_priority") or 50)
     return (
         2 if usenet else 1,
+        int(release.get("_preferred_terms", 0)),
         int(digital) + int(from_publisher),
         -indexer_priority,
         seeders,
@@ -352,9 +387,7 @@ def plan_releases(
     wanted = set(missing_volumes)
     publishers = [publisher] if isinstance(publisher, str) else list(publisher or [])
     family_corroborated = _family_corroborates(title, results, volume_count, publishers)
-    candidates: list[
-        tuple[tuple[int, int, int, int, int, int], dict[str, Any], set[int]]
-    ] = []
+    candidates: list[tuple[tuple[int, ...], dict[str, Any], set[int]]] = []
     for release in results:
         covered = {
             volume
@@ -381,11 +414,9 @@ def plan_releases(
         size_per_volume = int(release.get("size_bytes") or 0) // len(covered)
         score = (
             len(covered),
-            quality[0],
-            quality[1],
-            quality[2],
+            *quality[:-1],
             -size_per_volume,
-            quality[3],
+            quality[-1],
         )
         candidates.append((score, release, covered))
 
@@ -573,6 +604,7 @@ async def hunt_volumes(
 ) -> dict[str, Any]:
     """Grab one release per missing volume when an unambiguous one exists."""
 
+    settings = getattr(torrents, "settings", None)
     _prune_conflicting_stored_offers(torrents, manga, publisher)
     grabbed: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -595,7 +627,7 @@ async def hunt_volumes(
                 sources=(DIRECT_PROVIDER,),
             )
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
-            for release in result.get("results") or []:
+            for release in automatic_candidates(result.get("results") or [], settings):
                 pooled.setdefault(str(release.get("id")), release)
         except Exception as exc:  # noqa: BLE001 - the indexers may still offer books
             errors.append(f"Internet Archive: {type(exc).__name__}: {exc}"[:200])
@@ -620,7 +652,7 @@ async def hunt_volumes(
             errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
             continue
         errors.extend(str(error)[:200] for error in result.get("errors") or [])
-        for release in result.get("results") or []:
+        for release in automatic_candidates(result.get("results") or [], settings):
             pooled.setdefault(str(release.get("id")), release)
         planned = plan_releases(
             list(pooled.values()),
@@ -664,7 +696,7 @@ async def hunt_volumes(
                 errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
                 continue
             found = False
-            for release in result.get("results") or []:
+            for release in automatic_candidates(result.get("results") or [], settings):
                 pooled.setdefault(str(release.get("id")), release)
                 kind = classify_release(
                     title=str(release.get("title") or ""),
@@ -768,6 +800,7 @@ async def hunt_volumes(
 
 
 __all__ = [
+    "automatic_candidates",
     "hunt_volumes",
     "offered_volumes",
     "pick_release",

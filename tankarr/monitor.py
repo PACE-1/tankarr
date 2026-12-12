@@ -1718,7 +1718,7 @@ class ReleaseMonitor:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
         from tankarr.series_summary import publication_summary
-        from tankarr.volume_hunt import hunt_volumes
+        from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
             AMBIGUOUS,
             CHANNEL_INDEXER_BOOK,
@@ -1767,7 +1767,9 @@ class ReleaseMonitor:
                 errors.append(f"{type(exc).__name__}: {exc}"[:120])
                 continue
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
-            for release in result.get("results") or []:
+            for release in automatic_candidates(
+                result.get("results") or [], self.settings
+            ):
                 pooled.setdefault(str(release.get("id")), release)
             chosen, _reason = pick_chapter_release(
                 list(pooled.values()),
