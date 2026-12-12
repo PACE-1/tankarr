@@ -9738,6 +9738,28 @@ class Database:
             ).fetchone()
         return self._decode_torrent_download(row) if row is not None else None
 
+    def torrent_search_history(
+        self, manga_id: str, info_hashes: Iterable[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Look up only the public status fields for the current search hits."""
+        values = sorted({str(value).casefold() for value in info_hashes if value})
+        history = {}
+        if not values:
+            return history
+        with self.connect() as connection:
+            for start in range(0, len(values), 500):
+                chunk = values[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    "SELECT info_hash, id, status, progress, message FROM torrent_download "
+                    f"WHERE manga_id=? AND info_hash IN ({placeholders})",
+                    (manga_id, *chunk),
+                )
+                for row in rows:
+                    status = dict(row)
+                    history[status.pop("info_hash")] = status
+        return history
+
     def list_torrent_downloads(
         self,
         *,

@@ -701,28 +701,13 @@ class TorrentManager:
                 by_hash[info_hash] = release
         releases = list(by_hash.values())
         now = asyncio.get_running_loop().time()
-        existing = {
-            job["info_hash"]: job
-            for job in self.database.list_torrent_downloads(
-                manga_id=manga_id, limit=500
-            )
-        }
+        existing = self.database.torrent_search_history(manga_id, by_hash)
         for release in releases:
             self._release_cache[(manga_id, release["provider"], release["id"])] = (
                 now,
                 dict(release),
             )
-            job = existing.get(release["info_hash"])
-            release["download"] = (
-                {
-                    "id": job["id"],
-                    "status": job["status"],
-                    "progress": job["progress"],
-                    "message": job["message"],
-                }
-                if job
-                else None
-            )
+            release["download"] = existing.get(str(release["info_hash"]).casefold())
         self._expire_release_cache(now)
         releases.sort(
             key=lambda item: (

@@ -2057,3 +2057,55 @@ async def test_refused_remove_after_import_moves_the_payload_to_the_recycle_bin(
     row = database.get_torrent_download(job["id"])
     assert row["qbit_state"] == "removed"
     assert row["language_evidence"]["retired_payload"] == str(retired)
+
+
+@pytest.mark.parametrize("protocol", ["torrent", "usenet"])
+async def test_volume_hunt_skips_old_failure_and_picks_alternative(tmp_path, protocol):
+    from tankarr.volume_hunt import pick_release
+
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    seed(database)
+    item = {
+        **release(),
+        "provider": "prowlarr",
+        "protocol": protocol,
+        "title": "The Legend of Kamui v01 (Digital)",
+        "volume": "1",
+    }
+    dead = database.create_torrent_download("kamui", item)
+    database.update_torrent_download(
+        dead["id"], status="failed", message="broken archive"
+    )
+    for index in range(500):
+        database.create_torrent_download(
+            "kamui", {**release(info_hash=f"{index:040x}"), "id": f"rel-{index}"}
+        )
+    alternative = {
+        **item,
+        "title": "The Legend of Kamui v01",
+        "id": "second",
+        "info_hash": "b" * 40,
+    }
+    prowlarr = SearchableFakeProwlarr(item)
+    prowlarr.search = AsyncMock(return_value=[item, alternative])
+    manager = TorrentManager(
+        database,
+        FakeService(tmp_path),
+        SuccessfulImporter(),
+        FakeMetadata(),
+        prowlarr,
+        FakeQBitTorrent(tmp_path / "download"),
+    )
+    results = (await manager.search("kamui"))["results"]
+    choice = pick_release(
+        results, title="The Legend of Kamui", volume=1, publisher=None
+    )
+    assert choice and choice["id"] == "second"
+    assert results[0]["download"] == {
+        "id": dead["id"],
+        "status": "failed",
+        "progress": 0.0,
+        "message": "broken archive",
+    }
+    assert results[1]["download"] is None

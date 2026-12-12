@@ -506,6 +506,11 @@ refused if anything changed since the preview.
 - Download jobs survive restarts. A chapter interrupted by a restart goes back
   into the queue, and a torrent or Usenet import resumes.
 - A failed download can be retried from **History** with **Retry download**.
+  On the next automatic volume search, Tankarr skips torrent and Usenet
+  releases whose hash is still in the series’ download history, including
+  failed jobs. It can select another eligible release even if the failure is
+  older than the most recent 500 downloads. Removing the job clears that
+  history entry.
 - `downloads_paused`, set through `PUT /api/settings`, holds pending chapter
   downloads across restarts: active chapters finish, local imports continue,
   and setting it back to `false` resumes the queue. The automatic searches have
