@@ -3,6 +3,18 @@ from __future__ import annotations
 from xml.etree import ElementTree as ET
 
 from tankarr.assembly_provenance import assembly_provenance
+from tankarr.metadata.base import creator_roles
+
+_CREDIT_FIELDS = {
+    "writer": "Writer",
+    "penciller": "Penciller",
+    "inker": "Inker",
+    "colorist": "Colorist",
+    "letterer": "Letterer",
+    "cover": "CoverArtist",
+    "editor": "Editor",
+    "translator": "Translator",
+}
 
 
 def build_comic_info(manga: dict, chapter: dict, page_count: int) -> bytes:
@@ -48,25 +60,23 @@ def build_comic_info(manga: dict, chapter: dict, page_count: int) -> bytes:
         or manga.get("description"),
     )
     creators = book_metadata.get("creators") or series_metadata.get("creators") or []
-    writers = [
-        item.get("name")
-        for item in creators
-        if item.get("name")
-        and str(item.get("role") or "").casefold() in {"writer", "author", "story"}
-    ]
-    artists = [
-        item.get("name")
-        for item in creators
-        if item.get("name")
-        and str(item.get("role") or "").casefold() in {"artist", "art", "penciller"}
-    ]
-    add(
-        "Writer",
-        ", ".join(
-            writers or series_metadata.get("authors") or manga.get("authors", [])
-        ),
-    )
-    add("Penciller", ", ".join(artists))
+    credits: dict[str, dict[str, None]] = {}
+    for item in creators:
+        name = str(item.get("name") or "").strip()
+        if not name or not item.get("role"):
+            continue
+        for role in creator_roles(item["role"]):
+            if role in _CREDIT_FIELDS:
+                credits.setdefault(role, {})[name] = None
+    for role, field in _CREDIT_FIELDS.items():
+        names = credits.get(role)
+        if names:
+            add(field, ", ".join(names))
+        elif role == "writer":
+            add(
+                field,
+                ", ".join(series_metadata.get("authors") or manga.get("authors", [])),
+            )
     add(
         "Publisher",
         book_metadata.get("publisher") or series_metadata.get("publisher"),

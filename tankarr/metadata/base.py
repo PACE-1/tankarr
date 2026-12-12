@@ -40,6 +40,38 @@ def normalized_title(value: object) -> str:
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
+def creator_roles(value: object) -> tuple[str, ...]:
+    """Map provider-specific credit labels to Komga/ComicInfo roles."""
+
+    raw = str(value or "writer").strip().casefold()
+    normalized = normalized_title(raw)
+    if normalized in {"cover artist", "cover art", "coverartist"}:
+        return ("cover",)
+    roles: list[str] = []
+    if any(token in normalized.split() for token in ("author", "story", "writer")):
+        roles.append("writer")
+    if any(
+        token in normalized.split()
+        for token in ("art", "artist", "illustrator", "penciller", "penciler")
+    ):
+        roles.append("penciller")
+    aliases = {
+        "script": "writer",
+        "inker": "inker",
+        "colorist": "colorist",
+        "colourist": "colorist",
+        "letterer": "letterer",
+        "translator": "translator",
+        "editor": "editor",
+        "cover": "cover",
+    }
+    if not roles and normalized in aliases:
+        roles.append(aliases[normalized])
+    if not roles:
+        roles.append(raw or "writer")
+    return tuple(dict.fromkeys(roles))
+
+
 _EDITION_LANGUAGE_TOKENS = frozenset(
     {
         "arabic",

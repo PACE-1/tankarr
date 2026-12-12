@@ -38,6 +38,7 @@ from tankarr.metadata.base import (
     assess_series_match,
     canonical_person_name,
     creator_name_similarity,
+    creator_roles,
     normalized_person,
     normalized_title,
     work_title_variants,
@@ -397,36 +398,6 @@ def _book_external_links(
     return _merge_external_links(
         list(volume_data.get("links") or []), list(canonical.get("links") or [])
     )
-
-
-def _creator_roles(value: object) -> tuple[str, ...]:
-    """Map provider-specific credit labels to Komga/ComicInfo roles."""
-
-    raw = str(value or "writer").strip().casefold()
-    normalized = normalized_title(raw)
-    roles: list[str] = []
-    if any(token in normalized.split() for token in ("author", "story", "writer")):
-        roles.append("writer")
-    if any(
-        token in normalized.split()
-        for token in ("art", "artist", "illustrator", "penciller", "penciler")
-    ):
-        roles.append("penciller")
-    aliases = {
-        "script": "writer",
-        "inker": "inker",
-        "colorist": "colorist",
-        "colourist": "colorist",
-        "letterer": "letterer",
-        "translator": "translator",
-        "editor": "editor",
-        "cover": "cover",
-    }
-    if not roles and normalized in aliases:
-        roles.append(aliases[normalized])
-    if not roles:
-        roles.append(raw or "writer")
-    return tuple(dict.fromkeys(roles))
 
 
 class ArtworkStore:
@@ -3734,7 +3705,7 @@ class MetadataService:
                 name = preferred_people.get(
                     person, canonical_person_name(creator.get("name"))
                 )
-                for role in _creator_roles(creator.get("role")):
+                for role in creator_roles(creator.get("role")):
                     key = (" ".join(normalized_person(name)), role)
                     if name and key not in creator_keys:
                         creator_keys.add(key)

@@ -449,6 +449,12 @@ a chapter becomes `Series - v001 c001 [en].cbz` and a book
 file names stay within the usual 255-byte limit. Every CBZ carries a
 `ComicInfo.xml` with the canonical series and book data, the series folder holds
 `cover.jpg`, and each book can have a poster next to it with the same name.
+When Tankarr writes ComicInfo, it includes available writer, penciller, inker,
+colorist, letterer, cover artist, editor and translator credits. Volumes and
+comic issues use their own credits when supplied. Manga chapters use series
+credits so a volume cover artist is not attributed to every chapter.
+The same name appears once per role. This does not trigger a library rewrite.
+
 **System → Organize Library** brings existing files into this layout.
 
 ### Imports
