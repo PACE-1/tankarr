@@ -6,6 +6,7 @@ import type {
   AdoptGroupRequest,
   AdoptResult,
   AdoptedVolume,
+  CatalogueMatch,
   Manga,
   ReadOnlyBook,
   ReadOnlyBookStatus,
@@ -20,6 +21,8 @@ import type {
 const NEW_SERIES = "__new_local_series__";
 const CATALOGUE = "__catalogue_work__";
 const POLL_MS = 1000;
+// Groups sent per catalogue match request (the server accepts up to 200).
+const MATCH_BATCH = 200;
 
 const STATUS_LABELS: Record<ReadOnlyBookStatus, string> = {
   new: msg("New"),
@@ -46,7 +49,9 @@ const VOLUME_STATES: Record<AdoptedVolume["state"], string> = {
   root_unavailable: msg("Library unavailable"),
 };
 
-type CatalogueChoice = { query: string; results: WorkGroup[] | null; id: string };
+type CatalogueOption = Pick<WorkGroup, "id" | "title" | "year">;
+type CatalogueChoice = { query: string; results: CatalogueOption[] | null; id: string };
+type MatchSummary = Record<CatalogueMatch["status"], number>;
 
 function statusLabel(status: ReadOnlyBookStatus) {
   return t(STATUS_LABELS[status]);
@@ -83,6 +88,18 @@ function progressLabel(job: ReadOnlyJob<unknown>) {
   return t("Adopting series: {done} of {total}", { done, total: total ?? "?" });
 }
 
+function matchLabel(match: CatalogueMatch) {
+  if (match.status === "matched") {
+    const work = match.candidates.find((item) => item.id === match.confident);
+    return work?.in_library
+      ? t("Catalogue match, already in the library: {title}", { title: work.title })
+      : t("Catalogue match: {title}", { title: work?.title ?? "" });
+  }
+  if (match.status === "choose") return t("No exact catalogue match: choose a work");
+  if (match.status === "not_found") return t("Not found in the catalogue");
+  return t("Catalogue search failed: {error}", { error: match.error ?? "" });
+}
+
 function initialTarget(group: ReadOnlyGroup) {
   return group.suggested_manga_id ?? (group.mapping === "new" ? NEW_SERIES : "");
 }
@@ -100,6 +117,8 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<Record<string, string>>({});
   const [catalogue, setCatalogue] = useState<Record<string, CatalogueChoice>>({});
+  const [matches, setMatches] = useState<Record<string, CatalogueMatch>>({});
+  const [matchSummary, setMatchSummary] = useState<MatchSummary | null>(null);
   const [language, setLanguage] = useState("en");
   const [monitor, setMonitor] = useState(false);
   const [result, setResult] = useState<AdoptResult | null>(null);
@@ -166,6 +185,8 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
     setScan(preview);
     setTargets(Object.fromEntries(preview.groups.map((group) => [group.key, initialTarget(group)])));
     setCatalogue({});
+    setMatches({});
+    setMatchSummary(null);
     setSelected(
       new Set(
         preselect
@@ -242,6 +263,44 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
       await refresh();
       const preview = await scanPreview(scan.root.id);
       if (preview) showPreview(preview, false);
+    });
+
+  const newGroups = scan ? scan.groups.filter((group) => group.mapping === "new") : [];
+
+  // Proposes catalogue works for every group without a library series. A
+  // confident match is pre-selected, the others list their candidates; the
+  // operator can change any of them and nothing is adopted until Adopt.
+  const matchCatalogue = () =>
+    run(async () => {
+      if (!scan) return;
+      const found: CatalogueMatch[] = [];
+      for (let start = 0; start < newGroups.length; start += MATCH_BATCH) {
+        const batch = newGroups.slice(start, start + MATCH_BATCH).map((group) => ({ key: group.key, title: group.title.slice(0, 200) }));
+        found.push(...(await api.readOnlyLibraryCatalogueMatches(scan.root.id, batch)).matches);
+        if (!alive.current) return;
+      }
+      const byKey = new Map(scan.groups.map((group) => [group.key, group]));
+      const nextTargets: Record<string, string> = {};
+      const nextCatalogue: Record<string, CatalogueChoice> = {};
+      for (const match of found) {
+        const group = byKey.get(match.key);
+        // A choice the operator already made is kept.
+        if (!group || (targets[match.key] ?? "") !== initialTarget(group)) continue;
+        const works = match.candidates.filter((item) => !item.in_library);
+        const confident = match.candidates.find((item) => item.id === match.confident);
+        if (confident?.in_library && confident.library_manga_id) {
+          nextTargets[match.key] = confident.library_manga_id;
+        } else if (works.length) {
+          nextTargets[match.key] = CATALOGUE;
+          nextCatalogue[match.key] = { query: group.title, results: works, id: confident && !confident.in_library ? confident.id : "" };
+        }
+      }
+      setTargets((current) => ({ ...current, ...nextTargets }));
+      setCatalogue((current) => ({ ...current, ...nextCatalogue }));
+      setMatches(Object.fromEntries(found.map((match) => [match.key, match])));
+      const summary: MatchSummary = { matched: 0, choose: 0, not_found: 0, error: 0 };
+      for (const match of found) summary[match.status] += 1;
+      setMatchSummary(summary);
     });
 
   const toggle = (key: string) =>
@@ -443,6 +502,9 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
               <input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} disabled={busy} />
               {t("Monitor the adopted series")}
             </label>
+            <button type="button" className="btn" onClick={() => void matchCatalogue()} disabled={busy || !newGroups.length}>
+              <Icon name="search" /> {t("Match new series in the catalogue")}
+            </button>
             <button
               type="button"
               className="btn btn-primary"
@@ -457,11 +519,25 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
               ? t("Series that are not monitored will monitor all their books: the next monitor pass looks for the ones missing from both libraries. Adopting itself starts no search or download.")
               : t("New series are created unmonitored. Adopting starts no search or download; turn monitoring on for a series to acquire its missing volumes.")}
           </p>
+          {matchSummary ? (
+            <p className="small" role="status">
+              {t("Catalogue: {matched} matched, {choose} need a choice, {missing} not found.", {
+                matched: matchSummary.matched,
+                choose: matchSummary.choose,
+                missing: matchSummary.not_found,
+              })}
+              {matchSummary.error ? (
+                <span className="warn-text"> {t("{count} could not be searched.", { count: matchSummary.error })}</span>
+              ) : null}
+            </p>
+          ) : null}
 
           {scan.groups.map((group) => {
             const target = targets[group.key] ?? "";
             const candidateIds = new Set(group.candidates.map((item) => item.id));
             const search = catalogue[group.key];
+            const match = matches[group.key];
+            const owned = match ? match.candidates.filter((item) => item.in_library && item.id !== match.confident) : [];
             return (
               <section key={group.key} className={`import-group ${selected.has(group.key) ? "" : "disabled"}`}>
                 <header className="import-group-heading">
@@ -496,6 +572,14 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
                       ))}
                   </select>
                 </label>
+                {match ? (
+                  <div className={`small ${match.status === "matched" ? "muted" : "warn-text"}`}>
+                    {matchLabel(match)}
+                    {owned.length
+                      ? ` · ${t("Already in the library: {titles}", { titles: owned.map((item) => item.title).join(", ") })}`
+                      : null}
+                  </div>
+                ) : null}
                 {target === CATALOGUE && search ? (
                   <div className="readonly-catalogue toolbar-group">
                     <input
@@ -523,6 +607,7 @@ export default function ReadOnlyLibraries({ library }: { library: Manga[] }) {
                         onChange={(event) => updateCatalogue(group.key, { id: event.target.value })}
                         disabled={busy}
                       >
+                        {search.id ? null : <option value="">{t("Choose a work…")}</option>}
                         {search.results.map((work) => (
                           <option key={work.id} value={work.id}>
                             {work.title}

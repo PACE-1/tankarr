@@ -112,6 +112,7 @@ from tankarr.models import (
     ArtworkSelectionRequest,
     AuthorDisplayNameRequest,
     CancelJobsRequest,
+    CatalogueMatchRequest,
     ChapterSearchRequest,
     DismissAlertRequest,
     DownloadRequest,
@@ -152,6 +153,7 @@ from tankarr.read_model_cache import (
 )
 from tankarr.reader_discovery import discover_reader as discover_local_reader
 from tankarr.readers import READER_LABELS, effective_reader_kind, resolve_reader_link
+from tankarr.readonly_catalogue import match_catalogue
 from tankarr.readonly_libraries import (
     ReadOnlyLibraries,
     ReadOnlyLibraryBusy,
@@ -6148,6 +6150,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/readonly-libraries/{root_id}/catalogue-matches")
+    async def match_readonly_library_groups(
+        root_id: str, request: CatalogueMatchRequest
+    ):
+        """Propose catalogue works for scan groups; adopts and writes nothing."""
+
+        try:
+            await run_api_blocking(readonly_libraries.get_root, root_id)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404, detail="Read-only library not found"
+            ) from exc
+        source = catalogue_source()
+        owners = await run_api_blocking(database.catalogue_identity_owners)
+        return await match_catalogue(
+            [group.model_dump() for group in request.groups],
+            lambda query, limit: source.search_series(query, limit=limit),
+            owners,
+        )
 
     async def adopt_catalogue_series(catalogue_id: str, language: str):
         """Add a catalogue work as the target of an adoption, unmonitored.
