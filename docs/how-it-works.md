@@ -147,7 +147,11 @@ is established depends on the channel:
 
 The check samples three pages, at about 18%, 50% and 82% of the book, and reads
 them with [Tesseract](https://github.com/tesseract-ocr/tesseract) OCR in English,
-together with Tesseract's script detection. For an automatic import:
+together with Tesseract's script detection. When those three pages are
+inconclusive and show no foreign letters, for example because they are silent
+action pages, up to four more pages between them are read. Each extra page must
+confirm English dialogue on its own. Two such pages, with no foreign letters on
+any of them, confirm the book. For an automatic import:
 
 | Evidence | Result |
 | --- | --- |
