@@ -315,3 +315,91 @@ def test_uncorroborated_script_with_sparse_ocr_requires_manual_confirmation(
     )
     assert decision["verdict"] == "review"
     assert decision["basis"] == "script_uncertain"
+
+
+def _book_run(texts_by_page):
+    """Fake tesseract: OCR text chosen by the page a sample was prepared from."""
+    sources = {}
+    real_prepare = language_audit._prepare_sample
+
+    def prepare(source, prepared):
+        sources[str(prepared)] = int(source.stem[1:])
+        real_prepare(source, prepared)
+
+    def run(command, **_kwargs):
+        if "osd" in command:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        page = sources[command[1]]
+        return SimpleNamespace(
+            returncode=0, stdout=texts_by_page.get(page, ""), stderr=""
+        )
+
+    return prepare, run
+
+
+def _audit_book(tmp_path, monkeypatch, texts_by_page, count=20):
+    prepare, run = _book_run(texts_by_page)
+    monkeypatch.setattr(language_audit.shutil, "which", lambda _name: "tesseract")
+    monkeypatch.setattr(language_audit, "_prepare_sample", prepare)
+    monkeypatch.setattr(language_audit.subprocess, "run", run)
+    evidence = language_audit.audit_english_pages(
+        _pages(tmp_path, count), detect_scripts=True
+    )
+    decision = language_audit.automatic_english_decision(
+        evidence,
+        declared_language="en",
+        expected_language="en",
+        names=["Example v07 (Digital)"],
+    )
+    return evidence, decision
+
+
+# 20 pages: first samples are 3, 10 and 16; widened pages are 6, 8, 11 and 13.
+SFX = " ".join(["ka", "x", "do", "b", "on", "z", "a", "go"] * 20)
+
+
+def test_silent_first_samples_widen_to_pages_with_dialogue(tmp_path, monkeypatch):
+    evidence, decision = _audit_book(
+        tmp_path,
+        monkeypatch,
+        {3: SFX, 10: "", 16: "", 6: ENGLISH, 11: ENGLISH},
+    )
+
+    assert evidence["initial_sample"]["poor_english_signal"] is True
+    assert evidence["widened_sample"] == {"sampled_pages": 4, "confirmed_pages": 2}
+    assert evidence["verdict"] == "confirmed"
+    assert evidence["poor_english_signal"] is False
+    assert decision["verdict"] == "confirmed"
+
+
+def test_one_widened_page_of_dialogue_still_requires_review(tmp_path, monkeypatch):
+    evidence, decision = _audit_book(
+        tmp_path, monkeypatch, {3: SFX, 6: ENGLISH, 8: SFX, 11: SFX, 13: SFX}
+    )
+
+    assert evidence["widened_sample"]["confirmed_pages"] == 1
+    assert evidence["verdict"] == "review"
+    assert decision["verdict"] == "review"
+
+
+def test_foreign_letters_on_a_widened_page_keep_the_book_in_review(
+    tmp_path, monkeypatch
+):
+    evidence, decision = _audit_book(
+        tmp_path,
+        monkeypatch,
+        {3: SFX, 6: ENGLISH, 8: ENGLISH, 11: "Привет мир это"},
+    )
+
+    assert evidence["widened_sample"]["confirmed_pages"] == 2
+    assert evidence["verdict"] == "review"
+    assert decision["verdict"] == "review"
+
+
+def test_a_book_whose_first_samples_confirm_reads_no_extra_pages(tmp_path, monkeypatch):
+    evidence, _decision = _audit_book(
+        tmp_path, monkeypatch, {3: ENGLISH, 10: ENGLISH, 16: ENGLISH}
+    )
+
+    assert evidence["verdict"] == "confirmed"
+    assert "widened_sample" not in evidence

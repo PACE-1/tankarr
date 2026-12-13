@@ -281,10 +281,129 @@ def corroborate_release_language(audits: list[dict[str, Any]]) -> list[dict[str,
     return result
 
 
+# Fallback pages OCR'd only when the first three samples are inconclusive.
+# They sit between the first samples, so a book of action spreads or
+# silent pages gets a second look at its dialogue before a person must.
+_WIDENED_SAMPLE_RATIOS = (0.3, 0.4, 0.6, 0.7)
+
+
+def _widened_indexes(page_count: int, sampled: list[int]) -> list[int]:
+    candidates = {
+        min(page_count - 1, max(0, round((page_count - 1) * ratio)))
+        for ratio in _WIDENED_SAMPLE_RATIOS
+    }
+    return sorted(candidates - set(sampled)) if page_count > 0 else []
+
+
+def _prepare_sample(source: Path, prepared: Path) -> None:
+    with Image.open(source) as image:
+        image = ImageOps.exif_transpose(image).convert("L")
+        image.thumbnail((1800, 1800))
+        image = ImageOps.autocontrast(image)
+        image.save(prepared, format="PNG", optimize=True)
+
+
+def _ocr_english(executable: str, prepared: Path) -> str | None:
+    result = subprocess.run(
+        [executable, str(prepared), "stdout", "-l", "eng", "--psm", "11"],
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    return result.stdout[:200_000] if result.returncode == 0 else None
+
+
+# A page whose format is recognised but whose contents are damaged raises
+# SyntaxError/ValueError from the decoder. One unreadable page is evidence
+# this sample failed, never a reason to abandon the whole import.
+_SAMPLE_ERRORS = (
+    OSError,
+    subprocess.TimeoutExpired,
+    UnidentifiedImageError,
+    SyntaxError,
+    ValueError,
+)
+
+
+def _confirms_english_alone(text: str) -> bool:
+    """One page that would confirm English by itself, with no foreign letters."""
+    alone = classify_english_text([text])
+    return (
+        alone["verdict"] == "confirmed"
+        and alone["foreign_letter_count"] == 0
+        and _english_dialogue_pages([text]) == 1
+    )
+
+
+def _widen_inconclusive_sample(
+    evidence: dict[str, Any],
+    pages: list[Path],
+    indexes: list[int],
+    executable: str,
+) -> None:
+    """Read more pages when the first samples hold no usable dialogue.
+
+    Three samples can all land on action spreads or silent pages: Chainsaw
+    Man v07 (VIZ digital) sampled pages 35, 98 and 161, read 180 OCR words of
+    which 74% were one- and two-letter fragments, and was refused, while six
+    of ten other pages each confirmed English on their own. Each extra page
+    must confirm English alone, so noise on one page cannot pool with another
+    page into a verdict, and two such pages are required.
+    """
+    if (
+        evidence.get("verdict") != "review"
+        or evidence.get("foreign_script_detected")
+        or int(evidence.get("foreign_letter_count") or 0) > 0
+    ):
+        return
+    extra = _widened_indexes(len(pages), indexes)
+    if not extra:
+        return
+    confirmed = 0
+    foreign = False
+    with tempfile.TemporaryDirectory(prefix="tankarr-ocr-") as temporary:
+        for number, index in enumerate(extra, start=1):
+            prepared = Path(temporary) / f"widened-{number}.png"
+            try:
+                _prepare_sample(pages[index], prepared)
+                text = _ocr_english(executable, prepared)
+            except _SAMPLE_ERRORS:
+                continue
+            if text is None:
+                continue
+            if classify_english_text([text])["foreign_letter_count"]:
+                foreign = True
+            elif _confirms_english_alone(text):
+                confirmed += 1
+    evidence["widened_sample"] = {
+        "sampled_pages": len(extra),
+        "confirmed_pages": confirmed,
+    }
+    if foreign or confirmed < 2:
+        return
+    evidence["initial_sample"] = {
+        key: evidence.get(key)
+        for key in ("verdict", "reason", "poor_english_signal", "word_count")
+    }
+    evidence.update(
+        {
+            "verdict": "confirmed",
+            "poor_english_signal": False,
+            "script_review_required": False,
+            "reason": (
+                f"OCR confirmed English dialogue on {confirmed} of "
+                f"{len(extra)} additional pages"
+            ),
+        }
+    )
+
+
 def audit_english_pages(
     pages: list[Path], *, detect_scripts: bool = False
 ) -> dict[str, Any]:
-    """OCR three representative pages and retain only aggregate evidence."""
+    """OCR three representative pages, more when they are inconclusive, and
+    retain only aggregate evidence."""
 
     executable = shutil.which("tesseract")
     indexes = _sample_indexes(len(pages))
@@ -305,11 +424,7 @@ def audit_english_pages(
         for sample_number, index in enumerate(indexes, start=1):
             prepared = temporary_root / f"sample-{sample_number}.png"
             try:
-                with Image.open(pages[index]) as image:
-                    image = ImageOps.exif_transpose(image).convert("L")
-                    image.thumbnail((1800, 1800))
-                    image = ImageOps.autocontrast(image)
-                    image.save(prepared, format="PNG", optimize=True)
+                _prepare_sample(pages[index], prepared)
                 if detect_scripts:
                     try:
                         orientation = subprocess.run(
@@ -344,36 +459,12 @@ def audit_english_pages(
                             )
                     except (OSError, subprocess.TimeoutExpired, ValueError):
                         pass
-                result = subprocess.run(
-                    [
-                        executable,
-                        str(prepared),
-                        "stdout",
-                        "-l",
-                        "eng",
-                        "--psm",
-                        "11",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=45,
-                    check=False,
-                )
-                if result.returncode == 0:
-                    texts.append(result.stdout[:200_000])
+                text = _ocr_english(executable, prepared)
+                if text is not None:
+                    texts.append(text)
                 else:
                     failures += 1
-            except (
-                OSError,
-                subprocess.TimeoutExpired,
-                UnidentifiedImageError,
-                # A page whose format is recognised but whose contents are
-                # damaged raises SyntaxError/ValueError from the decoder. One
-                # unreadable page is evidence this sample failed, never a
-                # reason to abandon the whole import.
-                SyntaxError,
-                ValueError,
-            ):
+            except _SAMPLE_ERRORS:
                 failures += 1
     evidence = classify_english_text(texts)
     evidence.update(
@@ -466,4 +557,5 @@ def audit_english_pages(
             evidence["script_note"] = (
                 "a script guess on a single page is not corroborated by another page"
             )
+    _widen_inconclusive_sample(evidence, pages, indexes, executable)
     return evidence
