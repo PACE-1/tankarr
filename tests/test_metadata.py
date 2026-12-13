@@ -1415,6 +1415,115 @@ def test_authoritative_title_removes_only_redundant_creator_and_year_qualifiers(
     assert unrelated_year["title"] == "Astronauts (2008)"
 
 
+@pytest.mark.parametrize(
+    ("ratings", "expected"),
+    [
+        (["pornographic", "nsfw"], "Adults Only 18+"),
+        (["pornographic"], "Adults Only 18+"),
+        (["pornographic", None], "Adults Only 18+"),
+        # Catalogues disagree on milder labels for mainstream works.
+        (["erotica", "safe"], None),
+        (["erotica"], None),
+        (["suggestive", "nsfw"], None),
+        (["pornographic", "safe"], None),
+        ([None, None], None),
+    ],
+)
+def test_age_rating_requires_every_rating_to_be_adult(
+    tmp_path: Path, ratings: list[str | None], expected: str | None
+):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        comicinfo_age_rating=True,
+    )
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    service = MetadataService(settings, database, FakeKomga(), {}, [])  # type: ignore[arg-type]
+    records = [
+        fake_record(f"source-{index}", source=source, content_rating=rating)
+        for index, (source, rating) in enumerate(
+            zip(("mangabaka", "anilist"), ratings, strict=False)
+        )
+    ]
+
+    canonical = service._merge_series(database.get_manga("manga-1"), records)
+
+    assert canonical["age_rating"] == expected
+
+
+def test_age_rating_stays_off_by_default(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path / "data", library_dir=tmp_path / "library")
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    service = MetadataService(settings, database, FakeKomga(), {}, [])  # type: ignore[arg-type]
+    records = [fake_record(source="mangabaka", content_rating="pornographic")]
+
+    canonical = service._merge_series(database.get_manga("manga-1"), records)
+
+    assert canonical["age_rating"] is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.asyncio
+async def test_enrichment_writes_opt_in_comicinfo_age_rating(
+    tmp_path: Path, enabled: bool
+):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        metadata_enabled=True,
+        comicinfo_age_rating=enabled,
+    )
+    settings.ensure_directories()
+    identity = "0123456789abcdef0123456789abcdef"
+    for root in (settings.data_dir, settings.library_dir):
+        (root / ".tankarr-library-id").write_text(f"{identity}\n", encoding="utf-8")
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    chapter = {
+        "id": "chapter-1",
+        "volume": "1",
+        "chapter": "1",
+        "title": "Provider title",
+        "language": "en",
+        "provider": "local",
+        "groups": [],
+        "source_url": "https://example.test/chapter-1",
+    }
+    database.upsert_chapters("manga-1", [chapter])
+    page = tmp_path / "001.jpg"
+    page.write_bytes(b"portable-page")
+    book = settings.library_dir / "Example Story" / "Example Story - c001 [en].cbz"
+    package_cbz(book, [page], database.get_manga("manga-1"), chapter)
+    database.mark_chapter_downloaded("chapter-1", book, sha256(book))
+    library_service = TankarrService(
+        settings,
+        database,
+        {},
+        ReaderIndependentLibrary(),  # type: ignore[arg-type]
+    )
+    metadata = MetadataService(
+        settings,
+        database,
+        None,
+        {},
+        [FakeMetadataSource([fake_record(content_rating="pornographic")])],
+        library_publisher=library_service.publish_metadata_to_library,
+    )
+    try:
+        await metadata.enrich_series("manga-1")
+    finally:
+        await metadata.stop()
+
+    with zipfile.ZipFile(book) as archive:
+        comic_info = archive.read("ComicInfo.xml").decode("utf-8")
+    assert ("<AgeRating>Adults Only 18+</AgeRating>" in comic_info) is enabled
+
+
 @pytest.mark.asyncio
 async def test_enrichment_publishes_portable_comicinfo_without_reader_api(
     tmp_path: Path,

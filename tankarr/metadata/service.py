@@ -429,6 +429,24 @@ def _creator_roles(value: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(roles))
 
 
+# Catalogue content ratings that mean explicit adult content. MangaBaka uses
+# "pornographic"; AniList's isAdult flag is stored as "nsfw". "erotica" and
+# "suggestive" are left out: catalogues disagree on them for mainstream works.
+_ADULT_CONTENT_RATINGS = frozenset({"pornographic", "nsfw"})
+_ADULT_AGE_RATING = "Adults Only 18+"
+
+
+def _adult_age_rating(records: list[dict[str, Any]]) -> str | None:
+    """ComicInfo AgeRating only when every rated catalogue agrees on adult."""
+
+    ratings = {
+        str(record.get("content_rating") or "").strip().casefold() for record in records
+    } - {""}
+    if ratings and ratings <= _ADULT_CONTENT_RATINGS:
+        return _ADULT_AGE_RATING
+    return None
+
+
 class ArtworkStore:
     SOURCE_HOSTS: dict[str, tuple[str, ...]] = {
         # MangaBaka serves covers from its own CDN or the catalogue it took
@@ -4029,6 +4047,11 @@ class MetadataService:
             "managed_edition": corroboration["english_edition"],
             "book_count": issue_count if normalized_type == "comic" else volume_count,
             "rating": first("rating"),
+            "age_rating": (
+                _adult_age_rating(records)
+                if self.settings.comicinfo_age_rating
+                else None
+            ),
             "external_ids": external_ids,
             "external_sources": first("external_sources", []),
             "official_links": first("official_links", []),

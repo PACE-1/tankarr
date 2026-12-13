@@ -99,6 +99,7 @@ def build_comic_info(manga: dict, chapter: dict, page_count: int) -> bytes:
         "Downloaded via Tankarr from "
         f"{chapter.get('source_provider') or chapter['provider']}",
     )
+    add("AgeRating", series_metadata.get("age_rating"))
     tree = ET.ElementTree(root)
     ET.indent(tree, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)

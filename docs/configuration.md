@@ -455,6 +455,7 @@ addresses are listed under [Advanced](#advanced).
 | `TANKARR_METADATA_ENABLED` | `true` | Look up series in the metadata catalogues. Settings → Metadata shows it as always on and cannot change it; set it to `false` only to stop every catalogue request. Restart required. |
 | `TANKARR_METADATA_REFRESH_INTERVAL_HOURS` | `168` | How long the metadata of an existing series is kept before the catalogues are asked again, in hours: 1 to 8760 (168 is one week). New series are looked up within minutes. Settings → Metadata (advanced). |
 | `TANKARR_AUTHOR_REFRESH_INTERVAL_HOURS` | `24` | How often each author's list of works is refreshed from MangaBaka, in hours: 1 to 720. Restart required. |
+| `TANKARR_COMICINFO_AGE_RATING` | `false` | Write `AgeRating` `Adults Only 18+` into the ComicInfo of a series only when every linked catalogue that rates it marks it as explicit adult content (MangaBaka `pornographic`, AniList adult). Mixed or milder ratings write nothing, because catalogues disagree on them for mainstream works. Off by default: turning it on rewrites the ComicInfo of the affected books when their metadata is next refreshed, and turning it off removes the field the same way. Readers such as Komga can use the field for age restrictions. Restart required. |
 
 ## Notifications
 

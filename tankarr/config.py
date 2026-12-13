@@ -329,6 +329,9 @@ class Settings(BaseSettings):
     # a safety net for filesystem drift and changes made outside Tankarr.
     komga_refresh_interval_minutes: int = Field(default=360, ge=15, le=10080)
     metadata_enabled: bool = True
+    # Opt-in: write ComicInfo AgeRating for works every rated catalogue marks
+    # as adult. Turning it on retags the affected books on their next refresh.
+    comicinfo_age_rating: bool = False
     metadata_refresh_interval_hours: int = Field(default=168, ge=1, le=8760)
     author_refresh_interval_hours: int = Field(default=24, ge=1, le=720)
     mangabaka_api_url: str = "https://api.mangabaka.org/v1"
