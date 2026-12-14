@@ -368,7 +368,7 @@ async def test_runner_resumes_completed_pages_and_invalidates_changed_model(
         for number in range(1, 5):
             image = io.BytesIO()
             Image.new("RGB", (32, 48), (number, 0, 0)).save(image, format="PNG")
-            archive.writestr(f"{number}.png", image.getvalue())
+            archive.writestr(_page_entry(number), image.getvalue())
     request = {
         "source_sha256": runner.digest(source),
         "source_language": "ja",
@@ -784,13 +784,20 @@ def _fake_engine(
     )
 
 
+def _page_entry(number):
+    """A zip entry with a fixed time, so source_sha256 stays stable when two
+    runs in one test straddle the zip format's two-second clock."""
+
+    return zipfile.ZipInfo(f"{number}.png", date_time=(2020, 1, 1, 0, 0, 0))
+
+
 def _archive(tmp_path, runner, pages, language="ja"):
     source = tmp_path / "source.cbz"
     with zipfile.ZipFile(source, "w") as archive:
         for number in range(1, pages + 1):
             image = io.BytesIO()
             Image.new("RGB", (32, 48), (number, 0, 0)).save(image, format="PNG")
-            archive.writestr(f"{number}.png", image.getvalue())
+            archive.writestr(_page_entry(number), image.getvalue())
     request = {
         "source_sha256": runner.digest(source),
         "source_language": language,
