@@ -103,6 +103,8 @@ securityContext:
   runAsUser: 1000
   runAsGroup: 1000
   allowPrivilegeEscalation: false
+  # Tankarr writes only to /config, /library and /tmp (an emptyDir).
+  readOnlyRootFilesystem: true
   capabilities:
     drop:
       - ALL

@@ -80,6 +80,8 @@ spec:
               mountPath: /config
             - name: library
               mountPath: /library
+            - name: tmp
+              mountPath: /tmp
             {{- range $name := list "import" "downloads" "usenet" }}
             {{- if (index $.Values.persistence $name).enabled }}
             - name: {{ $name }}
@@ -110,6 +112,8 @@ spec:
             readOnly: true
         {{- end }}
         {{- end }}
+        - name: tmp
+          emptyDir: {}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

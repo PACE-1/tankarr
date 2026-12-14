@@ -44,7 +44,7 @@ kubectl logs -n tankarr deploy/tankarr | grep "created one"
 | `persistence.library` | 200Gi, `ReadWriteOnce` | The CBZ library; share it with the reader through `existingClaim`. |
 | `persistence.import`, `.downloads`, `.usenet` | disabled | Read-only mounts of existing claims: files to import, qBittorrent's and SABnzbd's completed folders. |
 | `extraVolumes`, `extraVolumeMounts` | `[]` | Anything else, for example a backup disk at `/backups` with `env.TANKARR_BACKUP_DIRECTORY=/backups`. |
-| `podSecurityContext`, `securityContext` | non-root `1000:1000`, `fsGroup: 1000`, no capabilities | Tankarr never runs as root. |
+| `podSecurityContext`, `securityContext` | non-root `1000:1000`, `fsGroup: 1000`, no capabilities, read-only root filesystem | Tankarr never runs as root. It writes only to `/config`, `/library` and an `emptyDir` at `/tmp`. |
 | `resources` | 100m / 512Mi requests, 2Gi memory limit | About 400 MB alone, 1.5 GB with the managed Suwayomi engine. |
 | `startupProbe`, `readinessProbe`, `livenessProbe` | `/api/ready`, `/api/ready`, `/api/health` | Health checks; they answer outside `TANKARR_URL_BASE` too. |
 | `strategy`, `terminationGracePeriodSeconds` | `Recreate`, `60` | Never two pods on the same database. |
