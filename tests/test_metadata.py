@@ -3066,3 +3066,88 @@ async def test_manual_ended_freezes_automatic_metadata_and_reset_resumes(tmp_pat
         service.enrich_series.assert_awaited_once_with("manga-1", force=False)
     finally:
         await service.stop()
+
+
+def _book(identifier: str, volume: str | None, chapter: str | None) -> dict[str, Any]:
+    return {"id": identifier, "volume": volume, "chapter": chapter}
+
+
+def test_komga_reading_positions_order_volumes_before_trailing_chapters():
+    books = [
+        _book("c231", None, "231"),
+        _book("v02", "2", None),
+        _book("c230", None, "230"),
+        _book("v01", "1", None),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "v02", "c230", "c231"]
+
+
+def test_komga_reading_positions_keep_volume_chapters_between_volumes():
+    books = [
+        _book("v07", "7", None),
+        _book("v02c10", "2", "10"),
+        _book("v01", "1", None),
+        _book("v02c08", "2", "8"),
+        _book("v02c09", "2", "9"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "v02c08", "v02c09", "v02c10", "v07"]
+
+
+def test_komga_reading_positions_sort_a_volume_range_by_its_first_number():
+    books = [
+        _book("v06", "6", None),
+        _book("omnibus", "1-5", None),
+        _book("v07", "7", None),
+        _book("c80", None, "80"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["omnibus", "v06", "v07", "c80"]
+
+
+def test_komga_reading_positions_place_untagged_chapters_by_chapter_number():
+    books = [
+        _book("v01", "1", None),
+        _book("c225", "22", "225"),
+        _book("c201", None, "201"),
+        _book("c230", None, "230"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "c201", "c225", "c230"]
+
+
+@pytest.mark.parametrize(
+    "books",
+    [
+        [_book("a", "1", None), _book("b", "2", None)],
+        [_book("a", None, "1"), _book("b", None, "2"), _book("c", "1", "3")],
+    ],
+)
+def test_komga_reading_positions_leave_single_kind_series_alone(books):
+    assert MetadataService._komga_reading_positions(books) == {}
+
+
+def test_komga_book_payload_uses_reading_position_for_number_sort():
+    chapter = _book("c231", None, "231")
+
+    plain = MetadataService._komga_book_payload(chapter, {}, None)
+    positioned = MetadataService._komga_book_payload(
+        chapter, {}, None, reading_position=21
+    )
+
+    assert plain["numberSort"] == 231.0
+    assert positioned["numberSort"] == 21.0
+    assert positioned["number"] == "231"
