@@ -461,7 +461,17 @@ Numbers are padded to three digits and a token without a value is left out, so
 a chapter becomes `Series - v001 c001 [en].cbz` and a book
 `Series - v027 [en].cbz`. A series without known creators goes into
 `Series (Unknown Author)`. Each part of a name is shortened when needed so that
-file names stay within the usual 255-byte limit. Every CBZ carries a
+file names stay within the usual 255-byte limit.
+
+`TANKARR_LIBRARY_FOLDER_TEMPLATE` and `TANKARR_LIBRARY_FILE_TEMPLATE` change
+this layout, for example to `{Series}` and `{Series} {Volume} {Chapter}
+({Language})`. A file template must keep `{Volume}`, `{Chapter}` and
+`{Language}`, so two releases of a series can never share a name. After a
+change, the next startup moves every tracked file to its new name with the
+same checks as any other library move, and reader links follow the new
+folders.
+
+Every CBZ carries a
 `ComicInfo.xml` with the canonical series and book data, the series folder holds
 `cover.jpg`, and each book can have a poster next to it with the same name.
 When Tankarr writes ComicInfo, it includes available writer, penciller, inker,

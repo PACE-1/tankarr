@@ -312,7 +312,7 @@ class BookAssembler:
             "notes": notes,
         }
         destination = self.service._confined_library_path(
-            final_library_path(root, manga, book), root
+            final_library_path(root, manga, book, self.service._naming()), root
         )
         return {
             "manga": manga,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -27,6 +28,14 @@ LIBRARY_NAMING_VERSION = 2
 LIBRARY_NAMING_FORMAT = (
     "{Series} ({Authors})/{Series} - v{Volume} c{Chapter} [{Language}].cbz"
 )
+DEFAULT_FOLDER_TEMPLATE = "{Series} ({Authors})"
+DEFAULT_FILE_TEMPLATE = "{Series} - {Volume} {Chapter} [{Language}]"
+FOLDER_TOKENS = ("Series", "Authors")
+FILE_TOKENS = ("Series", "Volume", "Chapter", "Language")
+# Literal text around the tokens. With the per-token byte budgets below, a
+# rendered name always fits the 255-byte component limit, so truncation can
+# never remove the tokens that keep two files apart.
+TEMPLATE_LITERAL_BYTES = 40
 
 # Keep the complete filename below the 255-byte component limit of common
 # filesystems, wherever the library storage lives.
@@ -110,7 +119,7 @@ def series_label(manga: dict) -> str:
     )
 
 
-def series_directory_name(manga: dict) -> str:
+def series_directory_name(manga: dict, naming: NamingTemplates | None = None) -> str:
     series = series_label(manga)
     authors = safe_component(
         author_label(manga),
@@ -118,8 +127,11 @@ def series_directory_name(manga: dict) -> str:
         max_length=100,
         max_bytes=AUTHOR_DIRECTORY_BYTES,
     )
+    name = f"{series} ({authors})"
+    if naming is not None and naming.folder != DEFAULT_FOLDER_TEMPLATE:
+        name = _render(naming.folder, {"Series": series, "Authors": authors})
     return safe_component(
-        f"{series} ({authors})",
+        name,
         fallback=f"{UNKNOWN_SERIES} ({UNKNOWN_AUTHOR})",
         max_length=240,
         max_bytes=240,
@@ -164,7 +176,12 @@ def language_token(chapter: dict, language: str | None = None) -> str:
     ).lower()
 
 
-def chapter_filename(manga: dict, chapter: dict, language: str | None = None) -> str:
+def chapter_filename(
+    manga: dict,
+    chapter: dict,
+    language: str | None = None,
+    naming: NamingTemplates | None = None,
+) -> str:
     """Naming v2: `{Series} - v{Volume} c{Chapter} [{lang}].cbz`.
 
     The author lives in the series directory name only. Tokens without a
@@ -194,13 +211,115 @@ def chapter_filename(manga: dict, chapter: dict, language: str | None = None) ->
     )
     if keep_chapter_token:
         tokens.append(f"c{chapter_token(chapter)}")
+    if naming is not None and naming.file != DEFAULT_FILE_TEMPLATE:
+        stem = _render(
+            naming.file,
+            {
+                "Series": series,
+                "Volume": tokens[0] if has_volume else "",
+                "Chapter": tokens[-1] if keep_chapter_token else "",
+                "Language": language_token(chapter, language),
+            },
+        )
+        return f"{safe_component(stem, fallback=UNKNOWN_SERIES, max_length=250, max_bytes=250)}.cbz"
     middle = " ".join(tokens)
     return f"{series} - {middle} [{language_token(chapter, language)}].cbz"
 
 
-def final_library_path(library_dir: Path, manga: dict, chapter: dict) -> Path:
+def final_library_path(
+    library_dir: Path,
+    manga: dict,
+    chapter: dict,
+    naming: NamingTemplates | None = None,
+) -> Path:
     return (
         library_dir
-        / series_directory_name(manga)
-        / chapter_filename(manga, chapter, chapter.get("language"))
+        / series_directory_name(manga, naming)
+        / chapter_filename(manga, chapter, chapter.get("language"), naming)
     )
+
+
+@dataclass(frozen=True)
+class NamingTemplates:
+    """Operator templates for series folders and file names.
+
+    The defaults reproduce naming v2 exactly. A file template must keep
+    ``{Volume}``, ``{Chapter}`` and ``{Language}``: they are what keep two
+    releases of one series apart on disk.
+    """
+
+    folder: str = DEFAULT_FOLDER_TEMPLATE
+    file: str = DEFAULT_FILE_TEMPLATE
+
+    @property
+    def is_default(self) -> bool:
+        return (
+            self.folder == DEFAULT_FOLDER_TEMPLATE
+            and self.file == DEFAULT_FILE_TEMPLATE
+        )
+
+    @property
+    def stamp(self) -> str:
+        return "" if self.is_default else f"{self.folder}|{self.file}"
+
+    @classmethod
+    def from_settings(cls, settings: object) -> NamingTemplates:
+        return cls(
+            folder=str(
+                getattr(settings, "library_folder_template", None)
+                or DEFAULT_FOLDER_TEMPLATE
+            ),
+            file=str(
+                getattr(settings, "library_file_template", None)
+                or DEFAULT_FILE_TEMPLATE
+            ),
+        )
+
+
+_TOKEN = re.compile(r"\{([A-Za-z]+)\}")
+
+
+def validate_template(template: str, *, kind: str) -> str:
+    """Return the template, or raise ValueError naming what is wrong."""
+
+    allowed = FOLDER_TOKENS if kind == "folder" else FILE_TOKENS
+    required = ("Series",) if kind == "folder" else ("Volume", "Chapter", "Language")
+    value = str(template or "").strip()
+    if not value:
+        raise ValueError(f"The {kind} template is empty")
+    tokens = _TOKEN.findall(value)
+    unknown = sorted({token for token in tokens if token not in allowed})
+    if unknown:
+        raise ValueError(
+            f"Unknown {kind} template token: "
+            + ", ".join(f"{{{token}}}" for token in unknown)
+            + "; allowed: "
+            + ", ".join(f"{{{token}}}" for token in allowed)
+        )
+    missing = [token for token in required if token not in tokens]
+    if missing:
+        raise ValueError(
+            f"The {kind} template must contain "
+            + ", ".join(f"{{{token}}}" for token in missing)
+        )
+    if any(tokens.count(token) > 1 for token in set(tokens)):
+        raise ValueError(f"Each {kind} template token may appear only once")
+    literal = _TOKEN.sub("", value)
+    if re.search(r"[{}\x00-\x1f<>:\"/\\|?*]", literal):
+        raise ValueError(
+            f"The {kind} template contains a character that is not allowed in "
+            "file names, or an unclosed brace"
+        )
+    if len(literal.encode("utf-8")) > TEMPLATE_LITERAL_BYTES:
+        raise ValueError(
+            f"Text around the {kind} template tokens is limited to "
+            f"{TEMPLATE_LITERAL_BYTES} bytes"
+        )
+    return value
+
+
+def _render(template: str, values: dict[str, str]) -> str:
+    rendered = _TOKEN.sub(lambda match: values.get(match.group(1), ""), template)
+    # An empty token, such as the chapter of a volume archive, leaves no gap.
+    rendered = re.sub(r"\(\s*\)|\[\s*\]", "", rendered)
+    return re.sub(r"\s+", " ", rendered).strip(" -.")

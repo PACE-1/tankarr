@@ -75,6 +75,7 @@ from tankarr.monitoring import (
 from tankarr.naming import (
     LIBRARY_NAMING_FORMAT,
     LIBRARY_NAMING_VERSION,
+    NamingTemplates,
     chapter_filename,
     final_library_path,
 )
@@ -1124,7 +1125,9 @@ class TankarrService:
                 ).exists()
             )
             and not self._confined_library_path(
-                final_library_path(self._library_root(), manga, imported_chapter),
+                final_library_path(
+                    self._library_root(), manga, imported_chapter, self._naming()
+                ),
                 self._library_root(),
             ).exists()
         )
@@ -1152,7 +1155,7 @@ class TankarrService:
 
         root = self._library_root()
         destination = self._confined_library_path(
-            final_library_path(root, manga, imported_chapter), root
+            final_library_path(root, manga, imported_chapter, self._naming()), root
         )
         self._assert_library_paths_not_shared(
             manga_id, {str(imported_chapter["id"])}, [destination]
@@ -1277,7 +1280,7 @@ class TankarrService:
         chapter_id = str(existing["id"])
         root = self._library_root()
         destination = self._confined_library_path(
-            final_library_path(root, manga, chapter), root
+            final_library_path(root, manga, chapter, self._naming()), root
         )
         recorded = (
             self._recorded_library_path(str(existing["library_path"]), root)
@@ -1501,7 +1504,8 @@ class TankarrService:
 
         root = self._library_root()
         destination = self._confined_library_path(
-            final_library_path(root, current_manga, imported_chapter), root
+            final_library_path(root, current_manga, imported_chapter, self._naming()),
+            root,
         )
         self._assert_library_paths_not_shared(
             current_manga["id"], {str(imported_chapter["id"])}, [destination]
@@ -1966,7 +1970,7 @@ class TankarrService:
                 continue
             source = self._recorded_library_path(str(recorded), root)
             destination = self._confined_library_path(
-                final_library_path(root, renamed, chapter), root
+                final_library_path(root, renamed, chapter, self._naming()), root
             )
             if source != destination:
                 pairs.append((source, destination))
@@ -5037,7 +5041,7 @@ class TankarrService:
             if not chapter.get("downloaded") and not library_path and not job_paths:
                 continue
             expected = self._confined_library_path(
-                final_library_path(root, manga, chapter), root
+                final_library_path(root, manga, chapter, self._naming()), root
             )
             if library_path:
                 managed_path = self._recorded_library_path(str(library_path), root)
@@ -5075,7 +5079,7 @@ class TankarrService:
                 continue
             managed = snapshot.file(
                 chapter.get("library_path")
-                or final_library_path(root, other_manga, chapter)
+                or final_library_path(root, other_manga, chapter, self._naming())
             )
             for raw in job_paths:
                 if snapshot.file(raw) != managed:
@@ -5125,7 +5129,9 @@ class TankarrService:
                         f"Refusing deletion while pending job {job['id']} has no "
                         "resolvable manga/chapter destination"
                     ) from exc
-                destination = snapshot.file(final_library_path(root, manga, chapter))
+                destination = snapshot.file(
+                    final_library_path(root, manga, chapter, self._naming())
+                )
             else:
                 raise UnsafeLibraryPath(
                     f"Refusing deletion while active job {job['id']} has no "
@@ -6083,7 +6089,7 @@ class TankarrService:
                         else {**chapter, "volume": None}
                     )
                     destination = self._confined_library_path(
-                        final_library_path(root, manga, named), root
+                        final_library_path(root, manga, named, self._naming()), root
                     )
                 except (UnsafeLibraryPath, ValueError) as exc:
                     warnings.append(f"Chapter {chapter['id']}: {exc}")
@@ -6519,6 +6525,7 @@ class TankarrService:
         normalized_records = 0
         hashes_recorded = 0
         source_parents: set[Path] = set()
+        moved_pairs: list[tuple[Path, Path]] = []
         execution_warnings: list[str] = []
         ordered, cycles = self._relocation_order(plans)
         for plan in cycles:
@@ -6545,10 +6552,23 @@ class TankarrService:
             elif plan.source != plan.destination:
                 moved += 1
                 source_parents.add(plan.source.parent)
+                moved_pairs.append((plan.source, plan.destination))
             elif changed:
                 normalized_records += 1
             if plan.records_new_hash:
                 hashes_recorded += 1
+
+        if moved_pairs and manga_ids is None:
+            # A book's poster and the series cover.jpg follow the files, as
+            # they do on a series rename; otherwise a naming template change
+            # leaves the artwork behind in the old folder. A series rename
+            # moves its own artwork, so its scoped pass leaves it alone.
+            try:
+                self._move_series_sidecars(
+                    self._series_rename_sidecar_pairs(moved_pairs, root)
+                )
+            except (OSError, UnsafeLibraryPath) as exc:
+                execution_warnings.append(f"Unable to move artwork sidecars: {exc}")
 
         directories_removed = 0
         if source_parents:
@@ -6587,9 +6607,16 @@ class TankarrService:
             )
         return report
 
+    def _naming(self) -> NamingTemplates:
+        return NamingTemplates.from_settings(getattr(self, "settings", None))
+
     def _organization_stamp(self) -> str:
         revision = ",".join(self.database.library_revision())
-        return f"{LIBRARY_NAMING_VERSION}|{__version__}|{revision}"
+        # Changing a naming template makes the next startup walk the library
+        # and move every file to its new name.
+        naming = self._naming().stamp
+        stamp = f"{LIBRARY_NAMING_VERSION}|{__version__}|{revision}"
+        return f"{stamp}|{naming}" if naming else stamp
 
     def _organization_skip(self, root: Path) -> dict[str, Any] | None:
         """Skip the startup walk when the library has not changed since the last one.
@@ -6732,7 +6759,7 @@ class TankarrService:
             )
         source = self._recorded_library_path(str(recorded), root)
         destination = self._confined_library_path(
-            final_library_path(root, manga, chapter), root
+            final_library_path(root, manga, chapter, self._naming()), root
         )
         if source == destination and str(recorded) == str(destination):
             return destination
@@ -6934,11 +6961,13 @@ class TankarrService:
             str(chapter["id"]),
         )
 
-    @staticmethod
-    def _organization_report(**updates: Any) -> dict[str, Any]:
+    def _organization_report(self, **updates: Any) -> dict[str, Any]:
+        naming = self._naming()
         result: dict[str, Any] = {
             "naming_version": LIBRARY_NAMING_VERSION,
-            "naming_format": LIBRARY_NAMING_FORMAT,
+            "naming_format": LIBRARY_NAMING_FORMAT
+            if naming.is_default
+            else f"{naming.folder}/{naming.file}.cbz",
             "chapters_scanned": 0,
             "downloaded_files": 0,
             "dry_run": False,
@@ -8577,7 +8606,10 @@ class TankarrService:
             else:
                 try:
                     planned_path = self._confined_library_path(
-                        final_library_path(library_root, manga, chapter), library_root
+                        final_library_path(
+                            library_root, manga, chapter, self._naming()
+                        ),
+                        library_root,
                     )
                 except (UnsafeLibraryPath, ValueError) as exc:
                     self.database.update_job(

@@ -31,7 +31,7 @@ import httpx
 from tankarr.config import Settings
 from tankarr.grimmory import grimmory_book_path
 from tankarr.http import async_client
-from tankarr.naming import series_directory_name
+from tankarr.naming import NamingTemplates, series_directory_name
 
 READER_KINDS = (
     "tankarr",
@@ -208,12 +208,14 @@ def _kavita_binding(database: Any, key: str, result: dict | None = None) -> dict
             return None
 
 
-def template_url(template: str, manga: dict[str, Any]) -> str:
+def template_url(
+    template: str, manga: dict[str, Any], naming: NamingTemplates | None = None
+) -> str:
     """Fill ``{title}``, ``{folder}``, ``{id}``, ``{title_raw}`` placeholders."""
 
     title = str(manga.get("title") or "")
     try:
-        folder = series_directory_name(manga)
+        folder = series_directory_name(manga, naming)
     except Exception:  # noqa: BLE001 - naming needs authors; fall back to title
         folder = title
     values = {
@@ -497,6 +499,7 @@ class StumpReader:
         library_path: str,
         api_url: str | None = None,
         client: httpx.AsyncClient | None = None,
+        naming: NamingTemplates | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.api_url = (api_url or base_url).rstrip("/")
@@ -504,6 +507,7 @@ class StumpReader:
         self.password = password
         self.library_path = library_path.rstrip("/")
         self._client = client
+        self.naming = naming
 
     async def series_url(
         self,
@@ -524,7 +528,7 @@ class StumpReader:
             if not token:
                 raise ValueError("Stump did not return an access token")
             try:
-                folder = series_directory_name(manga)
+                folder = series_directory_name(manga, self.naming)
             except Exception:  # noqa: BLE001
                 folder = str(manga.get("title") or "")
             path = f"{self.library_path}/{folder}"
@@ -752,7 +756,9 @@ async def resolve_reader_link(
             **base,
             "configured": True,
             "available": True,
-            "url": template_url(template, manga),
+            "url": template_url(
+                template, manga, NamingTemplates.from_settings(settings)
+            ),
         }
     managed_books = await asyncio.to_thread(
         _managed_library_books, settings, database, manga_id
@@ -778,6 +784,7 @@ async def resolve_reader_link(
                 ),
                 api_url=getattr(settings, "reader_internal_url", None) or None,
                 client=kavita_client,
+                naming=NamingTemplates.from_settings(settings),
             ).series_url(manga, managed_books)
         except Exception as exc:  # noqa: BLE001 - the reader is optional
             return {
