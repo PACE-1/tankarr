@@ -395,6 +395,25 @@ CREATE TABLE IF NOT EXISTS torrent_ledger (
     added_at TEXT NOT NULL
 );
 
+-- Releases whose download failed for a reason that a retry of the same
+-- release would not fix. Kept after the job is discarded, so automatic
+-- searches never grab them again. Usenet rows also match the same post on
+-- another indexer by normalized title and exact size.
+CREATE TABLE IF NOT EXISTS release_blocklist (
+    info_hash TEXT PRIMARY KEY,
+    protocol TEXT NOT NULL,
+    title TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    indexer TEXT,
+    manga_id TEXT,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_blocklist_title
+    ON release_blocklist(title_key, size_bytes);
+
 CREATE INDEX IF NOT EXISTS idx_download_job_status_manga
     ON download_job(status, manga_id);
 
@@ -811,6 +830,12 @@ class TorrentDownloadsExistError(ActiveDownloadJobsError):
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def release_title_key(title: object) -> str:
+    """Release title with case and punctuation removed, for blocklist matches."""
+
+    return " ".join(re.findall(r"[0-9a-z]+", str(title or "").casefold()))
 
 
 def _canonical_local_text(value: object) -> str:
@@ -9998,6 +10023,107 @@ class Database:
                     "Only failed, review, or completed torrents can be retried"
                 )
         return self.get_torrent_download(download_id)
+
+    def block_failed_release(self, job: dict[str, Any], reason: str) -> None:
+        """Remember a failed release beyond its job (see release_blocklist)."""
+
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT INTO release_blocklist (info_hash, protocol, title, "
+                "title_key, size_bytes, indexer, manga_id, reason, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(info_hash) DO UPDATE SET reason=excluded.reason",
+                (
+                    str(job["info_hash"]).casefold(),
+                    str(job.get("protocol") or "torrent"),
+                    str(job.get("title") or ""),
+                    release_title_key(job.get("title")),
+                    int(job.get("size_bytes") or 0),
+                    job.get("indexer"),
+                    job.get("manga_id"),
+                    reason[:300],
+                    utc_now(),
+                ),
+            )
+
+    def failed_release_blocks(
+        self, releases: Iterable[dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        """Blocklist rows for these search results, keyed by result hash."""
+
+        releases = list(releases)
+        if not releases:
+            return {}
+        hashes = sorted({str(r.get("info_hash") or "").casefold() for r in releases})
+        titles = sorted(
+            {
+                release_title_key(r.get("title"))
+                for r in releases
+                if str(r.get("protocol") or "") == "usenet"
+            }
+        )
+        rows: list[dict[str, Any]] = []
+        with self.connect() as connection:
+            for column, values in (("info_hash", hashes), ("title_key", titles)):
+                for start in range(0, len(values), 500):
+                    chunk = values[start : start + 500]
+                    placeholders = ",".join("?" for _ in chunk)
+                    rows.extend(
+                        dict(row)
+                        for row in connection.execute(
+                            "SELECT * FROM release_blocklist "
+                            f"WHERE {column} IN ({placeholders})",
+                            chunk,
+                        )
+                    )
+        by_hash = {row["info_hash"]: row for row in rows}
+        by_title = {
+            (row["title_key"], int(row["size_bytes"])): row
+            for row in rows
+            if row["protocol"] == "usenet" and int(row["size_bytes"]) > 0
+        }
+        matches: dict[str, dict[str, Any]] = {}
+        for release in releases:
+            info_hash = str(release.get("info_hash") or "").casefold()
+            row = by_hash.get(info_hash)
+            if row is None and str(release.get("protocol") or "") == "usenet":
+                row = by_title.get(
+                    (
+                        release_title_key(release.get("title")),
+                        int(release.get("size_bytes") or 0),
+                    )
+                )
+            if row is not None:
+                matches[info_hash] = row
+        return matches
+
+    def list_release_blocklist(self, *, limit: int = 500) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT * FROM release_blocklist ORDER BY created_at DESC LIMIT ?",
+                    (max(1, min(limit, 5000)),),
+                ).fetchall()
+            ]
+
+    def unblock_failed_release(self, job: dict[str, Any]) -> int:
+        """Forget a release, and for Usenet the same post on other indexers."""
+
+        with self.connect() as connection:
+            removed = connection.execute(
+                "DELETE FROM release_blocklist WHERE info_hash=?",
+                (str(job.get("info_hash") or "").casefold(),),
+            ).rowcount
+            if str(job.get("protocol") or "") == "usenet" and int(
+                job.get("size_bytes") or 0
+            ):
+                removed += connection.execute(
+                    "DELETE FROM release_blocklist WHERE protocol='usenet' "
+                    "AND title_key=? AND size_bytes=?",
+                    (release_title_key(job.get("title")), int(job["size_bytes"])),
+                ).rowcount
+        return removed
 
     def delete_torrent_download(self, download_id: int) -> None:
         with self.connect() as connection:

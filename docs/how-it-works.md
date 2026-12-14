@@ -526,6 +526,15 @@ refused if anything changed since the preview.
   failed jobs. It can select another eligible release even if the failure is
   older than the most recent 500 downloads. Removing the job clears that
   history entry.
+- An indexer release whose download failed in a way a retry would not fix is
+  blocklisted: SABnzbd reporting the job failed (missing articles, a failed
+  unpack), or a magnet whose metadata never arrived. Automatic searches skip a
+  blocklisted release even after its job is discarded, and a Usenet entry also
+  covers the same post on another indexer (same title and exact size). Torrents
+  match by hash only. Interactive search still lists the release with its
+  **Blocklisted** badge (hover for the reason). Grabbing it there, or **Retry download**, is the
+  operator's override, and Retry removes the entry. `GET /api/release-blocklist`
+  lists the entries and `DELETE /api/release-blocklist/{info_hash}` removes one.
 - `downloads_paused`, set through `PUT /api/settings`, holds pending chapter
   downloads across restarts: active chapters finish, local imports continue,
   and setting it back to `false` resumes the queue. The automatic searches have

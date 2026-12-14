@@ -280,6 +280,8 @@ def pick_release(
     for release in results:
         if release.get("download"):
             continue  # already grabbed or being grabbed
+        if release.get("blocklisted"):
+            continue  # failed before; only the operator grabs it again
         release_title = str(release.get("title") or "")
         if _identity_review_reason(
             title, release_title, publishers, creators

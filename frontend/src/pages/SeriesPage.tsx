@@ -1873,6 +1873,9 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                             <div className="muted small">
                               {release.category}{release.trusted ? ` · ${t("trusted")}` : ""} · {t("{count} grabs", { count: release.downloads })}
                             </div>
+                            {release.blocklisted ? (
+                              <StatusPill kind="danger" title={release.blocklisted.reason}>{t("Blocklisted")}</StatusPill>
+                            ) : null}
                           </td>
                           <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? t("Chapter {number}", { number: release.chapter }) : t("Inspect archive")}</td>
                           <td>{release.size}</td>

@@ -867,6 +867,7 @@ export type TorrentRelease = {
   chapter: string | null;
   match_score: number;
   download: Pick<TorrentDownload, "id" | "status" | "progress" | "message"> | null;
+  blocklisted?: { reason: string; created_at: string } | null;
 };
 
 export type TorrentSearchResponse = {

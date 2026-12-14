@@ -4401,6 +4401,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=500, detail=f"Torrent import failed: {exc}"
             ) from exc
 
+    @app.get("/api/release-blocklist")
+    async def list_release_blocklist():
+        """Releases automatic searches skip after a failed download."""
+
+        return torrents.release_blocklist()
+
+    @app.delete("/api/release-blocklist/{info_hash}", status_code=204)
+    async def remove_release_block(info_hash: str):
+        try:
+            torrents.unblock_release(info_hash)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404, detail="Release is not blocklisted"
+            ) from exc
+        except RecoveryBlocked as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
     @app.post("/api/torrents/{download_id}/retry")
     async def retry_torrent_download(download_id: int):
         try:

@@ -331,6 +331,8 @@ def pick_chapter_release(
     for release in results:
         if release.get("download"):
             continue  # already grabbed or being grabbed
+        if release.get("blocklisted"):
+            continue  # failed before; only the operator grabs it again
         name = str(release.get("title") or "")
         kind = classify_release(
             title=name,
