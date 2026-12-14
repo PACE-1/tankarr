@@ -108,6 +108,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "import_disk_reserve_bytes": SettingSpec("int", minimum=0, maximum=1024**4),
     "provider_priority": SettingSpec("str", min_length=3, max_length=200),
     "source_upgrade_enabled": SettingSpec("bool"),
+    "book_upgrade_enabled": SettingSpec("bool"),
     "release_preference_profile": SettingSpec("str", max_length=20),
     "page_quality_recovery_enabled": SettingSpec("bool"),
     "duplicate_cleanup_enabled": SettingSpec("bool"),

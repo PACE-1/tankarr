@@ -1432,6 +1432,8 @@
   "Updating wanted…": "Aggiornamento dei ricercati…",
   "Updating…": "Aggiornamento…",
   "Upgrade to preferred sources automatically": "Passa automaticamente alle fonti preferite",
+  "Replace chapters with books": "Sostituisci i capitoli con i volumi",
+  "Keep searching Prowlarr and archive.org for a book whose chapters are all on disk. The chapter files stay until the book's pages prove it holds them, then the duplicate cleanup removes them. Up to 3 series per Wanted pass, each at most once a day.": "Continua a cercare su Prowlarr e archive.org un volume di cui tutti i capitoli sono già su disco. I file dei capitoli restano finché le pagine del volume non dimostrano di contenerli, poi la pulizia dei duplicati li rimuove. Fino a 3 serie per passaggio dei Mancanti, ciascuna al massimo una volta al giorno.",
   "Upload cover for volume {volume}": "Carica la copertina del volume {volume}",
   "Upload image": "Carica un'immagine",
   "Uploading": "Caricamento",

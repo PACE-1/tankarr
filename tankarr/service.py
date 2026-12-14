@@ -4714,6 +4714,39 @@ class TankarrService:
         )
         return result
 
+    def chapter_covered_books(self, manga_id: str) -> list[int]:
+        """Book numbers held only as loose chapters: every chapter the exact,
+        confirmed map assigns to the book is on disk, the book itself is not.
+        A chapter the map places in two books makes both ambiguous."""
+
+        from tankarr.chapter_map import canonical_label, chapters_by_volume
+        from tankarr.chapter_mapping import is_volume_release
+
+        manga = self.database.get_manga(manga_id)
+        releases = self.database.list_chapters(manga_id, manga["preferred_language"])
+        by_volume = chapters_by_volume(self.database.chapter_map(manga_id))
+        claims: dict[str, int] = {}
+        for labels in by_volume.values():
+            for label in labels:
+                claims[label] = claims.get(label, 0) + 1
+        owned_chapters: set[str] = set()
+        owned_books: set[str] = set()
+        for release in releases:
+            if not release.get("downloaded"):
+                continue
+            if is_volume_release(release):
+                owned_books.add(canonical_label(release.get("volume")) or "")
+            elif (label := canonical_label(release.get("chapter"))) is not None:
+                owned_chapters.add(label)
+        return sorted(
+            int(volume)
+            for volume, labels in by_volume.items()
+            if volume.isdigit()
+            and volume not in owned_books
+            and labels <= owned_chapters
+            and all(claims[label] == 1 for label in labels)
+        )
+
     def duplicate_chapter_files(self, manga_id: str) -> list[dict[str, Any]]:
         """Downloaded chapter files whose content is also inside an owned volume."""
 

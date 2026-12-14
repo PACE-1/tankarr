@@ -137,6 +137,10 @@ class Settings(BaseSettings):
     # "suwayomi:mangaplus,weebcentral"). Empty = class-based defaults;
     # backfill additionally inherits provider_priority.
     source_upgrade_enabled: bool = False
+    # Treat chapters as placeholders: keep hunting the indexers for a book
+    # whose chapters are all on disk. The duplicate cleanup retires the
+    # chapters only after the book's pages prove it holds them.
+    book_upgrade_enabled: bool = False
     release_preference_profile: Literal["balanced", "official", "curated"] = "balanced"
     # Measure imported chapters against the series' own page geometry and
     # replace the ones that carry a fraction of it, when another source has

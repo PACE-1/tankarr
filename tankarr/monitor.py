@@ -65,6 +65,8 @@ class ReleaseMonitor:
         self.settings = settings
         # What the series-level book hunt answered this pass, per series.
         self._last_book_hunt: dict[str, dict[str, Any]] = {}
+        # Last book-upgrade search per series (monotonic seconds).
+        self._book_upgrade_attempts: dict[str, float] = {}
         self._last_book_probe_id: str | None = None
         self.database = database
         self.service = service
@@ -855,6 +857,15 @@ class ReleaseMonitor:
                         "error": f"preferred source upgrade: {type(exc).__name__}: {exc}",
                     }
                 )
+            try:
+                queued += await self.upgrade_chapters_to_books()
+            except Exception as exc:  # noqa: BLE001 - next cycle retries
+                errors.append(
+                    {
+                        "manga_id": "*",
+                        "error": f"book upgrade: {type(exc).__name__}: {exc}",
+                    }
+                )
             quality = {"measured": 0, "replaced": 0}
             try:
                 quality = await self.audit_page_quality()
@@ -1228,6 +1239,63 @@ class ReleaseMonitor:
                 ", ".join(outcome.get("volumes") or []),
             )
         return {"deleted": deleted, "series": touched, "enabled": True}
+
+    async def upgrade_chapters_to_books(
+        self, *, max_series: int = 3, cooldown_hours: float = 24
+    ) -> int:
+        """Hunt books for volumes held only as chapters (opt-in).
+
+        The chapters stay until the book arrives; the duplicate cleanup then
+        removes them only when the book's pages prove it holds them. A series
+        is searched at most once per cooldown, a few series per pass.
+        """
+
+        if not getattr(self.settings, "book_upgrade_enabled", False):
+            return 0
+        torrents = self.torrents
+        if torrents is None or not (
+            (torrents.prowlarr.enabled and torrents.prowlarr.configured)
+            or getattr(torrents, "direct_available", False)
+        ):
+            return 0
+        attempts = self._book_upgrade_attempts
+        now = monotonic()
+        grabbed = 0
+        searched = 0
+        for manga in self.database.list_monitored_manga():
+            if searched >= max_series:
+                break
+            manga_id = str(manga["id"])
+            if (
+                automatic_updates_paused(manga)
+                or str(manga.get("preferred_language") or "") != "en"
+                or now - attempts.get(manga_id, -1e12) < cooldown_hours * 3600
+            ):
+                continue
+            books = self.service.chapter_covered_books(manga_id)
+            pending = {
+                str(volume)
+                for volume in self.database.pending_book_volumes([manga_id]).get(
+                    manga_id, set()
+                )
+            }
+            books = [book for book in books if str(book) not in pending]
+            if not books:
+                continue
+            attempts[manga_id] = now
+            searched += 1
+            metadata_row = self.database.get_series_metadata(manga_id)
+            hunted = await self._hunt_books(
+                manga, (metadata_row or {}).get("data") or {}, books
+            )
+            grabbed += len(hunted.get("grabbed") or [])
+            if hunted.get("grabbed"):
+                logger.info(
+                    "Queued %d book(s) of %s to replace its chapter files",
+                    len(hunted["grabbed"]),
+                    manga.get("title"),
+                )
+        return grabbed
 
     async def upgrade_to_preferred_source(self) -> int:
         """Queue explicitly enabled replacements with preferred sources."""
@@ -1955,8 +2023,6 @@ class ReleaseMonitor:
         chapter; without a map, every book not on disk is a candidate.
         """
 
-        from tankarr.volume_hunt import hunt_volumes
-
         torrents = self.torrents
         if torrents is None or not (
             (torrents.prowlarr.enabled and torrents.prowlarr.configured)
@@ -2052,6 +2118,18 @@ class ReleaseMonitor:
                 "searched_volumes": [],
                 "pending_volumes": pending,
             }
+        hunted = await self._hunt_books(manga, data, missing)
+        hunted["pending_volumes"] = pending
+        return hunted
+
+    async def _hunt_books(
+        self, manga: dict[str, Any], data: dict[str, Any], missing: list[int]
+    ) -> dict[str, Any]:
+        """Search the indexers for these books, by every title the work has."""
+
+        from tankarr.volume_hunt import hunt_volumes
+
+        torrents = self.torrents
         # English edition publishers first (that is how the releases are
         # named), then the original one.
         publishers: list[str] = []
@@ -2109,7 +2187,6 @@ class ReleaseMonitor:
             grabbed_now = {str(b.get("volume")) for b in hunted["grabbed"]}
             if all(str(v) in grabbed_now for v in missing):
                 break
-        hunted["pending_volumes"] = pending
         return hunted
 
     def _books_holding(self, manga: dict[str, Any], chapters: list[str]) -> list[int]:

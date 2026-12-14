@@ -234,6 +234,13 @@ instead. A book whose chapters are all on disk and exactly mapped is shown as
 **From chapters** and can be assembled into a single volume CBZ, see
 [Assemble books](operator-workflows.md#assemble-books).
 
+A book shown as **From chapters** is not missing, so Wanted does not search for
+it. **Replace chapters with books** (`TANKARR_BOOK_UPGRADE_ENABLED`, off by
+default) treats those chapters as placeholders: each Wanted pass searches the
+indexers and archive.org for up to 3 such series, each at most once a day. When
+the book arrives, the duplicate cleanup above removes the chapter files only if
+the book's pages contain them.
+
 Optional extras that no book contains, such as an omake, do not create shelf
 rows, missing-chapter counts or automatic download jobs. Pages bundled into
 a normal volume remain in that archive. An explicitly numbered season-opening episode

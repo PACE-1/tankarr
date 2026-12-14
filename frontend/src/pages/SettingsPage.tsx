@@ -447,6 +447,10 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Replace an owned chapter only with a strictly preferred source in the same language and numbering. The old file stays until the replacement is verified. Equal preferences, age and size never trigger replacement."), kind: "boolean",
       },
       {
+        key: "book_upgrade_enabled", label: msg("Replace chapters with books"),
+        hint: msg("Keep searching Prowlarr and archive.org for a book whose chapters are all on disk. The chapter files stay until the book's pages prove it holds them, then the duplicate cleanup removes them. Up to 3 series per Wanted pass, each at most once a day."), kind: "boolean",
+      },
+      {
         key: "preferred_unit",
         label: msg("Preferred unit"),
         hint: msg("Used when the media and edition do not determine a format. Finished works with a reliable volume edition follow volumes; an explicit series choice takes precedence."),
