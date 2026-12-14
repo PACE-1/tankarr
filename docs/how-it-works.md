@@ -585,10 +585,10 @@ resume point per series, the book and the page, and the series page then offers
 
 ## External readers
 
-Komga, Kavita, Stump and any reader that opens a folder of CBZ files can read
-the library directly. Tankarr can manage Komga and Stump, asking them to scan
-after downloads and publishing covers to them, without ever touching reading
-progress. See [Readers](integrations.md#readers).
+Komga, Kavita, Stump, Grimmory and any reader that opens a folder of CBZ files
+can read the library directly. Tankarr can manage Komga, Stump and Grimmory,
+asking them to scan after downloads and publishing covers to Komga and Stump,
+without ever touching reading progress. See [Readers](integrations.md#readers).
 
 ## Library Import
 
@@ -664,13 +664,13 @@ would have to unpack or render them first, and Tankarr does not keep such
 copies of a read-only book. A book whose folder is not mounted, or whose file
 is gone, opens as unavailable instead of failing.
 
-Komga and Stump do not see adopted books through Tankarr. Tankarr keeps those
+Komga, Stump and Grimmory do not see adopted books through Tankarr. Tankarr keeps those
 readers in sync with the managed library only. Showing an adopted book there
 would mean placing a copy or a link to it inside the managed library, where
 organizing, replacing and deleting files could then reach it, or creating and
 driving a reader library on the read-only folder, whose scans and metadata
 features Tankarr does not control. To read a collection there, add its folder
-to Komga or Stump yourself as a separate library, mounted read-only.
+to Komga, Stump or Grimmory yourself as a separate library, mounted read-only.
 
 ## Audit files
 

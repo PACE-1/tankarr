@@ -7,6 +7,9 @@ Plex/Jellyfin. The reader is only a *shortcut target*:
 * ``komga`` — exact match by managed file path through Komga's API (also
   the optional managed-sync integration);
 * ``kavita`` — series lookup through Kavita's API key;
+* ``stump`` — series lookup by library folder path (password login);
+* ``grimmory`` — exact match by managed file path; Grimmory groups series by
+  name (password login);
 * ``url`` — a template such as ``https://reader.local/search?q={title}``;
 * ``none`` — no shortcut.
 
@@ -26,15 +29,26 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import httpx
 
 from tankarr.config import Settings
+from tankarr.grimmory import grimmory_book_path
 from tankarr.http import async_client
 from tankarr.naming import series_directory_name
 
-READER_KINDS = ("tankarr", "auto", "komga", "kavita", "stump", "url", "none")
+READER_KINDS = (
+    "tankarr",
+    "auto",
+    "komga",
+    "kavita",
+    "stump",
+    "grimmory",
+    "url",
+    "none",
+)
 READER_LABELS = {
     "tankarr": "Tankarr",
     "komga": "Komga",
     "kavita": "Kavita",
     "stump": "Stump",
+    "grimmory": "Grimmory",
     "url": "Reader",
     "none": "Reader",
 }
@@ -602,6 +616,113 @@ class StumpReader:
                 await client.aclose()
 
 
+class GrimmoryReader:
+    """Grimmory: password login, then an exact match of the managed files
+    against Grimmory's book list. Grimmory has no series ids; it groups books
+    by ``metadata.seriesName`` and routes series pages by that name."""
+
+    def __init__(
+        self,
+        base_url: str,
+        username: str,
+        password: str,
+        *,
+        api_url: str | None = None,
+        client: httpx.AsyncClient | None = None,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.api_url = (api_url or base_url).rstrip("/")
+        self.username = username
+        self.password = password
+        self._client = client
+
+    async def series_url(
+        self,
+        manga: dict[str, Any],
+        managed_books: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        managed_books = managed_books or []
+        if not managed_books:
+            return {
+                "available": False,
+                "reason": "No downloaded Tankarr books are available to match",
+            }
+        owned = self._client is None
+        client = self._client or async_client(timeout=15.0)
+        try:
+            auth = await client.post(
+                f"{self.api_url}/api/v1/auth/login",
+                json={"username": self.username, "password": self.password},
+            )
+            if auth.status_code in {401, 403}:
+                raise ValueError("Grimmory rejected the username or password")
+            auth.raise_for_status()
+            token = str((auth.json() or {}).get("accessToken") or "")
+            if not token:
+                raise ValueError("Grimmory did not return an access token")
+            response = await client.get(
+                f"{self.api_url}/api/v1/books",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            payload = response.json() or []
+            if not isinstance(payload, list):
+                raise ValueError("Grimmory returned an invalid book list")
+            managed_paths = _managed_path_index(
+                {book["relative_path"] for book in managed_books}
+            )
+            matches: dict[str, dict[str, str]] = {}
+            series_names: set[str] = set()
+            for book in payload:
+                if not isinstance(book, dict):
+                    continue
+                relative = _managed_relative_path(
+                    grimmory_book_path(book), managed_paths
+                )
+                book_id = str(book.get("id") or "")
+                if not relative or not book_id:
+                    continue
+                metadata = book.get("metadata")
+                name = (
+                    str(metadata.get("seriesName") or "").strip()
+                    if isinstance(metadata, dict)
+                    else ""
+                )
+                if name:
+                    series_names.add(name)
+                # The book's own page, like Stump: it shows the metadata and
+                # resumes reading from there.
+                matches[relative] = {
+                    "book_id": book_id,
+                    "url": _reader_route_url(self.base_url, "book", book_id),
+                }
+            books = _reader_book_links(managed_books, matches)
+            if not series_names:
+                return {
+                    "available": False,
+                    "matched_books": len(books),
+                    "reason": "Grimmory has not indexed this series yet",
+                }
+            if len(series_names) > 1:
+                return {
+                    "available": False,
+                    "matched_books": len(books),
+                    "reason": "The managed books map to multiple Grimmory series",
+                }
+            name = next(iter(series_names))
+            return {
+                "available": True,
+                "series_id": name,
+                "title": name,
+                "url": _reader_route_url(self.base_url, "series", name),
+                "matched_books": len(books),
+                "books": books,
+            }
+        finally:
+            if owned:
+                await client.aclose()
+
+
 async def resolve_reader_link(
     settings: Settings,
     database: Any,
@@ -663,6 +784,30 @@ async def resolve_reader_link(
                 **base,
                 "configured": True,
                 "reason": f"Stump lookup failed: {exc}"[:300],
+            }
+        return {**base, "configured": True, **result}
+    if kind == "grimmory":
+        url = str(getattr(settings, "reader_url", "") or "")
+        username = str(getattr(settings, "reader_username", "") or "")
+        password = str(getattr(settings, "reader_password", "") or "")
+        if not url or not username or not password:
+            return {
+                **base,
+                "reason": "Grimmory needs a URL, username and password under Settings → Reader",
+            }
+        try:
+            result = await GrimmoryReader(
+                url,
+                username,
+                password,
+                api_url=getattr(settings, "reader_internal_url", None) or None,
+                client=kavita_client,
+            ).series_url(manga, managed_books)
+        except Exception as exc:  # noqa: BLE001 - the reader is optional
+            return {
+                **base,
+                "configured": True,
+                "reason": f"Grimmory lookup failed: {exc}"[:300],
             }
         return {**base, "configured": True, **result}
     if kind == "kavita":
@@ -775,6 +920,7 @@ async def resolve_reader_link(
 
 __all__ = [
     "READER_KINDS",
+    "GrimmoryReader",
     "KavitaReader",
     "effective_reader_kind",
     "komga_book_url",

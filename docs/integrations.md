@@ -1,5 +1,5 @@
 ---
-description: How Tankarr works with Suwayomi, Prowlarr, qBittorrent, SABnzbd, the Internet Archive, Komga, Kavita, Stump, ntfy and the public manga catalogues, what each one is used for and how to configure it.
+description: How Tankarr works with Suwayomi, Prowlarr, qBittorrent, SABnzbd, the Internet Archive, Komga, Kavita, Stump, Grimmory, ntfy and the public manga catalogues, what each one is used for and how to configure it.
 ---
 
 # Integrations
@@ -25,7 +25,7 @@ Every setting also has a `TANKARR_*` environment variable. The
 | [qBittorrent](#qbittorrent) | Downloading the torrent releases found through Prowlarr | Indexers & torrents |
 | [SABnzbd](#sabnzbd) | Downloading the Usenet releases found through Prowlarr | Indexers & torrents |
 | [Internet Archive](#internet-archive) | Whole volumes downloaded directly from archive.org | Indexers & torrents |
-| [Readers](#readers) | Opening the library in the built-in reader, Komga, Kavita, Stump or another reader | Reader |
+| [Readers](#readers) | Opening the library in the built-in reader, Komga, Kavita, Stump, Grimmory or another reader | Reader |
 | [ntfy, webhook, Discord, Telegram, Apprise](#notifications) | Notifications | Notifications |
 | [Prometheus](#monitoring-prometheus) | Metrics scraping | API key |
 | [Metadata catalogues](#metadata-catalogues) | Identifying works: titles, creators, covers, counts | Metadata |
@@ -418,6 +418,7 @@ reader's library in step.
 | **Komga** | Links to Komga and, with an API key, manages its library: scans, titles and covers. |
 | **Kavita** | Links to the matching Kavita series. Kavita scans the folder on its own schedule. |
 | **Stump** | Links to Stump and manages its library: scans and covers. |
+| **Grimmory** | Links to Grimmory and manages its library: rescans. |
 | **URL template** | Builds a series link from a template. |
 | **No shortcut** | No reader links. |
 
@@ -427,7 +428,7 @@ reader shows pages: **Automatic**, **Manga (right to left)** or
 [Built-in reader and bookmarks](how-it-works.md#built-in-reader-and-bookmarks).
 
 **Discover reader** tries the reader addresses already configured and the usual
-Docker service names (`komga:25600`, `kavita:5000`, `stump:10801`) and fills in
+Docker service names (`komga:25600`, `kavita:5000`, `stump:10801`, `grimmory:6060`) and fills in
 the fields for the reader it finds; it never scans your network, and nothing is
 saved until you save. **Test reader connection** checks the current values.
 When Tankarr cannot reach the browser address from its container, set
@@ -465,6 +466,29 @@ which Stump's container sees the library folder. Tankarr finds series and books
 by their exact folder and file paths, never by title. It asks Stump to scan
 after the download queue drains and on the same safety-net interval as Komga,
 and uploads the selected covers.
+
+### Grimmory
+
+Enter the **Grimmory URL**, a **Grimmory username** and **Grimmory password**,
+and in **Library path inside Grimmory** (advanced, default `/data/comics`) the
+path at which Grimmory's container sees the library folder. Grimmory has no API
+keys: Tankarr logs in with the account and uses the token it returns. The
+account needs the permission to manage libraries, because Tankarr asks Grimmory
+to rescan every library whose folder contains that path after the download
+queue drains, after deletions and on the same safety-net interval as Komga.
+Grimmory runs the rescan in the background; Tankarr does not wait for it.
+
+Create the Grimmory library with the organization mode **one book per file**
+(`BOOK_PER_FILE`). Tankarr keeps every book and chapter of a series in one
+folder, and in one-book-per-folder mode Grimmory attaches all of them to a
+single book as alternative formats. Tankarr then counts them as indexed, but
+warns on the System page and links each file to that one book.
+
+Grimmory has no series IDs: it groups books by their series name. Tankarr
+matches its downloaded files to Grimmory's books by exact file path, never by
+title, links each book to its Grimmory book page, and links the series to the
+Grimmory series page when all matched books share one series name. Tankarr does
+not publish metadata or covers to Grimmory.
 
 ### Kavita
 

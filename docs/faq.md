@@ -19,8 +19,8 @@ They solve different problems, and Tankarr works with all of them.
 [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) is a source engine and
 reader that runs Mihon/Tachiyomi extensions; Tankarr can run it for you and
 uses it as one of its download channels. [Komga](https://komga.org),
-[Kavita](https://www.kavitareader.com) and [Stump](https://www.stumpapp.dev)
-are readers and library servers; Tankarr fills the library they read, and can
+[Kavita](https://www.kavitareader.com), [Stump](https://www.stumpapp.dev) and
+[Grimmory](https://github.com/grimmory-tools/grimmory) are readers and library servers; Tankarr fills the library they read, and can
 trigger their scans and publish metadata and covers to them.
 
 ### Is there a Sonarr or Radarr for manga?
@@ -63,8 +63,8 @@ trusting it is your decision, exactly as it is in Mihon or Suwayomi.
 ### Does it need an account anywhere?
 
 No. The [MangaBaka](https://mangabaka.org) catalogue and the other metadata
-sources are public and need no key. Prowlarr, qBittorrent, SABnzbd, Komga and
-Stump use the credentials of your own servers.
+sources are public and need no key. Prowlarr, qBittorrent, SABnzbd, Komga,
+Stump and Grimmory use the credentials of your own servers.
 
 ## Troubleshooting
 
@@ -147,9 +147,9 @@ Check, in order:
 3. **Tesseract**: the OCR language check needs Tesseract, which the Docker
    image includes. When running from source, install `tesseract-ocr`.
 
-### New files take a while to appear in Komga or Stump
+### New files take a while to appear in Komga, Stump or Grimmory
 
-When Tankarr manages the reader (Komga or Stump), it starts a scan when the
+When Tankarr manages the reader (Komga, Stump or Grimmory), it starts a scan when the
 download queue drains and every six hours as a safety net
 (`TANKARR_KOMGA_REFRESH_INTERVAL_MINUTES`). Other readers scan the folder on
 their own schedule; you can always start a scan from the reader itself.

@@ -10,7 +10,13 @@ from tests.test_deletion import provision_library_identity
 
 @pytest.mark.parametrize(
     "reader,label",
-    [("stump", "Stump"), ("kavita", "Kavita"), ("komga", "Komga"), ("none", "Reader")],
+    [
+        ("stump", "Stump"),
+        ("grimmory", "Grimmory"),
+        ("kavita", "Kavita"),
+        ("komga", "Komga"),
+        ("none", "Reader"),
+    ],
 )
 def test_status_uses_configured_reader_during_startup_or_failure(
     tmp_path, reader, label

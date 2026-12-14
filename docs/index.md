@@ -1,6 +1,6 @@
 ---
 title: Tankarr - self-hosted manga and comics manager for the *arr stack
-description: Tankarr is a free, open-source Sonarr for manga. It monitors manga, manhwa, webtoons and comics, downloads chapters and volumes through Suwayomi, Prowlarr, qBittorrent and SABnzbd, and builds a clean CBZ library for Komga, Kavita and Stump.
+description: Tankarr is a free, open-source Sonarr for manga. It monitors manga, manhwa, webtoons and comics, downloads chapters and volumes through Suwayomi, Prowlarr, qBittorrent and SABnzbd, and builds a clean CBZ library for Komga, Kavita, Stump and Grimmory.
 ---
 
 # Tankarr
@@ -10,7 +10,7 @@ description: Tankarr is a free, open-source Sonarr for manga. It monitors manga,
 **Tankarr is a self-hosted manga, manhwa and comics manager for the *arr
 stack: a Sonarr for manga.** It follows the series you read, downloads new
 chapters and volumes in your language, and files them into a clean CBZ library
-that Komga, Kavita, Stump or its own built-in reader can open.
+that Komga, Kavita, Stump, Grimmory or its own built-in reader can open.
 
 It is free software under the GPL-3.0 licence, distributed as a Docker image
 for `amd64` and `arm64`.

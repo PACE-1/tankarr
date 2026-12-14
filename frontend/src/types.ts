@@ -1359,7 +1359,7 @@ export type ReaderBookmark = {
 };
 
 export type ReaderLink = {
-  reader: "tankarr" | "komga" | "kavita" | "stump" | "url" | "none";
+  reader: "tankarr" | "komga" | "kavita" | "stump" | "grimmory" | "url" | "none";
   label?: string;
   configured: boolean;
   available: boolean;

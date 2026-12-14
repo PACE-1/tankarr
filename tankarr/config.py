@@ -335,7 +335,7 @@ class Settings(BaseSettings):
     apprise_key: str | None = None
     apprise_urls: str | None = Field(default=None, repr=False)
     # Reader shortcut (independent of the optional Komga managed sync):
-    # tankarr | auto | komga | kavita | stump | url | none.
+    # tankarr | auto | komga | kavita | stump | grimmory | url | none.
     # The built-in reader needs no second catalogue or synchronization job.
     reader_kind: str = "auto"
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
@@ -349,7 +349,8 @@ class Settings(BaseSettings):
     # containers usually cannot hairpin to the host's LAN-bound port.
     reader_internal_url: str | None = None
     # Where the reader mounts Tankarr's library (Stump: series are looked up
-    # by folder path, which is deterministic).
+    # by folder path, which is deterministic; Grimmory: the libraries whose
+    # folder covers this path are the ones Tankarr rescans).
     reader_library_path: str = "/data/comics"
     reader_series_url_template: str | None = None
     komga_link_enabled: bool = False
@@ -569,11 +570,13 @@ class Settings(BaseSettings):
             "komga",
             "kavita",
             "stump",
+            "grimmory",
             "url",
             "none",
         }:
             raise ValueError(
-                "TANKARR_READER_KIND must be tankarr, auto, komga, kavita, stump, url or none"
+                "TANKARR_READER_KIND must be tankarr, auto, komga, kavita, stump, "
+                "grimmory, url or none"
             )
         return normalized
 

@@ -12,7 +12,7 @@ export default function SystemIntegrationHealth({ alignment, ntfyConfigured, not
 }) {
   const channels = Object.entries(notifications ?? {}).filter(([, configured]) => configured).map(([name]) => CHANNEL_LABELS[name] ?? name);
   const notifying = ntfyConfigured || channels.length > 0;
-  const readerNames: Record<string, string> = { stump: "Stump", komga: "Komga", kavita: "Kavita", url: t("Reader") };
+  const readerNames: Record<string, string> = { stump: "Stump", grimmory: "Grimmory", komga: "Komga", kavita: "Kavita", url: t("Reader") };
   const readerName = alignment?.reader_label || readerNames[alignment?.reader ?? ""] || t("Reader");
   const readerError = alignment?.error || alignment?.metadata_sync_error;
   const noReader = alignment?.configured === false && !alignment.reader_independent;

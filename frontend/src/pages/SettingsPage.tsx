@@ -705,6 +705,7 @@ const SECTIONS: SectionDef[] = [
           ["komga", msg("Komga")],
           ["kavita", msg("Kavita")],
           ["stump", msg("Stump")],
+          ["grimmory", msg("Grimmory")],
           ["url", msg("URL template")],
           ["none", msg("No shortcut")],
         ],
@@ -763,6 +764,27 @@ const SECTIONS: SectionDef[] = [
         visibleWhen: { key: "reader_kind", equals: "stump" },
       },
       {
+        key: "reader_url",
+        label: msg("Grimmory URL"),
+        hint: msg("Browser-facing root of Grimmory, for example http://nas.local:6060."),
+        kind: "text",
+        visibleWhen: { key: "reader_kind", equals: "grimmory" },
+      },
+      {
+        key: "reader_username",
+        label: msg("Grimmory username"),
+        hint: msg("A Grimmory account allowed to manage libraries; Tankarr refreshes the library and reads book ids to build Open and Read links."),
+        kind: "text",
+        visibleWhen: { key: "reader_kind", equals: "grimmory" },
+      },
+      {
+        key: "reader_password",
+        label: msg("Grimmory password"),
+        hint: msg("Stored in /config/metadata.env with mode 0600."),
+        kind: "password",
+        visibleWhen: { key: "reader_kind", equals: "grimmory" },
+      },
+      {
         key: "reader_internal_url",
         label: msg("Reader URL from inside Tankarr"),
         hint: msg("Only if Tankarr cannot reach the browser URL from its container (typical with Docker): the service name, e.g. http://stump:10801 or http://kavita:5000."),
@@ -776,6 +798,14 @@ const SECTIONS: SectionDef[] = [
         kind: "text",
         advanced: true,
         visibleWhen: { key: "reader_kind", equals: "stump" },
+      },
+      {
+        key: "reader_library_path",
+        label: msg("Library path inside Grimmory"),
+        hint: msg("How Grimmory sees Tankarr's library folder (the container mount), e.g. /books/manga. Tankarr rescans the Grimmory libraries whose folder covers this path; books are matched by exact file path, never by title."),
+        kind: "text",
+        advanced: true,
+        visibleWhen: { key: "reader_kind", equals: "grimmory" },
       },
       {
         key: "reader_api_key",
@@ -1426,7 +1456,7 @@ export default function SettingsPage() {
         reader_url: browserRootForReader(selected),
         reader_internal_url: selected.internal_url,
       };
-      if (selected.kind === "stump" && !values.reader_library_path?.trim()) {
+      if ((selected.kind === "stump" || selected.kind === "grimmory") && !values.reader_library_path?.trim()) {
         discovered.reader_library_path = "/data/comics";
       }
       const filled = Object.entries(discovered).filter(

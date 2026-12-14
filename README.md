@@ -21,8 +21,9 @@
 Tankarr follows the manga, manhwa, webtoons and comics you read. It downloads
 new chapters and volumes automatically in the language you choose, and files
 them into a clean, reader-ready CBZ library for [Komga](https://komga.org),
-[Kavita](https://www.kavitareader.com), [Stump](https://www.stumpapp.dev) or
-its own built-in reader. If you know Sonarr or Radarr, you already know how it
+[Kavita](https://www.kavitareader.com), [Stump](https://www.stumpapp.dev),
+[Grimmory](https://github.com/grimmory-tools/grimmory) or its own built-in
+reader. If you know Sonarr or Radarr, you already know how it
 works: add a series once, pick a monitoring profile, and Tankarr keeps the
 series complete.
 
@@ -119,7 +120,7 @@ The full documentation lives at **<https://renzodef.github.io/tankarr/>**
 | [Installation](docs/installation.md) | Docker Compose, `docker run`, Unraid, Kubernetes (Helm), folders and permissions, reverse proxy, building from source |
 | [Getting started](docs/getting-started.md) | First login, setup checklist, adding series, monitoring profiles, your first download |
 | [Configuration](docs/configuration.md) | Every `TANKARR_*` environment variable and its default |
-| [Integrations](docs/integrations.md) | Suwayomi, Prowlarr, qBittorrent, SABnzbd, Internet Archive, Komga, Kavita, Stump, notifications (ntfy, Discord, Telegram, Apprise, webhooks), Prometheus |
+| [Integrations](docs/integrations.md) | Suwayomi, Prowlarr, qBittorrent, SABnzbd, Internet Archive, Komga, Kavita, Stump, Grimmory, notifications (ntfy, Discord, Telegram, Apprise, webhooks), Prometheus |
 | [How Tankarr works](docs/how-it-works.md) | Identity, numbering, official editions, Wanted recovery, page quality |
 | [Compared with other tools](docs/comparison.md) | Where Tankarr sits next to Mylar3, Kapowarr, Suwayomi and readers like Komga |
 | [Screenshots](docs/screenshots.md) | Every page of the interface |
@@ -162,8 +163,8 @@ the creators and official publishers of the works you enjoy.
 
 **Which readers does it work with?**
 Any reader that can open a folder of CBZ files. Tankarr has a built-in web
-reader and can drive Komga and Stump directly (library scans, metadata and
-covers). Kavita and other readers work by pointing them at the same library
+reader and can drive Komga, Stump and Grimmory directly (library scans, and
+metadata and covers for Komga and Stump). Kavita and other readers work by pointing them at the same library
 folder.
 
 **Does it run on a Raspberry Pi?**

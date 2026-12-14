@@ -20,8 +20,8 @@ created and printed to its log on the first start
 1. **Library**: the library folder is mounted, writable and has free space.
    Its location comes from the container mount (`/library`), not from the UI.
 2. **Reader**: which application opens your books. Tankarr's built-in reader
-   works out of the box; you can also pick Komga, Kavita, Stump or a URL
-   template, or none.
+   works out of the box; you can also pick Komga, Kavita, Stump, Grimmory or a
+   URL template, or none.
 3. **Suwayomi sources**: the engine that downloads chapters from manga sites.
 4. **Optional indexers**: Prowlarr with qBittorrent and/or SABnzbd, for
    torrent and Usenet releases of whole volumes.

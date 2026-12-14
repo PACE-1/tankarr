@@ -1,6 +1,14 @@
 {
   "(source chapter {chapter})": "(capitolo della fonte {chapter})",
   ", verify the restored configuration and library in safe mode, then explicitly re-enable automation.": ", verifica la configurazione e la libreria ripristinate in modalità sicura, poi riattiva esplicitamente l'automazione.",
+  "A Grimmory account allowed to manage libraries; Tankarr refreshes the library and reads book ids to build Open and Read links.": "Un account Grimmory autorizzato a gestire le librerie; Tankarr aggiorna la libreria e legge gli ID dei libri per costruire i collegamenti Apri e Leggi.",
+  "Browser-facing root of Grimmory, for example http://nas.local:6060.": "Radice di Grimmory vista dal browser, per esempio http://nas.local:6060.",
+  "Grimmory": "Grimmory",
+  "Grimmory URL": "URL di Grimmory",
+  "Grimmory password": "Password di Grimmory",
+  "Grimmory username": "Nome utente di Grimmory",
+  "How Grimmory sees Tankarr's library folder (the container mount), e.g. /books/manga. Tankarr rescans the Grimmory libraries whose folder covers this path; books are matched by exact file path, never by title.": "Come Grimmory vede la cartella della libreria di Tankarr (il mount del container), per esempio /books/manga. Tankarr riesamina le librerie Grimmory la cui cartella contiene questo percorso; i libri sono abbinati per percorso esatto del file, mai per titolo.",
+  "Library path inside Grimmory": "Percorso della libreria in Grimmory",
   "{count} adopted books": {
     "one": "{count} libro adottato",
     "other": "{count} libri adottati"

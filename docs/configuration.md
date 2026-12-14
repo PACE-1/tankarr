@@ -436,20 +436,21 @@ Tankarr session; it does not sign out the identity provider. See the
 ## Reader, Komga and Stump
 
 Tankarr has a built-in reader. It can instead link series and books to an
-external reader that reads the same library folder: Komga, Kavita, Stump, or
-any web reader through a URL template. Tankarr also keeps Komga (through the
-Komga link below) or Stump (once its account is set) scanned and up to date.
+external reader that reads the same library folder: Komga, Kavita, Stump,
+Grimmory, or any web reader through a URL template. Tankarr also keeps Komga
+(through the Komga link below), Stump or Grimmory (once its account is set)
+scanned and up to date.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
+| `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
-| `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita) or `http://nas.local:10801` (Stump). Settings → Reader (Komga, Kavita or Stump). |
+| `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
 | `TANKARR_READER_INTERNAL_URL` | *unset* | Address Tankarr uses for the reader's API when the browser address does not work from inside Tankarr's container, typically the Docker service name, for example `http://kavita:5000`. Settings → Reader (advanced). |
 | `TANKARR_READER_API_KEY` | *unset* | API key of Komga (Account → API keys) or Kavita (Settings → Account). Secret; stored in the secrets file. Settings → Reader (Komga or Kavita). |
-| `TANKARR_READER_USERNAME` | *unset* | Stump account Tankarr uses to look up series and books. Settings → Reader (Stump). |
-| `TANKARR_READER_PASSWORD` | *unset* | Password of that Stump account. Secret; stored in the secrets file. Settings → Reader (Stump). |
-| `TANKARR_READER_LIBRARY_PATH` | `/data/comics` | Path of Tankarr's library folder inside the Stump container. Stump series and books are matched by exact folder and file path, never by title. Settings → Reader (advanced, Stump). |
+| `TANKARR_READER_USERNAME` | *unset* | Stump or Grimmory account Tankarr uses to look up series and books. For Grimmory the account needs the permission to manage libraries, so Tankarr can start rescans. Settings → Reader (Stump or Grimmory). |
+| `TANKARR_READER_PASSWORD` | *unset* | Password of that Stump or Grimmory account. Secret; stored in the secrets file. Settings → Reader (Stump or Grimmory). |
+| `TANKARR_READER_LIBRARY_PATH` | `/data/comics` | Path of Tankarr's library folder inside the Stump or Grimmory container. Stump series and books are matched by exact folder and file path, never by title. Grimmory books are matched by exact file path, and Tankarr rescans the Grimmory libraries whose folder contains this path. Settings → Reader (advanced, Stump or Grimmory). |
 | `TANKARR_READER_SERIES_URL_TEMPLATE` | *unset* | Series link for the `url` reader, starting with `http://` or `https://`, for example `https://reader.example.com/search?q={title}`. Placeholders: `{title}`, `{folder}` and `{id}` are URL-encoded, `{title_raw}` is inserted as it is. Settings → Reader (URL template). |
 
 ### Komga link
@@ -469,8 +470,8 @@ Values saved that way take precedence over the variables below.
 | `TANKARR_KOMGA_API_KEY` | *unset* | Komga API key, sent as the `X-API-Key` header. Secret; stored in the secrets file. Restart required. |
 | `TANKARR_KOMGA_USERNAME` | *unset* | Komga user name for the `basic` method. Set it together with the password; it cannot contain `:`. Restart required. |
 | `TANKARR_KOMGA_PASSWORD` | *unset* | Komga password for the `basic` method. Secret; stored in the secrets file. Restart required. |
-| `TANKARR_KOMGA_REFRESH_INTERVAL_MINUTES` | `360` | Interval of the full library scan that Tankarr starts in Komga or Stump as a safety net for changes made outside Tankarr, in minutes: 15 to 10080. Imports start their own scans right away. Restart required. |
-| `TANKARR_KOMGA_RECONCILE_TIMEOUT_SECONDS` | `600` | How long Tankarr waits for a Komga or Stump scan to show the expected books, in seconds: 1 to 3600. Restart required. |
+| `TANKARR_KOMGA_REFRESH_INTERVAL_MINUTES` | `360` | Interval of the full library scan that Tankarr starts in Komga, Stump or Grimmory as a safety net for changes made outside Tankarr, in minutes: 15 to 10080. Imports start their own scans right away. Restart required. |
+| `TANKARR_KOMGA_RECONCILE_TIMEOUT_SECONDS` | `600` | How long Tankarr waits for a Komga or Stump scan to show the expected books (Grimmory rescans in the background and is not waited for), in seconds: 1 to 3600. Restart required. |
 
 ## Metadata
 

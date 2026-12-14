@@ -17,7 +17,7 @@ from tankarr.config import Settings
 from tankarr.http import async_client
 from tankarr.readers import READER_LABELS, effective_reader_kind
 
-ReaderKind = Literal["stump", "komga", "kavita"]
+ReaderKind = Literal["stump", "komga", "kavita", "grimmory"]
 CredentialState = Literal["accepted", "required", "rejected"]
 
 
@@ -34,7 +34,13 @@ _DEFAULT_TARGETS: tuple[ReaderTarget, ...] = (
     ReaderTarget("stump", "http://stump:10801", None, 10801),
     ReaderTarget("komga", "http://komga:25600", None, 25600),
     ReaderTarget("kavita", "http://kavita:5000", None, 5000),
+    ReaderTarget("grimmory", "http://grimmory:6060", None, 6060),
 )
+
+
+_PORTS: dict[str, int] = {
+    target.kind: target.browser_port for target in _DEFAULT_TARGETS
+}
 
 
 def _service_root(value: str | None) -> str | None:
@@ -47,12 +53,12 @@ def reader_targets(settings: Settings) -> list[ReaderTarget]:
 
     targets: list[ReaderTarget] = []
     current = effective_reader_kind(settings)
-    if current in {"stump", "komga", "kavita"}:
+    if current in _PORTS:
         browser_url = _service_root(settings.reader_url)
         configured_internal = _service_root(settings.reader_internal_url)
         internal_url = configured_internal or browser_url
         if internal_url:
-            port = {"stump": 10801, "komga": 25600, "kavita": 5000}[current]
+            port = _PORTS[current]
             targets.append(
                 ReaderTarget(
                     current,
@@ -176,6 +182,51 @@ async def _probe_stump(
     return _match(target, "accepted", "Stump found; saved credentials accepted")
 
 
+async def _probe_grimmory(
+    target: ReaderTarget, settings: Settings, client: httpx.AsyncClient
+) -> dict[str, Any] | None:
+    try:
+        health = await client.get(f"{target.internal_url}/api/v1/healthcheck")
+        if health.status_code != 200:
+            return None
+        payload = health.json()
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or str(data.get("status")).upper() != "UP":
+            return None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+    username = str(settings.reader_username or "")
+    password = str(settings.reader_password or "")
+    if not username or not password:
+        return _match(
+            target, "required", "Grimmory found; enter a username and password"
+        )
+    try:
+        response = await client.post(
+            f"{target.internal_url}/api/v1/auth/login",
+            json={"username": username, "password": password},
+        )
+    except httpx.HTTPError:
+        return _match(
+            target, "rejected", "Grimmory found; credentials could not be checked"
+        )
+    if response.status_code in {401, 403}:
+        return _match(
+            target, "rejected", "Grimmory found; saved credentials were rejected"
+        )
+    try:
+        response.raise_for_status()
+        token = str((response.json() or {}).get("accessToken") or "")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        token = ""
+    if not token:
+        return _match(
+            target, "rejected", "Grimmory found; login returned no access token"
+        )
+    return _match(target, "accepted", "Grimmory found; saved credentials accepted")
+
+
 async def _html_identifies(
     target: ReaderTarget, client: httpx.AsyncClient, product: str
 ) -> bool:
@@ -248,6 +299,8 @@ async def _probe_target(
 ) -> dict[str, Any] | None:
     if target.kind == "stump":
         return await _probe_stump(target, settings, client)
+    if target.kind == "grimmory":
+        return await _probe_grimmory(target, settings, client)
     if target.kind == "komga":
         return await _probe_komga(target, settings, client)
     return await _probe_kavita(target, settings, client)
@@ -292,7 +345,7 @@ async def discover_reader(
         if existing is None or score > old_score:
             by_kind[result["kind"]] = result
 
-    order = {"stump": 0, "komga": 1, "kavita": 2}
+    order = {"stump": 0, "komga": 1, "kavita": 2, "grimmory": 3}
     matches = sorted(by_kind.values(), key=lambda item: order[item["kind"]])
     current = effective_reader_kind(settings)
     selected = next(

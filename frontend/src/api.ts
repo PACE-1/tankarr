@@ -84,7 +84,7 @@ export type SuwayomiTestEvent =
   | { type: "done" };
 
 export type ReaderDiscoveryMatch = {
-  kind: "stump" | "komga" | "kavita";
+  kind: "stump" | "komga" | "kavita" | "grimmory";
   label: string;
   internal_url: string;
   browser_url: string | null;

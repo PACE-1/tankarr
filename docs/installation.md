@@ -37,7 +37,7 @@ Desktop.
 Tankarr writes the library as
 `{Series} ({Authors})/{Series} - v{Volume} c{Chapter} [{Language}].cbz`, with a
 `ComicInfo.xml` inside every archive and `cover.jpg` in every series folder.
-Point your reader (Komga, Kavita, Stump...) at the same folder.
+Point your reader (Komga, Kavita, Stump, Grimmory...) at the same folder.
 
 ## Docker Compose (recommended)
 

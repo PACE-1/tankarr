@@ -76,6 +76,7 @@ from tankarr.database import (
     Database,
     ReleaseSourceOwned,
 )
+from tankarr.grimmory import GrimmoryLibraryClient
 from tankarr.http import async_client
 from tankarr.import_lists import (
     AniListImportList,
@@ -588,8 +589,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def managed_library_reader():
         """The reader Tankarr keeps in sync with the library, if any.
 
-        Komga is mirrored through its own settings; Stump is driven through
-        the generic reader settings; every other reader scans on its own.
+        Komga is mirrored through its own settings; Stump and Grimmory are
+        driven through the generic reader settings; every other reader scans
+        on its own.
         """
 
         kind = effective_reader_kind(settings)
@@ -601,6 +603,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stump = StumpLibraryClient(settings)
             if stump.configured:
                 return stump
+        if kind == "grimmory":
+            grimmory = GrimmoryLibraryClient(settings)
+            if grimmory.configured:
+                return grimmory
         return ReaderIndependentLibrary()
 
     def managed_metadata_reader(reader):
@@ -5256,7 +5262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 metadata.set_komga(managed_metadata_reader(service.komga))
                 reader_sync = {"started": False, "disabled": True}
         elif reader_fields.intersection(applied) and not settings.komga_link_enabled:
-            # Stump credentials or the reader kind changed: rebuild the
+            # Stump/Grimmory credentials or the reader kind changed: rebuild the
             # managed reader so the next scan uses them.
             service.komga = managed_library_reader()
             metadata.set_komga(managed_metadata_reader(service.komga))
@@ -5368,6 +5374,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     return {
                         "ok": True,
                         "detail": f"Stump reachable · {data.get('numberOfSeries')} series, {data.get('mediaCount')} books",
+                    }
+                if kind == "grimmory":
+                    auth = await client.post(
+                        f"{api_base}/api/v1/auth/login",
+                        json={
+                            "username": candidate.reader_username or "",
+                            "password": candidate.reader_password or "",
+                        },
+                    )
+                    if auth.status_code in {401, 403}:
+                        return {
+                            "ok": False,
+                            "error": "Grimmory rejected the username or password",
+                        }
+                    auth.raise_for_status()
+                    token = str((auth.json() or {}).get("accessToken") or "")
+                    if not token:
+                        return {
+                            "ok": False,
+                            "error": "Grimmory did not return an access token",
+                        }
+                    libraries = await client.get(
+                        f"{api_base}/api/v1/libraries",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    libraries.raise_for_status()
+                    items = libraries.json() or []
+                    count = len(items) if isinstance(items, list) else 0
+                    return {
+                        "ok": True,
+                        "detail": f"Grimmory reachable · {count} librar{'y' if count == 1 else 'ies'}",
                     }
                 if kind == "kavita":
                     auth = await client.post(
