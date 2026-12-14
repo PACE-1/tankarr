@@ -459,6 +459,11 @@ When Tankarr writes ComicInfo, it includes available writer, penciller, inker,
 colorist, letterer, cover artist, editor and translator credits. Volumes and
 comic issues use their own credits when supplied. Manga chapters use series
 credits so a volume cover artist is not attributed to every chapter.
+AniList credits for a translated edition, such as `Translator (English)` or
+`Touch-up Art & Lettering (English)`, become translator, letterer and editor
+credits only when the edition language matches the series language and the
+AniList record names this exact work. They never make the person a series
+author or an interior artist.
 Each name appears once per role. Upgrading does not start a bulk rewrite.
 On the next metadata refresh, Tankarr rewrites a book's CBZ if its generated
 `ComicInfo.xml` changes. For example, a local import may initially list only

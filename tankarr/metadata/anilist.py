@@ -14,6 +14,7 @@ from typing import Any
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings
+from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.metadata.base import MetadataSource, clean_text, normalized_title
 from tankarr.providers.base import ProviderHTTP
 
@@ -37,7 +38,7 @@ averageScore
 coverImage { extraLarge large }
 siteUrl
 externalLinks { site url type }
-staff(perPage: 12) { edges { role node { name { full } } } }
+staff(perPage: 25) { edges { role node { name { full } } } }
 relations { edges { relationType node { id title { romaji } format } } }
 """
 SEARCH_QUERY = (
@@ -73,6 +74,53 @@ def _date(value: object) -> str | None:
     month = int(value.get("month") or 1)
     day = int(value.get("day") or 1)
     return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+# AniList names the edition a supporting credit belongs to in parentheses:
+# "Translator (English)", "Touch-up Art & Lettering (English)".
+_EDITION_LANGUAGES = {
+    **{
+        label.split(" (", 1)[0].casefold(): code
+        for code, label in reversed(SUPPORTED_LANGUAGES)
+        if "-ro" not in code
+    },
+    "italian": "it",
+}
+_EDITION_QUALIFIER = re.compile(r"\(([^()]+)\)\s*$")
+
+
+def staff_credits(role: object) -> tuple[tuple[str, ...], str | None]:
+    """Roles for one AniList staff edge, and the edition language if named.
+
+    A credit tied to a translated edition is supporting work on that edition:
+    it never makes its holder a writer or artist of the series. "Touch-up Art"
+    is retouching for the localization, not original artwork.
+    """
+
+    text = clean_text(role).casefold()
+    qualifier = _EDITION_QUALIFIER.search(text)
+    # "(Portuguese, MANGA Plus)" names the language first, then the platform.
+    language = (
+        _EDITION_LANGUAGES.get(qualifier[1].split(",", 1)[0].strip())
+        if qualifier
+        else None
+    )
+    base = _EDITION_QUALIFIER.sub("", text).strip()
+    if language is not None:
+        roles = []
+        if "translat" in base:
+            roles.append("translator")
+        if "letter" in base:
+            roles.append("letterer")
+        if "edit" in base:
+            roles.append("editor")
+        return tuple(roles), language
+    roles = []
+    if "story" in base or "original" in base or "writ" in base:
+        roles.append("writer")
+    if ("art" in base and "touch-up" not in base) or "illustrat" in base:
+        roles.append("artist")
+    return tuple(roles), None
 
 
 class AniListMetadataSource(MetadataSource):
@@ -178,16 +226,18 @@ class AniListMetadataSource(MetadataSource):
         creators: list[dict[str, str]] = []
         for edge in (media.get("staff") or {}).get("edges") or []:
             name = clean_text(((edge.get("node") or {}).get("name") or {}).get("full"))
-            role_text = clean_text(edge.get("role")).casefold()
             if not name:
                 continue
             # "Story & Art" credits one person with both roles.
-            roles = []
-            if "story" in role_text or "original" in role_text or "writ" in role_text:
-                roles.append("writer")
-            if "art" in role_text or "illustrat" in role_text:
-                roles.append("artist")
+            roles, edition_language = staff_credits(edge.get("role"))
             if not roles:
+                continue
+            if edition_language is not None:
+                # Supporting work on one translated edition: never an author.
+                for role in roles:
+                    credit = {"name": name, "role": role, "language": edition_language}
+                    if credit not in creators:
+                        creators.append(credit)
                 continue
             if name not in authors:
                 authors.append(name)

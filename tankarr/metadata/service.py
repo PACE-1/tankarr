@@ -3693,7 +3693,9 @@ class MetadataService:
             creator.get("name")
             for record in ordered
             for creator in record.get("creators") or []
-            if creator.get("name") and creator_allowed(record, creator.get("name"))
+            if creator.get("name")
+            and not creator.get("language")
+            and creator_allowed(record, creator.get("name"))
         ]
         preferred_people = _preferred_person_names(
             [*author_candidates, *creator_candidates]
@@ -3711,12 +3713,27 @@ class MetadataService:
         authors_override = _unique_people(list(manga.get("authors_override") or []))
         if authors_override:
             authors = authors_override
+        series_language = str(manga.get("preferred_language") or "").casefold()
+
+        def supporting_allowed(record: dict[str, Any], creator: dict) -> bool:
+            # A translator, letterer or editor of one translated edition is
+            # never anchored to the series authors. It is credited only from a
+            # catalogue record that names this exact work, and only for the
+            # edition in the series language.
+            return str(
+                creator.get("language") or ""
+            ).casefold() == series_language and primary_identity_match(record)
+
         creators: list[dict[str, str]] = []
         creator_keys: set[tuple[str, str]] = set()
+        supporting_keys: set[tuple[str, str]] = set()
         for record in ordered:
             for creator in record.get("creators") or []:
                 person = normalized_person(creator.get("name"))
-                if not creator_allowed(record, creator.get("name")):
+                if creator.get("language"):
+                    if not supporting_allowed(record, creator):
+                        continue
+                elif not creator_allowed(record, creator.get("name")):
                     continue
                 if not _is_person_credit(creator.get("name")):
                     continue
@@ -3727,16 +3744,25 @@ class MetadataService:
                     key = (" ".join(normalized_person(name)), role)
                     if name and key not in creator_keys:
                         creator_keys.add(key)
+                        if creator.get("language"):
+                            supporting_keys.add(key)
                         creators.append({"name": name, "role": role})
         if authors_override:
+            # The override corrects the authors; edition staff stay credited.
             overridden = {normalized_person(name) for name in authors_override}
             creators = [
                 item
                 for item in creators
                 if normalized_person(item.get("name")) in overridden
+                or (" ".join(normalized_person(item.get("name"))), item["role"])
+                in supporting_keys
             ]
         credited_people = {
-            normalized_person(item["name"]) for item in creators if item.get("name")
+            normalized_person(item["name"])
+            for item in creators
+            if item.get("name")
+            and (" ".join(normalized_person(item["name"])), item["role"])
+            not in supporting_keys
         }
         for name in authors:
             person = normalized_person(name)
