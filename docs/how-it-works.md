@@ -644,6 +644,18 @@ guarantee.
   as Add Series would, without a first search. When several series match a
   name, for example two editions of one work, the preview says so and waits
   for your choice. Duplicates are reported, never chosen for you.
+- **Match new series in the catalogue** searches the catalogue for every group
+  that matches no series in the library, up to 200 per request and a few
+  searches at a time, and summarizes how many were matched, need a choice or
+  were not found. A work is pre-selected only when exactly one result's title
+  or alternative title equals the group's name, ignoring case, accents,
+  punctuation and spacing. Otherwise up to five results are listed for you to
+  choose from, and the group cannot be adopted until you choose a work or
+  another target. A result that is already in the library is marked; an exact
+  match of that kind selects the existing series instead of adding the work
+  again. A search that fails is reported for its group only. Matching records
+  nothing: every proposal can be changed, and nothing is adopted until you
+  press **Adopt**.
 - **Adopt** records each volume and each loose chapter as owned at its
   original path. New series are created unmonitored, and adopting starts no
   search, grab or download. **Monitor the adopted series** is off by default;

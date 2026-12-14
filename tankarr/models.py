@@ -310,6 +310,17 @@ class AdoptRequest(BaseModel):
     monitor: bool = False
 
 
+class CatalogueMatchGroup(BaseModel):
+    """A group of a read-only scan preview: its key and its series name."""
+
+    key: str = Field(min_length=1, max_length=1000)
+    title: str = Field(min_length=1, max_length=200)
+
+
+class CatalogueMatchRequest(BaseModel):
+    groups: list[CatalogueMatchGroup] = Field(min_length=1, max_length=200)
+
+
 class ReadOnlyJobRequest(BaseModel):
     kind: Literal["scan", "adopt"]
     groups: list[AdoptGroupRequest] = Field(default_factory=list, max_length=5000)

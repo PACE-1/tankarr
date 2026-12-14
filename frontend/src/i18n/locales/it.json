@@ -1972,5 +1972,15 @@
     "one": "{count} torrent nella categoria qBittorrent di Tankarr non è stato aggiunto da Tankarr. Scegli la sua serie per seguirlo qui e importarlo come ogni altro download.",
     "other": "{count} torrent nella categoria qBittorrent di Tankarr non sono stati aggiunti da Tankarr. Scegli la loro serie per seguirli qui e importarli come ogni altro download."
   },
-  "{fetched} on the list · {added} added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "{fetched} nella lista · {added} aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}"
+  "{fetched} on the list · {added} added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "{fetched} nella lista · {added} aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}",
+  "Match new series in the catalogue": "Abbina le nuove serie nel catalogo",
+  "Catalogue match: {title}": "Corrispondenza nel catalogo: {title}",
+  "Catalogue match, already in the library: {title}": "Corrispondenza nel catalogo, già nella libreria: {title}",
+  "No exact catalogue match: choose a work": "Nessuna corrispondenza esatta nel catalogo: scegli un'opera",
+  "Not found in the catalogue": "Non trovata nel catalogo",
+  "Catalogue search failed: {error}": "Ricerca nel catalogo non riuscita: {error}",
+  "Catalogue: {matched} matched, {choose} need a choice, {missing} not found.": "Catalogo: {matched} abbinate, {choose} da scegliere, {missing} non trovate.",
+  "{count} could not be searched.": "Ricerca non riuscita per {count}.",
+  "Already in the library: {titles}": "Già nella libreria: {titles}",
+  "Choose a work…": "Scegli un'opera…"
 }

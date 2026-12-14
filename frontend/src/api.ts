@@ -33,6 +33,7 @@ import type {
   ImportScan,
   AdoptGroupRequest,
   AdoptResult,
+  CatalogueMatchResult,
   AdoptedVolume,
   ReadOnlyJob,
   ReadOnlyLibraryRoot,
@@ -932,6 +933,11 @@ export const api = {
     request<AdoptResult>(`/api/readonly-libraries/${encodeURIComponent(rootId)}/adopt`, {
       method: "POST",
       body: JSON.stringify({ groups, monitor }),
+    }),
+  readOnlyLibraryCatalogueMatches: (rootId: string, groups: { key: string; title: string }[]) =>
+    request<CatalogueMatchResult>(`/api/readonly-libraries/${encodeURIComponent(rootId)}/catalogue-matches`, {
+      method: "POST",
+      body: JSON.stringify({ groups }),
     }),
   readOnlyLibraryScanJob: (rootId: string) =>
     request<ReadOnlyJob<ReadOnlyScan>>(`/api/readonly-libraries/${encodeURIComponent(rootId)}/jobs`, {
