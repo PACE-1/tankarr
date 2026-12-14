@@ -366,7 +366,11 @@ def test_silent_first_samples_widen_to_pages_with_dialogue(tmp_path, monkeypatch
     )
 
     assert evidence["initial_sample"]["poor_english_signal"] is True
-    assert evidence["widened_sample"] == {"sampled_pages": 4, "confirmed_pages": 2}
+    assert evidence["widened_sample"] == {
+        "sampled_pages": 4,
+        "confirmed_pages": 2,
+        "dialogue_pages": 0,
+    }
     assert evidence["verdict"] == "confirmed"
     assert evidence["poor_english_signal"] is False
     assert decision["verdict"] == "confirmed"
@@ -423,3 +427,46 @@ def test_foreign_letters_on_extra_page_prevent_pack_confirmation(tmp_path, monke
     pack = [other] * 4 + [{**evidence, "automatic_decision": decision}]
     checked = language_audit.corroborate_release_language(pack)
     assert checked[-1]["automatic_decision"]["verdict"] == "review"
+
+
+# OCR of a low-resolution official page: real dialogue lines buried in art
+# noise, so the page does not confirm English on its own.
+NOISY_DIALOGUE = "I don't know what you want from me " + " ".join(
+    ["a", "x", "ok", "b", "y"] * 16
+)
+
+
+def test_noisy_pages_with_dialogue_lines_confirm_the_book(tmp_path, monkeypatch):
+    assert language_audit.classify_english_text([NOISY_DIALOGUE])["verdict"] == "review"
+
+    evidence, decision = _audit_book(
+        tmp_path, monkeypatch, {3: NOISY_DIALOGUE, 10: SFX, 16: SFX, 8: NOISY_DIALOGUE}
+    )
+
+    assert evidence["widened_sample"]["confirmed_pages"] == 0
+    assert evidence["widened_sample"]["dialogue_pages"] == 2
+    assert evidence["verdict"] == "confirmed"
+    assert decision["verdict"] == "confirmed"
+
+
+def test_one_noisy_dialogue_page_still_requires_review(tmp_path, monkeypatch):
+    evidence, decision = _audit_book(
+        tmp_path, monkeypatch, {3: NOISY_DIALOGUE, 10: SFX, 16: SFX, 8: SFX}
+    )
+
+    assert evidence["widened_sample"]["dialogue_pages"] == 1
+    assert evidence["verdict"] == "review"
+    assert decision["verdict"] == "review"
+
+
+def test_noisy_dialogue_with_foreign_letters_still_requires_review(
+    tmp_path, monkeypatch
+):
+    evidence, decision = _audit_book(
+        tmp_path,
+        monkeypatch,
+        {3: NOISY_DIALOGUE, 10: SFX, 8: NOISY_DIALOGUE, 11: "Привет мир это"},
+    )
+
+    assert evidence["verdict"] == "review"
+    assert decision["verdict"] == "review"

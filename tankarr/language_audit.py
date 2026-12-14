@@ -347,6 +347,7 @@ def _widen_inconclusive_sample(
     pages: list[Path],
     indexes: list[int],
     executable: str,
+    texts: list[str] = (),
 ) -> None:
     """Read more pages when the first samples hold no usable dialogue.
 
@@ -356,6 +357,13 @@ def _widen_inconclusive_sample(
     of ten other pages each confirmed English on their own. Each extra page
     must confirm English alone, so noise on one page cannot pool with another
     page into a verdict, and two such pages are required.
+
+    Low-resolution official scans add art noise to every page: Chainsaw Man
+    chapters 181-186 (1r0n, 784x1145) read lines such as "I don't know what
+    you want" while 70-90% of their OCR words were fragments, so no page
+    confirmed alone. Two sampled pages, first or widened, that each hold four
+    distinct English function words of three or more letters count as the
+    same evidence. Every sampled page must still be free of non-Latin letters.
     """
     if (
         evidence.get("verdict") != "review"
@@ -368,6 +376,7 @@ def _widen_inconclusive_sample(
         return
     confirmed = 0
     foreign_letters = 0
+    dialogue = _english_dialogue_pages(list(texts))
     with tempfile.TemporaryDirectory(prefix="tankarr-ocr-") as temporary:
         for number, index in enumerate(extra, start=1):
             prepared = Path(temporary) / f"widened-{number}.png"
@@ -383,9 +392,12 @@ def _widen_inconclusive_sample(
                 foreign_letters += count
             elif _confirms_english_alone(text):
                 confirmed += 1
+            else:
+                dialogue += _english_dialogue_pages([text])
     evidence["widened_sample"] = {
         "sampled_pages": len(extra),
         "confirmed_pages": confirmed,
+        "dialogue_pages": dialogue,
     }
     if foreign_letters:
         # Keep contradictory evidence visible to both the metadata fallback
@@ -394,7 +406,7 @@ def _widen_inconclusive_sample(
         evidence["script_review_required"] = True
         evidence["reason"] = "Additional OCR samples contain non-Latin letters"
         return
-    if confirmed < 2:
+    if confirmed + dialogue < 2:
         return
     evidence["initial_sample"] = {
         key: evidence.get(key)
@@ -408,6 +420,9 @@ def _widen_inconclusive_sample(
             "reason": (
                 f"OCR confirmed English dialogue on {confirmed} of "
                 f"{len(extra)} additional pages"
+                if confirmed >= 2
+                else "OCR found English dialogue lines on "
+                f"{confirmed + dialogue} sampled pages"
             ),
         }
     )
@@ -571,5 +586,5 @@ def audit_english_pages(
             evidence["script_note"] = (
                 "a script guess on a single page is not corroborated by another page"
             )
-    _widen_inconclusive_sample(evidence, pages, indexes, executable)
+    _widen_inconclusive_sample(evidence, pages, indexes, executable, texts)
     return evidence
