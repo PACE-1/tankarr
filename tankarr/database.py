@@ -658,6 +658,22 @@ CREATE TABLE IF NOT EXISTS adopted_file (
     UNIQUE (root_id, relative_path)
 );
 
+-- Entries an import list (AniList) has already handled. An entry is never
+-- added twice: a work the operator later removes stays removed. Only an
+-- entry whose last attempt hit a transient error ('error') is tried again.
+CREATE TABLE IF NOT EXISTS import_list_item (
+    provider TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    catalogue_id TEXT,
+    manga_id TEXT,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (provider, external_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_metadata_source_manga
     ON metadata_source_record(manga_id, entity_type, entity_key);
 
@@ -965,7 +981,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 class Database:
@@ -8824,6 +8840,57 @@ class Database:
                     dismissed_at = excluded.dismissed_at
                 """,
                 (str(key), str(signature), utc_now()),
+            )
+
+    def import_list_items(self, provider: str) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT provider, external_id, title, catalogue_id, manga_id, "
+                "status, reason, created_at, updated_at FROM import_list_item "
+                "WHERE provider = ? ORDER BY updated_at DESC, external_id",
+                (str(provider),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_import_list_item(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        status: str,
+        title: str = "",
+        catalogue_id: str | None = None,
+        manga_id: str | None = None,
+        reason: str = "",
+    ) -> None:
+        now = utc_now()
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO import_list_item (
+                    provider, external_id, title, catalogue_id, manga_id,
+                    status, reason, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider, external_id) DO UPDATE SET
+                    title = excluded.title,
+                    catalogue_id = excluded.catalogue_id,
+                    manga_id = excluded.manga_id,
+                    status = excluded.status,
+                    reason = excluded.reason,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    str(provider),
+                    str(external_id),
+                    str(title or ""),
+                    catalogue_id,
+                    manga_id,
+                    str(status),
+                    str(reason or "")[:500],
+                    now,
+                    now,
+                ),
             )
 
     def dismissed_alerts(self) -> dict[str, str]:

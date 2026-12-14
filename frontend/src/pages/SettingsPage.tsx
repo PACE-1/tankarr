@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, type ReaderDiscoveryMatch } from "../api";
 import { SuwayomiManager } from "../components/SuwayomiManager";
-import { Icon, LANGUAGES, Spinner, StatusPill, useApp } from "../components";
+import { Icon, LANGUAGES, MONITOR_OPTIONS, Spinner, StatusPill, useApp } from "../components";
 import { useUnsavedChangesGuard } from "../useUnsavedChangesGuard";
 import type {
   ProwlarrCategory,
@@ -106,6 +106,8 @@ type SectionDef = {
   };
   prowlarrTest?: { keys: string[] };
   internetArchiveTest?: { keys: string[] };
+  /** Shows "Sync now" for the AniList import list (saved settings only). */
+  importListSync?: boolean;
 };
 
 type CatalogOption = {
@@ -650,6 +652,40 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: msg("Import lists"),
+    group: "metadata",
+    description: msg("Optional. Adds the works of a public AniList manga list that are not in the library yet, matched through MangaBaka by AniList ID. A series you remove from Tankarr is not added again."),
+    importListSync: true,
+    fields: [
+      {
+        key: "import_list_anilist_username",
+        label: msg("AniList user name"),
+        hint: msg("The list must be public. Leave empty to turn the import list off."),
+        kind: "text",
+      },
+      {
+        key: "import_list_anilist_statuses",
+        label: msg("AniList list statuses"),
+        hint: msg("Comma-separated: CURRENT, PLANNING, COMPLETED, DROPPED, PAUSED, REPEATING."),
+        kind: "text",
+      },
+      {
+        key: "import_list_monitor_mode",
+        label: msg("Monitor mode of imported series"),
+        hint: msg("“Future chapters” downloads only new releases. With “All chapters” or “Future chapters”, a finished work is skipped: it has no new releases to monitor."),
+        kind: "select",
+        options: MONITOR_OPTIONS.map((option): [string, string] => [option.value, option.title]),
+      },
+      {
+        key: "import_list_interval_hours",
+        advanced: true,
+        label: msg("Sync interval (hours)"),
+        hint: msg("How often the list is read again (1–168)."),
+        kind: "number",
+      },
+    ],
+  },
+  {
     title: msg("Reader"),
     group: "reader",
     description: msg("The built-in reader opens Tankarr's CBZ files directly and stores progress locally, with no second library or metadata scan. External readers remain optional."),
@@ -999,6 +1035,7 @@ export default function SettingsPage() {
   const [suwayomiSources, setSuwayomiSources] = useState<SuwayomiSource[]>([]);
   const [prowlarrTest, setProwlarrTest] = useState<string | null>(null);
   const [internetArchiveTest, setInternetArchiveTest] = useState<string | null>(null);
+  const [importListSync, setImportListSync] = useState<string | null>(null);
   const [readerTest, setReaderTest] = useState<string | null>(null);
   const [readerDiscovery, setReaderDiscovery] = useState<string | null>(null);
   const [notificationTests, setNotificationTests] = useState<Record<string, string | null>>({});
@@ -1252,6 +1289,29 @@ export default function SettingsPage() {
       );
     } catch (caught) {
       setInternetArchiveTest(String(caught));
+    }
+  };
+
+  const syncImportList = async () => {
+    setImportListSync("…");
+    try {
+      const result = await api.syncAniListImportList();
+      const skipped = result.skipped
+        .slice(0, 3)
+        .map((item) => `${item.title || item.anilist_id}: ${item.reason}`)
+        .join("; ");
+      setImportListSync(
+        t("{fetched} on the list · {added} added · {existing} already in the library · {skipped} skipped · {errors} failed{details}", {
+          fetched: result.fetched,
+          added: result.added,
+          existing: result.already_in_library,
+          skipped: result.skipped.length,
+          errors: result.errors.length,
+          details: skipped ? ` (${skipped})` : "",
+        }),
+      );
+    } catch (caught) {
+      setImportListSync(String(caught));
     }
   };
 
@@ -1718,6 +1778,22 @@ export default function SettingsPage() {
                   .map((code) => code.trim().toLowerCase())
                   .filter(Boolean)}
               />
+            ) : null}
+            {section.importListSync ? (
+              <div className="form-row setting-test-row">
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  disabled={importListSync === "…"}
+                  onClick={() => void syncImportList()}
+                >
+                  <Icon name="refresh" size={14} /> {t("Sync now")}
+                </button>
+                <p className="muted small">{t("Uses the saved settings.")}</p>
+                {importListSync ? (
+                  <p className="muted small setting-test-result">{importListSync}</p>
+                ) : null}
+              </div>
             ) : null}
             {section.internetArchiveTest ? (
               <div className="form-row setting-test-row">

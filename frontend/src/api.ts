@@ -843,6 +843,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify(changes),
     }),
+  syncAniListImportList: () =>
+    request<{
+      enabled: boolean;
+      fetched: number;
+      added: number;
+      already_in_library: number;
+      previously_processed: number;
+      skipped: { anilist_id: number; title: string; reason: string }[];
+      errors: { anilist_id: number; title: string; reason: string }[];
+    }>("/api/import-lists/anilist/sync", { method: "POST" }),
   testInternetArchive: (changes: Record<string, string>) =>
     request<InternetArchiveProbe>("/api/settings/test/internet-archive", {
       method: "POST",
