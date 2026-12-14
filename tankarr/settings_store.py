@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 from tankarr.auth import forget_generated_login, generated_login_active
 from tankarr.config import (
     Settings,
-    normalize_anilist_statuses,
     normalize_setup_completed_at,
     validate_extension_store_url,
 )
@@ -167,10 +166,6 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "komga_refresh_interval_minutes": SettingSpec("int", minimum=15, maximum=10080),
     "metadata_enabled": SettingSpec("bool"),
     "metadata_refresh_interval_hours": SettingSpec("int", minimum=1, maximum=8760),
-    "import_list_anilist_username": SettingSpec("str", max_length=50),
-    "import_list_anilist_statuses": SettingSpec("str", min_length=1, max_length=100),
-    "import_list_monitor_mode": SettingSpec("str", min_length=3, max_length=8),
-    "import_list_interval_hours": SettingSpec("int", minimum=1, maximum=168),
     "ntfy_url": SettingSpec("optional_str", max_length=300),
     "ntfy_topic": SettingSpec("str", min_length=1, max_length=100),
     "ntfy_on_chapter_imported": SettingSpec("bool"),
@@ -212,16 +207,6 @@ def coerce_setting(name: str, raw: str) -> Any:
             raise ValueError("komga_auth_method must be api_key or basic")
         if name in {"default_language", "suwayomi_language"}:
             return normalize_language_code(value)
-        if name == "import_list_anilist_username" and any(
-            character.isspace() or not character.isprintable() for character in value
-        ):
-            raise ValueError("import_list_anilist_username cannot contain spaces")
-        if name == "import_list_anilist_statuses":
-            return normalize_anilist_statuses(value)
-        if name == "import_list_monitor_mode":
-            from tankarr.monitoring import normalize_monitor_mode
-
-            return normalize_monitor_mode(value)
         if name == "search_languages":
             return normalize_language_list(value)
         if name == "translation_source_languages":

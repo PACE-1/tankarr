@@ -129,7 +129,6 @@ def test_the_system_page_lists_the_tasks_and_runs_one(tmp_path: Path):
             "release_monitor",
             "wanted_search",
             "metadata_refresh",
-            "import_lists",
             "download_clients",
             "orphan_sweep",
             "nightly_maintenance",

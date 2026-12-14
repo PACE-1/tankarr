@@ -77,12 +77,6 @@ from tankarr.database import (
     ReleaseSourceOwned,
 )
 from tankarr.http import async_client
-from tankarr.import_lists import (
-    AniListImportList,
-    ImportListBusy,
-    ImportListError,
-    ImportListSkip,
-)
 from tankarr.importer import LanguageReviewRequired, LibraryImporter
 from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
@@ -2151,27 +2145,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             await asyncio.sleep(120)
 
-    async def import_list_loop() -> None:
-        """Sync the AniList import list every import_list_interval_hours."""
-
-        next_run_at = 0.0
-        await asyncio.sleep(60)  # let startup settle
-        while True:
-            if import_list.enabled and monotonic() >= next_run_at:
-                try:
-                    service.assert_mutations_allowed()
-                except RecoveryBlocked:
-                    await asyncio.sleep(60)  # adds wait until recovery is done
-                    continue
-                next_run_at = monotonic() + settings.import_list_interval_hours * 3600
-                try:
-                    await import_list.sync()
-                except ImportListBusy:
-                    pass  # a sync started by hand is running this pass
-                except Exception:  # noqa: BLE001 - the next interval retries
-                    logger.warning("AniList import list sync failed", exc_info=True)
-            await asyncio.sleep(60)
-
     async def initialization_loop() -> None:
         """Recover and organize in the background until mutation safety is proven.
 
@@ -2316,9 +2289,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     asyncio.create_task(
                         author_maintenance_loop(), name="tankarr-author-maintenance"
-                    ),
-                    asyncio.create_task(
-                        import_list_loop(), name="tankarr-import-lists"
                     ),
                     asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
@@ -2655,93 +2625,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Catalogue record not found")
         return record
 
-    async def add_catalogue_work(
-        record: dict[str, Any],
-        language: str,
-        monitor_mode: str,
-        *,
-        series_unit: str = "automatic",
-        search_now: bool = False,
-    ) -> dict[str, Any]:
-        """Add a catalogue work and start its background mapping.
-
-        Add New, adoption and the import lists all add a work this way: the
-        series row first, then its authors, then (off the request path) the
-        identity pin, the source discovery and, if asked, the first search.
-        """
-
-        manga = await service.add_catalogue_series(
-            record, language, monitor_mode, series_unit=series_unit
-        )
-        manga_id = str(manga["id"])
-        catalogue_id = str(record["external_id"])
-        schedule_author_refresh(authors.register_catalogue_series(manga_id, record))
-
-        async def pin_identity() -> Any:
-            # Pin the identity so enrichment chains MU/AniList by ID and
-            # builds the chapter map before any source is searched. This
-            # is the slow part of adding a work, so it runs after the
-            # response: the series appears at once and fills in.
-            return await metadata.update_manual_correlations(
-                manga_id, {CATALOGUE_SOURCE: catalogue_id}
-            )
-
-        schedule_release_source_discovery(
-            manga_id,
-            monitor_new=monitor_mode in BACKLOG_MONITOR_MODES,
-            queue_backlog=search_now and monitor_mode in BACKLOG_MONITOR_MODES,
-            before=pin_identity,
-        )
-        return manga
-
-    async def import_list_add_work(catalogue_id: str) -> str:
-        """Add one import-list work; a lasting refusal becomes a skip."""
-
-        try:
-            record = await catalogue_record(catalogue_id)
-        except HTTPException as exc:
-            if exc.status_code == 404:
-                raise ImportListSkip(str(exc.detail)) from exc
-            raise RuntimeError(str(exc.detail)) from exc
-        try:
-            manga = await add_catalogue_work(
-                record, settings.default_language, settings.import_list_monitor_mode
-            )
-        except FutureMonitoringUnavailable as exc:
-            raise ImportListSkip(
-                f"Not added: {exc}. Add it by hand with another monitor mode."
-            ) from exc
-        except ValueError as exc:  # already in the library
-            raise ImportListSkip(str(exc)) from exc
-        return str(manga["id"])
-
-    import_list = AniListImportList(settings, database, add_work=import_list_add_work)
-    app.state.import_list = import_list
-
-    @app.get("/api/import-lists/anilist")
-    async def anilist_import_list():
-        return {
-            **import_list.status(),
-            "items": await run_api_blocking(import_list.items),
-        }
-
-    @app.post("/api/import-lists/anilist/sync")
-    async def sync_anilist_import_list():
-        if not import_list.enabled:
-            raise HTTPException(
-                status_code=409,
-                detail="Save an AniList user name under Settings first",
-            )
-        try:
-            service.assert_mutations_allowed()
-            return await import_list.sync()
-        except RecoveryBlocked as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except ImportListBusy as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ImportListError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-
     @app.get("/api/search")
     async def search(q: str = Query(min_length=2, max_length=2_000)):
         parsed_query = urlsplit(q.strip())
@@ -2947,12 +2830,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.provider == CATALOGUE_PROVIDER or request.manga_id.startswith("mb:"):
             record = await catalogue_record(request.manga_id)
             try:
-                manga = await add_catalogue_work(
+                manga = await service.add_catalogue_series(
                     record,
                     language,
                     request.monitor_mode,
                     series_unit=request.series_unit,
-                    search_now=request.search_now,
                 )
             except FutureMonitoringUnavailable as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2960,7 +2842,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-            result = decorate_manga(database.get_manga(str(manga["id"])))
+            manga_id = str(manga["id"])
+            catalogue_id = str(record["external_id"])
+            author_ids = authors.register_catalogue_series(manga_id, record)
+            schedule_author_refresh(author_ids)
+
+            async def pin_identity() -> Any:
+                # Pin the identity so enrichment chains MU/AniList by ID and
+                # builds the chapter map before any source is searched. This
+                # is the slow part of adding a work, so it runs after the
+                # response: the series appears at once and fills in.
+                return await metadata.update_manual_correlations(
+                    manga_id, {CATALOGUE_SOURCE: catalogue_id}
+                )
+
+            schedule_release_source_discovery(
+                manga_id,
+                monitor_new=request.monitor_mode in BACKLOG_MONITOR_MODES,
+                queue_backlog=request.search_now
+                and request.monitor_mode in BACKLOG_MONITOR_MODES,
+                before=pin_identity,
+            )
+            result = decorate_manga(database.get_manga(manga_id))
             result["queued"] = 0
             return result
         try:
@@ -6107,9 +6010,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except HTTPException as exc:
             raise ReadOnlyLibraryError(str(exc.detail)) from exc
         try:
-            return await add_catalogue_work(record, language, "none")
+            manga = await service.add_catalogue_series(record, language, "none")
         except ValueError as exc:
             raise ReadOnlyLibraryError(str(exc)) from exc
+        manga_id = str(manga["id"])
+        external_id = str(record["external_id"])
+        schedule_author_refresh(authors.register_catalogue_series(manga_id, record))
+
+        async def pin_identity() -> Any:
+            return await metadata.update_manual_correlations(
+                manga_id, {CATALOGUE_SOURCE: external_id}
+            )
+
+        schedule_release_source_discovery(
+            manga_id, monitor_new=False, queue_backlog=False, before=pin_identity
+        )
+        return manga
 
     readonly_libraries.catalogue_series = adopt_catalogue_series
 
@@ -6388,22 +6304,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "last_run_at": suwayomi_runtime.last_update_check_at,
         }
 
-    def _import_list_status() -> dict[str, Any]:
-        status = import_list.status()
-        return {
-            "enabled": status["enabled"],
-            "running": status["running"],
-            "last_run_at": status["last_run_at"],
-            "last_error": status["last_error"],
-            "last_result": status["last_result"],
-        }
-
-    async def _import_list_now() -> dict[str, Any]:
-        if not import_list.enabled:
-            raise RuntimeError("No AniList user name is configured")
-        service.assert_mutations_allowed()
-        return await import_list.sync()
-
     async def _metadata_refresh_now() -> dict[str, Any]:
         return metadata.start_bulk_refresh(force=True)
 
@@ -6436,14 +6336,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status=_metadata_status,
             run=_metadata_refresh_now,
             interval_seconds=lambda: settings.metadata_refresh_interval_hours * 3600,
-        ),
-        ScheduledTask(
-            "import_lists",
-            "Import lists",
-            "Adds the works of the AniList list that are not in the library yet.",
-            status=_import_list_status,
-            run=_import_list_now,
-            interval_seconds=lambda: settings.import_list_interval_hours * 3600,
         ),
         ScheduledTask(
             "download_clients",

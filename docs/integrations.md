@@ -29,7 +29,6 @@ Every setting also has a `TANKARR_*` environment variable. The
 | [ntfy, webhook, Discord, Telegram, Apprise](#notifications) | Notifications | Notifications |
 | [Prometheus](#monitoring-prometheus) | Metrics scraping | API key |
 | [Metadata catalogues](#metadata-catalogues) | Identifying works: titles, creators, covers, counts | Metadata |
-| [Import lists](#import-lists) | Adding the works of an AniList reading list | Metadata |
 | [AI provider](#translation-fallback) | Optional machine translation of missing books and chapters | Translation |
 
 ## Suwayomi
@@ -563,40 +562,6 @@ default 168, one week).
 [How Tankarr works](how-it-works.md#identity-first) for how the catalogue
 decides identity, titles and covers.
 
-## Import lists
-
-An import list adds the works of an external reading list to the library. It
-is off by default. Tankarr supports one provider, AniList.
-
-### AniList
-
-Enter an AniList user name in **Settings → Metadata**, panel **Import lists**
-(`TANKARR_IMPORT_LIST_ANILIST_USERNAME`). The user's manga list must be
-public: Tankarr reads it through AniList's public API, without an account or
-an API key. A private list or an unknown user stops the sync with an error.
-
-- **Statuses** (`TANKARR_IMPORT_LIST_ANILIST_STATUSES`) chooses which entries
-  are read: by default `CURRENT` (Reading) and `PLANNING`. `COMPLETED`,
-  `DROPPED`, `PAUSED` and `REPEATING` can be added.
-- Each entry is matched to its MangaBaka work by AniList ID, never by title.
-  An entry MangaBaka does not know, or maps to more than one work, is skipped
-  with the reason; add it by hand from **Add New**.
-- A work not yet in the library is added like **Add New** adds it, in the
-  default language and with the import list's monitor mode
-  (`TANKARR_IMPORT_LIST_MONITOR_MODE`, default `future`: new releases only, no
-  backlog search). A finished work cannot be monitored for new releases, so
-  with `future` or `all` it is skipped.
-- Every entry handled is remembered. A series you later remove from Tankarr is
-  not added again, even though it is still on the AniList list. Only entries
-  that failed for a temporary reason (a catalogue that did not answer) are
-  tried again on the next sync.
-
-The list is synced every 12 hours (`TANKARR_IMPORT_LIST_INTERVAL_HOURS`) and
-on **Sync now**, which also appears as **Import lists** under
-**System → Scheduled tasks**. `GET /api/import-lists/anilist` lists every entry
-handled with its outcome; `POST /api/import-lists/anilist/sync` runs a sync and
-returns what it fetched, added, found already in the library and skipped.
-
 ## Translation fallback
 
 When no release exists in a series' language, Tankarr can machine-translate a
@@ -622,7 +587,7 @@ services. Its requests identify themselves with the user agent
 | --- | --- | --- |
 | MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, metadata refreshes |
 | MangaUpdates | `api.mangaupdates.com` | Metadata refreshes, by catalogue ID |
-| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set |
+| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID |
 | Kitsu | `kitsu.io` | Metadata refreshes, by catalogue ID |
 | Jikan (MyAnimeList data) | `api.jikan.moe` | Metadata refreshes, by catalogue ID |
 | Catalogue image hosts | The image servers of MangaBaka and of the catalogues its records link to (AniList, MangaUpdates, Kitsu, MyAnimeList, Anime-Planet, Anime News Network) | Downloading the covers named in catalogue records; other hosts are refused |

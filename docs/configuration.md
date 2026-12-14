@@ -485,18 +485,6 @@ addresses are listed under [Advanced](#advanced).
 | `TANKARR_AUTHOR_REFRESH_INTERVAL_HOURS` | `24` | How often each author's list of works is refreshed from MangaBaka, in hours: 1 to 720. Restart required. |
 | `TANKARR_COMICINFO_AGE_RATING` | `false` | Write `AgeRating` `Adults Only 18+` into the ComicInfo of a series only when every linked catalogue that rates it marks it as explicit adult content (MangaBaka `pornographic`, AniList adult). Mixed or milder ratings write nothing, because catalogues disagree on them for mainstream works. Off by default: turning it on rewrites the ComicInfo of the affected books when their metadata is next refreshed, and turning it off removes the field the same way. Readers such as Komga can use the field for age restrictions. Restart required. |
 
-## Import lists
-
-Opt-in: nothing is imported while the AniList user name is empty. See
-[Import lists](integrations.md#import-lists) for what a sync does.
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `TANKARR_IMPORT_LIST_ANILIST_USERNAME` | *empty* | AniList user whose manga list is imported. The list must be public. Empty disables the import list. Settings → Metadata. |
-| `TANKARR_IMPORT_LIST_ANILIST_STATUSES` | `CURRENT,PLANNING` | Comma-separated AniList list statuses to import: `CURRENT`, `PLANNING`, `COMPLETED`, `DROPPED`, `PAUSED`, `REPEATING`. Settings → Metadata. |
-| `TANKARR_IMPORT_LIST_MONITOR_MODE` | `future` | Monitor mode of the series an import list adds: `future` (new releases only), `all`, `existing` or `none`. `all` and `existing` also search the backlog. Settings → Metadata. |
-| `TANKARR_IMPORT_LIST_INTERVAL_HOURS` | `12` | How often the import list is synced, in hours: 1 to 168. Settings → Metadata (advanced). |
-
 ## Notifications
 
 Tankarr sends the same events to every channel that is configured: an ntfy

@@ -51,37 +51,6 @@ def normalize_setup_completed_at(value: str) -> str:
     return completed.astimezone(UTC).isoformat()
 
 
-# The MediaListStatus values of AniList's GraphQL schema.
-ANILIST_LIST_STATUSES = (
-    "CURRENT",
-    "PLANNING",
-    "COMPLETED",
-    "DROPPED",
-    "PAUSED",
-    "REPEATING",
-)
-
-
-def normalize_anilist_statuses(value: str) -> str:
-    """A comma-separated list of AniList list statuses, upper case, no repeats."""
-
-    statuses: list[str] = []
-    for item in str(value or "").split(","):
-        status = item.strip().upper()
-        if not status:
-            continue
-        if status not in ANILIST_LIST_STATUSES:
-            raise ValueError(
-                f"Unknown AniList list status {item.strip()!r}; use "
-                + ", ".join(ANILIST_LIST_STATUSES)
-            )
-        if status not in statuses:
-            statuses.append(status)
-    if not statuses:
-        raise ValueError("Choose at least one AniList list status")
-    return ",".join(statuses)
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         hide_input_in_errors=True,
@@ -372,13 +341,6 @@ class Settings(BaseSettings):
     mangaupdates_api_url: str = "https://api.mangaupdates.com/v1"
     anilist_api_url: str = "https://graphql.anilist.co"
     myanimelist_api_url: str = "https://api.myanimelist.net/v2"
-    # Import lists: opt-in, off while the AniList user name is empty. New
-    # works from the list are added with the monitor mode below ("future":
-    # new releases only, no backlog search).
-    import_list_anilist_username: str = ""
-    import_list_anilist_statuses: str = "CURRENT,PLANNING"
-    import_list_monitor_mode: str = "future"
-    import_list_interval_hours: int = Field(default=12, ge=1, le=168)
 
     @field_validator("url_base")
     @classmethod
@@ -434,23 +396,6 @@ class Settings(BaseSettings):
             provider_priority=self.provider_priority_order,
             preference_profile=self.release_preference_profile,
         )
-
-    @field_validator("import_list_anilist_username")
-    @classmethod
-    def validate_import_list_anilist_username(cls, value: str) -> str:
-        return (value or "").strip()
-
-    @field_validator("import_list_anilist_statuses")
-    @classmethod
-    def validate_import_list_anilist_statuses(cls, value: str) -> str:
-        return normalize_anilist_statuses(value)
-
-    @field_validator("import_list_monitor_mode")
-    @classmethod
-    def validate_import_list_monitor_mode(cls, value: str) -> str:
-        from tankarr.monitoring import normalize_monitor_mode
-
-        return normalize_monitor_mode(value)
 
     @field_validator("suwayomi_mode")
     @classmethod
