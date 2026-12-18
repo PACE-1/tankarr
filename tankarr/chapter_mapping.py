@@ -186,6 +186,8 @@ def suspect_volume_reasons(
     current_map = chapters_by_volume(chapter_map) if chapter_map is not None else None
     suspects = {}
     verified: dict[str, str] = {}
+    checked_pagination: set[str] = set()
+    seen_books: set[str] = set()
     exact_assemblies: set[str] = set()
     for release in releases:
         if not release.get("downloaded") or not is_volume_release(release):
@@ -193,17 +195,25 @@ def suspect_volume_reasons(
         volume = canonical_number(release.get("volume"))
         if volume is None:
             continue
+        # A check for one copy must never exempt another copy of this volume.
+        if volume in seen_books:
+            checked_pagination.discard(volume)
         proof = verified_book(release)
         if (
             proof is not None
             and current_map is not None
             and current_map.get(volume, set()) == set(proof["chapters"])
         ):
-            verified[volume] = (
-                VERIFIED_TRANSLATION
-                if release.get("provider") == "translated"
-                else VERIFIED_BOOK
-            )
+            if proof["version"] == 2:
+                if volume not in seen_books:
+                    checked_pagination.add(volume)
+            else:
+                verified[volume] = (
+                    VERIFIED_TRANSLATION
+                    if release.get("provider") == "translated"
+                    else VERIFIED_BOOK
+                )
+        seen_books.add(volume)
         if release.get("provider") == "translated":
             suspects[volume] = verified.get(volume, MACHINE_TRANSLATION)
             continue
@@ -261,7 +271,9 @@ def suspect_volume_reasons(
             # own is judged by what threatens coverage: a half (a wrong split)
             # or a double (an omnibus). VIZ's Nana runs 175-278 pages a book,
             # bonus manga included, and every one of them is the edition.
-            if median < 60:
+            # Keep the manual-import suspicion and all coverage safeguards.
+            # Only the comparison with the edition median is waived.
+            if median < 60 or volume in checked_pagination:
                 continue
             by_hand = str(providers.get(volume) or "").casefold() == "manual"
             off = abs(pages - median) > 0.3 * median

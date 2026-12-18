@@ -4,7 +4,8 @@ A book Tankarr did not assemble itself cannot prove what is inside it, so the si
 check and the machine-translation rule keep it suspect. A person can read the book
 and say what it holds. The proof records what was checked and is bound to the
 book's content digest and to its chapter set, so it stops applying the moment the
-content or the chapter map changes.
+content or the chapter map changes. For an unmapped manual import a separate
+pagination check lifts only the comparison with the edition median.
 
 A verified book may satisfy Wanted for the chapters it is mapped to and is no
 longer taken for another edition or a wrong split. It never gains the authority
@@ -27,14 +28,22 @@ DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
 def book_verification(value: object) -> dict[str, Any] | None:
-    """A stored proof, or None when it is not a well-formed version 1 proof."""
+    """Read an exact chapter proof (v1) or a pagination check (v2)."""
 
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except (ValueError, TypeError):
             return None
-    if not isinstance(value, dict) or value.get("version") != 1:
+    if (
+        not isinstance(value, dict)
+        or type(value.get("version")) is not int
+        or value["version"] not in (1, 2)
+    ):
+        return None
+    pagination = value["version"] == 2
+    pages = value.get("verified_pages")
+    if pagination and (type(pages) is not int or pages <= 0):
         return None
     release_id = value.get("release_id")
     volume = canonical_label(value.get("volume"))
@@ -51,7 +60,9 @@ def book_verification(value: object) -> dict[str, Any] | None:
         or not isinstance(digest, str)
         or not DIGEST.fullmatch(digest)
         or not isinstance(chapters, list)
-        or not 1 <= len(chapters) <= MAX_CHAPTERS
+        or len(chapters) > MAX_CHAPTERS
+        or (pagination and chapters)
+        or (not pagination and not chapters)
         or any(canonical_label(item) is None for item in chapters)
         or not isinstance(source, str)
         or len(source) > MAX_SOURCE
@@ -65,7 +76,8 @@ def book_verification(value: object) -> dict[str, Any] | None:
     if len(set(labels)) != len(labels):
         return None
     return {
-        "version": 1,
+        "version": value["version"],
+        **({"verified_pages": pages} if pagination else {}),
         "release_id": release_id,
         "volume": volume,
         "content_sha256": digest,
@@ -95,6 +107,11 @@ def verification_problem(
         return "the book file is gone"
     if not is_volume_release(release) or release.get("provider") == "assembled":
         return "only an imported whole book can be verified"
+    if proof["version"] == 2 and (
+        release.get("provider") != "manual"
+        or release.get("pages") != proof["verified_pages"]
+    ):
+        return "the import source or page count changed since verification"
     if proof["release_id"] != str(release.get("id")):
         return "the proof belongs to another release"
     volume = canonical_label(release.get("volume"))

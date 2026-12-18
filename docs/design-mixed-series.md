@@ -74,6 +74,14 @@ proof only lifts a doubt: it never retires a chapter file, because a verified
 book stays out of duplicate detection like every suspect book, and it adds
 nothing to a book that had no doubt to lift.
 
+For a manual volume with no mapped chapters, the same endpoint accepts
+`"chapters": []` with `"verified_pages"` set to the page count checked against
+the edition. Include the release ID, digest and a note describing the check.
+This confirms only the unusual pagination of that copy. Monitoring stays on,
+the book still cannot cover separate chapters, and no chapter numbers are
+inferred. A different digest, page count, new chapter map or second copy
+restores the size check. Use DELETE to withdraw the check.
+
 The series page displays **units in reading order**:
 
 ```

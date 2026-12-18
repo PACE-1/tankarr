@@ -125,7 +125,8 @@ class BookVerificationRequest(BaseModel):
 
     release_id: str | None = Field(default=None, min_length=1, max_length=512)
     content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    chapters: list[str] = Field(min_length=1, max_length=10_000)
+    verified_pages: int | None = Field(default=None, gt=0, strict=True)
+    chapters: list[str] = Field(max_length=10_000)
     source: str = Field(default="", max_length=1024)
     note: str = Field(min_length=1, max_length=32_768)
 

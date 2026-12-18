@@ -503,3 +503,96 @@ def test_an_assembled_book_carries_its_own_provenance_and_is_not_verified_here(
     assert response.status_code == 404
     listed = {entry["volume"] for entry in client.get(LISTING).json()["books"]}
     assert "7" not in listed
+
+
+def test_pagination_check_for_an_unmapped_book_keeps_monitoring_and_chapters(series):
+    database, service, client = series
+    data = request(chapters=[], verified_pages=434)
+    assert client.put(PROOF, json=data).status_code == 409
+    assert client.put(PROOF, json=request(verified_pages=434)).status_code == 422
+    database.replace_chapter_map("manga-1", "ocr", [])
+    assert client.put(PROOF, json=request(chapters=[])).status_code == 422
+    assert client.put(PROOF, json={**data, "verified_pages": 433}).status_code == 409
+    assert (
+        client.put(PROOF, json={**data, "content_sha256": "a" * 64}).status_code == 409
+    )
+    response = client.put(PROOF, json=data)
+    assert response.status_code == 200, response.text
+    proof = response.json()["verification"]
+    assert proof["valid"] and proof["verified_pages"] == 434 and proof["chapters"] == []
+    book_six = database.get_chapter("book-6")
+    assert service.suspect_covering_volumes("manga-1")["6"] == IMPORTED_BY_HAND
+    assert not service._hand_built_book_off_edition("manga-1", book_six)
+    assert service.duplicate_chapter_files("manga-1") == []
+    index = build_chapter_index(
+        MANGA,
+        {"status": "ended", "volume_count": 6},
+        edition(book_six),
+        {},
+        chapter_map=[],
+    )
+    slot = next(s for s in index["slots"] if s.get("volume") == "6")
+    assert slot["monitored"] and slot["downloaded"] and "replaceable" not in slot
+    assert client.delete(PROOF).status_code == 200
+    assert service._hand_built_book_off_edition("manga-1", book_six)
+
+
+def test_pagination_does_not_authorize_coverage_or_another_book(series):
+    database, service, client = series
+    database.replace_chapter_map("manga-1", "ocr", [])
+    response = client.put(PROOF, json=request(chapters=[], verified_pages=434))
+    assert response.status_code == 200
+    six = database.get_chapter("book-6")
+    for changed in (
+        {"pages": 435},
+        {"local_import_sha256": "a" * 64},
+        {"id": "new"},
+        {"provider": "translated"},
+    ):
+        assert verification_problem({**six, **changed}, {})
+    assert OFF_EDITION in suspect_volume_reasons(edition(six), chapter_map=MAP)["6"]
+    assert OFF_EDITION in suspect_volume_reasons(edition(six), chapter_map=None)["6"]
+    assert (
+        OFF_EDITION
+        in suspect_volume_reasons(edition(six, dict(six, id="other")), chapter_map=[])[
+            "6"
+        ]
+    )
+    database.replace_chapter_map("manga-1", "ocr", MAP)
+    six_row = next(x for x in client.get(LISTING).json()["books"] if x["volume"] == "6")
+    assert not six_row["verification"]["valid"]
+    assert service._hand_built_book_off_edition("manga-1", six)
+    assert service.duplicate_chapter_files("manga-1") == []
+
+
+def test_pagination_check_removes_only_the_requested_replacement_from_wanted(series):
+    database, service, client = series
+    database.replace_chapter_map("manga-1", "ocr", [])
+    database.update_manga(
+        "manga-1",
+        {"expected_count_override": 7, "expected_count_unit_override": "volume"},
+    )
+
+    def wanted_volumes():
+        return {
+            row["volume"]
+            for item in service.list_wanted()
+            for row in item["chapters"]
+            if row["volume"]
+        }
+
+    assert wanted_volumes() == {"6", "7"}
+    assert (
+        client.put(PROOF, json=request(chapters=[], verified_pages=434)).status_code
+        == 200
+    )
+    assert wanted_volumes() == {"7"}
+    assert database.get_manga("manga-1")["monitor_mode"] == "all"
+    assert client.delete(PROOF).status_code == 200
+    assert wanted_volumes() == {"6", "7"}
+
+
+@pytest.mark.parametrize("pages", [None, 0, -1, True, 2.5, "434"])
+def test_a_pagination_check_needs_a_positive_integer_page_count(pages):
+    value = proof_of(hand_built(), [], version=2, verified_pages=pages)
+    assert book_verification(value) is None

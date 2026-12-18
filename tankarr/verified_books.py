@@ -62,6 +62,11 @@ class VerifiedBooks:
             problem = verification_problem(release, mapped)
             verification = {
                 "chapters": proof["chapters"],
+                **(
+                    {"verified_pages": proof["verified_pages"]}
+                    if proof["version"] == 2
+                    else {}
+                ),
                 "source": proof["source"],
                 "note": proof["note"],
                 "verified_at": proof["verified_at"],
@@ -125,6 +130,18 @@ class VerifiedBooks:
                 "The book's content is not the one that was checked; "
                 f"its current digest is {digest}"
             )
+        pages = request.verified_pages
+        if pages is not None:
+            if request.chapters:
+                raise ValueError(
+                    "Check pagination only for a book without a chapter map"
+                )
+            if release.get("provider") != "manual" or release.get("pages") != pages:
+                raise VerificationConflict(
+                    "Check the current page count of a manually imported book"
+                )
+        elif not request.chapters:
+            raise ValueError("Supply the chapters or the checked page count")
         labels = [canonical_label(item) for item in request.chapters]
         if any(label is None for label in labels):
             raise ValueError("Every chapter must be a plain number such as 12 or 12.5")
@@ -141,7 +158,8 @@ class VerifiedBooks:
         if not note:
             raise ValueError("Say how the book was checked")
         proof = {
-            "version": 1,
+            "version": 2 if pages is not None else 1,
+            **({"verified_pages": pages} if pages is not None else {}),
             "release_id": str(release["id"]),
             "volume": wanted,
             "content_sha256": digest,
@@ -204,7 +222,9 @@ def register_verified_book_routes(
 
         A verified book is no longer taken for another edition or a wrong
         split, and may satisfy Wanted for the chapters the map lists for it.
-        It never makes a chapter file disposable."""
+        For an unmapped manual import, send verified_pages and an empty
+        chapter list to confirm pagination without claiming any chapters.
+        Neither check makes a chapter file disposable."""
 
         return await change(lambda: books.verify(manga_id, volume, request))
 
