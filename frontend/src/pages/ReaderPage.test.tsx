@@ -235,3 +235,18 @@ it("uses left-to-right paging for a Chinese book", async () => {
   fireEvent.keyDown(document.body, { key: "ArrowLeft" });
   expect(screen.getByText("1 / 3")).toBeTruthy();
 });
+
+it("jumps to chapter starts and follows manual page changes", async () => {
+  vi.spyOn(api, "readerBook").mockResolvedValue({
+    release_id: "book-1", manga_id: "series-1", series_title: "Example", book_title: "Volume 1 · Ch. 3–4",
+    display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 7, page_index: 0,
+    bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+    chapter_markers: [{ number: "3", page_index: 1 }, { number: "4", page_index: 5 }],
+  });
+  render(<ReaderPage id="book-1" initialPage={null} />);
+  const menu = await screen.findByRole("combobox", { name: "Chapters" }) as HTMLSelectElement;
+  fireEvent.change(menu, { target: { value: "5" } });
+  expect(screen.getByAltText("Page 6 of 7")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  expect(menu.value).toBe("1");
+});

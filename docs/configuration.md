@@ -595,3 +595,17 @@ Internal settings and service addresses that rarely need changing.
 | `TANKARR_MANGAUPDATES_API_URL` | `https://api.mangaupdates.com/v1` | Base URL of the MangaUpdates API. Restart required. |
 | `TANKARR_ANILIST_API_URL` | `https://graphql.anilist.co` | AniList GraphQL endpoint. Restart required. |
 | `TANKARR_MYANIMELIST_API_URL` | `https://api.myanimelist.net/v2` | Currently unused: MyAnimeList data is read through the public Jikan API, whose address is fixed. |
+
+## Chapter navigation inside volumes
+
+New assemblies record the first page of each chapter. For existing volumes,
+place an optional `reader-index.json` in the data directory. Each key is the
+lowercase SHA-256 of a managed archive. Each value contains its `release_id`,
+the image count in `pages` and an ordered `sections` array, for example
+`[["12", 3], ["13", 27], ["13.5", 48]]`. Offsets start at zero in the
+reader's image order and may differ from printed folios. Update the file by
+atomic replacement. Refresh the series or reopen the book to see the changes.
+
+The reader ignores mismatched counts, invalid offsets and changed archive
+digests. The index affects navigation only. It never marks chapters as owned,
+changes Wanted or writes a bookmark.

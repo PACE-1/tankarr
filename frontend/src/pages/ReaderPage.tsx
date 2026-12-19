@@ -251,8 +251,10 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
   }
   if (!book) return <div className="reader-loading"><Spinner /></div>;
 
-  const currentBookmark = book.bookmarked && book.bookmark_page_index === page;
   const sliderPage = seekPage ?? page;
+  const markers = book.chapter_markers ?? [];
+  const active = markers.reduce((current, marker) => marker.page_index <= sliderPage ? marker.page_index : current, -1);
+  const currentBookmark = book.bookmarked && book.bookmark_page_index === page;
   const verticalSlider = displayMode === "webtoon" && !compactControls;
   const readingDirection = book.reading_direction ?? "rtl";
   const previousLabel = displayMode === "webtoon"
@@ -270,6 +272,17 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           <span className="reader-title"><strong>{book.series_title}</strong><small>{book.book_title}</small></span>
         </a>
         <div className="reader-actions">
+          {markers.length > 0 && (
+            <select className="reader-tool" aria-label={t("Chapters")} value={active}
+              onChange={(event) => goToPage(Number(event.currentTarget.value))}>
+              {active < 0 && <option value={-1} disabled>{t("Chapters")}</option>}
+              {markers.map(({ number, page_index }) => (
+                <option key={page_index} value={page_index}>
+                  {t("Chapter {number}", { number })} · p. {page_index + 1}
+                </option>
+              ))}
+            </select>
+          )}
           <button className="reader-tool" type="button" onClick={() => setFitWidth((value) => !value)} aria-pressed={fitWidth}>
             {fitWidth ? t("Fit page") : t("Fit width")}
           </button>
@@ -334,6 +347,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           aria-valuetext={`Page ${sliderPage + 1} of ${book.page_count}`}
           dir={displayMode === "manga" ? readingDirection : "ltr"}
           style={{ writingMode: verticalSlider ? "vertical-lr" : "horizontal-tb" }}
+          list={markers.length ? "reader-chapter-starts" : undefined}
           type="range"
           min={1}
           max={book.page_count}
@@ -358,6 +372,9 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           onLostPointerCapture={() => { seeking.current = false; setSeekPage(null); }}
           onPointerCancel={() => { seeking.current = false; setSeekPage(null); }}
         />
+        {markers.length > 0 && <datalist id="reader-chapter-starts">
+          {markers.map(({ number, page_index }) => <option key={page_index} value={page_index + 1} label={number} />)}
+        </datalist>}
         {page + 1 === book.page_count && book.next_release_id ? (
           <button className="btn btn-primary" type="button" onClick={() => navigate(`/reader/${encodeURIComponent(book.next_release_id!)}`)}>{displayMode === "webtoon" ? t("Next book ↓") : readingDirection === "ltr" ? t("Next book →") : t("← Next book")}</button>
         ) : (

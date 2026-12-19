@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
+from tankarr.reader_index import indexes, navigation
 from tankarr.reading_direction import infer_reading_direction
 from tankarr.series_form import _is_webtoon
 
@@ -387,6 +388,10 @@ def register_native_reader_routes(
         ordered = _readable_releases(database, manga_id)
         ids = [str(item["id"]) for item in ordered]
         position = ids.index(release_id)
+        nav = navigation(release, indexes(settings.data_dir), len(pages))
+        label = _book_label(release)
+        if nav:
+            label += f" · Ch. {nav['chapter_span']}"
         bookmark = database.reader_bookmark(manga_id)
         page_index = (
             min(max(int(bookmark.get("page_index") or 0), 0), len(pages) - 1)
@@ -400,7 +405,8 @@ def register_native_reader_routes(
             )[:16],
             "manga_id": manga_id,
             "series_title": manga.get("title"),
-            "book_title": _book_label(release),
+            "book_title": label,
+            **nav,
             "display_mode": display_mode,
             "display_mode_source": display_mode_source,
             "reading_direction": reading_direction,

@@ -782,6 +782,14 @@ def load_series_units(
         content=content,
         frontier=frontier,
     )
+    from tankarr.reader_index import indexes, navigation
+
+    entries_by_digest = indexes(database.path.parent)
+    by_id = {r["id"]: r for r in releases}
+    for book in units["books"]:
+        release = by_id.get(book.get("open_release_id"))
+        if release:
+            book.update(navigation(release, entries_by_digest))
     if sync:
         try:
             units["sync"] = sync_books(database, manga_id, units)

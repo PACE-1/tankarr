@@ -1384,7 +1384,11 @@ export type ReaderLink = {
   reason?: string;
 };
 
-export type ReaderBook = {
+export type ChapterNavigation = {
+  chapter_span?: string;
+  chapter_markers?: { number: string; page_index: number }[];
+};
+export type ReaderBook = ChapterNavigation & {
   release_id: string;
   page_version?: string;
   manga_id: string;
@@ -1728,7 +1732,7 @@ export type TorrentContents = {
 
 export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provider: string; source_name: string | null; language: string; pages: number | null; library_path: string | null };
 export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
-export type SeriesBookGroup = {
+export type SeriesBookGroup = ChapterNavigation & {
   key: string; volume: string; expected: boolean; owned: boolean; monitored: boolean; ignored: boolean;
   volume_monitor_state: VolumeMonitorState; status: "owned" | "covered_by_chapters" | "missing" | "unmapped";
   pages: number | null; files: SeriesUnitFile[]; open_release_id: string | null; suspect: boolean;

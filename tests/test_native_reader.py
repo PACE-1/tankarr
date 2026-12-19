@@ -553,3 +553,36 @@ def test_partial_volume_tags_do_not_reorder_chapter_reader(tmp_path):
     with TestClient(app) as client:
         manifest = client.get("/api/reader/books/book-1").json()
     assert manifest["next_release_id"] == "book-2"
+
+
+def test_reader_index_bound_to_archive_and_pages(tmp_path):
+    import hashlib
+    import json
+
+    from tankarr.reader_index import navigation
+
+    app, db = seed_reader(tmp_path)
+    row = db.get_chapter("book-1")
+    digest = hashlib.sha256(Path(row["library_path"]).read_bytes()).hexdigest()
+    db.mark_chapter_downloaded("book-1", Path(row["library_path"]), digest)
+    entry = {"release_id": "book-1", "pages": 2, "sections": [["3", 0], ["4.5", 1]]}
+    (tmp_path / "data" / "reader-index.json").write_text(json.dumps({digest: entry}))
+    with TestClient(app) as client:
+        wait_for_library(client)
+        manifest = client.get("/api/reader/books/book-1").json()
+        assert manifest["book_title"] == "Volume 1 · Ch. 3–4.5"
+        assert manifest["chapter_markers"][1] == {"number": "4.5", "page_index": 1}
+        assert not db.reader_bookmark("series-1")
+        assert "chapter_markers" not in client.get("/api/reader/books/book-2").json()
+        assert (
+            client.get("/api/manga/series-1/chapters").json()[0]["chapter_span"]
+            == "3–4.5"
+        )
+        assert (
+            client.get("/api/manga/series-1/units").json()["books"][0]["chapter_span"]
+            == "3–4.5"
+        )
+    row = db.get_chapter("book-1")
+    assert not navigation(row, {digest: entry}, 3)
+    for invalid in [[["1", 2]], [["1", 0], ["2", 0]], [["1", True]], None]:
+        assert not navigation(row, {digest: dict(entry, sections=invalid)})

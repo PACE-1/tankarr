@@ -286,7 +286,14 @@ class BookAssembler:
         identity = json.dumps([manga_id, manga["preferred_language"], label])
         sources = sorted({_source_label(item["release"]) for item in selected})
         notes = f"Assembled from chapters {', '.join(required)}; sources: {', '.join(sources)}"
+        sections = []
+        start = 0
+        for item in selected:
+            if not sections or sections[-1][0] != item["chapter"]:
+                sections.append([item["chapter"], start])
+            start += item["file"]["pages"]
         provenance = {
+            "sections": sections,
             "version": 1,
             "chapter_ids": chapter_ids,
             "chapters": required,

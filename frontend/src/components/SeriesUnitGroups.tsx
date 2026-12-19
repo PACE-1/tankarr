@@ -106,7 +106,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
         : <span className="volume-toggle volume-toggle-empty" />}
       <h3 className="book-row-title">
         {coverUrl ? <Cover url={coverUrl} title={t("Book {volume}", { volume: book.volume })} className="volume-cover" /> : null}
-        {t("Book")} {book.volume}
+        {t("Book")} {book.volume}{book.chapter_span && <span className="small"> · {t("Chapters")} {book.chapter_span}</span>}
       </h3>
       <div className="book-row-mid">
         <StatusPill kind={book.ignored ? "muted" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : t(PLAN_LABEL[plan])}</StatusPill>

@@ -42,7 +42,22 @@ def assembly_provenance(value: object) -> dict[str, Any] | None:
         return None
     if not isinstance(notes, str) or not notes or len(notes) > 32_768:
         return None
+    sections = value.get("sections")
+    valid_sections = (
+        isinstance(sections, list)
+        and 0 < len(sections) <= len(identifiers)
+        and all(
+            isinstance(item, list)
+            and len(item) == 2
+            and isinstance(item[0], str)
+            and item[0] in chapters
+            and type(item[1]) is int
+            and item[1] >= 0
+            for item in sections
+        )
+    )
     return {
+        **({"sections": sections} if valid_sections else {}),
         "version": 1,
         "chapter_ids": list(identifiers),
         "chapters": [canonical_label(item) for item in chapters],
