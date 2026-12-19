@@ -586,3 +586,21 @@ def test_reader_index_bound_to_archive_and_pages(tmp_path):
     assert not navigation(row, {digest: entry}, 3)
     for invalid in [[["1", 2]], [["1", 0], ["2", 0]], [["1", True]], None]:
         assert not navigation(row, {digest: dict(entry, sections=invalid)})
+
+
+def test_reader_owned_chapter_filter_preserves_language_and_excludes_candidates(
+    tmp_path,
+):
+    app, db = seed_reader(tmp_path)
+    with TestClient(app) as client:
+        wait_for_library(client)
+        with db.connect() as conn:
+            conn.execute("UPDATE chapter_release SET downloaded=0 WHERE id='book-2'")
+        path = "/api/manga/series-1/chapters"
+        assert len(client.get(path).json()) == 2
+        owned = client.get(path, params={"downloaded_only": True}).json()
+        assert [row["id"] for row in owned] == ["book-1"]
+        assert (
+            client.get(path, params={"downloaded_only": True, "language": "fr"}).json()
+            == []
+        )

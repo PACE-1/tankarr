@@ -6430,12 +6430,17 @@ class Database:
                 ),
             )
 
-    def list_chapters(self, manga_id: str, language: str) -> list[dict[str, Any]]:
+    def list_chapters(
+        self, manga_id: str, language: str, *, downloaded_only: bool = False
+    ) -> list[dict[str, Any]]:
+        scope = (
+            " AND downloaded=1 AND library_path IS NOT NULL" if downloaded_only else ""
+        )
         with self.connect() as connection:
             rows = connection.execute(
-                """
+                f"""
                 SELECT * FROM chapter_release
-                WHERE manga_id=? AND language=?
+                WHERE manga_id=? AND language=?{scope}
                 ORDER BY
                     CASE WHEN CAST(volume AS REAL) IS NULL THEN 1 ELSE 0 END,
                     CAST(volume AS REAL),

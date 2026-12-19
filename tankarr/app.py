@@ -4283,13 +4283,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
 
     @app.get("/api/manga/{manga_id}/chapters")
-    async def list_chapters(manga_id: str, language: str | None = None):
+    async def list_chapters(
+        manga_id: str, language: str | None = None, downloaded_only: bool = False
+    ):
         try:
             manga = database.get_manga(manga_id)
             from tankarr.reader_index import indexes, navigation
 
             rows = database.list_chapters(
-                manga_id, language or manga["preferred_language"]
+                manga_id,
+                language or manga["preferred_language"],
+                downloaded_only=downloaded_only,
             )
             entries = indexes(settings.data_dir)
             for row in rows:
