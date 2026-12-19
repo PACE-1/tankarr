@@ -35,6 +35,7 @@ from tankarr.import_limits import (
     run_decoder,
 )
 from tankarr.language_audit import (
+    accept_declared_english_release,
     audit_english_pages,
     automatic_english_decision,
     corroborate_release_language,
@@ -2127,7 +2128,9 @@ class LibraryImporter:
                 )
 
             if automatic_decision:
-                audits = corroborate_release_language(audits)
+                audits = accept_declared_english_release(
+                    corroborate_release_language(audits)
+                )
             language_evidence["ocr"] = audits
             hard_refusal = manual_language and any(
                 audit.get("automatic_decision", {}).get("verdict") == "refused"

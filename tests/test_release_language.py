@@ -1,6 +1,7 @@
 import pytest
 
 from tankarr.language_audit import (
+    accept_declared_english_release,
     automatic_english_decision,
     classify_english_text,
     corroborate_release_language,
@@ -162,3 +163,210 @@ def test_foreign_filename_is_refused_even_when_ocr_is_noisy():
     )
     assert decision["verdict"] == "refused"
     assert decision["basis"] == "filename_language"
+
+
+def weak(**extra):
+    return {
+        **uncertain(),
+        "word_count": 162,
+        "long_word_ratio": 0.21,
+        "script_samples": [
+            {"script": "Japanese", "confidence": 0.9},
+            {"script": "Latin", "confidence": 3.1},
+            {"script": "Katakana", "confidence": 0.0},
+        ],
+        **extra,
+    }
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        weak(),
+        # One page guessing a script is not evidence of a language.
+        weak(
+            script_review_required=True,
+            script_samples=[{"script": "Cyrillic", "confidence": 6.4}],
+            automatic_decision={"verdict": "review", "basis": "script_uncertain"},
+        ),
+    ],
+)
+def test_weak_ocr_on_a_declared_english_release_is_accepted(audit):
+    result = accept_declared_english_release([confirmed(), audit])
+    decision = result[-1]["automatic_decision"]
+    assert decision["verdict"] == "confirmed"
+    assert decision["basis"] == "declared_release"
+    assert decision["previous_decision"] == audit["automatic_decision"]
+    assert result[0] == confirmed()
+
+
+@pytest.mark.parametrize(
+    "audit",
+    [
+        weak(foreign_script_detected=True),
+        weak(foreign_letter_count=2),
+        weak(
+            script_samples=[
+                {"script": "Japanese", "confidence": 4.2},
+                {"script": "Japanese", "confidence": 2.5},
+            ]
+        ),
+        weak(automatic_decision={"verdict": "review", "basis": "repeated_text"}),
+        weak(automatic_decision={"verdict": "refused", "basis": "foreign_script"}),
+        weak(automatic_decision={"verdict": "refused", "basis": "filename_language"}),
+    ],
+)
+def test_weak_ocr_never_overrides_foreign_evidence(audit):
+    result = accept_declared_english_release([audit])
+    assert result[0]["automatic_decision"] == audit["automatic_decision"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("foreign", [False, True])
+async def test_pack_of_short_balloons_imports_unless_a_page_is_foreign(
+    tmp_path, monkeypatch, foreign
+):
+    from tankarr.config import Settings
+    from tankarr.database import Database
+    from tankarr.importer import LanguageReviewRequired, LibraryImporter
+    from tests.test_importer import make_volume_zip, provision_library_identity
+    from tests.test_torrents import FakeService, release, seed
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+    )
+    settings.ensure_directories()
+    provision_library_identity(settings)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    published = []
+
+    class PublishingService(FakeService):
+        async def publish_external_import(self, _manga_id, chapter, path, *_args):
+            published.append(chapter)
+            return {"path": str(path), "reused": False}
+
+        async def reconcile_komga_library(self):
+            return {"ready": True}
+
+    audited = 0
+
+    def audit(_pages, **kwargs):
+        # Short speech-balloon lines: every book reads as OCR fragments, too
+        # weak for the release-level corroboration, with no other alphabet.
+        nonlocal audited
+        audited += 1
+        evidence = {
+            "verdict": "review",
+            "successful_samples": 3,
+            "foreign_letter_count": 0,
+            "foreign_script_detected": False,
+            "poor_english_signal": True,
+            "word_count": 156,
+            "long_word_ratio": 0.205,
+            "script_samples": [{"script": "Katakana", "confidence": 0.0}],
+        }
+        if foreign and audited == 2:
+            evidence.update(
+                verdict="refused", foreign_script_detected=True, foreign_letter_count=40
+            )
+        return evidence
+
+    monkeypatch.setattr("tankarr.importer.audit_english_pages", audit)
+    content = tmp_path / "pack"
+    content.mkdir()
+    for number in range(1, 4):
+        make_volume_zip(content / f"Fixture v{number:02d}.cbz")
+    importer = LibraryImporter(settings, database, PublishingService(tmp_path))
+    job = database.create_torrent_download(
+        "kamui", {**release(), "title": "Fixture v01-03 (Digital)", "volume": "1-3"}
+    )
+    if foreign:
+        with pytest.raises(LanguageReviewRequired) as rejected:
+            await importer.import_torrent_download(
+                job, content, automatic_decision=True
+            )
+        assert published == []
+        assert rejected.value.evidence["ocr"][1]["automatic_decision"]["basis"] == (
+            "foreign_script"
+        )
+    else:
+        result = await importer.import_torrent_download(
+            job, content, automatic_decision=True
+        )
+        assert result["books"] == 3 and len(published) == 3
+        assert result["language_evidence"]["verdict"] == "confirmed"
+        assert {
+            audit["automatic_decision"]["basis"]
+            for audit in result["language_evidence"]["ocr"]
+        } == {"declared_release"}
+    database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["review", "refused"])
+async def test_only_a_real_contradiction_is_reported_as_a_language_conflict(
+    tmp_path, verdict
+):
+    from tankarr.database import Database
+    from tankarr.torrents import TorrentManager
+    from tests.test_torrents import (
+        FakeMetadata,
+        FakeProwlarr,
+        FakeQBitTorrent,
+        FakeService,
+        release,
+        seed,
+    )
+
+    class Importer:
+        async def import_torrent_download(self, job, content, **_kwargs):
+            from tankarr.importer import LanguageReviewRequired
+
+            raise LanguageReviewRequired(
+                {
+                    "verdict": "review",
+                    "ocr": [
+                        {
+                            "verdict": verdict,
+                            "automatic_decision": {"verdict": verdict},
+                        }
+                    ],
+                }
+            )
+
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    seed(database)
+    job = database.create_torrent_download("kamui", release())
+    content = tmp_path / "download"
+    content.mkdir()
+    (content / "v1.cbz").write_bytes(b"bytes")
+    qbit = FakeQBitTorrent(content)
+    qbit.current = {
+        "hash": job["info_hash"],
+        "category": "tankarr",
+        "state": "pausedUP",
+        "progress": 1,
+    }
+    manager = TorrentManager(
+        database,
+        FakeService(tmp_path),
+        Importer(),
+        FakeMetadata(),
+        FakeProwlarr(),
+        qbit,
+    )
+
+    await manager.poll_once()
+    message = database.get_torrent_download(job["id"])["message"]
+
+    if verdict == "refused":
+        assert "conflict with the series language" in message
+    else:
+        assert "conflict" not in message
+        assert "could not confirm the pages are English" in message

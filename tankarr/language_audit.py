@@ -315,6 +315,63 @@ def corroborate_release_language(audits: list[dict[str, Any]]) -> list[dict[str,
     return result
 
 
+def _corroborated_script_guess(audit: dict[str, Any]) -> bool:
+    """A non-Latin script guessed with confidence on two or more sampled pages."""
+    guesses = [
+        sample.get("script")
+        for sample in audit.get("script_samples") or []
+        if sample.get("script") not in {"Latin", "Common", "Unknown"}
+        and float(sample.get("confidence") or 0) >= 2
+    ]
+    return any(guesses.count(script) >= 2 for script in set(guesses))
+
+
+def accept_declared_english_release(
+    audits: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Accept weak OCR on a release already declared English.
+
+    Speech balloons hold short lines, so OCR of a genuine English book often
+    reads mostly one- and two-letter fragments: Gantz v03 and v06 (Dark
+    Horse), Kaze to Ki no Uta v04 and Have a Great Trip After the End
+    Credits (Oak) were refused as a language conflict and recycled while
+    their pages were English. Weak OCR is the absence of evidence, not a
+    contradiction. A file reaches the ocr_noise or script_uncertain basis
+    only after the release and series language matched and no file name
+    declared another language, so it is accepted on that declaration when
+    OCR read no non-Latin letter and no non-Latin script was guessed on two
+    sampled pages. Foreign letters, corroborated script guesses and repeated
+    credits still need a person.
+    """
+    result = []
+    for audit in audits:
+        decision = audit.get("automatic_decision") or {}
+        if (
+            decision.get("verdict") == "review"
+            and decision.get("basis") in {"ocr_noise", "script_uncertain"}
+            and not audit.get("foreign_script_detected")
+            and not int(audit.get("foreign_letter_count") or 0)
+            and not _corroborated_script_guess(audit)
+        ):
+            result.append(
+                {
+                    **audit,
+                    "automatic_decision": {
+                        "verdict": "confirmed",
+                        "basis": "declared_release",
+                        "reason": (
+                            "English release matches the series; OCR is weak "
+                            "and found no other alphabet"
+                        ),
+                        "previous_decision": decision,
+                    },
+                }
+            )
+        else:
+            result.append(audit)
+    return result
+
+
 # Fallback pages OCR'd only when the first three samples are inconclusive.
 # They sit between the first samples, so a book of action spreads or
 # silent pages gets a second look at its dialogue before a person must.

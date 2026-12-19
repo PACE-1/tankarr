@@ -1538,10 +1538,18 @@ class TorrentManager:
                 automatic_decision=not confirm_language,
             )
         except LanguageReviewRequired as exc:
+            # Weak OCR is not a contradiction: say which one stopped the import.
+            refused = any(
+                (audit.get("automatic_decision") or audit).get("verdict") == "refused"
+                for audit in exc.evidence.get("ocr") or []
+            )
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: the pages or release language conflict with the series language.",
+                "Import refused: the pages or release language conflict with the series language."
+                if refused
+                else "Import refused: OCR could not confirm the pages are English; "
+                "confirm the language to import them.",
                 evidence=exc.evidence,
             )
         except TorrentImportAmbiguous as exc:
