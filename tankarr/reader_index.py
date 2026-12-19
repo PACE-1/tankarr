@@ -109,7 +109,10 @@ def navigation(
             return {}
         previous = start
         markers.append({"number": number, "page_index": start})
-    first, last = raw[0][0], raw[-1][0]
+    numbered = [
+        label for label, _ in raw if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", label)
+    ]
+    first, last = (numbered[0], numbered[-1]) if numbered else (raw[0][0], raw[-1][0])
     return {
         "chapter_span": first if first == last else f"{first}–{last}",
         "chapter_markers": markers,
