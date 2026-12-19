@@ -782,9 +782,16 @@ def load_series_units(
         content=content,
         frontier=frontier,
     )
-    from tankarr.reader_index import indexes, navigation
+    from tankarr.reader_index import alternate_ids, indexes, navigation
 
     entries_by_digest = indexes(database.path.parent)
+    hidden = alternate_ids(releases, entries_by_digest)
+    if hidden:
+        for slot in units["unassigned_chapters"] + [
+            slot for book in units["books"] for slot in book.get("chapters", [])
+        ]:
+            if slot.get("open_release_id") in hidden:
+                slot["reader_alternate"] = True
     by_id = {r["id"]: r for r in releases}
     for book in units["books"]:
         release = by_id.get(book.get("open_release_id"))

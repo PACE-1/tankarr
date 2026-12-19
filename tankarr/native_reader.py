@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
-from tankarr.reader_index import indexes, navigation
+from tankarr.reader_index import alternate_ids, indexes, navigation
 from tankarr.reading_direction import infer_reading_direction
 from tankarr.series_form import _is_webtoon
 
@@ -308,7 +308,8 @@ def _readable_releases(database: Database, manga_id: str) -> list[dict[str, Any]
         if item.get("library_path")
     ]
     releases.extend(readable_adopted_releases(database, [manga_id]))
-    return _ordered_releases(releases)
+    hidden = alternate_ids(releases, indexes(database.path.parent))
+    return _ordered_releases([r for r in releases if r["id"] not in hidden])
 
 
 def native_reader_link(database: Database, manga_id: str) -> dict[str, Any]:
@@ -379,6 +380,68 @@ def register_native_reader_routes(
         path = _book_path(settings, release, database)
         return release, path, _page_names(path)
 
+    @app.get("/api/reader/index")
+    def index_status():
+        from tankarr.reader_scan import inventory
+
+        entries = indexes(settings.data_dir)
+        rows = inventory(database)
+        review = []
+        indexed = 0
+        skipped = 0
+        for row in rows:
+            entry = entries.get(row["library_sha256"])
+            if navigation(row, entries):
+                indexed += 1
+            elif isinstance(entry, dict) and entry.get("source") == "single":
+                skipped += 1
+            elif isinstance(entry, dict) and entry.get("source") == "review":
+                review.append(
+                    {
+                        "id": row["id"],
+                        "series": row["series"],
+                        "volume": row["volume"],
+                        "suggested": bool(entry.get("suggested")),
+                    }
+                )
+        return {
+            "total": len(rows),
+            "indexed": indexed,
+            "single": skipped,
+            "review": review,
+            "pending": len(rows) - indexed - skipped - len(review),
+        }
+
+    @app.put("/api/reader/books/{release_id}/index")
+    def replace_index(release_id: str, payload: dict):
+        from tankarr.reader_scan import persist
+
+        if settings.restored_safe_mode:
+            raise HTTPException(409, "Read-only recovery")
+        release, _, pages = release_and_pages(release_id)
+        digest = release.get("library_sha256")
+        if (
+            not digest
+            or payload.get("revision") != digest
+            or (release["pages"] > 0 and len(pages) != release["pages"])
+            or release["release_unit"] != "volume"
+        ):
+            raise HTTPException(409, "Book changed. Reopen the reader.")
+        release["pages"] = len(pages)
+        sections = payload.get("sections")
+        entry = {"release_id": release_id, "pages": len(pages), "sections": sections}
+        if sections == [] and payload.get("single") is True:
+            result = {"source": "single"}
+        elif navigation(release, {digest: entry}, len(pages)):
+            result = {"source": "manual", "sections": sections}
+        else:
+            raise HTTPException(422, "Invalid chapter labels or page positions")
+        existing = indexes(settings.data_dir).get(digest)
+        if isinstance(existing, dict) and existing.get("alternates"):
+            result["alternates"] = existing["alternates"]
+        persist(settings.data_dir, release, result, manual=True)
+        return {"ok": True}
+
     def reader_book(release_id: str):
         release, path, pages = release_and_pages(release_id)
         manga_id = str(release["manga_id"])
@@ -387,10 +450,23 @@ def register_native_reader_routes(
         reading_direction = _reader_direction(manga, display_mode)
         ordered = _readable_releases(database, manga_id)
         ids = [str(item["id"]) for item in ordered]
-        position = ids.index(release_id)
-        nav = navigation(release, indexes(settings.data_dir), len(pages))
+        position = ids.index(release_id) if release_id in ids else -1
+        entries = indexes(settings.data_dir)
+        nav = navigation(release, entries, len(pages))
+        digest = release.get("library_sha256")
+        record = entries.get(digest)
+        if release.get("release_unit") == "volume" and digest:
+            nav["index_revision"] = digest
+            if (
+                isinstance(record, dict)
+                and record.get("release_id") == release_id
+                and record.get("pages") == len(pages)
+                and record.get("source") == "review"
+            ):
+                nav["index_suggestions"] = record.get("suggested", [])
+
         label = _book_label(release)
-        if nav:
+        if nav.get("chapter_span"):
             label += f" · Ch. {nav['chapter_span']}"
         bookmark = database.reader_bookmark(manga_id)
         page_index = (
@@ -417,7 +493,9 @@ def register_native_reader_routes(
             if bookmark and bookmark.get("chapter_id") == release_id
             else None,
             "previous_release_id": ids[position - 1] if position > 0 else None,
-            "next_release_id": ids[position + 1] if position + 1 < len(ids) else None,
+            "next_release_id": ids[position + 1]
+            if 0 <= position and position + 1 < len(ids)
+            else None,
         }
 
     def open_folder_page(path: Path, name: str):

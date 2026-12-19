@@ -711,6 +711,12 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       {
+        key: "reader_auto_index",
+        label: msg("Automatic chapter indexing"),
+        hint: msg("Scan existing and new volumes locally. Check uncertain OCR results before publishing chapter jumps. Turning this off keeps saved indexes."),
+        kind: "boolean",
+      },
+      {
         key: "reader_display_mode",
         label: msg("Default reading mode"),
         hint: msg("Automatic uses series metadata and page shape. Manga turns pages from right to left; webtoons scroll vertically."),
@@ -1784,6 +1790,7 @@ export default function SettingsPage() {
                 ) : null}
               </div>
             ) : null}
+            {section.title === "Reader" ? <ChapterQueue /> : null}
             {section.title === "Reader" ? (
               <div className="form-row setting-test-row reader-actions">
                 <button
@@ -1968,4 +1975,30 @@ export default function SettingsPage() {
       ) : null}
     </div>
   );
+}
+
+function ChapterQueue() {
+  const [queue, setQueue] = useState<Awaited<ReturnType<typeof api.readerIndex>>>();
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(25);
+  async function load() {
+    try { setError(""); setQueue(await api.readerIndex()); }
+    catch (e) { setError(String(e)); }
+  }
+  const matches = (queue?.review ?? []).filter(r => r.series.toLowerCase().includes(query.toLowerCase()));
+  return <section className="form-row">
+    <button className="btn btn-small" type="button" onClick={() => void load()}>{t("Chapter index")}</button>
+    {error && <p role="alert">{error}</p>}
+    {queue && <div>
+      <p role="status">{t("Indexed volumes")} {queue.indexed} / {queue.total} · {t("Pending")} {queue.pending} · {t("No chapters")} {queue.single} · {t("Review required")} {queue.review.length}</p>
+      {queue.review.length > 0 && <>
+        <input type="search" aria-label={t("Search series")} placeholder={t("Search series")} value={query} onChange={e => setQuery(e.target.value)} />
+        <ul>{matches.slice(0,limit).map(r => <li key={r.id}>
+          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.suggested ? " · OCR" : ""}</a>
+        </li>)}</ul>
+        {matches.length > limit && <button className="btn btn-small" type="button" onClick={() => setLimit(n => n+25)}>{t("Show more")}</button>}
+      </>}
+    </div>}
+  </section>;
 }

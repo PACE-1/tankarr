@@ -272,6 +272,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           <span className="reader-title"><strong>{book.series_title}</strong><small>{book.book_title}</small></span>
         </a>
         <div className="reader-actions">
+          {book.index_revision && <ChapterEditor key={id} book={book} revision={book.index_revision} page={page} onPreview={goToPage} onSave={setBook} />}
           {markers.length > 0 && (
             <select className="reader-tool" aria-label={t("Chapters")} value={active}
               onChange={(event) => goToPage(Number(event.currentTarget.value))}>
@@ -384,4 +385,43 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
       {error ? <div className="reader-toast" role="alert">{error}</div> : null}
     </section>
   );
+}
+
+function ChapterEditor({book,revision,page,onPreview,onSave}:{
+  book: ReaderBook; revision:string; page:number; onPreview:(page:number)=>void; onSave:(book:ReaderBook)=>void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const initial = book.chapter_markers?.map(m => [m.number,m.page_index] as const) ?? book.index_suggestions ?? [];
+  const [text,setText] = useState(() => initial.map(([n,p]) => n+" "+(p+1)).join("\n"));
+  const [single,setSingle] = useState(false);
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const sections = text.split("\n").filter(line=>line.trim()).map((line):[string,number] => {
+    const m = line.trim().match(/^(.+?)\s+(\d+)$/);
+    return m ? [m[1],Number(m[2])-1] : ["",-1];
+  });
+  const valid = sections.length>0 && sections.every(([n,p],i) =>
+    /^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,31}$/.test(n) && p>=0 && p<book.page_count && (!i||p>sections[i-1][1]));
+  async function save(){
+    try {
+      setBusy(true);setError("");
+      await api.replaceReaderIndex(book.release_id,revision,single?[]:sections,single);
+      onSave(await api.readerBook(book.release_id));
+      dialog.current?.close();
+    } catch (e) {setError(String(e));} finally {setBusy(false);}
+  }
+  return <>
+    <button type="button" className="btn btn-small" onClick={() => dialog.current?.showModal()}>{t("Edit index")}</button>
+    <dialog ref={dialog} aria-label={t("Chapter index")} style={{maxWidth:"min(95vw,32rem)",color:"inherit",background:"var(--surface, #24313a)",borderRadius:"12px",whiteSpace:"normal"}}>
+      <h3>{t("Chapter index")}</h3>
+      <p>{t("Enter the chapter number and reader page on each line. Check suggested starts against the artwork.")}</p>
+      <textarea style={{width:"100%"}} rows={8} disabled={single} aria-label={t("Chapters")} placeholder={"1 4\n2 28"} value={text} onChange={e=>setText(e.target.value)} />
+      <button type="button" className="btn btn-small" disabled={single} onClick={()=>setText(v=>v+(v?"\n":"")+(Number(sections.at(-1)?.[0]??0)+1)+" "+(page+1))}>{t("Add current page")}</button>
+      {valid && !single && sections.map(([n,p])=><button type="button" className="btn btn-small" key={p} onClick={()=>{dialog.current?.close();onPreview(p);}}>{n} · {p+1}</button>)}
+      <p><label><input type="checkbox" checked={single} onChange={e=>setSingle(e.target.checked)} /> {t("No chapters")}</label></p>
+      {error && <p role="alert">{error}</p>}
+      <button type="button" className="btn btn-small" disabled={busy} onClick={()=>{setText(initial.map(([n,p])=>n+" "+(p+1)).join("\n"));setSingle(false);dialog.current?.close();}}>{t("Cancel")}</button>
+      <button type="button" className="btn" disabled={busy||(!single&&!valid)} onClick={()=>void save()}>{t("Save")}</button>
+    </dialog>
+  </>;
 }

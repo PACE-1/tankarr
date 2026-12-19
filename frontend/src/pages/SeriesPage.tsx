@@ -947,7 +947,7 @@ export default function SeriesPage({ id }: { id: string }) {
         onRetireDuplicates={(book) => void previewDuplicateRetirement(book)}
         onChooseBookCover={setVolumeCover}
         bookCoverUrl={(book) => volumeArtwork(manga, book.volume)?.artwork_url ?? null}
-        renderChapterRows={(chapters, book) => chapters.map((chapter) => {
+        renderChapterRows={(chapters, book) => chapters.filter(chapter => !("reader_alternate" in chapter && chapter.reader_alternate)).map((chapter) => {
           const best = chapter.releases.length ? preferredRelease(chapter.releases, manga.preferred_source_key) : undefined;
           const downloaded = chapter.releases.find((release) => release.id === chapter.open_release_id)
             ?? chapter.releases.find((release) => release.downloaded);

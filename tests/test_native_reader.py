@@ -604,3 +604,98 @@ def test_reader_owned_chapter_filter_preserves_language_and_excludes_candidates(
             client.get(path, params={"downloaded_only": True, "language": "fr"}).json()
             == []
         )
+
+
+def test_reader_index_review_and_opt_in(tmp_path):
+    app, db = seed_reader(tmp_path)
+    with TestClient(app) as client:
+        wait_for_library(client)
+        assert not client.get("/api/settings").json()["reader_auto_index"]["value"]
+        assert (
+            client.put("/api/settings", json={"reader_auto_index": True}).status_code
+            == 200
+        )
+        path = "/api/reader/books/book-1"
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=? WHERE id='book-1'",
+                ("a" * 64,),
+            )
+        assert client.get("/api/reader/index").json()["pending"] >= 1
+        data = {"revision": "b" * 64, "sections": [["1", 0], ["2", 1]]}
+        assert client.put(path + "/index", json=data).status_code == 409
+        data["revision"] = client.get(path).json()["index_revision"]
+        assert (
+            client.put(
+                path + "/index", json={**data, "sections": [["2", 2]]}
+            ).status_code
+            == 422
+        )
+        assert client.put(path + "/index", json=data).status_code == 200
+        assert client.get(path).json()["chapter_span"] == "1–2"
+        assert client.get("/api/reader/index").json()["indexed"] == 1
+        assert (
+            client.put("/api/settings", json={"reader_auto_index": False}).status_code
+            == 200
+        )
+        assert client.get(path).json()["chapter_span"] == "1–2"
+        assert not db.reader_bookmark("series-1")
+
+
+def test_only_verified_duplicate_editions_are_omitted_from_sequence(tmp_path):
+    import json
+
+    app, db = seed_reader(tmp_path)
+    with TestClient(app) as client:
+        wait_for_library(client)
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=? WHERE id='book-1'",
+                ("c" * 64,),
+            )
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=?,release_unit='chapter',volume=NULL,chapter='22' WHERE id='book-2'",
+                ("d" * 64,),
+            )
+        entry = {
+            "pages": 2,
+            "sections": [["19", 0]],
+            "release_id": "book-1",
+            "alternates": [{"release_id": "book-2", "sha256": "d" * 64}],
+        }
+        (tmp_path / "data" / "reader-index.json").write_text(
+            json.dumps({"c" * 64: entry})
+        )
+        assert client.get("/api/reader/books/book-1").json()["next_release_id"] is None
+        assert (
+            len(client.get("/api/manga/series-1/chapters?downloaded_only=true").json())
+            == 1
+        )
+        assert len(client.get("/api/manga/series-1/chapters").json()) == 2
+        assert client.get("/api/reader/books/book-2").status_code == 200
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=? WHERE id='book-2'",
+                ("e" * 64,),
+            )
+        assert (
+            client.get("/api/reader/books/book-1").json()["next_release_id"] == "book-2"
+        )
+
+
+def test_ocr_conflicts_require_review_and_offsets_are_corrected():
+    from tankarr.reader_scan import discover
+
+    pages = {
+        1: "Chapter 3   Start    4\nChapter 4   Wedding    22",
+        5: "Chapter 3",
+        23: "Chapter 22",
+    }
+    proposal = discover(30, lambda i: pages.get(i, ""))
+    assert proposal == {"source": "review", "suggested": [["3", 5], ["4", 23]]}
+    pages[23] = "Chapter 4"
+    assert discover(30, lambda i: pages.get(i, "")) == {
+        "source": "ocr",
+        "sections": [["3", 5], ["4", 23]],
+    }
+    assert discover(2, lambda i: "Chapter 183") == {"source": "review"}

@@ -1385,6 +1385,8 @@ export type ReaderLink = {
 };
 
 export type ChapterNavigation = {
+  index_revision?: string;
+  index_suggestions?: [string,number][];
   chapter_span?: string;
   chapter_markers?: { number: string; page_index: number }[];
 };

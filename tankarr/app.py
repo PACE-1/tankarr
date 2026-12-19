@@ -154,6 +154,7 @@ from tankarr.read_model_cache import (
     next_publication,
 )
 from tankarr.reader_discovery import discover_reader as discover_local_reader
+from tankarr.reader_scan import run_indexer
 from tankarr.readers import READER_LABELS, effective_reader_kind, resolve_reader_link
 from tankarr.readonly_catalogue import match_catalogue
 from tankarr.readonly_libraries import (
@@ -2320,6 +2321,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lifecycle_tasks.extend(
                 [
                     initialization_task,
+                    asyncio.create_task(
+                        run_indexer(settings, database, initialization_task),
+                        name="tankarr-chapter-index",
+                    ),
                     asyncio.create_task(library_maintenance_loop()),
                     asyncio.create_task(
                         translation_strip_loop(), name="tankarr-translation-strips"
@@ -4288,7 +4293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         try:
             manga = database.get_manga(manga_id)
-            from tankarr.reader_index import indexes, navigation
+            from tankarr.reader_index import alternate_ids, indexes, navigation
 
             rows = database.list_chapters(
                 manga_id,
@@ -4296,6 +4301,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 downloaded_only=downloaded_only,
             )
             entries = indexes(settings.data_dir)
+            if downloaded_only:
+                hidden = alternate_ids(rows, entries)
+                rows = [r for r in rows if r["id"] not in hidden]
             for row in rows:
                 nav = navigation(row, entries)
                 if nav:

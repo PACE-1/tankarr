@@ -445,6 +445,7 @@ scanned and up to date.
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
 | `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
@@ -609,3 +610,22 @@ atomic replacement. Refresh the series or reopen the book to see the changes.
 The reader ignores mismatched counts, invalid offsets and changed archive
 digests. The index affects navigation only. It never marks chapters as owned,
 changes Wanted or writes a bookmark.
+
+### Chapter review
+
+Settings → Reader → Chapter index shows progress and books awaiting review.
+Open a book and choose Edit index. Enter one chapter and its one-based reader
+page per line, separated by a space. Verify the page in the book before saving.
+The reader accepts OCR results automatically only when sequential entries from
+a contents page agree with the corresponding chapter headings. Unconfirmed
+proposals stay out of navigation until reviewed. Books with no chapters can
+be marked as such. Local results are stored in `reader-scans.json` in the
+data directory. The container includes Tesseract. Without it, non-container
+installations still use embedded metadata and manual review.
+
+To exclude an individually verified alternate chapter from the reading
+sequence, add an `alternates` array to the owning volume in `reader-index.json`.
+Each object identifies an exact `release_id` and full `sha256` for the
+alternate. Both copies must be owned in the same series and language.
+Changing either file invalidates the association. The alternate remains
+accessible directly. This does not alter acquisition or bookmarks.

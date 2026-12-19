@@ -9,7 +9,7 @@ from typing import Any
 from tankarr.assembly_provenance import proven_assembly
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=6)
 def _load(path: Path, revision: tuple[int, int, int]) -> dict:
     if revision[2] > 16 * 1024 * 1024:
         return {}
@@ -20,13 +20,50 @@ def _load(path: Path, revision: tuple[int, int, int]) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def indexes(directory: Path) -> dict:
-    path = directory / "reader-index.json"
+def _file_index(path: Path) -> dict:
     try:
         stat = path.stat()
     except OSError:
         return {}
     return _load(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+
+
+def indexes(directory: Path) -> dict:
+    return {
+        **_file_index(directory / "reader-index.json"),
+        **_file_index(directory / "reader-scans.json"),
+    }
+
+
+def alternate_ids(releases, entries):
+    owned = {
+        r["id"]: r for r in releases if r.get("downloaded") and r.get("library_path")
+    }
+    hidden = set()
+    for volume in owned.values():
+        entry = entries.get(volume.get("library_sha256"))
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("alternates"), list)
+            or not navigation(volume, entries)
+        ):
+            continue
+        for match in entry["alternates"]:
+            if not isinstance(match, dict) or not isinstance(
+                match.get("release_id"), str
+            ):
+                continue
+            chapter = owned.get(match["release_id"])
+            if (
+                chapter
+                and chapter.get("release_unit") == "chapter"
+                and chapter.get("manga_id") == volume.get("manga_id")
+                and chapter.get("language") == volume.get("language")
+                and re.fullmatch("[a-f0-9]{64}", str(match.get("sha256")))
+                and chapter.get("library_sha256") == match["sha256"]
+            ):
+                hidden.add(chapter["id"])
+    return hidden
 
 
 def navigation(
@@ -38,6 +75,9 @@ def navigation(
     if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
         return {}
     count = release.get("pages") if pages is None else pages
+    stored = entries.get(digest)
+    if pages is None and type(count) is int and count <= 0 and isinstance(stored, dict):
+        count = stored.get("pages")
     if type(count) is not int or count < 1:
         return {}
     entry = entries.get(digest)

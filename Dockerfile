@@ -32,6 +32,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # installed. unar stays as a fallback and for lsar's structured page index.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-ita \
         curl \
         fontconfig \
         fonts-dejavu-core \
