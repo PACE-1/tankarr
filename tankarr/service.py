@@ -418,6 +418,7 @@ class TankarrService:
         self._mutation_lock = asyncio.Lock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
+        self.import_artwork: Callable[[str, str], Awaitable[None]] | None = None
         self._komga_refresh_post_scan: (
             Callable[[], Awaitable[dict[str, Any]]] | None
         ) = None
@@ -826,6 +827,27 @@ class TankarrService:
             )
             return self.database.get_manga(saved["id"])
 
+    async def _fill_import_artwork(self, manga: dict, chapter: dict) -> None:
+        """Cover failures must never cause a committed book to be imported twice."""
+        volume = chapter.get("volume")
+        if (
+            self.import_artwork is None
+            or volume in (None, "")
+            or chapter.get("chapter") not in (None, "")
+            or chapter.get("provider") == "assembled"
+            or chapter.get("assembled_from")
+        ):
+            return
+        try:
+            await self.import_artwork(str(manga["id"]), str(volume))
+        except Exception as exc:  # noqa: BLE001 - book publication already succeeded
+            logger.warning(
+                "Could not fill artwork for series %s volume %s (%s)",
+                manga["id"],
+                volume,
+                type(exc).__name__,
+            )
+
     async def publish_local_import(
         self,
         manga: dict[str, Any],
@@ -848,6 +870,7 @@ class TankarrService:
                 cover_source,
             )
         already_imported = bool(result.pop("_already_imported", False))
+        await self._fill_import_artwork(manga, result["chapter"])
         if not already_imported:
             await self.notifier.chapter_imported(manga, result["chapter"])
         return result
@@ -998,6 +1021,7 @@ class TankarrService:
             )
             manga = self.database.get_manga(manga_id)
         already_imported = bool(result.pop("_already_imported", False))
+        await self._fill_import_artwork(manga, result["chapter"])
         if result.get("assembly_retirement"):
             result["assembly_retirement"][
                 "komga_scan"
@@ -9188,6 +9212,7 @@ class TankarrService:
                     result_path=destination,
                     language_evidence=evidence,
                 )
+            await self._fill_import_artwork(manga, chapter)
             await self.notifier.chapter_imported(manga, chapter)
         except RecoveryBlocked:
             async with self._mutation_lock:
@@ -9368,6 +9393,7 @@ class TankarrService:
                 language_evidence=evidence,
             )
         manga = self.database.get_manga(str(job["manga_id"]))
+        await self._fill_import_artwork(manga, chapter)
         await self.notifier.chapter_imported(manga, chapter)
 
     def _published_import_matches_persisted_hash(

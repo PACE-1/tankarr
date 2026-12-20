@@ -516,7 +516,9 @@ def test_manual_language_confirmation_overrides_ocr_script_false_positive(
 
 def test_browser_upload_imports_a_volume_into_the_selected_series(tmp_path: Path):
     selected = tmp_path / "selected.cbz"
-    make_volume_zip(selected)
+    cover = io.BytesIO()
+    Image.new("RGB", (640, 960), "teal").save(cover, format="PNG")
+    make_volume_zip(selected, payload=cover.getvalue())
     settings = Settings(
         data_dir=tmp_path / "data",
         library_dir=tmp_path / "library",
@@ -582,6 +584,13 @@ def test_browser_upload_imports_a_volume_into_the_selected_series(tmp_path: Path
         assert wait_for_import(client)["errors"] == []
 
         detail = client.get("/api/manga/selected-series").json()
+        assert client.get(detail["artwork_url"]).status_code == 200
+        volume = next(
+            row for row in detail["volume_metadata"] if row["volume_key"] == "3"
+        )
+        assert client.get(volume["artwork_url"]).status_code == 200
+        assert volume["data"]["artwork_source"] == "local"
+        assert not app.state.database.get_series_artwork_preference("selected-series")
         imported = [item for item in detail["chapters"] if item["provider"] == "manual"]
         assert len(imported) == 1
         assert imported[0]["volume"] == "3"

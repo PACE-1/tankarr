@@ -512,6 +512,14 @@ empty library uses the configured templates from the start.
 Every CBZ carries a
 `ComicInfo.xml` with the canonical series and book data, the series folder holds
 `cover.jpg`, and each book can have a poster next to it with the same name.
+
+After a whole volume arrives, Tankarr fills missing library artwork from
+a poster next to the book or, if absent, the first image in the CBZ. A
+series without artwork gets a separate automatic copy. Existing covers
+take precedence. Check the preview when a book opens on a credits page
+or a spread. You can upload the correct cover for that volume separately.
+This runs on import, without rescanning the rest of the library.
+
 When Tankarr writes ComicInfo, it includes available writer, penciller, inker,
 colorist, letterer, cover artist, editor and translator credits. Volumes and
 comic issues use their own credits when supplied. Manga chapters use series

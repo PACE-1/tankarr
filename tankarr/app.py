@@ -643,6 +643,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     artwork_thumbnails = ArtworkThumbnailCache(
         settings.data_dir / "metadata" / "thumbnails"
     )
+    service.import_artwork = metadata.fill_import_artwork
     service.set_komga_refresh_post_scan(lambda: metadata.sync_all_to_komga(force=False))
     worker = DownloadWorker(database, service)
     release_sources = ReleaseSourceManager(

@@ -3066,3 +3066,63 @@ async def test_manual_ended_freezes_automatic_metadata_and_reset_resumes(tmp_pat
         service.enrich_series.assert_awaited_once_with("manga-1", force=False)
     finally:
         await service.stop()
+
+
+@pytest.mark.asyncio
+async def test_import_covers_leave_manual_art_and_other_volumes_alone(tmp_path: Path):
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    _add_volume_file(settings, database)
+    _add_volume_file(settings, database, volume="2", color="pink")
+    metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
+    try:
+        await metadata.upload_series_artwork(
+            "manga-1", image_bytes((640, 960), color="blue")
+        )
+        pinned = await metadata.upload_volume_artwork(
+            "manga-1", "1", image_bytes((640, 960), color="green")
+        )
+        series = database.get_series_metadata("manga-1")
+        for volume in ("1", "2", "2"):
+            await metadata.fill_import_artwork("manga-1", volume)
+        assert database.get_series_metadata("manga-1") == series
+        first, second = database.list_volume_metadata("manga-1")
+        assert first["artwork_sha256"] == pinned["artwork_sha256"]
+        assert first["data"]["artwork_selection_mode"] == "manual"
+        assert (
+            second["artwork_sha256"]
+            and second["artwork_sha256"] != first["artwork_sha256"]
+        )
+        assert second["data"]["artwork_source"] == "local"
+    finally:
+        await metadata.stop()
+
+
+@pytest.mark.asyncio
+async def test_import_cover_respects_padded_catalogue_number_and_series_url(
+    tmp_path: Path,
+):
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database, cover_url="https://example.test/cover.jpg")
+    _add_volume_file(settings, database)
+    database.save_volume_metadata(
+        "manga-1",
+        "01",
+        {"title": "First book"},
+        artwork_path=None,
+        artwork_sha256=None,
+        artwork_media_type=None,
+    )
+    metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
+    try:
+        await metadata.fill_import_artwork("manga-1", "1")
+        (saved,) = database.list_volume_metadata("manga-1")
+        assert saved["volume_key"] == "01" and saved["data"]["title"] == "First book"
+        assert saved["artwork_sha256"]
+        assert database.get_series_metadata("manga-1") is None
+    finally:
+        await metadata.stop()
