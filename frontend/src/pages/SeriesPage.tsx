@@ -925,7 +925,7 @@ export default function SeriesPage({ id }: { id: string }) {
         key={`series-units:${manga.id}`}
         data={units}
         ongoing={publication.key === "continuing" || publication.key === "hiatus"}
-        isComic={manga.category_override === "comic" || manga.metadata?.content_kind === "comic"}
+        isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
         busy={busy}
         monitoringLocked={manga.library_status_override === "up_to_date"}
         readerLabel={readerLink?.label ?? "reader"}
@@ -956,7 +956,7 @@ export default function SeriesPage({ id }: { id: string }) {
           return <ChapterRows
             key={chapter.key}
             chapter={chapter}
-            isComic={manga.category_override === "comic" || manga.metadata?.content_kind === "comic"}
+            isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
             best={best}
             downloaded={downloaded}
             readerBook={chapter.open_release_id ? readerBooks.get(chapter.open_release_id) : undefined}
