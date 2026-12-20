@@ -7,6 +7,7 @@ from tankarr.metadata.kitsu import KitsuMetadataSource
 from tankarr.metadata.mangabaka import MangaBakaMetadataSource
 from tankarr.metadata.mangadex import MangaDexMetadataSource
 from tankarr.metadata.mangaupdates import MangaUpdatesMetadataSource
+from tankarr.metadata.metron import MetronMetadataSource
 from tankarr.metadata.myanimelist import MyAnimeListMetadataSource
 from tankarr.metadata.openlibrary import OpenLibraryMetadataSource
 
@@ -25,6 +26,7 @@ def build_metadata_sources(settings: Settings) -> list[MetadataSource]:
     MangaDex and Open Library are volume-only catalogues: they never affect
     series identity, and supply official volume covers and edition metadata
     (ISBN, page count, publication year) for owned and catalogue volumes.
+    Metron is an optional comic-only catalogue for Western comics.
     """
 
     spine: MetadataSource = MangaBakaMetadataSource(settings)
@@ -42,7 +44,8 @@ def build_metadata_sources(settings: Settings) -> list[MetadataSource]:
         MangaDexMetadataSource(settings),
         OpenLibraryMetadataSource(settings),
     ]
-    return [spine, *followers, *volume_catalogues]
+    comic_sources: list[MetadataSource] = [MetronMetadataSource(settings)]
+    return [spine, *followers, *volume_catalogues, *comic_sources]
 
 
 __all__ = ["MetadataSource", "build_metadata_sources"]
