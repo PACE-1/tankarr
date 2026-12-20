@@ -9,6 +9,7 @@ import re
 import tempfile
 import uuid
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
@@ -30,7 +31,7 @@ from tankarr.catalogue_consensus import AGREED, corroborate
 from tankarr.chapter_map import canonical_label, entries_from_releases
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
-from tankarr.database import Database, utc_now
+from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
 from tankarr.komga import KomgaClient
 from tankarr.metadata import MetadataSource
 from tankarr.metadata.base import (
@@ -56,6 +57,10 @@ from tankarr.metadata.publications import (
 )
 from tankarr.providers.base import Provider, ProviderHTTP
 from tankarr.reading_direction import infer_reading_direction
+from tankarr.readonly_libraries import (
+    AdoptedBookUnavailable,
+    adopted_book_location_with_root,
+)
 from tankarr.series_summary import automatic_updates_paused
 
 AUTO_MATCH_THRESHOLD = 0.86
@@ -2645,7 +2650,64 @@ class MetadataService:
                 continue
 
         if not contenders:
-            return cached
+            if cached is not None:
+                return cached
+            local_series = await asyncio.to_thread(
+                self._local_series_cover_candidate, manga
+            )
+            if local_series is None:
+                return None
+            try:
+                prepared = await asyncio.to_thread(
+                    self.artwork.prepare_bytes,
+                    bytes(local_series["content"]),
+                    trusted_local=True,
+                )
+                quality = self._artwork_quality(
+                    str(local_series["source"]),
+                    prepared,
+                    work_type=work_type,
+                    entity_kind="series",
+                )
+                candidate_id = _json_hash(
+                    {
+                        "source": str(local_series["source"]),
+                        "identifier": str(local_series["identifier"]),
+                    }
+                )[:24]
+                stored = await asyncio.to_thread(
+                    self.artwork.store_prepared,
+                    manga["id"],
+                    f"series-candidate-{candidate_id}",
+                    prepared,
+                )
+                contenders.append(
+                    {
+                        "source": str(local_series["source"]),
+                        "url": None,
+                        "origin_url": None,
+                        "identifier": str(local_series["identifier"]),
+                        "reported_width": int(prepared["source_width"]),
+                        "reported_height": int(prepared["source_height"]),
+                        **stored,
+                        "candidate_id": candidate_id,
+                        "prepared": prepared,
+                        "quality": quality,
+                        "score": round(float(quality["score"]), 3),
+                        "source_priority": int(quality["source_priority"]),
+                        "source_url": str(local_series["identifier"]),
+                    }
+                )
+                signature = self._artwork_candidate_signature(
+                    [
+                        {
+                            "source": str(local_series["source"]),
+                            "identifier": str(local_series["identifier"]),
+                        }
+                    ]
+                )
+            except Exception:  # noqa: BLE001 - a bad local cover must not break enrichment
+                return None
         automatic = max(contenders, key=self._artwork_selection_key)
         persisted = self.database.replace_series_artwork_candidates(
             manga["id"],
@@ -2944,39 +3006,238 @@ class MetadataService:
             saved = True
         return saved
 
+    @classmethod
+    def _front_cover_index_from_comic_info(cls, archive: zipfile.ZipFile) -> int | None:
+        info_entry = next(
+            (
+                item
+                for item in archive.infolist()
+                if not item.is_dir()
+                and Path(item.filename).name.casefold() == "comicinfo.xml"
+                and 0 < item.file_size <= 512 * 1024
+            ),
+            None,
+        )
+        if info_entry is None:
+            return None
+        try:
+            raw = archive.read(info_entry)
+            if b"<!ENTITY" in raw.upper():
+                return None
+            root = ET.fromstring(raw)
+        except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile, RuntimeError):
+            return None
+        for page in root.iter():
+            tag = page.tag.rsplit("}", 1)[-1].casefold()
+            if tag != "page":
+                continue
+            page_type = str(page.attrib.get("Type") or "").casefold()
+            if "frontcover" not in page_type:
+                continue
+            try:
+                index = int(str(page.attrib.get("Image") or "").strip())
+            except ValueError:
+                continue
+            if index >= 0:
+                return index
+        return None
+
+    @classmethod
+    def _extract_archive_cover(
+        cls, chapter: dict[str, Any], path: Path, file_format: str
+    ) -> dict[str, Any] | None:
+        try:
+            if file_format == "folder":
+                entries = sorted(
+                    (
+                        entry
+                        for entry in path.iterdir()
+                        if not entry.name.startswith(".")
+                        and not entry.is_symlink()
+                        and entry.is_file()
+                        and entry.suffix.casefold() in IMAGE_SUFFIXES
+                    ),
+                    key=lambda entry: cls._natural_artwork_key(entry.name),
+                )
+                for entry in entries:
+                    stat_info = entry.stat()
+                    if 0 < stat_info.st_size <= MAX_LOCAL_ARTWORK_BYTES:
+                        content = entry.read_bytes()
+                        digest = hashlib.sha256(content).hexdigest()[:16]
+                        return {
+                            "source": "local",
+                            "content": content,
+                            "identifier": f"local-volume:{chapter['id']}:{digest}",
+                        }
+                return None
+            with zipfile.ZipFile(path) as archive:
+                images = sorted(
+                    (
+                        item
+                        for item in archive.infolist()
+                        if not item.is_dir()
+                        and not item.filename.startswith("__MACOSX")
+                        and not Path(item.filename).name.startswith(".")
+                        and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
+                        and 0 < item.file_size <= MAX_LOCAL_ARTWORK_BYTES
+                    ),
+                    key=lambda item: cls._natural_artwork_key(item.filename),
+                )
+                if not images:
+                    return None
+                front_index = cls._front_cover_index_from_comic_info(archive)
+                chosen = (
+                    images[front_index]
+                    if front_index is not None and 0 <= front_index < len(images)
+                    else images[0]
+                )
+                content = archive.read(chosen)
+            digest = str(chapter.get("library_sha256") or "")[:16]
+            if not digest:
+                digest = hashlib.sha256(content).hexdigest()[:16]
+            return {
+                "source": "local",
+                "content": content,
+                "identifier": f"local-volume:{chapter['id']}:{digest}",
+            }
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+            return None
+
     def _local_volume_cover_candidate(
         self, manga: dict[str, Any], volume: str
     ) -> dict[str, Any] | None:
-        for chapter, path in self._volume_books(manga, volume):
-            try:
-                with zipfile.ZipFile(path) as archive:
-                    images = sorted(
-                        (
-                            item
-                            for item in archive.infolist()
-                            if not item.is_dir()
-                            and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
-                            and 0 < item.file_size <= MAX_LOCAL_ARTWORK_BYTES
-                        ),
-                        key=lambda item: self._natural_artwork_key(item.filename),
-                    )
-                    if not images:
-                        continue
-                    content = archive.read(images[0])
-                digest = str(chapter.get("library_sha256") or "")[:16]
-                return {
-                    "source": "local",
-                    "content": content,
-                    "identifier": f"local-volume:{chapter['id']}:{digest}",
-                }
-            except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
-                continue
+        for chapter, path, _root, file_format in self._readable_volume_books(
+            manga, volume
+        ):
+            candidate = self._extract_archive_cover(chapter, path, file_format)
+            if candidate is not None:
+                return candidate
         return None
+
+    def _local_series_cover_candidate(
+        self, manga: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Fallback series poster extracted read-only from the first owned/adopted book."""
+        releases = [
+            chapter
+            for chapter in self.database.list_all_chapters(manga["id"])
+            if chapter.get("downloaded")
+            and (
+                chapter.get("library_path")
+                or str(chapter.get("provider") or "") == ADOPTED_PROVIDER
+            )
+        ]
+        if not releases:
+            return None
+        releases.sort(
+            key=lambda ch: (
+                ch.get("chapter") not in (None, ""),
+                self._number_sort_key(str(ch.get("volume") or ch.get("chapter") or "")),
+                str(ch.get("provider") or "") == ADOPTED_PROVIDER,
+                str(ch.get("language") or "")
+                != str(manga.get("preferred_language") or ""),
+                str(ch["id"]),
+            )
+        )
+        try:
+            library_root = self.settings.library_dir.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            library_root = None
+        for chapter in releases:
+            resolved = self._resolve_readable_book(chapter, library_root)
+            if resolved is None:
+                continue
+            path, root, file_format = resolved
+            if file_format != "folder":
+                sidecar = self._read_volume_sidecar(path, root)
+                if sidecar is not None:
+                    return {
+                        "source": "local",
+                        "content": sidecar["content"],
+                        "identifier": f"local-series-sidecar:{chapter['id']}:{sidecar['sha256'][:16]}",
+                    }
+            extracted = self._extract_archive_cover(chapter, path, file_format)
+            if extracted is not None:
+                return {
+                    **extracted,
+                    "identifier": extracted["identifier"].replace(
+                        "local-volume:", "local-series:", 1
+                    ),
+                }
+        return None
+
+    @staticmethod
+    def _matches_publication_key(chapter: dict[str, Any], volume: str) -> bool:
+        if volume.startswith("issue:"):
+            target = volume[len("issue:") :]
+            raw_chapter = str(chapter.get("chapter") or "")
+            if raw_chapter == target:
+                return True
+            target_label = canonical_label(target)
+            return bool(target_label and canonical_label(raw_chapter) == target_label)
+        if chapter.get("chapter") not in (None, ""):
+            return False
+        raw_volume = str(chapter.get("volume") or "")
+        if raw_volume == volume:
+            return True
+        target_label = canonical_label(volume)
+        return bool(target_label and canonical_label(raw_volume) == target_label)
+
+    def _resolve_readable_book(
+        self, chapter: dict[str, Any], library_root: Path | None
+    ) -> tuple[Path, Path, str] | None:
+        if str(chapter.get("provider") or "") == ADOPTED_PROVIDER:
+            try:
+                return adopted_book_location_with_root(
+                    self.database, str(chapter["id"])
+                )
+            except AdoptedBookUnavailable:
+                return None
+        if library_root is None:
+            return None
+        path = self._confined_volume_archive(chapter, library_root)
+        if path is None:
+            return None
+        return path, library_root, "zip"
+
+    def _readable_volume_books(
+        self, manga: dict[str, Any], volume: str
+    ) -> list[tuple[dict[str, Any], Path, Path, str]]:
+        """Readable managed and adopted books for one volume or comic issue."""
+        candidates = [
+            chapter
+            for chapter in self.database.list_all_chapters(manga["id"])
+            if self._matches_publication_key(chapter, volume)
+            and chapter.get("downloaded")
+            and (
+                chapter.get("library_path")
+                or str(chapter.get("provider") or "") == ADOPTED_PROVIDER
+            )
+        ]
+        candidates.sort(
+            key=lambda chapter: (
+                str(chapter.get("provider") or "") == ADOPTED_PROVIDER,
+                str(chapter.get("language") or "")
+                != str(manga.get("preferred_language") or ""),
+                str(chapter["id"]),
+            )
+        )
+        try:
+            library_root = self.settings.library_dir.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            library_root = None
+        books: list[tuple[dict[str, Any], Path, Path, str]] = []
+        for chapter in candidates:
+            resolved = self._resolve_readable_book(chapter, library_root)
+            if resolved is not None:
+                path, root, file_format = resolved
+                books.append((chapter, path, root, file_format))
+        return books
 
     def _volume_books(
         self, manga: dict[str, Any], volume: str
     ) -> list[tuple[dict[str, Any], Path]]:
-        """Downloaded volume archives for one book, preferred language first."""
+        """Managed library volume archives for one book, preferred language first."""
 
         candidates = [
             chapter
@@ -2985,6 +3246,7 @@ class MetadataService:
             and chapter.get("chapter") in (None, "")
             and chapter.get("downloaded")
             and chapter.get("library_path")
+            and str(chapter.get("provider") or "") != ADOPTED_PROVIDER
         ]
         candidates.sort(
             key=lambda chapter: (
@@ -3025,21 +3287,18 @@ class MetadataService:
         return path
 
     def _volume_cover_files(self, manga: dict[str, Any], volume: str) -> dict[str, Any]:
-        books = self._volume_books(manga, volume)
+        books = self._readable_volume_books(manga, volume)
         sidecar = None
-        try:
-            root = self.settings.library_dir.resolve(strict=True)
-        except (FileNotFoundError, OSError):
-            root = None
-        if root is not None:
-            for _chapter, path in books:
-                sidecar = self._read_volume_sidecar(path, root)
-                if sidecar is not None:
-                    break
+        for _chapter, path, root, file_format in books:
+            if file_format == "folder":
+                continue
+            sidecar = self._read_volume_sidecar(path, root)
+            if sidecar is not None:
+                break
         reassembled = any(
             str(chapter.get("provider") or "") == "assembled"
             or chapter.get("assembled_from")
-            for chapter, _path in books
+            for chapter, _path, _root, _fmt in books
         )
         return {"sidecar": sidecar, "reassembled": reassembled}
 

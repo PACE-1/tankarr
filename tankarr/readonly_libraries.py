@@ -1160,12 +1160,14 @@ def _entry_size(current: os.stat_result) -> int:
     return 0 if stat.S_ISDIR(current.st_mode) else int(current.st_size)
 
 
-def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, str]:
-    """Where an adopted book can be read now, or why it cannot.
+def adopted_book_location_with_root(
+    database: Database, chapter_id: str
+) -> tuple[Path, Path, str]:
+    """Resolve an adopted book to ``(path, root, format)`` strictly read-only.
 
-    The book is opened read-only from its original path, confined to its root
-    with no symbolic link on the way. A root that is not mounted, a missing
-    file and a format the reader does not stream are reported as such.
+    The book is opened from its original path, confined to its root with no
+    symbolic link on the way. A root that is not mounted, a missing file and a
+    format the reader does not stream are reported as ``AdoptedBookUnavailable``.
     """
 
     with database.connect() as connection:
@@ -1195,8 +1197,9 @@ def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, st
             f"this book is a {file_format.upper()} file",
         )
     try:
-        path = ReadOnlyLibraries._confined(root, str(row["relative_path"]))
-    except ReadOnlyLibraryError as exc:
+        resolved_root = root.resolve(strict=True)
+        path = ReadOnlyLibraries._confined(resolved_root, str(row["relative_path"]))
+    except (OSError, ReadOnlyLibraryError) as exc:
         raise AdoptedBookUnavailable(403, str(exc)) from exc
     try:
         info = path.lstat()
@@ -1207,6 +1210,13 @@ def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, st
         raise AdoptedBookUnavailable(
             404, "The adopted file is missing from its read-only library"
         )
+    return path, resolved_root, file_format
+
+
+def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, str]:
+    """Where an adopted book can be read now, or why it cannot."""
+
+    path, _root, file_format = adopted_book_location_with_root(database, chapter_id)
     return path, file_format
 
 
