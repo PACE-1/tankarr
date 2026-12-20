@@ -723,6 +723,13 @@ const SECTIONS: SectionDef[] = [
         kind: "boolean",
       },
       {
+        key: "reader_confirm_ocr",
+        label: msg("Publish confirmed OCR matches"),
+        hint: msg("With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review."),
+        kind: "boolean",
+        visibleWhen: { key: "reader_index_workers", equals: "true" },
+      },
+      {
         key: "reader_display_mode",
         label: msg("Default reading mode"),
         hint: msg("Automatic uses series metadata and page shape. Manga turns pages from right to left; webtoons scroll vertically."),

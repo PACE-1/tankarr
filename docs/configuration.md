@@ -447,6 +447,7 @@ scanned and up to date.
 | --- | --- | --- |
 | `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
 | `TANKARR_READER_INDEX_WORKERS` | `false` | Settings → Reader → External chapter review workers. Allow trusted workers to propose chapters for unresolved volumes. Requires automatic indexing. See [running workers](#running-chapter-review-workers). |
+| `TANKARR_READER_CONFIRM_OCR` | `false` | Settings → Reader → Publish confirmed OCR matches. Requires automatic indexing and external review workers. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
 | `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
@@ -672,5 +673,13 @@ the suggested positions against the pages in the Reader before saving. An
 empty or ambiguous result leaves the previous suggestion intact. If OCR found
 no proposals, a vision worker may try that volume once. Completed
 proposals persist per file revision, even across restarts. A changed file or
-a manual decision invalidates a late result. Workers never approve a book,
-mark it as a single story or change reading progress.
+a manual decision invalidates a late result. Workers cannot mark a book as a single story or change reading progress.
+
+**Publish confirmed OCR matches** is optional and off by default. It applies
+to new scans where the server located every heading except one interior
+chapter, found no competing number at that position, and measured a constant
+page offset across a consecutive contents list. A trusted Tesseract worker
+must then scan the whole volume and report exactly the same chapter numbers
+and reader pages. The server publishes the index only on full agreement.
+Existing reviews without this evidence, conflicts, gaps at either end and
+all vision proposals stay in review. This never edits pages or archives.

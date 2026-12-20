@@ -77,12 +77,13 @@ def recognize(image, language):
         check=True,
         env={**os.environ, "OMP_THREAD_LIMIT": "1"},
     )
-    numbers = [
-        m[1]
-        for line in result.stdout.decode("utf8", "replace").splitlines()
-        if (m := _heading.match(line))
-    ]
-    return numbers[0] if len(numbers) == 1 else None
+    text = result.stdout.decode("utf8", "replace")
+    numbers = [m[1] for line in text.splitlines() if (m := _heading.match(line))]
+    if len(numbers) != 1:
+        return None
+    if re.search(r"(?i)\b(?:end|fine|contents|indice|sommario)\b", text):
+        return None
+    return numbers[0]
 
 
 def run_one(client, model=None):
@@ -123,7 +124,8 @@ def run_one(client, model=None):
         ):
             sections = []
         client.post(
-            ROOT + "/proposal", json={**lease, "sections": sections}
+            ROOT + "/proposal",
+            json={**lease, "sections": sections, "complete_ocr": not model},
         ).raise_for_status()
         return True
     except Exception:  # noqa: BLE001 - do not leak HTTP or image contents

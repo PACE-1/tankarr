@@ -864,3 +864,134 @@ def test_worker_timeout_failure_backoff_and_retry(tmp_path, monkeypatch):
         assert claim() is None
         clock.monotonic.return_value += 901
         assert claim()["id"] == old["id"]
+
+
+def test_only_interior_ocr_miss_with_stable_offsets_can_be_confirmed():
+    from tankarr.reader_scan import discover
+
+    pages = {
+        0: "Chapter 1 A 4\nChapter 2 B 14\nChapter 3 C 24",
+        4: "Chapter 1",
+        24: "Chapter 3",
+    }
+
+    def scan():
+        return discover(32, lambda p: pages.get(p, ""))
+
+    assert scan() == {
+        "source": "review",
+        "suggested": [["1", 4], ["2", 14], ["3", 24]],
+        "confirm_page": 14,
+    }
+    pages[14] = "Chapter 183"
+    assert "confirm_page" not in scan()
+    del pages[14]
+    pages[25] = pages.pop(24)
+    assert "confirm_page" not in scan()
+    pages[14] = "Chapter 2"
+    del pages[25]
+    assert "confirm_page" not in scan()
+
+
+@pytest.mark.parametrize(
+    "engine,enabled,full,changed,publish",
+    [
+        ("ocr", True, True, False, True),
+        ("vision", True, True, False, False),
+        ("ocr", False, True, False, False),
+        ("ocr", True, False, False, False),
+        ("ocr", True, True, True, False),
+    ],
+)
+def test_review_queue_confirms_only_complete_ocr(
+    tmp_path, engine, enabled, full, changed, publish
+):
+    from tankarr.reader_index import indexes
+    from tankarr.reader_scan import persist
+    from tankarr.reader_workers import ReviewQueue
+
+    settings = Mock(
+        data_dir=tmp_path,
+        restored_safe_mode=False,
+        reader_auto_index=True,
+        reader_index_workers=True,
+        reader_confirm_ocr=enabled,
+    )
+    db = Mock()
+    row = dict(
+        id="book",
+        library_sha256="b" * 64,
+        downloaded=True,
+        release_unit="volume",
+        pages=34,
+    )
+    db.get_chapter.return_value = row
+    expected = [["1", 4], ["2", 14], ["3", 24]]
+    assert persist(
+        tmp_path, row, {"source": "review", "suggested": expected, "confirm_page": 14}
+    )
+    queue = ReviewQueue(settings, db)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr("tankarr.reader_workers.inventory", lambda db: [row])
+        job = queue.claim(engine)
+    sections = [["1", 4], ["2", 15], ["3", 24]] if changed else expected
+    result = queue.update({**job, "sections": sections, "complete_ocr": full})
+    assert result["review"] is not publish
+    entry = indexes(tmp_path)[row["library_sha256"]]
+    if publish:
+        assert entry["source"] == "ocr" and entry["sections"] == expected
+    else:
+        assert entry["source"] == "review" and "sections" not in entry
+
+
+def test_worker_full_pass_confirms_server_contents_in_reader(tmp_path, monkeypatch):
+    from tankarr import index_worker
+    from tankarr.reader_scan import discover, persist
+
+    app, db = seed_reader(tmp_path, sizes=((80, 120),) * 11)
+    with zipfile.ZipFile(db.get_chapter("book-1")["library_path"], "a") as archive:
+        for i in range(11, 20):
+            archive.writestr(f"page-{i}.jpg", image_bytes((80, 120), "white"))
+    first = {
+        0: "Chapter 1 A 2\nChapter 2 B 6\nChapter 3 C 10",
+        1: "Chapter 1",
+        9: "Chapter 3",
+    }
+    with TestClient(app) as client:
+        wait_for_library(client)
+        assert not client.get("/api/settings").json()["reader_confirm_ocr"]["value"]
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=? WHERE id='book-1'",
+                ("c" * 64,),
+            )
+        row = db.get_chapter("book-1")
+        assert persist(
+            app.state.settings.data_dir, row, discover(11, lambda i: first.get(i, ""))
+        )
+        assert (
+            client.put(
+                "/api/settings",
+                json={
+                    "reader_auto_index": True,
+                    "reader_index_workers": True,
+                    "reader_confirm_ocr": True,
+                },
+            ).status_code
+            == 200
+        )
+        path = "/api/reader/books/book-1"
+        assert not client.get(path).json().get("chapter_markers")
+        full = {**first, 5: "Chapter 2"}
+        pages = iter(range(11))
+        monkeypatch.setattr(
+            index_worker.subprocess,
+            "run",
+            lambda *a, **kw: Mock(stdout=full.get(next(pages), "").encode()),
+        )
+        assert index_worker.run_one(client)
+        assert client.get(path).json()["chapter_markers"] == [
+            {"number": str(i + 1), "page_index": p} for i, p in enumerate([1, 5, 9])
+        ]
+        assert not db.reader_bookmark("series-1")
+        assert not index_worker.run_one(client)

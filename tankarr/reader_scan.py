@@ -188,7 +188,7 @@ def discover(count, read):
             continue
         offset = 0
         proposed = []
-        exact = True
+        missing = []
         for num, p in printed:
             found = None
             for delta in (0, 1, -1, 2, -2, 3, -3, 4, -4):
@@ -209,16 +209,31 @@ def discover(count, read):
                     offset = found - p
                     break
             if found is None:
-                exact = False
+                missing.append(len(proposed))
             proposed.append([num, found if found is not None else p + offset])
         if ordered(proposed) and all(0 <= p < count for _, p in proposed):
             continuous = all(
                 float(b) - float(a) == 1
                 for (a, _), (b, _) in zip(proposed, proposed[1:])
             )
-            if exact and continuous:
+            if not missing and continuous:
                 return {"sections": proposed, "source": "ocr"}
-            return {"suggested": proposed, "source": "review"}
+            review = {"suggested": proposed, "source": "review"}
+            # Only a single blank between two independently located headings
+            # can be confirmed by a full second pass. Never repair a conflict.
+            if (
+                continuous
+                and len(missing) == 1
+                and 0 < missing[0] < len(proposed) - 1
+                and proposed[0][1] > i
+                and len({a[1] - b[1] for a, b in zip(proposed, printed)}) == 1
+            ):
+                page = proposed[missing[0]][1]
+                if page in cache and not any(
+                    _heading.match(line) for line in cache[page].splitlines()
+                ):
+                    review["confirm_page"] = page
+            return review
     return {"source": "review"}
 
 

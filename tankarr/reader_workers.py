@@ -133,10 +133,27 @@ class ReviewQueue:
             ):
                 raise HTTPException(422, "Invalid proposed chapters")
             proposal = {**item, "worker": engine}
-            if sections:
+            if (
+                engine == "ocr"
+                and self.settings.reader_confirm_ocr
+                and payload.get("complete_ocr") is True
+                and not item.get("worker")
+                and len(sections) >= 3
+                and sections == item.get("suggested")
+                and item.get("confirm_page") in [p for _, p in sections[1:-1]]
+                and all(
+                    a.isdecimal() and b.isdecimal() and int(b) == int(a) + 1
+                    for (a, _), (b, _) in zip(sections, sections[1:])
+                )
+            ):
+                proposal = {"source": "ocr", "sections": sections, "worker": engine}
+            elif sections:
                 proposal["suggested"] = sections
             row["pages"] = item["pages"]
             if not persist(self.settings.data_dir, row, proposal, expected_review=item):
                 raise HTTPException(409, "Review changed")
             del self.leases[digest]
-            return {"review": True, "suggested": bool(proposal.get("suggested"))}
+            return {
+                "review": proposal["source"] == "review",
+                "suggested": bool(proposal.get("suggested")),
+            }
