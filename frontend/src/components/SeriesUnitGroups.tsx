@@ -221,10 +221,11 @@ function QuickTargetSearch({
   </form>;
 }
 
-export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, ...actions }: GroupActions & {
+export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, isComic = false, ...actions }: GroupActions & {
   data: SeriesUnits;
   onSetBoundaries: () => void;
   ongoing?: boolean;
+  isComic?: boolean;
 }) {
   const form: "volumes" | "chapters" = data.form ?? (data.books.length ? "volumes" : "chapters");
   const preference = data.preference ?? "volumes";
@@ -256,9 +257,9 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
     const ownedBooks = orderedRows(data.books.filter((book) => book.owned), order);
     const chapterFilesComplete = ownedBooks.length > 0 && all.length > 0 && onDisk === all.length;
     const hideBooks = (ongoing && all.length > 0) || chapterFilesComplete;
-    return <section aria-label={t("Series chapters")}>
+    return <section aria-label={isComic ? t("Series issues") : t("Series chapters")}>
       <div className="toolbar">
-        <h2>{t("Chapters")}</h2>
+        <h2>{isComic ? t("Issues") : t("Chapters")}</h2>
         <div className="toolbar-group">
           <label>{t("Show")} <select className="input" aria-label={t("Filter series units")} value={filter} onChange={(event) => setFilter(event.target.value as UnitFilter)}>
             <option value="all">{t("All")}</option><option value="missing">{t("Missing")}</option><option value="downloaded">{t("Downloaded")}</option><option value="monitored">{t("Monitored")}</option>
@@ -270,7 +271,7 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
         </div>
       </div>
       <p className="muted small units-summary">
-        {t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
+        {isComic ? t("{onDisk} of {total} issues on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" }) : t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
         {data.catalogue_volume_count || data.catalogue_chapter_count ? <>{" · "}{t("Catalogue:")}{data.catalogue_volume_count ? ` ${tn(data.catalogue_volume_count, "{count} book", "{count} books")}` : ""}{data.catalogue_volume_count && data.catalogue_chapter_count ? " ·" : ""}{data.catalogue_chapter_count ? ` ${tn(data.catalogue_chapter_count, "{count} chapter", "{count} chapters")}` : ""}</> : null}
       </p>
       {!hideBooks ? <CompletenessSummary data={data} /> : null}

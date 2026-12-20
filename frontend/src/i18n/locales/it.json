@@ -2011,5 +2011,10 @@
   "Quick search unit number": "Numero di unità per ricerca rapida",
   "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
   "Find": "Trova",
-  "Catalogue:": "Catalogo:"
+  "Catalogue:": "Catalogo:",
+  "Series issues": "Albi della serie",
+  "Issues": "Albi",
+  "{onDisk} of {total} issues on disk{reason}.": "{onDisk} di {total} albi su disco{reason}.",
+  "Annual #{number}": "Annual #{number}",
+  "Issue #{number}": "Albo #{number}"
 }
