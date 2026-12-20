@@ -699,3 +699,168 @@ def test_ocr_conflicts_require_review_and_offsets_are_corrected():
         "sections": [["3", 5], ["4", 23]],
     }
     assert discover(2, lambda i: "Chapter 183") == {"source": "review"}
+
+
+def setup_review(app, db, client):
+    from tankarr.reader_scan import persist
+
+    wait_for_library(client)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE chapter_release SET library_sha256=? WHERE id='book-1'", ("a" * 64,)
+        )
+    row = db.get_chapter("book-1")
+    persist(app.state.settings.data_dir, row, {"source": "review"})
+    assert (
+        client.put(
+            "/api/settings",
+            json={"reader_auto_index": True, "reader_index_workers": True},
+        ).status_code
+        == 200
+    )
+
+
+def test_review_worker_opt_in_lease_and_manual_priority(tmp_path):
+    app, db = seed_reader(tmp_path)
+    root = "/api/reader/index"
+    with TestClient(app) as client:
+        wait_for_library(client)
+        assert not client.get("/api/settings").json()["reader_index_workers"]["value"]
+        assert client.post(root + "/claim", json={"engine": "ocr"}).status_code == 409
+        setup_review(app, db, client)
+        job = client.post(root + "/claim", json={"engine": "ocr"}).json()
+        assert job["pages"] == 2
+        assert client.post(root + "/claim", json={"engine": "vision"}).json() is None
+        assert (
+            client.post(root + "/proposal", json={**job, "heartbeat": True}).status_code
+            == 200
+        )
+        for bad in [[["1", 2]], [["2", 0], ["1", 1]], [["1", False]], [["abc", 0]]]:
+            assert (
+                client.post(
+                    root + "/proposal", json={**job, "sections": bad}
+                ).status_code
+                == 422
+            )
+        assert (
+            client.post(
+                root + "/proposal", json={**job, "lease": "invalid", "sections": []}
+            ).status_code
+            == 409
+        )
+        path = "/api/reader/books/book-1"
+        assert (
+            client.put(
+                path + "/index", json={**job, "sections": [["3", 0]]}
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                root + "/proposal", json={**job, "sections": [["4", 0]]}
+            ).status_code
+            == 409
+        )
+        assert client.get(path).json()["chapter_span"] == "3"
+
+
+def test_worker_vision_proposals_never_publish_or_move_progress(tmp_path, monkeypatch):
+    import httpx
+
+    from tankarr import index_worker
+
+    app, db = seed_reader(tmp_path)
+    labels = iter(["8", "9"])
+
+    def ollama(url, **kwargs):
+        assert url == "http://127.0.0.1:11434/api/chat"
+        assert "headers" not in kwargs and kwargs["trust_env"] is False
+        assert kwargs["json"]["messages"][0]["images"]
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"message": {"content": '{"chapter":"' + next(labels) + '"}'}},
+        )
+
+    monkeypatch.setattr(index_worker.httpx, "post", ollama)
+    with TestClient(app) as client:
+        setup_review(app, db, client)
+        assert index_worker.run_one(client, "fixture-vision")
+        assert not index_worker.run_one(client, "fixture-vision")
+        book = client.get("/api/reader/books/book-1").json()
+        assert book["index_suggestions"] == [["8", 0], ["9", 1]]
+        assert not book.get("chapter_markers")
+        assert not db.reader_bookmark("series-1")
+        assert client.get("/api/reader/index").json()["review"][0]["worker"] == "vision"
+
+
+def test_worker_stale_revision_and_disabled_queue(tmp_path):
+    app, db = seed_reader(tmp_path)
+    root = "/api/reader/index"
+    with TestClient(app) as client:
+        setup_review(app, db, client)
+        job = client.post(root + "/claim", json={"engine": "ocr"}).json()
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE chapter_release SET library_sha256=? WHERE id='book-1'",
+                ("b" * 64,),
+            )
+        assert (
+            client.post(root + "/proposal", json={**job, "sections": []}).status_code
+            == 409
+        )
+        assert (
+            client.put("/api/settings", json={"reader_auto_index": False}).status_code
+            == 200
+        )
+        assert client.post(root + "/claim", json={"engine": "ocr"}).status_code == 409
+
+
+def test_worker_ocr_miss_can_be_reviewed_by_vision_once(tmp_path):
+    app, db = seed_reader(tmp_path)
+    root = "/api/reader/index"
+    with TestClient(app) as client:
+        setup_review(app, db, client)
+        for engine in ("ocr", "vision"):
+            job = client.post(root + "/claim", json={"engine": engine}).json()
+            assert job["id"] == "book-1"
+            assert (
+                client.post(
+                    root + "/proposal", json={**job, "sections": []}
+                ).status_code
+                == 200
+            )
+            assert client.post(root + "/claim", json={"engine": engine}).json() is None
+        assert client.get(root).json()["single"] == 0
+        assert client.get(root).json()["review"][0]["suggested"] is False
+
+
+def test_worker_timeout_failure_backoff_and_retry(tmp_path, monkeypatch):
+    from tankarr import reader_workers
+
+    app, db = seed_reader(tmp_path)
+    root = "/api/reader/index"
+    clock = Mock()
+    clock.monotonic.return_value = 1
+    monkeypatch.setattr(reader_workers, "time", clock)
+    with TestClient(app) as client:
+        setup_review(app, db, client)
+
+        def claim():
+            return client.post(root + "/claim", json={"engine": "ocr"}).json()
+
+        old = claim()
+        clock.monotonic.return_value += 601
+        job = claim()
+        assert old["lease"] != job["lease"]
+        assert (
+            client.post(root + "/proposal", json={**old, "sections": []}).status_code
+            == 409
+        )
+        assert (
+            client.post(root + "/proposal", json={**job, "failed": True}).status_code
+            == 200
+        )
+        assert claim() is None
+        clock.monotonic.return_value += 901
+        assert claim()["id"] == old["id"]

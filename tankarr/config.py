@@ -342,6 +342,7 @@ class Settings(BaseSettings):
     # tankarr | auto | komga | kavita | stump | grimmory | url | none.
     # The built-in reader needs no second catalogue or synchronization job.
     reader_auto_index: bool = False
+    reader_index_workers: bool = False
     reader_kind: str = "auto"
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
     # is a continuous vertical strip.

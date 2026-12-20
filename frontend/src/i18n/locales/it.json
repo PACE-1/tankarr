@@ -1,4 +1,7 @@
 {
+  "External chapter review workers": "Worker esterni per la revisione dei capitoli",
+  "Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader.": "Consenti ai worker autorizzati di controllare i volumi incerti. Richiede indicizzazione automatica e un worker in esecuzione. Conferma le proposte nel Reader.",
+  "No proposal": "Nessuna proposta",
   "Automatic chapter indexing": "Indicizzazione automatica dei capitoli",
   "Scan existing and new volumes locally. Check uncertain OCR results before publishing chapter jumps. Turning this off keeps saved indexes.": "Analizza in locale i volumi presenti e futuri. Verifica le proposte OCR incerte prima di attivare i salti. Disattivando la funzione conservi gli indici salvati.",
   "Chapter index": "Indice dei capitoli",

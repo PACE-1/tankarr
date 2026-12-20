@@ -27,14 +27,20 @@ _heading = re.compile(
 )
 
 
-def persist(directory, row, proposal, *, manual=False):
+def persist(directory, row, proposal, *, manual=False, expected_review=None):
     """Replace one revision atomically. An automatic scan never wins over an edit."""
     with _writer:
         target = directory / "reader-scans.json"
         records = json.loads(target.read_bytes()) if target.exists() else {}
         digest = row["library_sha256"]
-        if not manual and digest in records:
-            return
+        if expected_review is not None:
+            if (
+                records.get(digest) != expected_review
+                or expected_review.get("source") != "review"
+            ):
+                return False
+        elif not manual and digest in records:
+            return False
         records[digest] = {**proposal, "release_id": row["id"], "pages": row["pages"]}
         raw = json.dumps(records, separators=(",", ":")).encode()
         if len(raw) > 16 * 1024 * 1024:
@@ -48,6 +54,7 @@ def persist(directory, row, proposal, *, manual=False):
                 os.replace(name, target)
             finally:
                 name.unlink(missing_ok=True)
+        return True
 
 
 def inventory(database):
@@ -55,7 +62,7 @@ def inventory(database):
         return [
             dict(row)
             for row in conn.execute(
-                """SELECT c.id,c.manga_id,c.volume,c.provider,c.library_sha256,c.pages,
+                """SELECT c.id,c.manga_id,c.volume,c.provider,c.language,c.library_sha256,c.pages,
             c.assembled_from,c.release_unit,c.downloaded,coalesce(m.title_override,m.title) series
             FROM chapter_release c JOIN manga m ON m.id=c.manga_id
             WHERE c.downloaded=1 AND c.release_unit='volume' AND c.library_path IS NOT NULL
