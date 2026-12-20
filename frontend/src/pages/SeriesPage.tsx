@@ -925,6 +925,7 @@ export default function SeriesPage({ id }: { id: string }) {
         key={`series-units:${manga.id}`}
         data={units}
         ongoing={publication.key === "continuing" || publication.key === "hiatus"}
+        isComic={manga.category_override === "comic" || manga.metadata?.content_kind === "comic"}
         busy={busy}
         monitoringLocked={manga.library_status_override === "up_to_date"}
         readerLabel={readerLink?.label ?? "reader"}
@@ -955,6 +956,7 @@ export default function SeriesPage({ id }: { id: string }) {
           return <ChapterRows
             key={chapter.key}
             chapter={chapter}
+            isComic={manga.category_override === "comic" || manga.metadata?.content_kind === "comic"}
             best={best}
             downloaded={downloaded}
             readerBook={chapter.open_release_id ? readerBooks.get(chapter.open_release_id) : undefined}
@@ -1909,6 +1911,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
 
 function ChapterRows({
   chapter,
+  isComic = false,
   best,
   downloaded,
   readerBook,
@@ -1926,6 +1929,7 @@ function ChapterRows({
   onInteractiveSearch,
 }: {
   chapter: SeriesUnitChapter;
+  isComic?: boolean;
   best: Chapter | undefined;
   downloaded: Chapter | undefined;
   readerBook: ReaderBookLink | undefined;
@@ -2025,7 +2029,15 @@ function ChapterRows({
         </td>
         <td className="col-chapter">
           <span className="chapter-label">
-            {chapter.chapter ? t("Chapter {number}", { number: chapter.chapter }) : chapter.volume ? t("Volume {number}", { number: chapter.volume }) : t("Book")}
+            {chapter.chapter
+              ? isComic
+                ? /^annual\s+/i.test(chapter.chapter)
+                  ? t("Annual #{number}", { number: chapter.chapter.replace(/^annual\s+#?/i, "") })
+                  : t("Issue #{number}", { number: chapter.chapter })
+                : t("Chapter {number}", { number: chapter.chapter })
+              : chapter.volume
+                ? t("Volume {number}", { number: chapter.volume })
+                : t("Book")}
           </span>
           {downloaded?.pages && downloaded.pages > 0 ? (
             <span className="muted small chapter-subtitle"> · {tn(downloaded.pages, "{count} page", "{count} pages")}</span>

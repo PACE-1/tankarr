@@ -178,10 +178,11 @@ function CompletenessSummary({ data }: { data: SeriesUnits }) {
   </p>;
 }
 
-export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, ...actions }: GroupActions & {
+export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, isComic = false, ...actions }: GroupActions & {
   data: SeriesUnits;
   onSetBoundaries: () => void;
   ongoing?: boolean;
+  isComic?: boolean;
 }) {
   const form: "volumes" | "chapters" = data.form ?? (data.books.length ? "volumes" : "chapters");
   const preference = data.preference ?? "volumes";
@@ -213,9 +214,9 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
     const ownedBooks = orderedRows(data.books.filter((book) => book.owned), order);
     const chapterFilesComplete = ownedBooks.length > 0 && all.length > 0 && onDisk === all.length;
     const hideBooks = ongoing || chapterFilesComplete;
-    return <section aria-label={t("Series chapters")}>
+    return <section aria-label={isComic ? t("Series issues") : t("Series chapters")}>
       <div className="toolbar">
-        <h2>{t("Chapters")}</h2>
+        <h2>{isComic ? t("Issues") : t("Chapters")}</h2>
         <div className="toolbar-group">
           <label>{t("Show")} <select className="input" aria-label={t("Filter series units")} value={filter} onChange={(event) => setFilter(event.target.value as UnitFilter)}>
             <option value="all">{t("All")}</option><option value="missing">{t("Missing")}</option><option value="downloaded">{t("Downloaded")}</option><option value="monitored">{t("Monitored")}</option>
@@ -225,7 +226,7 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
           </select></label>
         </div>
       </div>
-      <p className="muted small units-summary">{t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}</p>
+      <p className="muted small units-summary">{isComic ? t("{onDisk} of {total} issues on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" }) : t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}</p>
       {!hideBooks ? <CompletenessSummary data={data} /> : null}
       {!hideBooks && ownedBooks.length > 0 ? <section className="volume-section" aria-label={t("Readable books")}>
         <header className="volume-header"><h2>{t("Books on disk")}</h2><span className="muted small">{t("Open a book to read chapters stored inside it.")}</span></header>
