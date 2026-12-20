@@ -446,6 +446,12 @@ class ArtworkStore:
             "books.googleusercontent.com",
             ".googleusercontent.com",
         ),
+        "mangadex": ("uploads.mangadex.org",),
+        "openlibrary": (
+            "covers.openlibrary.org",
+            "archive.org",
+            ".archive.org",
+        ),
     }
 
     def __init__(self, settings: Settings):
@@ -2414,20 +2420,140 @@ class MetadataService:
             if is_comic
             else None
         )
+        bulk_volume_sources = [
+            source
+            for source in self.sources
+            if source.configured
+            and source.supports_volumes
+            and source.name != "comicvine"
+            and not (is_comic and source.name == "mangadex")
+        ]
         previous_by_volume = {
             item["volume_key"]: item
             for item in self.database.list_volume_metadata(manga["id"])
         }
+        stored_volume_records = [
+            item
+            for item in self.database.list_metadata_source_records(manga["id"])
+            if item["entity_type"] in {"volume", "issue"}
+        ]
         cached_comicvine = (
             {
                 item["entity_key"]: item
-                for item in self.database.list_metadata_source_records(manga["id"])
+                for item in stored_volume_records
                 if item["source"] == "comicvine"
-                and item["entity_type"] in {"volume", "issue"}
             }
             if is_comic
             else {}
         )
+        cached_by_source: dict[str, dict[str, dict[str, Any]]] = {}
+        for item in stored_volume_records:
+            cached_by_source.setdefault(str(item["source"]), {})[
+                str(item["entity_key"])
+            ] = item
+
+        lookup_external_ids = dict(canonical.get("external_ids") or {})
+        if str(manga.get("provider") or "").casefold() == "mangadex" and manga.get(
+            "external_id"
+        ):
+            lookup_external_ids.setdefault("mangadex", str(manga["external_id"]))
+        lookup_series = {
+            **canonical,
+            "external_ids": lookup_external_ids,
+            "preferred_language": manga.get("preferred_language") or "en",
+        }
+
+        bulk_matches_by_key: dict[str, list[dict[str, Any]]] = {}
+        bulk_source_status: dict[str, dict[str, Any]] = {}
+        for source in bulk_volume_sources:
+            cached_map = cached_by_source.get(source.name, {})
+            owned_keys = set(publications.keys())
+            all_owned_cached = bool(cached_map) and (
+                not owned_keys or owned_keys.issubset(cached_map.keys())
+            )
+            if not force and all_owned_cached:
+                bulk_source_status[source.name] = {"state": "cached", "error": None}
+                for key, item in cached_map.items():
+                    data = item.get("data")
+                    if isinstance(data, dict):
+                        bulk_matches_by_key.setdefault(key, []).append(data)
+                continue
+            try:
+                fetched = await source.list_volumes(lookup_series)
+                if fetched:
+                    bulk_source_status[source.name] = {
+                        "state": "matched",
+                        "error": None,
+                    }
+                else:
+                    bulk_source_status[source.name] = {
+                        "state": "no_match",
+                        "error": None,
+                    }
+                for item in fetched:
+                    number = str(
+                        item.get("volume_number") or item.get("issue_number") or ""
+                    ).strip()
+                    if not number:
+                        continue
+                    kind = (
+                        "issue"
+                        if str(item.get("entity_kind") or "").casefold() == "issue"
+                        else "volume"
+                    )
+                    key = f"issue:{number}" if kind == "issue" else number
+                    self._persist_source_match(
+                        manga["id"],
+                        item,
+                        0.95 if source.name == "mangadex" else 0.85,
+                        f"Matched {source.label} volume {number}",
+                        entity_type=kind,
+                        entity_key=key,
+                    )
+                    bulk_matches_by_key.setdefault(key, []).append(item)
+            except Exception as exc:  # noqa: BLE001 - retain other volume sources
+                bulk_source_status[source.name] = {
+                    "state": "cached" if cached_map else "error",
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                }
+                for key, item in cached_map.items():
+                    data = item.get("data")
+                    if isinstance(data, dict):
+                        bulk_matches_by_key.setdefault(key, []).append(data)
+
+        # Include catalogue-matched unowned volumes (up to catalogue volume_count
+        # or 200) so missing volumes get official covers and edition metadata too.
+        max_catalogue_volumes = min(
+            self._positive_integer(canonical.get("volume_count")) or 200,
+            200,
+        )
+        for key, items in bulk_matches_by_key.items():
+            if key in publications or not items:
+                continue
+            sample = items[0]
+            kind = (
+                "issue"
+                if key.startswith("issue:")
+                or str(sample.get("entity_kind") or "").casefold() == "issue"
+                else "volume"
+            )
+            number = key[6:] if key.startswith("issue:") else key
+            if kind == "volume":
+                try:
+                    if float(number) > max_catalogue_volumes:
+                        continue
+                except ValueError:
+                    continue
+            publications[key] = {"key": key, "number": number, "kind": kind}
+
+        ordered_publications = sorted(
+            publications.values(),
+            key=lambda item: (
+                item["kind"] == "issue",
+                self._number_sort_key(item["number"]),
+            ),
+        )
+
         output: list[dict[str, Any]] = []
         for publication in ordered_publications:
             key = publication["key"]
@@ -2480,52 +2606,135 @@ class MetadataService:
                     source_state = "cached" if cached else "error"
                     source_error = f"{type(exc).__name__}: {exc}"[:500]
 
+            bulk_matches = list(bulk_matches_by_key.get(key, []))
+            all_matches: list[dict[str, Any]] = [
+                *([] if matched is None else [matched]),
+                *bulk_matches,
+            ]
+            if matched is None and bulk_matches:
+                matched = bulk_matches[0]
+                confidence = 0.95 if str(matched.get("source")) == "mangadex" else 0.85
+
             default_title = (
                 f"Issue {number}" if entity_kind == "issue" else f"Volume {number}"
             )
-            matched_creators = (matched or {}).get("creators") or []
-            matched_authors = (matched or {}).get("authors") or []
+            chosen_title = next(
+                (
+                    str(item.get("issue_title") or "").strip()
+                    for item in all_matches
+                    if str(item.get("issue_title") or "").strip()
+                    and str(item.get("issue_title") or "").strip().casefold()
+                    != default_title.casefold()
+                ),
+                None,
+            ) or (
+                str((matched or {}).get("issue_title") or "").strip() or default_title
+            )
+            matched_creators = next(
+                (item.get("creators") for item in all_matches if item.get("creators")),
+                [],
+            )
+            matched_authors = next(
+                (item.get("authors") for item in all_matches if item.get("authors")),
+                [],
+            )
+            merged_links: list[dict[str, Any]] = []
+            seen_link_urls: set[str] = set()
+            for item in all_matches:
+                for link in item.get("links") or []:
+                    url = str(link.get("url") or "")
+                    if url and url not in seen_link_urls:
+                        seen_link_urls.add(url)
+                        merged_links.append(link)
+            merged_external_ids = {
+                str(item["source"]): str(item["external_id"])
+                for item in all_matches
+                if item.get("source") and item.get("external_id")
+            }
+            merged_source_status: dict[str, dict[str, Any]] = {}
+            if is_comic:
+                merged_source_status["comicvine"] = {
+                    "state": source_state,
+                    "error": source_error,
+                }
+            for source_name, status_entry in bulk_source_status.items():
+                has_match = any(
+                    str(item.get("source")) == source_name for item in bulk_matches
+                )
+                merged_source_status[source_name] = {
+                    "state": (
+                        "matched"
+                        if has_match and status_entry["state"] != "cached"
+                        else status_entry["state"]
+                    ),
+                    "error": status_entry["error"],
+                }
+
             volume_data = {
                 "number": number,
                 "entity_kind": entity_kind,
-                "title": (matched or {}).get("issue_title") or default_title,
-                "description": (matched or {}).get("description") or "",
+                "title": chosen_title,
+                "description": next(
+                    (
+                        str(item.get("description") or "")
+                        for item in all_matches
+                        if item.get("description")
+                    ),
+                    "",
+                ),
                 "authors": matched_authors or canonical.get("authors") or [],
                 "creators": matched_creators or canonical.get("creators") or [],
-                "publisher": (matched or {}).get("publisher")
+                "publisher": next(
+                    (
+                        item.get("publisher")
+                        for item in all_matches
+                        if item.get("publisher")
+                    ),
+                    None,
+                )
                 or canonical.get("publisher"),
-                "release_date": (matched or {}).get("release_date"),
-                "isbn": (matched or {}).get("isbn"),
-                "page_count": (matched or {}).get("page_count"),
+                "release_date": next(
+                    (
+                        item.get("release_date")
+                        for item in all_matches
+                        if item.get("release_date")
+                    ),
+                    None,
+                ),
+                "isbn": next(
+                    (item.get("isbn") for item in all_matches if item.get("isbn")),
+                    None,
+                ),
+                "page_count": next(
+                    (
+                        item.get("page_count")
+                        for item in all_matches
+                        if item.get("page_count")
+                    ),
+                    None,
+                ),
                 "genres": _unique_strings(
                     [
                         *(canonical.get("genres") or []),
-                        *((matched or {}).get("genres") or []),
+                        *(
+                            genre
+                            for item in all_matches
+                            for genre in (item.get("genres") or [])
+                        ),
                     ]
                 ),
-                "links": (matched or {}).get("links") or [],
-                "external_ids": (
-                    {str(matched["source"]): str(matched["external_id"])}
-                    if matched
-                    else {}
-                ),
+                "links": merged_links,
+                "external_ids": merged_external_ids,
                 "match_confidence": confidence if matched else None,
-                "source_status": (
-                    {
-                        "comicvine": {
-                            "state": source_state,
-                            "error": source_error,
-                        }
-                    }
-                    if is_comic
-                    else {}
-                ),
+                "source_status": merged_source_status,
             }
             previous = previous_by_volume.get(key)
+            extra_matches = [item for item in all_matches if item is not matched]
             artwork = await self._select_volume_artwork(
                 manga,
                 key,
                 matched,
+                extra_matches=extra_matches,
                 previous=previous,
                 force=force,
             )
@@ -2690,6 +2899,7 @@ class MetadataService:
         volume: str,
         matched: dict[str, Any] | None,
         *,
+        extra_matches: list[dict[str, Any]] | None = None,
         previous: dict[str, Any] | None,
         force: bool,
         respect_manual: bool = True,
@@ -2713,16 +2923,21 @@ class MetadataService:
         if respect_manual and self._is_manual_artwork(cached):
             return cached
         candidates: list[dict[str, Any]] = []
-        cover = (matched or {}).get("cover") or {}
-        url = str(cover.get("url") or "")
-        if url:
-            candidates.append(
-                {
-                    "source": str(matched["source"]),
-                    "url": url,
-                    "identifier": url,
-                }
-            )
+        seen_urls: set[str] = set()
+        for match_item in [matched, *(extra_matches or [])]:
+            if not isinstance(match_item, dict):
+                continue
+            cover = match_item.get("cover") or {}
+            url = str(cover.get("url") or "")
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                candidates.append(
+                    {
+                        "source": str(match_item["source"]),
+                        "url": url,
+                        "identifier": url,
+                    }
+                )
         # A book rebuilt from chapters starts on a story page. When a poster
         # already sits beside that CBZ, keep it instead of that page.
         skip_archive_page = bool(files.get("reassembled") and sidecar is not None)
@@ -5587,6 +5802,7 @@ class MetadataService:
             "mangaupdates",
             "anilist",
             "myanimelist",
+            "mangadex",
         }:
             return False, f"{source.label} is not used for confirmed western comics"
         return True, ""
@@ -5603,8 +5819,9 @@ class MetadataService:
         if entity_kind == "volume":
             return {
                 "comicvine": 60,
+                "mangadex": 58,
+                "openlibrary": 52,
                 "local": 28,
-                "mangadex": 27,
                 "suwayomi": 26,
                 "mangapill": 24,
                 "myanimelist": 20,
