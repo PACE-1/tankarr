@@ -1721,3 +1721,30 @@ def test_library_keeps_ambiguous_files_apart_from_known_books(tmp_path):
     assert {
         (group["items"][0]["volume"], group["items"][0]["chapter"]) for group in groups
     } == {("1", None), (None, None)}
+
+
+def test_scan_ignores_sidecar_images_next_to_archives_and_keeps_leaf_folders(tmp_path):
+    series_dir = tmp_path / "Sidecar Series"
+    for volume in range(1, 5):
+        make_volume_zip(series_dir / f"Sidecar Series v{volume:02d}.cbz")
+        (series_dir / f"Sidecar Series v{volume:02d}.jpg").write_bytes(PNG)
+    leaf_dir = tmp_path / "Leaf Series" / "Chapter 01"
+    leaf_dir.mkdir(parents=True)
+    for page in range(1, 5):
+        (leaf_dir / f"{page:03d}.png").write_bytes(PNG)
+    (leaf_dir / "credits").mkdir()
+    (leaf_dir / "credits" / "readme.txt").write_text("credits")
+
+    groups = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)["groups"]
+    by_title = {group["title"]: group["items"] for group in groups}
+    assert sorted(by_title) == ["Leaf Series", "Sidecar Series"]
+    assert [item["volume"] for item in by_title["Sidecar Series"]] == [
+        "1",
+        "2",
+        "3",
+        "4",
+    ]
+    assert [
+        (item["kind"], item["chapter"], item["images"])
+        for item in by_title["Leaf Series"]
+    ] == [("folder", "01", 4)]
