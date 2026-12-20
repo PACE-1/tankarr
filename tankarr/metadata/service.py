@@ -441,6 +441,10 @@ class ArtworkStore:
             "comicvine1.cbsistatic.com",
             "static.comicvine.com",
         ),
+        "metron": (
+            "static.metron.cloud",
+            "metron.cloud",
+        ),
         "google_books": (
             "books.google.com",
             "books.googleusercontent.com",
@@ -1691,6 +1695,7 @@ class MetadataService:
             "mangaupdates": 10,
             "anilist": 15,
             "myanimelist": 20,
+            "metron": 25,
             "comicvine": 30,
             # Google Books is intentionally last: for manga it is an edition
             # fallback only after both specialist work catalogues had a chance
@@ -2405,7 +2410,7 @@ class MetadataService:
                 (
                     source
                     for source in self.sources
-                    if source.name == "comicvine"
+                    if source.name in {"metron", "comicvine"}
                     and source.configured
                     and source.supports_volumes
                 ),
@@ -2418,11 +2423,12 @@ class MetadataService:
             item["volume_key"]: item
             for item in self.database.list_volume_metadata(manga["id"])
         }
+        comic_source_name = comicvine.name if comicvine is not None else "comicvine"
         cached_comicvine = (
             {
                 item["entity_key"]: item
                 for item in self.database.list_metadata_source_records(manga["id"])
-                if item["source"] == "comicvine"
+                if item["source"] in {"metron", "comicvine"}
                 and item["entity_type"] in {"volume", "issue"}
             }
             if is_comic
@@ -2468,7 +2474,7 @@ class MetadataService:
                         )
                     else:
                         self.database.delete_metadata_source_records(
-                            manga["id"], source="comicvine", entity_key=key
+                            manga["id"], source=comic_source_name, entity_key=key
                         )
                         matched = None
                         confidence = 0.0
@@ -2512,7 +2518,7 @@ class MetadataService:
                 "match_confidence": confidence if matched else None,
                 "source_status": (
                     {
-                        "comicvine": {
+                        comic_source_name: {
                             "state": source_state,
                             "error": source_error,
                         }
@@ -5066,6 +5072,7 @@ class MetadataService:
         is_comic = str(work_type or record.get("work_type") or "").casefold() == "comic"
         if is_comic:
             return {
+                "metron": 145,
                 "comicvine": 140,
                 "local": 100,
                 "mangaupdates": 70,
@@ -5505,6 +5512,18 @@ class MetadataService:
     ) -> dict[str, Any]:
         """Classify the work family from trusted origin/catalogue evidence."""
 
+        category_override = str(manga.get("category_override") or "").strip().casefold()
+        if category_override:
+            override_kind = cls._content_kind_for_type(category_override)
+            if override_kind:
+                return {
+                    "kind": override_kind,
+                    "subtype": category_override.title(),
+                    "source": "category_override",
+                    "confidence": 1.0,
+                    "reason": f"operator category override is {category_override}",
+                }
+
         provider = str(manga.get("provider") or "").casefold()
         corroborated_origin = cls._corroborated_asian_origin(records)
         if corroborated_origin:
@@ -5518,6 +5537,7 @@ class MetadataService:
             }
         by_source = {str(record.get("source") or ""): record for record in records}
         for source in (
+            "metron",
             "mangabaka",
             "mangaupdates",
             "anilist",
@@ -5589,6 +5609,8 @@ class MetadataService:
             "myanimelist",
         }:
             return False, f"{source.label} is not used for confirmed western comics"
+        if kind in {"manga", "webtoon", "book"} and source.name == "metron":
+            return False, f"{source.label} is only used for western and European comics"
         return True, ""
 
     @classmethod
@@ -5602,6 +5624,7 @@ class MetadataService:
         source = source.casefold().split("/", 1)[0]
         if entity_kind == "volume":
             return {
+                "metron": 62,
                 "comicvine": 60,
                 "local": 28,
                 "mangadex": 27,
@@ -5622,6 +5645,7 @@ class MetadataService:
             }.get(source, 18)
         if str(work_type or "").casefold() == "comic":
             return {
+                "metron": 42,
                 "comicvine": 36,
                 "local": 26,
                 "suwayomi": 24,

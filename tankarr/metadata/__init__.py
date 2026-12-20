@@ -6,6 +6,7 @@ from tankarr.metadata.base import MetadataSource
 from tankarr.metadata.kitsu import KitsuMetadataSource
 from tankarr.metadata.mangabaka import MangaBakaMetadataSource
 from tankarr.metadata.mangaupdates import MangaUpdatesMetadataSource
+from tankarr.metadata.metron import MetronMetadataSource
 from tankarr.metadata.myanimelist import MyAnimeListMetadataSource
 
 
@@ -32,7 +33,8 @@ def build_metadata_sources(settings: Settings) -> list[MetadataSource]:
         # Exact identifier only. A follower that could also search by title
         # would reintroduce the ambiguity MangaBaka exists to remove.
         source.automatic_matching = False
-    return [spine, *followers]
+    comic_sources: list[MetadataSource] = [MetronMetadataSource(settings)]
+    return [spine, *followers, *comic_sources]
 
 
 __all__ = ["MetadataSource", "build_metadata_sources"]
