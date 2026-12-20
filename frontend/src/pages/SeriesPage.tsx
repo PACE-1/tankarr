@@ -939,6 +939,7 @@ export default function SeriesPage({ id }: { id: string }) {
         )}
         onAutomaticSearchBook={(book) => void searchOneMissing({ key: book.key, chapter: null, volume: book.volume })}
         onSearchBook={(book) => setChapterSearch({ key: book.key, chapter: null, volume: book.volume })}
+        onSearchTarget={(target) => setChapterSearch(target)}
         onDeleteBookFiles={(book) => {
           const chapters = (manga.chapters ?? []).filter((release) => release.downloaded && release.volume === book.volume && release.language === manga.preferred_language);
           if (!chapters.length) { notify("info", t("The file list changed. Refresh the series and try again.")); void load(true); return; }
@@ -1998,6 +1999,8 @@ function ChapterRows({
     <StatusPill kind="danger">
       <span title={t("Every known release failed; retry one from History to unblock it.")}>{t("Blocked")}</span>
     </StatusPill>
+  ) : chapter.catalogue_only ? (
+    <StatusPill kind="info">{t("In catalogue")}</StatusPill>
   ) : (
     <StatusPill kind="muted">{chapter.missing ? t("Missing") : t("Not wanted")}</StatusPill>
   );
