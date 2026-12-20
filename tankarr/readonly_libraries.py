@@ -46,13 +46,13 @@ from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
 from tankarr.importer import (
     ARCHIVE_SUFFIXES,
-    MIN_FOLDER_IMAGES,
     PDF_SUFFIXES,
     RAR_SUFFIXES,
     LibraryImporter,
     _pdf_page_count,
     _rar_image_count,
     _zip_image_count,
+    direct_folder_book_images,
     is_rar_file,
     natural_key,
 )
@@ -298,17 +298,8 @@ class ReadOnlyLibraries:
                 )
                 continue
             if child.is_dir():
-                try:
-                    direct_images = [
-                        entry
-                        for entry in child.iterdir()
-                        if entry.is_file()
-                        and not entry.is_symlink()
-                        and entry.suffix.lower() in IMAGE_SUFFIXES
-                    ]
-                except OSError:
-                    direct_images = []
-                if len(direct_images) >= MIN_FOLDER_IMAGES:
+                direct_images = direct_folder_book_images(child)
+                if direct_images:
                     item = LibraryImporter._folder_item(
                         child, relative, len(direct_images)
                     )
