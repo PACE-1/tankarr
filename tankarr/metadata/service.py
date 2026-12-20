@@ -4311,6 +4311,7 @@ class MetadataService:
         sync_payload = bool(getattr(self.komga, "supports_catalogue_metadata", True))
         sync_artwork = bool(getattr(self.komga, "supports_catalogue_artwork", True))
         series_payload = self._komga_series_payload(canonical, chapters)
+        reading_positions = self._komga_reading_positions(chapters)
         for series_id in sorted(series_ids):
             updates.append(
                 self._komga_update(
@@ -4329,7 +4330,12 @@ class MetadataService:
             if not item:
                 continue
             volume = volume_by_key.get(publication_metadata_key(chapter, canonical))
-            payload = self._komga_book_payload(chapter, canonical, volume)
+            payload = self._komga_book_payload(
+                chapter,
+                canonical,
+                volume,
+                reading_position=reading_positions.get(chapter["id"]),
+            )
             artwork = (
                 volume
                 if canonical.get("content_kind") == "comic"
@@ -4496,10 +4502,82 @@ class MetadataService:
         return payload
 
     @staticmethod
+    def _komga_reading_positions(chapters: list[dict[str, Any]]) -> dict[str, int]:
+        """Reading position of every book when a series mixes volumes and chapters.
+
+        Komga sorts books by one number. A volume number and a chapter number
+        are not comparable (volume 7 versus chapter 8 of volume 2), so a series
+        holding both kinds gets its position in reading order instead: volumes
+        by volume number (a range such as 1-5 by its first number), a volume's
+        own chapters after it, and chapters past the last chapter that has a
+        volume (or in a series where none has one) after every volume. A chapter
+        without a volume below such a chapter follows the volume of its nearest
+        lower neighbour. Series with a single kind keep their own numbers and
+        get no positions.
+        """
+
+        def number(value: object) -> float | None:
+            found = re.match(r"\s*(\d+(?:\.\d+)?)", str(value or ""))
+            return float(found.group(1)) if found else None
+
+        books: list[tuple[str, float | None, float | None, bool]] = []
+        kinds: set[str] = set()
+        for chapter in chapters:
+            has_chapter = chapter.get("chapter") not in (None, "")
+            kinds.add("chapter" if has_chapter else "volume")
+            books.append(
+                (
+                    str(chapter["id"]),
+                    number(chapter.get("volume")),
+                    number(chapter.get("chapter")),
+                    has_chapter,
+                )
+            )
+        if len(kinds) < 2:
+            return {}
+        tagged = sorted(
+            (chapter_number, volume_number)
+            for _, volume_number, chapter_number, has_chapter in books
+            if has_chapter and volume_number is not None and chapter_number is not None
+        )
+
+        def volume_of(
+            volume_number: float | None,
+            chapter_number: float | None,
+            has_chapter: bool,
+        ) -> float:
+            if volume_number is not None:
+                return volume_number
+            if not has_chapter or chapter_number is None or not tagged:
+                return math.inf
+            if chapter_number > tagged[-1][0]:
+                return math.inf
+            lower = [volume for number_, volume in tagged if number_ <= chapter_number]
+            if lower:
+                return lower[-1]
+            # Below every tagged chapter: it belongs to the first tagged volume.
+            return tagged[0][1]
+
+        keyed = sorted(
+            (
+                (
+                    volume_of(volume_number, chapter_number, has_chapter),
+                    1 if has_chapter else 0,
+                    chapter_number if chapter_number is not None else 0.0,
+                    chapter_id,
+                ),
+                chapter_id,
+            )
+            for chapter_id, volume_number, chapter_number, has_chapter in books
+        )
+        return {chapter_id: index for index, (_, chapter_id) in enumerate(keyed, 1)}
+
+    @staticmethod
     def _komga_book_payload(
         chapter: dict[str, Any],
         canonical: dict[str, Any],
         volume: dict[str, Any] | None,
+        reading_position: int | None = None,
     ) -> dict[str, Any]:
         volume_data = (volume or {}).get("data") or {}
         is_chapter = chapter.get("chapter") not in (None, "")
@@ -4519,6 +4597,8 @@ class MetadataService:
             number_sort = float(number)
         except ValueError:
             number_sort = 0.0
+        if reading_position is not None:
+            number_sort = float(reading_position)
         payload: dict[str, Any] = {
             "title": book_data.get("title") or title,
             "titleLock": True,
