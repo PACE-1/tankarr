@@ -596,6 +596,9 @@ Internal settings and service addresses that rarely need changing.
 | `TANKARR_MANGAUPDATES_API_URL` | `https://api.mangaupdates.com/v1` | Base URL of the MangaUpdates API. Restart required. |
 | `TANKARR_ANILIST_API_URL` | `https://graphql.anilist.co` | AniList GraphQL endpoint. Restart required. |
 | `TANKARR_MYANIMELIST_API_URL` | `https://api.myanimelist.net/v2` | Currently unused: MyAnimeList data is read through the public Jikan API, whose address is fixed. |
+| `TANKARR_METRON_API_URL` | `https://metron.cloud/api` | Base URL of the optional Metron Western comic catalogue API. Restart required. |
+| `TANKARR_METRON_USERNAME` | *unset* | Optional Metron account username for Western and European comic metadata lookups. Inactive while unset. Restart required. |
+| `TANKARR_METRON_PASSWORD` | *unset* | Optional Metron account password paired with `TANKARR_METRON_USERNAME`. Inactive while unset. Restart required. |
 
 ## Chapter navigation inside volumes
 

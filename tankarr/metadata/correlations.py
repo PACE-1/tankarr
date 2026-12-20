@@ -19,6 +19,7 @@ class CorrelationSource:
 EDITABLE_CORRELATION_SOURCES: tuple[CorrelationSource, ...] = (
     CorrelationSource("mangabaka", "MangaBaka"),
     CorrelationSource("mangaupdates", "MangaUpdates"),
+    CorrelationSource("metron", "Metron"),
 )
 
 CORRELATION_LABELS: dict[str, str] = {
@@ -53,6 +54,10 @@ def correlation_url(source: str, external_id: str) -> str | None:
         return f"https://kitsu.app/manga/{token}"
     if source == "animeplanet":
         return f"https://www.anime-planet.com/manga/{token}"
+    if source == "metron":
+        if not token.isdecimal():
+            return None
+        return f"https://metron.cloud/series/{token}/"
     return None
 
 
@@ -116,6 +121,20 @@ def normalize_correlation(source: str, value: str) -> dict[str, str]:
             "label": CORRELATION_LABELS[source],
             "external_id": external_id,
             "url": f"https://myanimelist.net/manga/{external_id}",
+        }
+
+    if source == "metron":
+        token = (
+            _url_token(raw, hosts={"metron.cloud"}, prefix="series") if is_url else raw
+        )
+        if not token.isdecimal() or int(token) <= 0:
+            raise ValueError("Metron requires a positive series ID")
+        external_id = str(int(token))
+        return {
+            "source": source,
+            "label": CORRELATION_LABELS[source],
+            "external_id": external_id,
+            "url": f"https://metron.cloud/series/{external_id}/",
         }
 
     if source in {"mangabaka", "anilist"}:

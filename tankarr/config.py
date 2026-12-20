@@ -382,6 +382,9 @@ class Settings(BaseSettings):
     mangaupdates_api_url: str = "https://api.mangaupdates.com/v1"
     anilist_api_url: str = "https://graphql.anilist.co"
     myanimelist_api_url: str = "https://api.myanimelist.net/v2"
+    metron_api_url: str = "https://metron.cloud/api"
+    metron_username: str | None = None
+    metron_password: str | None = Field(default=None, repr=False)
     # Import lists: opt-in, off while the AniList user name is empty. New
     # works from the list are added with the monitor mode below ("future":
     # new releases only, no backlog search).
