@@ -50,6 +50,37 @@ def persist(directory, row, proposal, *, manual=False):
                 name.unlink(missing_ok=True)
 
 
+def metadata_index_hook(directory, row):
+    """Carry a verified index only across an exact ComicInfo-only rewrite."""
+    digest = row.get("library_sha256")
+    if row.get("release_unit") != "volume" or not row.get("downloaded") or not digest:
+        return None
+    entries = indexes(directory)
+    entry = entries.get(digest)
+    if not isinstance(entry, dict) or entry.get("source") == "review":
+        return None
+    if entry.get("release_id", row["id"]) != row["id"]:
+        return None
+    if entry.get("source") != "single" and not navigation(
+        row, entries, entry.get("pages")
+    ):
+        return None
+
+    def carry(previous, revision, pages):
+        if (
+            previous != digest
+            or entry.get("pages") != pages
+            or row.get("pages") not in (None, -1, 0, pages)
+        ):
+            return
+        current = indexes(directory)
+        if revision in current or current.get(digest) != entry:
+            return
+        persist(directory, {**row, "library_sha256": revision, "pages": pages}, entry)
+
+    return carry
+
+
 def inventory(database):
     with database.connect() as conn:
         return [
