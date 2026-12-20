@@ -1974,6 +1974,8 @@
   "Check these folders for loose files, nested books or storage errors.": "Controlla se queste cartelle contengono file sfusi, libri in sottocartelle o errori di accesso.",
   "Empty folders removed: {removed}. Skipped: {skipped}.": "Cartelle vuote rimosse: {removed}. Saltate: {skipped}.",
   "Series metadata to fix": "Metadati della serie da sistemare",
+  "The Reader cannot load the series cover. Choose a cover for this series.": "Il Reader non trova la copertina della serie. Scegli una copertina per questa serie.",
+  "Choose a cover for each of these books: {numbers}.": "Scegli una copertina per i volumi {numbers}.",
   "No metadata source is linked: add a MangaBaka or MangaUpdates entry in Metadata sources.": "Nessuna fonte di metadati collegata: aggiungi una scheda MangaBaka o MangaUpdates in Fonti dei metadati.",
   "Creator names do not open an author page yet.": "I nomi degli autori non aprono ancora una pagina autore.",
   "The title looks like {detected}, but the series is kept in {language}: rename it.": "Il titolo sembra in {detected}, ma la serie è in {language}: rinominala.",

@@ -3227,79 +3227,93 @@ class MetadataService:
             "komga": komga,
         }
 
-    async def fill_import_artwork(self, manga_id: str, volume: str) -> None:
-        """Use local book art only for unfilled slots. Never pin a guessed cover."""
-        async with self._series_lock(manga_id):
-            manga = self.database.get_manga(manga_id, include_logical_counts=False)
-            key = self._resolve_volume_key(manga_id, volume)
-            # A catalogue may call a book "01" while the imported release is "1".
-            # Use its existing metadata slot and look up the archive by its actual label.
-            label = canonical_label(key)
-            rows = self.database.list_volume_metadata(manga_id)
-            previous = next((r for r in rows if r["volume_key"] == key), None)
-            if previous is None and label is not None:
-                previous = next(
-                    (r for r in rows if canonical_label(r["volume_key"]) == label), None
-                )
-            slot = previous["volume_key"] if previous else key
-            series = self.database.get_series_metadata(manga_id)
-            series_data = dict((series or {}).get("data") or {})
-            needs_series = not (
-                manga.get("cover_url")
-                or (series or {}).get("artwork_path")
-                or series_data.get("cover_url")
-                or self.database.get_series_artwork_preference(manga_id)
+    def require_import_artwork(
+        self, manga_id: str, volume: str, cover_source: Path | None = None
+    ) -> None:
+        """Run on the publication thread, inside its book transaction.
+
+        Only use local files here. A URL alone is not a Reader cover.
+        Prefer existing artwork, including explicitly selected posters.
+        """
+        from tankarr.cover_audit import usable_artwork
+
+        key = self._resolve_volume_key(manga_id, volume)
+        rows = self.database.list_volume_metadata(manga_id)
+        label = canonical_label(key)
+        previous = next((r for r in rows if r["volume_key"] == key), None)
+        if previous is None and label is not None:
+            previous = next(
+                (r for r in rows if canonical_label(r["volume_key"]) == label), None
             )
-            if (previous or {}).get("artwork_path"):
-                if not needs_series:
-                    return
-                art = await asyncio.to_thread(
-                    self._cached_artwork, manga_id, f"volume-{slot}", previous
+        slot = previous["volume_key"] if previous else key
+        series = self.database.get_series_metadata(manga_id)
+        root = self.settings.data_dir
+
+        def usable(record):
+            return usable_artwork(root, (record or {}).get("artwork_path"))
+
+        if usable(previous) and usable(series):
+            return
+        manga = self.database.get_manga(manga_id, include_logical_counts=False)
+        if not usable(previous):
+            if ((previous or {}).get("data") or {}).get(
+                "artwork_selection_mode"
+            ) == "manual":
+                raise ValueError("Restore the selected book cover before importing")
+            files = self._volume_cover_files(manga, key)
+            source = files["sidecar"]
+            if not source and not files["reassembled"]:
+                source = self._local_volume_cover_candidate(manga, key)
+            if not source:
+                raise ValueError(
+                    "A book cover is required. Supply a volume poster before importing."
                 )
-            elif ((previous or {}).get("data") or {}).get("cover_url"):
-                return
-            else:
-                art = await self._select_volume_artwork(
-                    manga, key, None, previous=previous, force=False
-                )
-                if art:
-                    self._save_volume_artwork(
-                        manga_id, slot, art, base=(previous or {}).get("data")
-                    )
-            if not art or not needs_series:
-                return
-            # Give the series an independent copy. Replacing a volume poster
-            # must not silently change the series or invalidate its digest.
-            source = self._stored_artwork_file(art)
-            if source is None:
-                return
-            content = await asyncio.to_thread(source.read_bytes)
-            stored = await asyncio.to_thread(
-                self.artwork.store_bytes,
-                manga_id,
-                "series",
-                content,
-                trusted_local=True,
+            art = self.artwork.store_bytes(
+                manga_id, f"volume-{slot}", source["content"], trusted_local=True
             )
-            fallback = {
-                **stored,
-                "source": "local",
-                "source_url": f"local-volume:{key}",
-                "selection_mode": "automatic",
-                "selection_version": ARTWORK_SELECTION_VERSION,
-            }
-            data = series_data or self._merge_series(manga, [])
-            data["cover_url"] = series_artwork_url(manga_id, stored["sha256"])
-            self._apply_artwork_metadata(data, fallback)
-            self.database.save_series_metadata(
-                manga_id,
-                data,
-                artwork_path=stored["path"],
-                artwork_sha256=stored["sha256"],
-                artwork_media_type=stored["media_type"],
-                source_status=list((series or {}).get("source_status") or []),
-                error=(series or {}).get("last_error"),
+            art.update(
+                source=source["source"],
+                source_url=source["identifier"],
+                selection_mode="automatic",
+                selection_version=ARTWORK_SELECTION_VERSION,
             )
+            previous = self._save_volume_artwork(
+                manga_id, slot, art, base=(previous or {}).get("data")
+            )
+        if usable(series):
+            return
+        if self.database.get_series_artwork_preference(manga_id):
+            raise ValueError("Restore the selected series cover before importing")
+        source_path = root / previous["artwork_path"]
+        if (
+            cover_source
+            and not cover_source.is_symlink()
+            and cover_source.is_file()
+            and cover_source.stat().st_size <= MAX_LOCAL_ARTWORK_BYTES
+        ):
+            source_path = cover_source
+        stored = self.artwork.store_bytes(
+            manga_id, "series", source_path.read_bytes(), trusted_local=True
+        )
+        fallback = {
+            **stored,
+            "source": "local",
+            "source_url": f"local-volume:{key}",
+            "selection_mode": "automatic",
+            "selection_version": ARTWORK_SELECTION_VERSION,
+        }
+        data = dict((series or {}).get("data") or {}) or self._merge_series(manga, [])
+        data["cover_url"] = series_artwork_url(manga_id, stored["sha256"])
+        self._apply_artwork_metadata(data, fallback)
+        self.database.save_series_metadata(
+            manga_id,
+            data,
+            artwork_path=stored["path"],
+            artwork_sha256=stored["sha256"],
+            artwork_media_type=stored["media_type"],
+            source_status=list((series or {}).get("source_status") or []),
+            error=(series or {}).get("last_error"),
+        )
 
     async def upload_volume_artwork(
         self, manga_id: str, volume: str, content: bytes

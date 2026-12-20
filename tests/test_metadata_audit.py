@@ -96,10 +96,23 @@ def test_library_report_lists_only_series_with_findings(tmp_path: Path):
         raw={},
     )
 
+    from PIL import Image
+
+    image = settings.data_dir / "poster.jpg"
+    Image.new("RGB", (80, 120)).save(image)
+    database.save_series_metadata(
+        "local-en",
+        {},
+        artwork_path=image.name,
+        artwork_sha256=None,
+        artwork_media_type="image/jpeg",
+        source_status=[],
+    )
     report = library_metadata_findings(database)
 
     assert [item["manga_id"] for item in report["series"]] == ["local-it"]
     assert report["counts"] == {
         "no_external_metadata": 1,
+        "missing_series_artwork": 1,
         "title_language_mismatch": 1,
     }
