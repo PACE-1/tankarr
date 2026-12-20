@@ -1,3 +1,4 @@
+import json
 import zipfile
 
 import pytest
@@ -11,6 +12,7 @@ from tankarr.reader_scan import metadata_index_hook, persist
     "case",
     [
         "manual",
+        "legacy_index",
         "single",
         "review",
         "stale",
@@ -41,7 +43,11 @@ def test_retag_requires_the_same_archive_and_verified_decision(tmp_path, case):
         row["pages"] = 3
     if case == "chapter":
         row["release_unit"] = "chapter"
-    persist(tmp_path, row, entry)
+    if case == "legacy_index":
+        entry = {"pages": 2, "sections": [["1", 0], ["2", 1]]}
+        (tmp_path / "reader-index.json").write_text(json.dumps({old: entry}))
+    else:
+        persist(tmp_path, row, entry)
     if case == "different":
         row["id"] = "v2"
     if case == "stale":
@@ -61,5 +67,8 @@ def test_retag_requires_the_same_archive_and_verified_decision(tmp_path, case):
     saved = indexes(tmp_path)
     if case in ("manual", "single"):
         assert saved[new] == saved[old]
+    elif case == "legacy_index":
+        assert saved[new] == {**entry, "release_id": row["id"]}
+        assert saved[old] == entry
     else:
         assert new not in saved
