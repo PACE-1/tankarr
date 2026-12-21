@@ -4457,18 +4457,46 @@ class TankarrService:
         A verdict of ``outside`` or ``ambiguous`` vetoes the automatic
         retirement of that file whatever the map says; ``inside`` allows it;
         an unreadable archive, or a chapter never checked, leaves the map's
-        word as it was.
+        word as it was. That word counts only when a person or a reading of the
+        book gave it: a chapter placed by a map Tankarr read from a website is
+        kept until its pages are found inside the book the map names.
         """
 
         from tankarr import content_alignment as content
+        from tankarr.assembly_provenance import proven_assembly
+        from tankarr.chapter_map import AUTOMATIC_BOUNDARY_SOURCES, canonical_label
 
         rows = self.database.content_alignment(manga_id)
-        return {
-            str(chapter_id)
-            for chapter_id in chapter_ids
-            if (row := rows.get(str(chapter_id)))
-            and row.get("verdict") in {content.OUTSIDE, content.AMBIGUOUS}
-        }
+        unconfirmed: dict[str, set[str]] = {}
+        for entry in self.database.chapter_map(manga_id):
+            if entry.exact and entry.source in AUTOMATIC_BOUNDARY_SOURCES:
+                for label in entry.chapters:
+                    unconfirmed.setdefault(label, set()).update(entry.volumes)
+        assembled: set[str] = set()
+        if unconfirmed:
+            manga = self.database.get_manga(manga_id)
+            for release in self.database.list_chapters(
+                manga_id, manga["preferred_language"]
+            ):
+                proof = release.get("downloaded") and proven_assembly(release)
+                if proof:
+                    assembled.update(map(str, proof["chapter_ids"]))
+        blocked: set[str] = set()
+        for chapter_id in map(str, chapter_ids):
+            row = rows.get(chapter_id) or {}
+            verdict = row.get("verdict")
+            if verdict in {content.OUTSIDE, content.AMBIGUOUS}:
+                blocked.add(chapter_id)
+            elif unconfirmed and chapter_id not in assembled:
+                label = canonical_label(
+                    self.database.get_chapter(chapter_id)["chapter"]
+                )
+                volumes = unconfirmed.get(label or "")
+                if volumes and (
+                    verdict != content.INSIDE or str(row.get("volume")) not in volumes
+                ):
+                    blocked.add(chapter_id)
+        return blocked
 
     async def retire_redundant_chapter_files(self, manga_id: str) -> dict[str, Any]:
         """Once every book of a series is on disk, its loose chapter files are
