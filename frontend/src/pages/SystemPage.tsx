@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { downloadReport } from "../downloadReport";
 import LibraryFolderCleanup from "../components/LibraryFolderCleanup";
+import LibraryOrphanFiles from "../components/LibraryOrphanFiles";
 import MaintenanceNotice, { maintenanceErrors } from "../components/MaintenanceNotice";
 import SystemIntegrationHealth from "../components/SystemIntegrationHealth";
 import type { MaintenanceStatus } from "../operationTypes";
 import { Icon, Spinner, StatusPill, formatBytes, formatDate, useApp, Cover, seriesPath } from "../components";
-import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview, LibraryOrphans } from "../types";
+import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview } from "../types";
 import { t, tn } from "../i18n";
 
 export default function SystemPage() {
@@ -16,8 +17,6 @@ export default function SystemPage() {
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [reviews, setReviews] = useState<MatchReview[]>([]);
-  const [orphans, setOrphans] = useState<LibraryOrphans | null>(null);
-  const [orphanBusy, setOrphanBusy] = useState<string | null>(null);
   const [reviewBusy, setReviewBusy] = useState<number | null>(null);
   const loadReviews = async () => {
     try {
@@ -80,31 +79,8 @@ export default function SystemPage() {
     }
   };
 
-  const loadOrphans = async () => {
-    try {
-      setOrphans(await api.libraryOrphans());
-    } catch {
-      setOrphans(null);
-    }
-  };
-
-  const removeOrphans = async (folders?: string[]) => {
-    setOrphanBusy(folders?.[0] ?? "*");
-    try {
-      const result = await api.deleteLibraryOrphans(folders);
-      notify("success", tn(result.deleted, "Deleted {count} untracked file.", "Deleted {count} untracked files."));
-      await loadOrphans();
-      await load();
-    } catch (caught) {
-      notify("error", String(caught));
-    } finally {
-      setOrphanBusy(null);
-    }
-  };
-
   const load = useCallback(async () => {
     try {
-      void loadOrphans();
       void loadLogTail(logFilter);
       void loadTasks();
       void api.maintenanceStatus().then((result) => { setMaintenance(result); setMaintenanceError(null); }).catch((caught: unknown) => setMaintenanceError(String(caught)));
@@ -232,46 +208,7 @@ export default function SystemPage() {
             </p>
           </section>
         ) : null}
-        {orphans && orphans.count > 0 ? (
-          <section className="panel">
-            <h2>{t("Untracked library files")}</h2>
-            <p className="muted small">
-              {tn(orphans.count, "{count} file on disk that no series in Tankarr claims. The reader still serves it, so Tankarr and the reader disagree until it is removed. It is usually left by a series deleted without its files.", "{count} files on disk that no series in Tankarr claims. The reader still serves them, so Tankarr and the reader disagree until they are removed. They are usually left by a series deleted without its files.")}
-            </p>
-            <ul className="alert-list">
-              {orphans.folders.map((folder) => (
-                <li key={folder.folder} className="alert-row">
-                  <div>
-                    <strong>{folder.folder}</strong>
-                    <div className="muted small">
-                      {tn(folder.files, "{count} file", "{count} files")} · {formatBytes(folder.bytes)} ·{" "}
-                      {folder.sample.join(", ")}
-                      {folder.files > folder.sample.length ? " …" : ""}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={orphanBusy !== null}
-                    onClick={() => void removeOrphans([folder.folder])}
-                  >
-                    <Icon name="trash" /> {t("Delete")} {folder.files}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {orphans.folders.length > 1 ? (
-              <button
-                type="button"
-                className="btn btn-danger"
-                disabled={orphanBusy !== null}
-                onClick={() => void removeOrphans()}
-              >
-                <Icon name="trash" /> {t("Delete all {count} untracked files", { count: orphans.count })}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
+        <LibraryOrphanFiles onRecycled={load} />
         {reviews.length ? (
           <section className="panel">
             <h2>{t("To confirm")}</h2>

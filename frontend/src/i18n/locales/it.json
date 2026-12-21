@@ -327,7 +327,6 @@
   "Default reading mode": "Modalità di lettura predefinita",
   "Degraded pages": "Pagine degradate",
   "Delete": "Elimina",
-  "Delete all {count} untracked files": "Elimina tutti i {count} file non tracciati",
   "Delete chapter {chapter} file": "Elimina il file del capitolo {chapter}",
   "Delete downloaded file": "Elimina il file scaricato",
   "Delete file": "Elimina il file",
@@ -337,10 +336,6 @@
   "Delete the current file for this chapter and download this release instead": "Elimina il file attuale di questo capitolo e scarica questa release al suo posto",
   "Delete volume {volume} files": "Elimina i file del volume {volume}",
   "Delete {title}": "Elimina {title}",
-  "Deleted {count} untracked files.": {
-    "one": "Eliminato {count} file non tracciato.",
-    "other": "Eliminati {count} file non tracciati."
-  },
   "Deletion recovery": "Recupero dopo eliminazione",
   "Demo": "Demo",
   "Descending": "Decrescente",
@@ -733,7 +728,17 @@
     "one": "Sposta questo {count} file nel cestino.",
     "other": "Sposta questi {count} file nel cestino."
   },
+  "Move all listed files to the recycle bin": "Sposta nel cestino tutti i file elencati",
   "Move to recycle bin": "Sposta nel cestino",
+  "Move {count} untracked files ({size}) to the recycle bin?": {
+    "one": "Spostare {count} file non tracciato ({size}) nel cestino?",
+    "other": "Spostare {count} file non tracciati ({size}) nel cestino?"
+  },
+  "Moved {count} untracked files to the recycle bin.": {
+    "one": "{count} file non tracciato spostato nel cestino.",
+    "other": "{count} file non tracciati spostati nel cestino."
+  },
+  "and {count} more folders": "e altre {count} cartelle",
   "Multi-language": "Multilingua",
   "Multiple editions for the same book": "Più edizioni per lo stesso libro",
   "New": "Nuovo",

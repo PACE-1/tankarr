@@ -20,7 +20,7 @@ from itertools import chain
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -213,6 +213,34 @@ class StaleVolumeDeletionError(RuntimeError):
 
 class StaleMangaDeletionError(RuntimeError):
     pass
+
+
+class MutationLock(asyncio.Lock):
+    """An asyncio lock that refuses to wait for the task already holding it.
+
+    The library lock is not re-entrant. Taking it twice in one task would hang
+    that task, and with it every import and deletion, until a restart.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._holder: asyncio.Task[Any] | None = None
+
+    async def acquire(self) -> Literal[True]:
+        task = asyncio.current_task()
+        if task is not None and self.locked() and self._holder is task:
+            raise RuntimeError("The library lock is already held by this task")
+        await super().acquire()
+        self._holder = task
+        return True
+
+    def release(self) -> None:
+        self._holder = None
+        super().release()
+
+
+class OrphanReviewStale(ValueError):
+    """The untracked files are no longer the ones the operator reviewed."""
 
 
 class RecoveryBlocked(RuntimeError):
@@ -415,7 +443,7 @@ class TankarrService:
             self.providers = {getattr(provider, "name", "suwayomi"): provider}
         self.komga = komga
         self.notifier = notifier or Notifier(settings)
-        self._mutation_lock = asyncio.Lock()
+        self._mutation_lock = MutationLock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
         self.import_artwork: Callable[[str, str, Path | None], None] | None = None
@@ -5492,7 +5520,7 @@ class TankarrService:
                 )
                 result = replace_comic_info(path, comic_info)
                 if result["changed"]:
-                    self.database.mark_chapter_downloaded(
+                    self.database.record_metadata_rewrite(
                         str(chapter["id"]), path, str(result["sha256"])
                     )
                     updated += 1
@@ -5837,6 +5865,7 @@ class TankarrService:
             self._orphan_summary = None
             return {"available": False, "reason": str(exc), "count": 0, "folders": []}
         by_folder: dict[str, dict[str, Any]] = {}
+        contents: dict[str, dict[Path, tuple[int, int, int, int]]] = {}
         total = 0
         total_bytes = 0
         for path, identity in self._untracked_cbz_files(
@@ -5847,6 +5876,7 @@ class TankarrService:
             entry = by_folder.setdefault(
                 folder, {"folder": folder, "files": 0, "bytes": 0, "sample": []}
             )
+            contents.setdefault(folder, {})[path] = identity
             entry["files"] += 1
             entry["bytes"] += size
             if len(entry["sample"]) < 3:
@@ -5854,6 +5884,8 @@ class TankarrService:
             total += 1
             total_bytes += size
         folders = sorted(by_folder.values(), key=lambda item: -item["files"])
+        for entry in folders:
+            entry["snapshot"] = self._orphan_snapshot(contents[entry["folder"]])
         report = {
             "available": True,
             "count": total,
@@ -5867,6 +5899,13 @@ class TankarrService:
             {**report, "folders": folders[:5], "truncated": len(folders) > 5},
         )
         return report
+
+    @staticmethod
+    def _orphan_snapshot(files: dict[Path, tuple[int, int, int, int]]) -> str:
+        """Fingerprint of the exact files one folder was listed with."""
+
+        listing = sorted((str(path), *identity) for path, identity in files.items())
+        return hashlib.sha256(json.dumps(listing).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _archive_identity(path: Path) -> tuple[int, int, int, int] | None:
@@ -5930,39 +5969,61 @@ class TankarrService:
         self.invalidate_orphan_summary()
         return {**result, "moved": [original for original, _ in quarantine.moved]}
 
-    async def delete_library_orphans(
-        self, folders: list[str] | None = None
-    ) -> dict[str, Any]:
-        """Remove only untracked files from the selected folders."""
+    async def recycle_library_orphans(self, reviewed: dict[str, str]) -> dict[str, Any]:
+        """Recycle the untracked files of folders the operator reviewed.
+
+        ``reviewed`` maps each folder to the snapshot it was listed with. If
+        any of them changed since, nothing is touched.
+        """
+
         async with self._mutation_lock:
             self.assert_mutations_allowed()
-            root = self._library_root()
-            claims = set(self.database.list_tracked_library_paths())
-            targets = {
-                path: identity
-                for path, identity in self._untracked_cbz_files(root, claims).items()
-                if not folders or path.parent.relative_to(root).as_posix() in folders
-            }
-            if not targets:
-                return {"deleted": 0, "folders": [], "bytes": 0, "errors": []}
-            result = self._remove_untracked_cbz_files(
-                targets, claims, disposition="delete"
+            result = await self._finish_import_thread(
+                lambda: self._recycle_library_orphans_locked(reviewed)
             )
-            parents = {path.parent for path in result["moved"]}
-            self._remove_empty_directories(parents, root)
-            scan = await self._request_komga_reconciliation(
-                not result["cleanup_errors"]
-                and not result["quarantine_files_remaining"]
+        # The reader is told after the lock is released: draining receipts
+        # takes the same lock.
+        result["reader_scan"] = await self._request_komga_reconciliation(
+            bool(result["recycled"]) and not result["errors"]
+        )
+        return result
+
+    def _recycle_library_orphans_locked(
+        self, reviewed: dict[str, str]
+    ) -> dict[str, Any]:
+        root = self._library_root()
+        claims = set(self.database.list_tracked_library_paths())
+        by_folder: dict[str, dict[Path, tuple[int, int, int, int]]] = {
+            folder: {} for folder in reviewed
+        }
+        for path, identity in self._untracked_cbz_files(root, claims).items():
+            folder = path.parent.relative_to(root).as_posix() or "."
+            if folder in by_folder:
+                by_folder[folder][path] = identity
+        if any(
+            self._orphan_snapshot(files) != reviewed[folder]
+            for folder, files in by_folder.items()
+        ):
+            raise OrphanReviewStale(
+                "The untracked files changed since they were listed. Review the "
+                "new list and try again; nothing was removed."
             )
-            return {
-                "deleted": result["files_deleted"],
-                "folders": sorted(
-                    parent.relative_to(root).as_posix() for parent in parents
-                ),
-                "bytes": sum(targets[path][2] for path in result["moved"]),
-                "errors": result["cleanup_errors"],
-                "reader_scan": scan,
-            }
+        targets = {
+            path: identity
+            for files in by_folder.values()
+            for path, identity in files.items()
+        }
+        result = self._remove_untracked_cbz_files(targets, claims, disposition="retain")
+        parents = {path.parent for path in result["moved"]}
+        self._remove_empty_directories(parents, root)
+        return {
+            "recycled": len(result["moved"]),
+            "folders": sorted(
+                parent.relative_to(root).as_posix() for parent in parents
+            ),
+            "bytes": sum(targets[path][2] for path in result["moved"]),
+            "errors": result["cleanup_errors"],
+        }
 
     async def automatic_library_cleanup(self, now: datetime) -> dict[str, int]:
         async with self._mutation_lock:
@@ -5970,9 +6031,10 @@ class TankarrService:
             counts = await asyncio.to_thread(
                 self._automatic_library_cleanup_locked, now
             )
-            if counts["archives_recycled"]:
-                await self._request_komga_reconciliation(True)
-            return counts
+        # Draining receipts takes the same lock, so it runs after the release.
+        if counts["archives_recycled"]:
+            await self._request_komga_reconciliation(True)
+        return counts
 
     def _automatic_library_cleanup_locked(self, now: datetime) -> dict[str, int]:
         root = self._library_root()
@@ -8531,6 +8593,48 @@ class TankarrService:
                 )
         return result
 
+    def _deletion_receipt_paths(self, operation: dict[str, Any]) -> list[str]:
+        """The validated library-relative paths one deletion receipt names."""
+
+        root = self._library_root()
+        stored_paths = operation.get("library_paths")
+        if not isinstance(stored_paths, list) or not stored_paths:
+            raise UnsafeLibraryPath(
+                "Committed deletion receipt has no authorized library "
+                f"paths: {operation['id']}"
+            )
+        result = []
+        for raw in stored_paths:
+            if not isinstance(raw, str):
+                raise UnsafeLibraryPath(
+                    f"Deletion receipt contains a non-string path: {operation['id']}"
+                )
+            relative = Path(raw)
+            if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+                raise UnsafeLibraryPath(f"Unsafe path in deletion receipt: {raw}")
+            self._confined_deletion_path(root / relative, root)
+            result.append(relative.as_posix())
+        return result
+
+    def _assert_receipt_books_absent(self, operation: dict[str, Any]) -> None:
+        """A deleted book must still be gone, unless the library owns the name."""
+
+        root = self._library_root()
+        restored = [
+            raw
+            for raw in self._deletion_receipt_paths(operation)
+            if Path(raw).suffix.casefold() == ".cbz" and (root / raw).exists()
+        ]
+        if not restored:
+            return
+        owned = self.database.owned_library_paths(str(root / raw) for raw in restored)
+        for raw in restored:
+            if str(root / raw) not in owned:
+                raise UnsafeLibraryPath(
+                    "A deleted library path was restored before "
+                    f"cleanup completed: {raw}"
+                )
+
     async def _request_komga_reconciliation(self, requested: bool) -> dict[str, Any]:
         """Drain committed deletion receipts only after a guarded Komga scan."""
 
@@ -8552,20 +8656,58 @@ class TankarrService:
                 self.last_komga_reconciliation = result
                 return result
 
-            operation_ids = [str(operation["id"]) for operation in operations]
-            try:
-                deletions = []
-                replacement_syncs = []
-                for operation in operations:
+            failures: dict[str, str] = {}
+            operation_ids: list[str] = []
+            deletions: list[dict[str, Any]] = []
+            replacement_syncs: list[dict[str, Any]] = []
+            # One receipt that cannot be verified must not hold back the
+            # others: it is kept for the next attempt and the rest go on.
+            for operation in operations:
+                operation_id = str(operation["id"])
+                try:
+                    synced = None
                     if (
                         operation.get("replacement_chapter_id") is not None
                         or operation.get("replacement_sha256") is not None
                     ):
                         synced = await self._reconcile_replacement_receipt(operation)
-                        if synced is not None:
-                            replacement_syncs.append(synced)
-                            continue
+                    if synced is None:
+                        self._assert_receipt_books_absent(operation)
+                except Exception as exc:  # noqa: BLE001 - deletion already committed
+                    failures[operation_id] = f"{type(exc).__name__}: {exc}"
+                    continue
+                operation_ids.append(operation_id)
+                if synced is None:
                     deletions.append(operation)
+                else:
+                    replacement_syncs.append(synced)
+            for operation_id, error in failures.items():
+                logger.warning(
+                    "Deletion receipt %s cannot be reconciled yet: %s",
+                    operation_id,
+                    error,
+                )
+                self.database.record_deletion_reconciliation_failure(
+                    [operation_id], error
+                )
+            unresolved: dict[str, Any] = (
+                {
+                    "pending_operations": len(failures),
+                    "error": "; ".join(dict.fromkeys(failures.values()))[:2000],
+                }
+                if failures
+                else {"pending_operations": 0}
+            )
+            if not operation_ids:
+                result = {
+                    "requested": True,
+                    "triggered": False,
+                    "purged": False,
+                    **unresolved,
+                }
+                self.last_komga_reconciliation = result
+                return result
+            try:
                 if not deletions:
                     for operation_id in operation_ids:
                         self.database.delete_deletion_operation(operation_id)
@@ -8575,37 +8717,17 @@ class TankarrService:
                             item.get("triggered") for item in replacement_syncs
                         ),
                         "purged": False,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
                     self.last_komga_reconciliation = result
                     return result
                 root = self._library_root()
-                relative_paths: list[str] = []
-                for operation in deletions:
-                    stored_paths = operation.get("library_paths")
-                    if not isinstance(stored_paths, list) or not stored_paths:
-                        raise UnsafeLibraryPath(
-                            "Committed deletion receipt has no authorized library "
-                            f"paths: {operation['id']}"
-                        )
-                    for raw in stored_paths:
-                        if not isinstance(raw, str):
-                            raise UnsafeLibraryPath(
-                                "Deletion receipt contains a non-string path: "
-                                f"{operation['id']}"
-                            )
-                        relative = Path(raw)
-                        if (
-                            relative.is_absolute()
-                            or not relative.parts
-                            or ".." in relative.parts
-                        ):
-                            raise UnsafeLibraryPath(
-                                f"Unsafe path in deletion receipt: {raw}"
-                            )
-                        self._confined_deletion_path(root / relative, root)
-                        relative_paths.append(relative.as_posix())
+                relative_paths = [
+                    path
+                    for operation in deletions
+                    for path in self._deletion_receipt_paths(operation)
+                ]
 
                 unique_relative_paths = tuple(dict.fromkeys(relative_paths))
                 # A receipt is obsolete once the library owns a book at the
@@ -8689,16 +8811,18 @@ class TankarrService:
                     result = {
                         "requested": False,
                         **reconciliation,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
                 elif legacy_scan_only:
                     result = {"requested": True, **reconciliation}
+                    if failures:
+                        result.update(unresolved)
                 else:
                     result = {
                         "requested": True,
                         **reconciliation,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
             except Exception as exc:  # noqa: BLE001 - deletion already committed
@@ -8716,8 +8840,10 @@ class TankarrService:
                     "requested": True,
                     "triggered": False,
                     "purged": False,
-                    "pending_operations": len(operation_ids),
-                    "error": error,
+                    "pending_operations": len(operation_ids) + len(failures),
+                    "error": "; ".join(dict.fromkeys([error, *failures.values()]))[
+                        :2000
+                    ],
                 }
             self.last_komga_reconciliation = result
             return result
