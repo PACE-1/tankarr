@@ -438,8 +438,31 @@ def build_series_units(
             )
         }
     )
+    manual_expected_count = _positive(manga.get("expected_count_override"))
+    catalogue_volume_count = _positive(
+        (metadata or {}).get("volume_count") or manga.get("volume_count")
+    )
+    catalogue_chapter_count = _positive(
+        (metadata or {}).get("latest_release_chapter")
+        or (metadata or {}).get("chapter_count")
+        or manga.get("chapter_count")
+    )
     if expected_books and expected_books <= MAX_CANONICAL_SEQUENCE:
         volumes.update(str(number) for number in range(1, expected_books + 1))
+    catalogue_volumes: set[str] = set()
+    if (
+        catalogue_volume_count
+        and catalogue_volume_count <= MAX_CANONICAL_SEQUENCE
+        and not edition_count
+        and not manual_expected_count
+        and not managed_volume_count(metadata)
+        and (not chapter_cardinality or catalogue_volume_count <= chapter_cardinality)
+    ):
+        for number in range(1, catalogue_volume_count + 1):
+            label = str(number)
+            if label not in volumes:
+                volumes.add(label)
+                catalogue_volumes.add(label)
     owned_volumes = {
         volume
         for volume, alternatives in book_releases.items()
@@ -553,6 +576,60 @@ def build_series_units(
         else:
             children[volume].append(slot)
 
+    if (
+        index["series_unit"] == "chapters"
+        and catalogue_chapter_count
+        and catalogue_chapter_count <= MAX_CANONICAL_SEQUENCE
+        and not edition_count
+        and not manual_expected_count
+        and not exact_map
+    ):
+        present_chapters = {
+            str(slot.get("chapter"))
+            for slot in [*unassigned, *(s for grp in children.values() for s in grp)]
+            if slot.get("chapter") is not None
+        }
+        added_catalogue = False
+        for number in range(1, catalogue_chapter_count + 1):
+            label = str(number)
+            if label in present_chapters:
+                continue
+            unassigned.append(
+                {
+                    "key": f"chapter:{label}",
+                    "chapter": label,
+                    "volume": None,
+                    "expected": False,
+                    "special": False,
+                    "catalogue_only": True,
+                    "evidence": "catalogue_chapter_total",
+                    "volume_inferred": False,
+                    "split_parts": [],
+                    "releases": [],
+                    "files": [],
+                    "open_release_id": None,
+                    "pages": None,
+                    "available": False,
+                    "downloaded": False,
+                    "monitored": False,
+                    "ignored": False,
+                    "queue_status": None,
+                    "searchable": True,
+                    "volume_monitor_state": "automatic",
+                    "covered_by_volume": None,
+                    "covered_by_chapters": False,
+                    "coverage_exact": False,
+                    "covered_unmapped": False,
+                    "duplicate_of_volume": None,
+                    "missing": False,
+                }
+            )
+            added_catalogue = True
+        if added_catalogue:
+            unassigned.sort(
+                key=lambda item: _sort_number(str(item.get("chapter") or "0"))
+            )
+
     books = []
     for volume in sorted(volumes, key=_sort_number):
         files = _file_rows(book_releases[volume])
@@ -616,11 +693,17 @@ def build_series_units(
             if expected_books
             else bool(labels or book_slots.get(volume, {}).get("expected"))
         )
+        catalogue_only = bool(
+            volume in catalogue_volumes and not owned and not expected
+        )
+        if catalogue_only and monitor_state == "automatic":
+            monitored = False
         books.append(
             {
                 "key": f"volume:{volume}",
                 "volume": volume,
                 "expected": expected,
+                "catalogue_only": catalogue_only,
                 "owned": owned,
                 "monitored": monitored,
                 "ignored": ignored,
@@ -631,6 +714,8 @@ def build_series_units(
                 if covered
                 else "missing"
                 if expected
+                else "catalogue"
+                if catalogue_only
                 else "unmapped",
                 "pages": (readable or (files[0] if files else {})).get("pages"),
                 "files": files,
@@ -695,10 +780,10 @@ def build_series_units(
         ),
         # What the catalogue counts, even for a running work whose total is
         # still moving: never evidence, only a last resort for laying out a
-        # shelf of books nobody has mapped (Moonlight Mile).
-        "catalogue_chapter_count": _positive(
-            (metadata or {}).get("chapter_count") or manga.get("chapter_count")
-        ),
+        # shelf of books nobody has mapped (Moonlight Mile) and exposing
+        # searchable unowned slots.
+        "catalogue_volume_count": catalogue_volume_count,
+        "catalogue_chapter_count": catalogue_chapter_count,
         "chapter_sequence_end": index.get("sequence_end"),
         "exact_sources": sorted(
             {entry.source for entry in entries if entry.exact and entry.source}
