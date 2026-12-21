@@ -7197,7 +7197,9 @@ class Database:
                 sibling_ids,
             )
 
-    def forget_duplicate_download(self, chapter_id: str) -> None:
+    def forget_duplicate_download(
+        self, chapter_id: str, deletion_operation_id: str | None = None
+    ) -> None:
         """Release the library ledger of a chapter another copy already covers.
 
         The library organizer calls this when two downloads of the same chapter
@@ -7228,6 +7230,7 @@ class Database:
                 """,
                 (now, chapter_id),
             )
+            self._commit_deletion_operation(connection, deletion_operation_id)
 
     def publish_local_chapter(
         self,
