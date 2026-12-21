@@ -20,7 +20,11 @@ from typing import Any
 from tankarr import __version__, source_health
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
-from tankarr.chapter_map import MapEntry, coverage_for_chapter
+from tankarr.chapter_map import (
+    AUTOMATIC_BOUNDARY_SOURCES,
+    MapEntry,
+    coverage_for_chapter,
+)
 from tankarr.chapter_mapping import (
     canonical_number,
     counted_chapter_total,
@@ -8839,6 +8843,28 @@ class Database:
     ) -> int:
         """Store one source's chapter↔volume entries, replacing its previous set."""
 
+        return self._replace_chapter_maps(manga_id, (source,), source, entries)
+
+    def replace_automatic_chapter_map(
+        self, manga_id: str, source: str | None, entries: Iterable[Any]
+    ) -> int:
+        """Store the one automatic map of a series and drop every other one.
+
+        Without a source the series is left with no automatic map. Operator
+        boundaries, book readings and release-feed suggestions are untouched.
+        """
+
+        return self._replace_chapter_maps(
+            manga_id, AUTOMATIC_BOUNDARY_SOURCES, source or "", entries
+        )
+
+    def _replace_chapter_maps(
+        self,
+        manga_id: str,
+        replaced: Iterable[str],
+        source: str,
+        entries: Iterable[Any],
+    ) -> int:
         now = utc_now()
         rows = [
             (
@@ -8854,9 +8880,9 @@ class Database:
         ]
         with self.connect() as connection:
             self._require_manga(connection, manga_id)
-            connection.execute(
+            connection.executemany(
                 "DELETE FROM series_chapter_map WHERE manga_id=? AND source=?",
-                (manga_id, source),
+                [(manga_id, item) for item in replaced],
             )
             connection.executemany(
                 """

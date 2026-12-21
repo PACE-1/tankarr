@@ -662,6 +662,11 @@ def assess_series_match(
         "where the work has" in item for item in contradictions
     ):
         score = min(score, CREATOR_DISAGREEMENT_CEILING)
+    # "Tokyo Ghoul" by the author of "Tokyo Ghoul:re" is the parent work as
+    # often as it is a short spelling of the same one. The creator, the type and
+    # the period agree in both cases, so only a person can tell them apart.
+    if title_relation == "primary_subtitle_expands_candidate":
+        score = min(score, CREATOR_DISAGREEMENT_CEILING)
     confidence = round(max(0.0, min(0.99, score)), 3)
     ranking_score = round(score, 3)
     reason = ", ".join(evidence)
