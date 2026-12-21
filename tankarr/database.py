@@ -4411,10 +4411,12 @@ class Database:
         # books while the series remains counted and searched as volumes.
         # Run the normal chapter selector so numbering and edition gates still
         # apply; catalogue hints alone never enable this fallback.
+        from tankarr.chapter_map import AUTHORITATIVE_BOUNDARY_SOURCES
+
         operator_volumes = {
             label: entry.volumes[0]
             for entry in map_entries
-            if entry.source in {"operator", "ocr"}
+            if entry.source in AUTHORITATIVE_BOUNDARY_SOURCES
             and entry.exact
             and len(entry.volumes) == 1
             for label in entry.chapters

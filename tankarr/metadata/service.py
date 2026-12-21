@@ -44,6 +44,7 @@ from tankarr.metadata.base import (
     normalized_title,
     work_title_variants,
 )
+from tankarr.metadata.book_boundaries import BookBoundaryFetcher
 from tankarr.metadata.correlations import (
     CORRELATION_LABELS,
     EDITABLE_CORRELATION_SOURCES,
@@ -825,6 +826,7 @@ class MetadataService:
         canonical_title_publisher: (
             Callable[[str, str | None], Awaitable[dict[str, Any]]] | None
         ) = None,
+        boundary_fetcher: BookBoundaryFetcher | None = None,
     ):
         self.settings = settings
         self.database = database
@@ -834,6 +836,7 @@ class MetadataService:
         self.canonical_title_publisher = canonical_title_publisher
         self.providers = providers
         self.sources = sources
+        self.boundary_fetcher = boundary_fetcher
         self.artwork = ArtworkStore(settings)
         self.task: asyncio.Task | None = None
         self.bulk_task: asyncio.Task | None = None
@@ -883,6 +886,8 @@ class MetadataService:
         self._bulk_refresh_pending = False
         self._bulk_refresh_pending_force = False
         await self.artwork.aclose()
+        if self.boundary_fetcher is not None:
+            await self.boundary_fetcher.aclose()
         for source in self.sources:
             await source.aclose()
 
@@ -1266,12 +1271,18 @@ class MetadataService:
         return result
 
     async def _refresh_chapter_map(
-        self, manga_id: str, records: list[dict[str, Any]]
+        self,
+        manga_id: str,
+        records: list[dict[str, Any]],
+        *,
+        canonical: dict[str, Any] | None = None,
+        force: bool = False,
     ) -> None:
-        """Persist the chapter↔volume map from MangaUpdates' release feed.
+        """Persist volume-to-chapter boundaries from MangaUpdates and authoritative catalogues.
 
-        Structure is a separate concern from identity: it is fetched by the
-        already-verified MangaUpdates ID and never influences matching.
+        Structure is a separate concern from identity: it never influences
+        matching and never overwrites operator-saved boundaries or book
+        readings.
         """
 
         record = next(
@@ -1279,18 +1290,38 @@ class MetadataService:
         )
         source = next((s for s in self.sources if s.name == "mangaupdates"), None)
         external_id = str((record or {}).get("external_id") or "").strip()
-        if record is None or source is None or not external_id:
+        if record is not None and source is not None and external_id:
+            list_releases = getattr(source, "list_releases", None)
+            if list_releases is not None:
+                try:
+                    releases = await list_releases(external_id)
+                except Exception:  # noqa: BLE001 - structure refresh must not fail identity
+                    releases = []
+                entries = entries_from_releases(releases, source="mangaupdates")
+                if entries:
+                    self.database.replace_chapter_map(manga_id, "mangaupdates", entries)
+
+        if self.boundary_fetcher is None or not canonical:
             return
-        list_releases = getattr(source, "list_releases", None)
-        if list_releases is None:
+        existing_auto = [
+            entry
+            for entry in self.database.chapter_map(manga_id, raw=True)
+            if entry.source in {"wikipedia", "mangadex"}
+        ]
+        status = str(canonical.get("status") or "").casefold()
+        completed = status in {"completed", "finished", "ended", "cancelled"}
+        if not force and completed and existing_auto:
             return
         try:
-            releases = await list_releases(external_id)
-        except Exception:  # noqa: BLE001 - structure refresh must not fail identity
+            boundary_source, boundary_entries = await self.boundary_fetcher.fetch(
+                canonical
+            )
+        except Exception:  # noqa: BLE001 - boundary lookup must not fail metadata refresh
             return
-        entries = entries_from_releases(releases, source="mangaupdates")
-        if entries:
-            self.database.replace_chapter_map(manga_id, "mangaupdates", entries)
+        if boundary_source and boundary_entries:
+            self.database.replace_chapter_map(
+                manga_id, boundary_source, boundary_entries
+            )
 
     @staticmethod
     def _correlation_supplier(correlation: dict[str, Any]) -> str:
@@ -1927,7 +1958,6 @@ class MetadataService:
                 status.update(_source_failure_status(exc, cached=bool(cached)))
             source_status.append(status)
 
-        await self._refresh_chapter_map(manga_id, records)
         present_sources = {str(record.get("source") or "") for record in records}
         records.extend(
             self._correlation_stub(manga, correlation)
@@ -1936,6 +1966,9 @@ class MetadataService:
             and source_name not in present_sources
         )
         canonical = self._merge_series(manga, records)
+        await self._refresh_chapter_map(
+            manga_id, records, canonical=canonical, force=force
+        )
         title_result = await self._apply_canonical_title(manga_id, canonical)
         manga = self.database.get_manga(manga_id)
         previous = self.database.get_series_metadata(manga_id)
