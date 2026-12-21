@@ -2023,5 +2023,9 @@
   "Quick search unit number": "Numero di unità per ricerca rapida",
   "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
   "Find": "Trova",
-  "Catalogue:": "Catalogo:"
+  "Catalogue:": "Catalogo:",
+  "{count} in owned books": "{count} nei volumi posseduti",
+  "Official (EN):": "Ufficiale (EN):",
+  "Vol. {volume}": "Vol. {volume}",
+  "Ch. {chapter}": "Cap. {chapter}"
 }

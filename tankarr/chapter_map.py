@@ -61,6 +61,7 @@ BOUNDARY_AUTHORITY_ORDER: tuple[str, ...] = (
     "operator",
     "ocr",
     "wikipedia",
+    "viz",
     "mangadex_aggregate",
 )
 AUTHORITATIVE_BOUNDARY_SOURCES: frozenset[str] = frozenset(BOUNDARY_AUTHORITY_ORDER)

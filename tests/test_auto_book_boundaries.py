@@ -482,3 +482,323 @@ def test_completed_74_volume_map_with_flashback_volume_reports_exact_missing_cha
     assert len(units["books"]) == 74
     assert units["unassigned_chapters"] == []
     assert units["books"][73]["missing_chapter_count"] == 2
+
+
+def test_parse_viz_chapters_html_mujina_decimal_volumes_and_uncollected():
+    from tankarr.metadata.book_boundaries import parse_viz_chapters_html
+
+    html = """
+    <section>
+      <div id="chpt_rows">
+        <div class="o_sortable"><a id="ch-910" name="9.1" class="o_chapter-container">Ch. 9.1</a></div>
+        <div class="o_sortable"><a id="ch-840" name="8.4" class="o_chapter-container">Ch. 8.4</a></div>
+        <div class="o_sortable"><a id="ch-720" name="7.2" class="o_chapter-container">Ch. 7.2</a></div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 4">Buy</a>
+          <div>Ch. 7.1</div><div>Ch. 6.1</div><div>Ch. 5.6</div><div>Ch. 5.5</div><div>Ch. 5.4</div><div>Ch. 5.3</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 3">Buy</a>
+          <div>Ch. 5.2</div><div>Ch. 5.1</div><div>Ch. 4.2</div><div>Ch. 4.1</div><div>Ch. 3.4</div><div>Ch. 3.3</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 2">Buy</a>
+          <div>Ch. 3.2</div><div>Ch. 3.1</div><div>Ch. 2.1</div><div>Ch. 1.7</div><div>Ch. 1.6</div><div>Ch. 1.5</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 1">Buy</a>
+          <div>Ch. 1.4</div><div>Ch. 1.3</div><div>Ch. 1.2</div><div>Ch. 1.1</div><div>Ch. 0.2</div><div>Ch. 0.1</div>
+        </div>
+      </div>
+    </section>
+    """
+    parsed = parse_viz_chapters_html(html)
+    assert parsed["volume_count"] == 4
+    assert parsed["latest_chapter"] == "9.1"
+    assert parsed["uncollected_chapters"] == ["7.2", "8.4", "9.1"]
+    assert parsed["volumes"][1] == ["0.1", "0.2", "1.1", "1.2", "1.3", "1.4"]
+    assert parsed["volumes"][4] == ["5.3", "5.4", "5.5", "5.6", "6.1", "7.1"]
+
+
+@pytest.mark.asyncio
+async def test_book_boundary_fetcher_viz_fallback_and_metadata_tracking(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        import_dir=tmp_path / "import",
+    )
+    settings.ensure_directories()
+    db = Database(settings.database_path)
+    db.initialize()
+    manga_id = "mujina-test"
+    db.upsert_manga(
+        {
+            "id": manga_id,
+            "provider": "catalogue",
+            "external_id": "mujina-1",
+            "title": "Mujina into the Deep",
+            "status": "hiatus",
+            "last_volume": "6",
+        },
+        "en",
+    )
+
+    viz_html = """
+    <section>
+      <div id="chpt_rows">
+        <div class="o_sortable"><a id="ch-910" name="9.1" class="o_chapter-container">Ch. 9.1</a></div>
+        <div class="o_sortable"><a id="ch-840" name="8.4" class="o_chapter-container">Ch. 8.4</a></div>
+        <div class="o_sortable"><a id="ch-720" name="7.2" class="o_chapter-container">Ch. 7.2</a></div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 4">Buy</a>
+          <div>Ch. 7.1</div><div>Ch. 6.1</div><div>Ch. 5.6</div><div>Ch. 5.5</div><div>Ch. 5.4</div><div>Ch. 5.3</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 3">Buy</a>
+          <div>Ch. 5.2</div><div>Ch. 5.1</div><div>Ch. 4.2</div><div>Ch. 4.1</div><div>Ch. 3.4</div><div>Ch. 3.3</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 2">Buy</a>
+          <div>Ch. 3.2</div><div>Ch. 3.1</div><div>Ch. 2.1</div><div>Ch. 1.7</div><div>Ch. 1.6</div><div>Ch. 1.5</div>
+        </div>
+        <div class="flex o_chapter-vol-container">
+          <a aria-label="Buy Mujina into the Deep, Vol. 1">Buy</a>
+          <div>Ch. 1.4</div><div>Ch. 1.3</div><div>Ch. 1.2</div><div>Ch. 1.1</div><div>Ch. 0.2</div><div>Ch. 0.1</div>
+        </div>
+      </div>
+    </section>
+    """
+
+    wiki_transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"query": {"search": []}})
+    )
+    md_transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"data": []})
+    )
+    viz_transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, text=viz_html)
+    )
+
+    class _StubSource:
+        name = "mangabaka"
+        label = "MangaBaka"
+
+        async def lookup(self, *_args, **_kwargs):
+            return {
+                "source": "mangabaka",
+                "title": "Mujina into the Deep",
+                "status": "hiatus",
+                "volume_count": 6,
+                "latest_release_chapter": 36,
+                "official_links": [
+                    {
+                        "name": "VIZ",
+                        "url": "https://www.viz.com/vizmanga/chapters/mujina-into-the-deep",
+                        "language": "en",
+                        "type": "publisher",
+                    }
+                ],
+            }
+
+    async with (
+        httpx.AsyncClient(transport=wiki_transport) as wiki_client,
+        httpx.AsyncClient(transport=md_transport) as md_client,
+        httpx.AsyncClient(transport=viz_transport) as viz_client,
+    ):
+        fetcher = BookBoundaryFetcher(
+            settings,
+            wikipedia_client=wiki_client,
+            mangadex_client=md_client,
+            viz_client=viz_client,
+            viz_min_interval=0.0,
+        )
+        source, entries, tracker = await fetcher.fetch_with_tracker(
+            {
+                "title": "Mujina into the Deep",
+                "status": "hiatus",
+                "volume_count": 6,
+                "official_links": [
+                    {
+                        "name": "VIZ",
+                        "url": "https://www.viz.com/vizmanga/chapters/mujina-into-the-deep",
+                        "language": "en",
+                    }
+                ],
+            }
+        )
+        assert source == "viz"
+        assert len(entries) == 4
+        assert entries[0].chapters == ("0.1", "0.2", "1.1", "1.2", "1.3", "1.4")
+        assert entries[3].chapters == ("5.3", "5.4", "5.5", "5.6", "6.1", "7.1")
+        assert tracker is not None
+        assert tracker["volume_count"] == 4
+        assert tracker["latest_chapter"] == "9.1"
+        assert tracker["uncollected_chapters"] == ["7.2", "8.4", "9.1"]
+
+
+def test_mujina_decimal_chapters_and_catalogue_books_stay_exact():
+    from tankarr.series_form import apply_series_form
+    from tankarr.series_units import build_series_units
+
+    manga = {
+        "id": "mujina",
+        "title": "Mujina into the Deep",
+        "status": "hiatus",
+        "preferred_language": "en",
+        "monitor_mode": "all",
+    }
+    metadata = {
+        "status": "hiatus",
+        "volume_count": 6,
+        "latest_release_chapter": 36,
+        "english_volume_count": 4,
+        "official_latest_chapter": "9.1",
+        "official_uncollected_chapters": [
+            "7.2",
+            "7.3",
+            "7.4",
+            "7.5",
+            "7.6",
+            "8.1",
+            "8.2",
+            "8.3",
+            "8.4",
+            "8.5",
+            "8.6",
+            "9.1",
+        ],
+    }
+    viz_map = [
+        MapEntry(("1",), ("0.1", "0.2", "1.1", "1.2", "1.3", "1.4"), True, "viz"),
+        MapEntry(("2",), ("1.5", "1.6", "1.7", "2.1", "3.1", "3.2"), True, "viz"),
+        MapEntry(("3",), ("3.3", "3.4", "4.1", "4.2", "5.1", "5.2"), True, "viz"),
+        MapEntry(("4",), ("5.3", "5.4", "5.5", "5.6", "6.1", "7.1"), True, "viz"),
+    ]
+    releases = [
+        *[
+            {
+                "id": f"vol-{v}",
+                "volume": str(v),
+                "chapter": None,
+                "release_unit": "volume",
+                "provider": "adopted",
+                "language": "en",
+                "title": f"Vol. {v}",
+                "downloaded": True,
+                "monitored": True,
+                "pages": 192,
+                "library_path": f"/library/Mujina v0{v}.cbz",
+            }
+            for v in (1, 2, 3)
+        ],
+        *[
+            {
+                "id": f"ch-{ch}",
+                "volume": None,
+                "chapter": ch,
+                "release_unit": "chapter",
+                "provider": "adopted",
+                "language": "en",
+                "title": f"Ch. {ch}",
+                "downloaded": True,
+                "monitored": True,
+                "pages": 24,
+                "library_path": f"/library/Mujina c{ch}.cbz",
+            }
+            for ch in (
+                "5.3",
+                "5.4",
+                "5.5",
+                "5.6",
+                "6.1",
+                "7.1",
+                "7.2",
+                "7.3",
+                "7.4",
+                "7.5",
+                "7.6",
+                "8.1",
+                "8.2",
+                "8.3",
+            )
+        ],
+    ]
+    units = build_series_units(manga, metadata, releases, viz_map)
+    rendered = apply_series_form(
+        units, manga, metadata, exact_sources=units.get("exact_sources")
+    )
+
+    assert rendered["form"] == "volumes"
+    assert rendered["map_confidence"]["level"] == "exact"
+    assert rendered["english_volume_count"] == 4
+    assert rendered["official_latest_chapter"] == "9.1"
+
+    books_by_vol = {b["volume"]: b for b in rendered["books"]}
+    assert set(books_by_vol) == {"1", "2", "3", "4", "5", "6"}
+    assert books_by_vol["4"]["exact"] is True
+    assert books_by_vol["4"]["covered_by_chapters"] is True
+    assert books_by_vol["4"]["can_assemble"] is True
+    assert books_by_vol["5"]["catalogue_only"] is True
+    assert books_by_vol["5"]["estimated"] is False
+    assert books_by_vol["6"]["catalogue_only"] is True
+
+    unassigned = {s["chapter"]: s for s in rendered["unassigned_chapters"]}
+    assert "7.2" in unassigned and unassigned["7.2"]["downloaded"] is True
+    assert "8.3" in unassigned and unassigned["8.3"]["downloaded"] is True
+    assert "8.4" in unassigned and unassigned["8.4"]["catalogue_only"] is True
+    assert "9.1" in unassigned and unassigned["9.1"]["catalogue_only"] is True
+    assert unassigned["9.1"]["searchable"] is True
+
+
+def test_one_piece_ongoing_tracks_chapters_beyond_exact_map_up_to_1202():
+    from tankarr.series_form import apply_series_form
+    from tankarr.series_units import build_series_units
+
+    manga = {
+        "id": "one-piece",
+        "title": "ONE PIECE",
+        "status": "ongoing",
+        "preferred_language": "en",
+        "monitor_mode": "all",
+    }
+    metadata = {
+        "status": "ongoing",
+        "volume_count": 116,
+        "latest_release_chapter": 1202,
+        "english_volume_count": 113,
+        "official_latest_chapter": "1202",
+        "official_uncollected_chapters": [str(n) for n in range(1156, 1203)],
+    }
+    wiki_map = [
+        MapEntry(("113",), tuple(str(n) for n in range(1145, 1156)), True, "wikipedia"),
+        MapEntry(("116",), tuple(str(n) for n in range(1180, 1191)), True, "wikipedia"),
+    ]
+    releases = [
+        {
+            "id": f"ch-{n}",
+            "volume": None,
+            "chapter": str(n),
+            "release_unit": "chapter",
+            "provider": "adopted",
+            "language": "en",
+            "title": f"Ch. {n}",
+            "downloaded": True,
+            "monitored": True,
+            "pages": 19,
+            "library_path": f"/library/OP c{n}.cbz",
+        }
+        for n in range(1191, 1197)
+    ]
+    units = build_series_units(manga, metadata, releases, wiki_map)
+    rendered = apply_series_form(
+        units, manga, metadata, exact_sources=units.get("exact_sources")
+    )
+
+    assert rendered["form"] == "chapters"
+    assert rendered["english_volume_count"] == 113
+    assert rendered["official_latest_chapter"] == "1202"
+    unassigned = {s["chapter"]: s for s in rendered["unassigned_chapters"]}
+    for missing_ch in ("1197", "1198", "1199", "1200", "1201", "1202"):
+        assert missing_ch in unassigned
+        assert unassigned[missing_ch]["catalogue_only"] is True
+        assert unassigned[missing_ch]["searchable"] is True
