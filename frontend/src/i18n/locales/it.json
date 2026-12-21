@@ -1,4 +1,9 @@
 {
+  "Publish confirmed OCR matches": "Pubblica le conferme OCR",
+  "With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review.": "Con indicizzazione automatica e worker autorizzati attivi, pubblica un solo titolo mancante se la scansione OCR completa conferma tutti i capitoli e le pagine. Le proposte AI richiedono sempre la revisione.",
+  "External chapter review workers": "Worker esterni per la revisione dei capitoli",
+  "Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader.": "Consenti ai worker autorizzati di controllare i volumi incerti. Richiede indicizzazione automatica e un worker in esecuzione. Conferma le proposte nel Reader.",
+  "No proposal": "Nessuna proposta",
   "Automatic chapter indexing": "Indicizzazione automatica dei capitoli",
   "Scan existing and new volumes locally. Check uncertain OCR results before publishing chapter jumps. Turning this off keeps saved indexes.": "Analizza in locale i volumi presenti e futuri. Verifica le proposte OCR incerte prima di attivare i salti. Disattivando la funzione conservi gli indici salvati.",
   "Chapter index": "Indice dei capitoli",
@@ -1974,6 +1979,8 @@
   "Check these folders for loose files, nested books or storage errors.": "Controlla se queste cartelle contengono file sfusi, libri in sottocartelle o errori di accesso.",
   "Empty folders removed: {removed}. Skipped: {skipped}.": "Cartelle vuote rimosse: {removed}. Saltate: {skipped}.",
   "Series metadata to fix": "Metadati della serie da sistemare",
+  "The Reader cannot load the series cover. Choose a cover for this series.": "Il Reader non trova la copertina della serie. Scegli una copertina per questa serie.",
+  "Choose a cover for each of these books: {numbers}.": "Scegli una copertina per i volumi {numbers}.",
   "No metadata source is linked: add a MangaBaka or MangaUpdates entry in Metadata sources.": "Nessuna fonte di metadati collegata: aggiungi una scheda MangaBaka o MangaUpdates in Fonti dei metadati.",
   "Creator names do not open an author page yet.": "I nomi degli autori non aprono ancora una pagina autore.",
   "The title looks like {detected}, but the series is kept in {language}: rename it.": "Il titolo sembra in {detected}, ma la serie è in {language}: rinominala.",
@@ -2003,5 +2010,13 @@
   "Preview": "Anteprima",
   "Retry skipped": "Riprova le saltate",
   "Uses the saved settings. Preview lists what a sync would add without adding it. Retry skipped matches the skipped entries again, for example after a MangaBaka correction; removed series stay removed. History is kept per AniList user name.": "Usa le impostazioni salvate. Anteprima elenca cosa aggiungerebbe una sincronizzazione senza aggiungerlo. Riprova le saltate abbina di nuovo le voci saltate, per esempio dopo una correzione su MangaBaka; le serie rimosse restano rimosse. La cronologia è tenuta per nome utente AniList.",
-  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}"
+  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}",
+  "In catalogue": "Nel catalogo",
+  "Quick search unit type": "Tipo di unità per ricerca rapida",
+  "Vol #": "Vol. #",
+  "Ch #": "Cap. #",
+  "Quick search unit number": "Numero di unità per ricerca rapida",
+  "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
+  "Find": "Trova",
+  "Catalogue:": "Catalogo:"
 }

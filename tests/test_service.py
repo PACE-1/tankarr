@@ -262,31 +262,32 @@ def test_a_number_past_the_editions_last_book_is_not_a_book_number():
     assert service_class._within_book_count("2", None) is True
 
 
-@pytest.mark.asyncio
-async def test_import_artwork_skips_chapters_and_keeps_books_on_failure(
-    tmp_path: Path, caplog
-):
+def test_book_artwork_failure_rolls_back_publication(tmp_path: Path):
     service = TankarrService(
         Settings(data_dir=tmp_path / "data", library_dir=tmp_path / "library"),
         Database(tmp_path / "tankarr.sqlite3"),
         {"local": object()},  # type: ignore[dict-item]
         object(),  # type: ignore[arg-type]
     )
+    db = service.database
+    db.initialize()
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE publication (id INTEGER)")
     calls = []
 
-    async def unavailable(manga_id: str, volume: str) -> None:
-        calls.append((manga_id, volume))
-        raise ValueError("private source detail")
+    def unavailable(manga_id, volume, source):
+        calls.append(volume)
+        raise ValueError("Cover missing")
 
     service.import_artwork = unavailable
-    manga = {"id": "test-series"}
-    for record in (
-        {"volume": "1", "chapter": "2"},
-        {"volume": "1", "provider": "assembled"},
-        {"chapter": "5"},
-        {"volume": "2"},
-    ):
-        await service._fill_import_artwork(manga, record)
-    assert calls == [("test-series", "2")]
-    assert "Could not fill artwork" in caplog.text
-    assert "private source detail" not in caplog.text
+    for provider in ("assembled", "local", "external"):
+        with pytest.raises(ValueError, match="Cover missing"):
+            with service._book_publication(
+                "test-series", {"volume": "2", "provider": provider}
+            ):
+                with db.connect() as conn:
+                    conn.execute("INSERT INTO publication VALUES (1)")
+    with service._book_publication("test-series", {"volume": "1", "chapter": "3"}):
+        with db.connect() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM publication").fetchone()[0] == 0
+    assert calls == ["2"] * 3

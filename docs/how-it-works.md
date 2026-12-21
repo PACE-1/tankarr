@@ -82,6 +82,18 @@ JPEG of at most 900 KB, scaled to fit without stretching or cropping, and
 published as `cover.jpg` in the series folder, as a poster next to each book
 (`Book name.cbz` gets `Book name.jpg`) and to a managed Komga or Stump.
 
+The series audit and `GET /api/metadata/audit` report missing Reader artwork
+and list owned book numbers without readable cover files. A catalogue link or
+a first-page preview alone cannot supply the Reader. The audit checks local
+files and image headers. It cannot judge the contents of an illustration.
+
+New numbered book imports must have both covers before the library records
+are committed. Tankarr keeps existing artwork and looks for a poster beside
+the archive, then tries the first image of an ordinary book. When assembling
+chapters, supply a book poster first because the first page may be a story
+page. If artwork preparation fails, correct the cover and retry the import.
+Individual chapters do not require a separate book cover.
+
 A single book can have its own cover. **Choose cover** on that book uploads
 one, and **Remove custom cover** returns to the automatic choice. The same
 poster can be supplied as a file beside the book, using the base name Tankarr
@@ -653,12 +665,14 @@ without ever touching reading progress. See [Readers](integrations.md#readers).
 **Library Import** adds files you already own. Choose files or a folder from
 your browser, or **Scan drop folder** to read the import folder mounted at
 `/import` (`TANKARR_IMPORT_DIR`), which Tankarr only reads. Tankarr groups CBZ,
-ZIP, CBR/RAR and PDF files and folders of images into series. For each group
-you pick the **Target series**, an existing one or **Create new local series**,
-whether to **Import as** chapters or volumes, and the language of a new series.
-RAR archives are recognised by their content even with a wrong extension and
-read with `bsdtar` (libarchive), `unar`, `unrar` or 7-Zip; PDFs are rendered with
-Poppler.
+ZIP, CBR/RAR, PDF, DRM-free fixed-layout image EPUB files and folders of images
+into series. For each group you pick the **Target series**, an existing one or
+**Create new local series**, whether to **Import as** chapters or volumes, and
+the language of a new series. RAR archives are recognised by their content even
+with a wrong extension and read with `bsdtar` (libarchive), `unar`, `unrar` or
+7-Zip; PDFs are rendered with Poppler; fixed-layout image EPUBs are extracted
+in OPF spine order without modifying the source file (reflowable text books,
+DRM-protected files and ambiguous multi-image pages are rejected).
 
 Every file is normalized to a CBZ with `ComicInfo.xml` and published through
 the same atomic, hash-checked import as a download. A new local series has no
