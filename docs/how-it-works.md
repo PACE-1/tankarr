@@ -665,12 +665,14 @@ without ever touching reading progress. See [Readers](integrations.md#readers).
 **Library Import** adds files you already own. Choose files or a folder from
 your browser, or **Scan drop folder** to read the import folder mounted at
 `/import` (`TANKARR_IMPORT_DIR`), which Tankarr only reads. Tankarr groups CBZ,
-ZIP, CBR/RAR and PDF files and folders of images into series. For each group
-you pick the **Target series**, an existing one or **Create new local series**,
-whether to **Import as** chapters or volumes, and the language of a new series.
-RAR archives are recognised by their content even with a wrong extension and
-read with `bsdtar` (libarchive), `unar`, `unrar` or 7-Zip; PDFs are rendered with
-Poppler.
+ZIP, CBR/RAR, PDF, DRM-free fixed-layout image EPUB files and folders of images
+into series. For each group you pick the **Target series**, an existing one or
+**Create new local series**, whether to **Import as** chapters or volumes, and
+the language of a new series. RAR archives are recognised by their content even
+with a wrong extension and read with `bsdtar` (libarchive), `unar`, `unrar` or
+7-Zip; PDFs are rendered with Poppler; fixed-layout image EPUBs are extracted
+in OPF spine order without modifying the source file (reflowable text books,
+DRM-protected files and ambiguous multi-image pages are rejected).
 
 Every file is normalized to a CBZ with `ComicInfo.xml` and published through
 the same atomic, hash-checked import as a download. A new local series has no

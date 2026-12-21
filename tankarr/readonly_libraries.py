@@ -44,6 +44,7 @@ from tankarr.archive import IMAGE_SUFFIXES
 from tankarr.chapter_mapping import canonical_number
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
+from tankarr.epub import EPUB_SUFFIXES
 from tankarr.importer import (
     ARCHIVE_SUFFIXES,
     PDF_SUFFIXES,
@@ -60,6 +61,9 @@ from tankarr.service import LocalImportConflict
 
 # Files a collection keeps next to its books. They are neither books nor
 # something to report as unsupported.
+# EPUBs require conversion to CBZ and are excluded from read-only libraries.
+READONLY_ARCHIVE_SUFFIXES = frozenset(ARCHIVE_SUFFIXES - EPUB_SUFFIXES)
+
 SIDECAR_SUFFIXES = frozenset(
     {*IMAGE_SUFFIXES, ".xml", ".nfo", ".json", ".txt", ".md", ".opf", ".db"}
 )
@@ -312,7 +316,7 @@ class ReadOnlyLibraries:
                 unsupported.append({"path": relative, "reason": "Not a regular file"})
                 continue
             suffix = child.suffix.lower()
-            if suffix not in ARCHIVE_SUFFIXES:
+            if suffix not in READONLY_ARCHIVE_SUFFIXES:
                 if suffix not in SIDECAR_SUFFIXES:
                     unsupported.append(
                         {
