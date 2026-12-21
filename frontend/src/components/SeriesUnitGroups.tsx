@@ -17,6 +17,7 @@ export type GroupActions = {
   onSetBookMonitoring: (book: SeriesBookGroup, state: VolumeMonitorState) => void;
   onAutomaticSearchBook: (book: SeriesBookGroup) => void;
   onSearchBook: (book: SeriesBookGroup) => void;
+  onSearchTarget?: (target: { key: string; volume: string | null; chapter: string | null }) => void;
   onDeleteBookFiles: (book: SeriesBookGroup) => void;
   onRetireDuplicates: (book: SeriesBookGroup) => void;
   onChooseBookCover?: (book: SeriesBookGroup) => void;
@@ -36,14 +37,14 @@ function isProblem(book: SeriesBookGroup): boolean {
   return !book.ignored && plan !== "book" && plan !== "assemble";
 }
 function matchesChapter(chapter: SeriesUnitChapter, filter: UnitFilter): boolean {
-  if (filter === "missing") return chapter.missing;
+  if (filter === "missing") return chapter.missing || Boolean(chapter.catalogue_only && !chapter.downloaded && !chapter.covered_by_volume && !chapter.ignored);
   if (filter === "downloaded") return chapter.downloaded;
   if (filter === "monitored") return chapter.monitored && !chapter.ignored;
   return true;
 }
 function matchesBook(book: SeriesBookGroup, filter: UnitFilter): boolean {
   if (filter === "problems") return isProblem(book);
-  if (filter === "missing") return book.expected && !book.ignored && ["missing", "unmapped"].includes(book.status);
+  if (filter === "missing") return !book.ignored && ((book.expected && ["missing", "unmapped"].includes(book.status)) || Boolean(book.catalogue_only && !book.owned));
   if (filter === "downloaded") return book.owned;
   if (filter === "monitored") return book.monitored && !book.ignored;
   return true;
@@ -109,7 +110,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
         {t("Book")} {book.volume}{book.chapter_span && <span className="small"> · {t("Chapters")} {book.chapter_span}</span>}
       </h3>
       <div className="book-row-mid">
-        <StatusPill kind={book.ignored ? "muted" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : t(PLAN_LABEL[plan])}</StatusPill>
+        <StatusPill kind={book.ignored ? "muted" : book.catalogue_only && !book.owned ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>
         {containsBookmark ? <a className="bookmark-location" href={bookmark.url} target="_blank" rel="noreferrer">
           <Icon name="bookmark" size={14} /> {t("{label} · page {page} · Continue", { label: bookmark.label, page: bookmark.page_index + 1 })}
         </a> : null}
@@ -120,6 +121,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
       </div>
       <div className="book-row-actions">
         {primary}
+        {!book.owned ? <button type="button" className="btn btn-ghost btn-small btn-icon" disabled={actions.busy} aria-label={t("Interactive search for book {volume}", { volume: book.volume })} title={t("Interactive search")} onClick={() => actions.onSearchBook(book)}><Icon name="user" size={14} /></button> : null}
         {url ? <a className="btn btn-ghost btn-small btn-icon" href={url} target="_blank" rel="noreferrer" aria-label={t("Read book {volume} in {reader}", { volume: book.volume, reader: actions.readerLabel })} title={url.startsWith("#/") ? t("Read") : t("Read in {reader}", { reader: actions.readerLabel })}><Icon name="library" size={14} /></a> : null}
         <details className="row-menu">
           <summary className="btn btn-ghost btn-small btn-icon" aria-label={t("More actions for book {volume}", { volume: book.volume })} title={t("More")}>⋯</summary>
@@ -132,7 +134,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
             {actions.onChooseBookCover ? <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Choose cover for book {volume}", { volume: book.volume })} onClick={() => actions.onChooseBookCover?.(book)}><Icon name="image" size={14} /> {t("Choose cover…")}</button> : null}
             {book.owned && canExpand ? <button type="button" className="row-menu-item" aria-expanded={!collapsed} aria-label={collapsed ? t("Show separate chapter releases for book {volume}", { volume: book.volume }) : t("Hide separate chapter releases for book {volume}", { volume: book.volume })} onClick={() => setCollapsedOverride(!collapsed)}>{collapsed ? t("Show separate chapter releases") : t("Hide separate chapter releases")}</button> : null}
             {plan === "assemble" ? <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Automatically search book {volume}", { volume: book.volume })} onClick={() => actions.onAutomaticSearchBook(book)}><Icon name="search" size={14} /> {t("Search the book file")}</button> : null}
-            <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Interactive search for book {volume}", { volume: book.volume })} onClick={() => actions.onSearchBook(book)}><Icon name="user" size={14} /> {t("Interactive search")}</button>
+            {book.owned ? <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Interactive search for book {volume}", { volume: book.volume })} onClick={() => actions.onSearchBook(book)}><Icon name="user" size={14} /> {t("Interactive search")}</button> : null}
             {book.duplicate_file_count > 0 && book.duplicate_release_ids.length > 0 ? <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Retire duplicate chapters in book {volume}", { volume: book.volume })} onClick={() => actions.onRetireDuplicates(book)}>{tn(book.duplicate_file_count, "Retire {count} duplicate chapter file…", "Retire {count} duplicate chapter files…")}</button> : null}
             {book.files.length > 0 ? <button type="button" className="row-menu-item" disabled={actions.busy} aria-label={t("Delete files for book {volume}", { volume: book.volume })} onClick={() => actions.onDeleteBookFiles(book)}><Icon name="trash" size={14} /> {t("Delete files…")}</button> : null}
           </div>
@@ -178,7 +180,52 @@ function CompletenessSummary({ data }: { data: SeriesUnits }) {
   </p>;
 }
 
+<<<<<<< HEAD
 export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, isComic = false, ...actions }: GroupActions & {
+=======
+function QuickTargetSearch({
+  defaultKind,
+  busy,
+  onSearchTarget,
+}: {
+  defaultKind: "volume" | "chapter";
+  busy: boolean;
+  onSearchTarget: (target: { key: string; volume: string | null; chapter: string | null }) => void;
+}) {
+  const [kind, setKind] = useState<"volume" | "chapter">(defaultKind);
+  const [number, setNumber] = useState("");
+  const trimmed = number.trim();
+  const submit = () => {
+    if (!trimmed) return;
+    if (kind === "volume") {
+      onSearchTarget({ key: `volume:${trimmed}`, volume: trimmed, chapter: null });
+    } else {
+      onSearchTarget({ key: `chapter:${trimmed}`, volume: null, chapter: trimmed });
+    }
+  };
+  return <form className="toolbar-group" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <select className="input" aria-label={t("Quick search unit type")} value={kind} onChange={(event) => setKind(event.target.value as "volume" | "chapter")}>
+      <option value="volume">{t("Volume")}</option>
+      <option value="chapter">{t("Chapter")}</option>
+    </select>
+    <input
+      className="input"
+      type="text"
+      inputMode="decimal"
+      size={5}
+      placeholder={kind === "volume" ? t("Vol #") : t("Ch #")}
+      aria-label={t("Quick search unit number")}
+      value={number}
+      onChange={(event) => setNumber(event.target.value)}
+    />
+    <button type="submit" className="btn btn-small" disabled={busy || !trimmed} title={t("Interactive search for this volume or chapter")}>
+      <Icon name="search" size={13} /> {t("Find")}
+    </button>
+  </form>;
+}
+
+export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, ...actions }: GroupActions & {
+>>>>>>> origin/main
   data: SeriesUnits;
   onSetBoundaries: () => void;
   ongoing?: boolean;
@@ -213,8 +260,13 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
     const onDisk = all.filter((chapter) => chapter.downloaded).length;
     const ownedBooks = orderedRows(data.books.filter((book) => book.owned), order);
     const chapterFilesComplete = ownedBooks.length > 0 && all.length > 0 && onDisk === all.length;
+<<<<<<< HEAD
     const hideBooks = ongoing || chapterFilesComplete;
     return <section aria-label={isComic ? t("Series issues") : t("Series chapters")}>
+=======
+    const hideBooks = (ongoing && all.length > 0) || chapterFilesComplete;
+    return <section aria-label={t("Series chapters")}>
+>>>>>>> origin/main
       <div className="toolbar">
         <h2>{isComic ? t("Issues") : t("Chapters")}</h2>
         <div className="toolbar-group">
@@ -224,9 +276,17 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
           <label>{t("Number")} <select className="input" aria-label={t("Order series units")} value={order} onChange={(event) => setOrder(event.target.value as UnitOrder)}>
             <option value="ascending">{t("Ascending")}</option><option value="descending">{t("Descending")}</option>
           </select></label>
+          {actions.onSearchTarget ? <QuickTargetSearch defaultKind="chapter" busy={actions.busy} onSearchTarget={actions.onSearchTarget} /> : null}
         </div>
       </div>
+<<<<<<< HEAD
       <p className="muted small units-summary">{isComic ? t("{onDisk} of {total} issues on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" }) : t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}</p>
+=======
+      <p className="muted small units-summary">
+        {t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
+        {data.catalogue_volume_count || data.catalogue_chapter_count ? <>{" · "}{t("Catalogue:")}{data.catalogue_volume_count ? ` ${tn(data.catalogue_volume_count, "{count} book", "{count} books")}` : ""}{data.catalogue_volume_count && data.catalogue_chapter_count ? " ·" : ""}{data.catalogue_chapter_count ? ` ${tn(data.catalogue_chapter_count, "{count} chapter", "{count} chapters")}` : ""}</> : null}
+      </p>
+>>>>>>> origin/main
       {!hideBooks ? <CompletenessSummary data={data} /> : null}
       {!hideBooks && ownedBooks.length > 0 ? <section className="volume-section" aria-label={t("Readable books")}>
         <header className="volume-header"><h2>{t("Books on disk")}</h2><span className="muted small">{t("Open a book to read chapters stored inside it.")}</span></header>
@@ -250,6 +310,7 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
         <label>{t("Number")} <select className="input" aria-label={t("Order series units")} value={order} onChange={(event) => setOrder(event.target.value as UnitOrder)}>
           <option value="ascending">{t("Ascending")}</option><option value="descending">{t("Descending")}</option>
         </select></label>
+        {actions.onSearchTarget ? <QuickTargetSearch defaultKind="volume" busy={actions.busy} onSearchTarget={actions.onSearchTarget} /> : null}
       </div>
     </div>
     <p className="muted small units-summary">

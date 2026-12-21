@@ -643,7 +643,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     artwork_thumbnails = ArtworkThumbnailCache(
         settings.data_dir / "metadata" / "thumbnails"
     )
-    service.import_artwork = metadata.fill_import_artwork
+    service.import_artwork = metadata.require_import_artwork
     service.set_komga_refresh_post_scan(lambda: metadata.sync_all_to_komga(force=False))
     worker = DownloadWorker(database, service)
     release_sources = ReleaseSourceManager(
@@ -3534,6 +3534,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 str(getattr(settings, "preferred_unit", "volumes") or "volumes"),
                 sync=True,
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Series not found") from exc
+
+    @app.get("/api/manga/{manga_id}/comic-editions")
+    async def comic_editions_preview(manga_id: str):
+        from tankarr.comic_editions import build_comic_edition_map
+        from tankarr.metadata.metron import metron_issues_to_edition_inputs
+
+        def _load() -> dict[str, Any]:
+            manga = database.get_manga(manga_id)
+            records = database.list_metadata_source_records(manga_id)
+            issue_records = [
+                item["data"]
+                for item in records
+                if item.get("source") == "metron"
+                and item.get("entity_type") in {"issue", "volume"}
+                and isinstance(item.get("data"), dict)
+            ]
+            issue_refs, editions = metron_issues_to_edition_inputs(
+                str(manga.get("title") or ""),
+                issue_records,
+                language=str(manga.get("preferred_language") or "en"),
+            )
+            return {
+                "manga_id": manga_id,
+                **build_comic_edition_map(
+                    str(manga.get("title") or ""),
+                    issue_refs,
+                    editions,
+                ),
+            }
+
+        try:
+            return await run_api_blocking(_load)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Series not found") from exc
 

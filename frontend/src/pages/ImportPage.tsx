@@ -327,7 +327,7 @@ export default function ImportPage() {
         className="visually-hidden"
         type="file"
         multiple
-        accept=".cbz,.zip,.cbr,.rar,.pdf,.jpg,.jpeg,.png,.webp,.gif,.avif"
+        accept=".cbz,.zip,.cbr,.rar,.pdf,.epub,.jpg,.jpeg,.png,.webp,.gif,.avif"
         onChange={(event) => void chooseFiles(event.target.files)}
       />
       <input
