@@ -66,8 +66,9 @@ Does not belong here: catalogue HTTP clients (`tankarr/metadata/<source>.py`), m
 
 **Book boundaries** (`service.py:1273`)
 1. Store MangaUpdates release entries.
-2. A completed series with an automatic map stops here unless forced.
-3. Fetch one winning boundary source and replace only that source's rows.
+2. A completed series with an automatic map stops here unless forced, or unless `BOUNDARY_POLICY_VERSION` rose since the map was built.
+3. Ask VIZ, Wikipedia and MangaDex separately and store one winning map. It replaces every automatic map; a source that failed keeps the map it gave before.
+   The outcome of each source is recorded in `boundary_map`.
 4. Copy official tracker fields into the canonical record.
 
 **Manual cover:** take the series lock, normalise, save as manual, write the poster beside the book, publish.

@@ -65,6 +65,11 @@ BOUNDARY_AUTHORITY_ORDER: tuple[str, ...] = (
     "mangadex_aggregate",
 )
 AUTHORITATIVE_BOUNDARY_SOURCES: frozenset[str] = frozenset(BOUNDARY_AUTHORITY_ORDER)
+# Read from a website by Tankarr and confirmed by nobody: enough to decide what
+# to look for, never enough to remove a file without looking at its pages.
+AUTOMATIC_BOUNDARY_SOURCES: frozenset[str] = frozenset(
+    {"wikipedia", "viz", "mangadex_aggregate"}
+)
 
 
 def edition_entries(

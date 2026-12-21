@@ -28,7 +28,7 @@
 
 ## Book map
 1. `chapter_map.py` keeps the strongest source: operator, OCR, Wikipedia, VIZ, MangaDex.
-2. Only `exact` entries assign chapters. Others are hints.
+2. Only `exact` entries assign chapters. Others are hints. An automatic map with missing chapters, or one that contradicts VIZ or the catalogue's chapter total, is a hint.
 3. If the edition's book count differs from the catalogue's, the page keeps only operator and OCR entries (`series_units.py:146`).
 4. Conflicting assignments leave a chapter without a book.
 

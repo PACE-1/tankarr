@@ -243,6 +243,13 @@ evenly between its known neighbours so the page stays readable, but that
 estimate is only a display: it never changes file metadata, never counts as
 coverage, and never authorizes assembling or removing anything.
 
+Tankarr also reads book lists from Wikipedia, VIZ and MangaDex. A list is used
+only when its page or section carries exactly this work's title, so a sequel
+never takes its parent's list. A list that skips chapters, or that contradicts
+VIZ or the catalogue's chapter total, stays a hint. The automatic cleanup never
+removes a chapter file on the word of such a list alone: the chapter's pages
+must also be found inside the book.
+
 Once an owned book provably contains a chapter, the chapter file is a
 duplicate. **Remove duplicate chapter files automatically** (on by default)
 deletes such files during the monitor's cycle, up to 10 series per cycle,
