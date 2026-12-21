@@ -79,5 +79,14 @@ nav:
       - FAQ and troubleshooting: faq.md
   - Development:
       - Developing Tankarr: development.md
+      - Code map:
+          - Overview: code-map/index.md
+          - app.py: code-map/app.md
+          - service.py: code-map/service.md
+          - database.py: code-map/database.md
+          - metadata/service.py: code-map/metadata-service.md
+          - Numbering: code-map/numbering.md
+          - Frontend: code-map/frontend.md
+          - Translation scripts: code-map/translation.md
       - Releasing: releases.md
       - "Design: mixed series": design-mixed-series.md
