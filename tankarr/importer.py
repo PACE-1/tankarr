@@ -28,6 +28,14 @@ from tankarr.chapter_map import canonical_label
 from tankarr.chapter_mapping import effective_edition_book_count
 from tankarr.config import Settings
 from tankarr.database import Database, local_release_identity, local_series_identity
+from tankarr.epub import (
+    EPUB_SUFFIXES,
+    EpubUnsupportedError,
+    epub_page_count,
+    epub_page_signature,
+    epub_spine_image_members,
+    extract_epub_pages,
+)
 from tankarr.import_limits import (
     ImportLimitError,
     ImportLimits,
@@ -52,7 +60,7 @@ from tankarr.torrent_sources import (
     torrent_source_label,
 )
 
-ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf"}
+ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf", ".epub"}
 logger = logging.getLogger(__name__)
 RAR_SUFFIXES = {".cbr", ".rar"}
 PDF_SUFFIXES = {".pdf"}
@@ -855,6 +863,12 @@ class LibraryImporter:
                         {"path": relative, "reason": "PDF contains no renderable pages"}
                     )
                     continue
+            elif suffix in EPUB_SUFFIXES:
+                try:
+                    images = epub_page_count(child)
+                except EpubUnsupportedError as exc:
+                    skipped.append({"path": relative, "reason": str(exc)})
+                    continue
             elif suffix in RAR_SUFFIXES or is_rar_file(child):
                 images = _rar_image_count(child)
                 if images == -1:
@@ -1405,20 +1419,27 @@ class LibraryImporter:
                     for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                         digest.update(chunk)
             return digest.hexdigest()
-        if source.suffix.casefold() not in {".cbz", ".zip"}:
+        suffix = source.suffix.casefold()
+        if suffix not in {".cbz", ".zip", *EPUB_SUFFIXES}:
             return None
         with zipfile.ZipFile(source) as archive:
-            entries = sorted(
-                (
-                    entry
-                    for entry in archive.infolist()
-                    if not entry.is_dir()
-                    and Path(entry.filename).suffix.lower() in IMAGE_SUFFIXES
-                    and not entry.filename.startswith("__MACOSX")
-                    and not Path(entry.filename).name.startswith(".")
-                ),
-                key=lambda entry: archive_page_key(entry.filename),
-            )
+            if suffix in EPUB_SUFFIXES:
+                try:
+                    entries = epub_spine_image_members(archive)
+                except EpubUnsupportedError:
+                    return None
+            else:
+                entries = sorted(
+                    (
+                        entry
+                        for entry in archive.infolist()
+                        if not entry.is_dir()
+                        and Path(entry.filename).suffix.lower() in IMAGE_SUFFIXES
+                        and not entry.filename.startswith("__MACOSX")
+                        and not Path(entry.filename).name.startswith(".")
+                    ),
+                    key=lambda entry: archive_page_key(entry.filename),
+                )
             if not entries:
                 return None
             if (
@@ -1437,6 +1458,8 @@ class LibraryImporter:
     def _matching_archive_page_signature(cls, source: Path, managed: Path) -> bool:
         if is_rar_file(source):
             source_signature = cls._rar_page_signature(source)
+        elif source.suffix.casefold() in EPUB_SUFFIXES:
+            source_signature = epub_page_signature(source)
         elif source.suffix.casefold() in {".cbz", ".zip"}:
             source_signature = cls._zip_page_signature(source)
         else:
@@ -1586,6 +1609,11 @@ class LibraryImporter:
                 )
             if suffix in PDF_SUFFIXES:
                 images = _pdf_page_count(content)
+            elif suffix in EPUB_SUFFIXES:
+                try:
+                    images = epub_page_count(content)
+                except EpubUnsupportedError as exc:
+                    raise TorrentImportAmbiguous(str(exc)) from exc
             elif suffix in RAR_SUFFIXES or is_rar_file(content):
                 images = _rar_image_count(content)
             else:
@@ -2365,6 +2393,8 @@ class LibraryImporter:
             # nested RAR members while traversing that same tree can leave a
             # directory in a transient non-empty state on some archives.
             return self._number_pages(entries, target, copy=True)
+        if suffix in EPUB_SUFFIXES:
+            return extract_epub_pages(source, target, limits=limits)
         if suffix in RAR_SUFFIXES or is_rar_file(source):
             extracted = target.parent / "rar"
             extracted.mkdir(parents=True, exist_ok=True)
