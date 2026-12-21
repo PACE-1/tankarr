@@ -6,6 +6,8 @@ import type { SeriesAuditFile, SeriesAuditSourceKey, SeriesAuditReport, SeriesAu
 import { t, tn } from "../i18n";
 
 function metadataFindingLabel(finding: SeriesMetadataFinding) {
+  if (finding.code === "missing_series_artwork") return t("The Reader cannot load the series cover. Choose a cover for this series.");
+  if (finding.code === "missing_volume_artwork") return t("Choose a cover for each of these books: {numbers}.", { numbers: (finding.book_numbers ?? []).join(", ") });
   if (finding.code === "no_external_metadata") return t("No metadata source is linked: add a MangaBaka or MangaUpdates entry in Metadata sources.");
   if (finding.code === "authors_not_linked") return t("Creator names do not open an author page yet.");
   if (finding.code === "title_language_mismatch") return t("The title looks like {detected}, but the series is kept in {language}: rename it.", { detected: languageName(finding.detected_language ?? ""), language: languageName(finding.series_language ?? "") });

@@ -3086,7 +3086,7 @@ async def test_import_covers_leave_manual_art_and_other_volumes_alone(tmp_path: 
         )
         series = database.get_series_metadata("manga-1")
         for volume in ("1", "2", "2"):
-            await metadata.fill_import_artwork("manga-1", volume)
+            metadata.require_import_artwork("manga-1", volume)
         assert database.get_series_metadata("manga-1") == series
         first, second = database.list_volume_metadata("manga-1")
         assert first["artwork_sha256"] == pinned["artwork_sha256"]
@@ -3101,7 +3101,7 @@ async def test_import_covers_leave_manual_art_and_other_volumes_alone(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_import_cover_respects_padded_catalogue_number_and_series_url(
+async def test_import_cover_respects_padded_number_and_supplies_reader_art_despite_url(
     tmp_path: Path,
 ):
     settings = _library_settings(tmp_path)
@@ -3119,10 +3119,42 @@ async def test_import_cover_respects_padded_catalogue_number_and_series_url(
     )
     metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
     try:
-        await metadata.fill_import_artwork("manga-1", "1")
+        metadata.require_import_artwork("manga-1", "1")
         (saved,) = database.list_volume_metadata("manga-1")
         assert saved["volume_key"] == "01" and saved["data"]["title"] == "First book"
         assert saved["artwork_sha256"]
-        assert database.get_series_metadata("manga-1") is None
+        assert database.get_series_metadata("manga-1")["artwork_sha256"]
+    finally:
+        await metadata.stop()
+
+
+@pytest.mark.asyncio
+async def test_audit_tracks_missing_rows_and_broken_reader_files(tmp_path: Path):
+    from tankarr.cover_audit import cover_findings
+
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database, cover_url="/api/covers/local/example/cover.jpg")
+    _add_volume_file(settings, database)
+    _add_volume_file(settings, database, volume="2", color="pink")
+    metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
+    try:
+        problems = cover_findings(database)["manga-1"]
+        assert problems[0]["code"] == "missing_series_artwork"
+        assert problems[1]["book_numbers"] == ["1", "2"]
+        database.save_volume_metadata("manga-1", "01", {})
+        for v in ("1", "2"):
+            with database.write_snapshot():
+                metadata.require_import_artwork("manga-1", v)
+        assert not cover_findings(database)
+        record = database.list_volume_metadata("manga-1")[0]
+        (settings.data_dir / record["artwork_path"]).write_bytes(b"bad")
+        (
+            settings.data_dir / database.get_series_metadata("manga-1")["artwork_path"]
+        ).unlink()
+        problems = cover_findings(database, "manga-1")["manga-1"]
+        assert problems[0]["code"] == "missing_series_artwork"
+        assert problems[1]["book_numbers"] == ["1"]
     finally:
         await metadata.stop()

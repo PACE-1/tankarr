@@ -82,6 +82,18 @@ JPEG of at most 900 KB, scaled to fit without stretching or cropping, and
 published as `cover.jpg` in the series folder, as a poster next to each book
 (`Book name.cbz` gets `Book name.jpg`) and to a managed Komga or Stump.
 
+The series audit and `GET /api/metadata/audit` report missing Reader artwork
+and list owned book numbers without readable cover files. A catalogue link or
+a first-page preview alone cannot supply the Reader. The audit checks local
+files and image headers. It cannot judge the contents of an illustration.
+
+New numbered book imports must have both covers before the library records
+are committed. Tankarr keeps existing artwork and looks for a poster beside
+the archive, then tries the first image of an ordinary book. When assembling
+chapters, supply a book poster first because the first page may be a story
+page. If artwork preparation fails, correct the cover and retry the import.
+Individual chapters do not require a separate book cover.
+
 A single book can have its own cover. **Choose cover** on that book uploads
 one, and **Remove custom cover** returns to the automatic choice. The same
 poster can be supplied as a file beside the book, using the base name Tankarr

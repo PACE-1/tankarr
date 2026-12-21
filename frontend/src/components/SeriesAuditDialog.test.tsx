@@ -195,3 +195,16 @@ it("sends explicit file and source reviews with the revision and signed confirma
   expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ ...source, revision });
   expect(new URL(fetcher.mock.calls[3][0], "https://tankarr.example").searchParams.get("confirmation_snapshot")).toBe(preview.confirmation_snapshot);
 });
+
+it("lists Reader and book cover problems even with no page anomalies", async () => {
+  const client = apiClient();
+  vi.mocked(client.seriesAudit).mockResolvedValue({
+    ...report, files: [], metadata_findings: [
+      { code: "missing_series_artwork", label: "Series cover" },
+      { code: "missing_volume_artwork", label: "Book covers", book_numbers: ["2", "7.5"] },
+    ],
+  });
+  dialog(client);
+  expect(await screen.findByText(/The Reader cannot load the series cover/)).toBeTruthy();
+  expect(screen.getByText(/Choose a cover for each of these books: 2, 7.5/)).toBeTruthy();
+});

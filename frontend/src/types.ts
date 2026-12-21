@@ -1803,6 +1803,7 @@ export type SeriesAuditReport = {
   metadata_findings?: SeriesMetadataFinding[];
 };
 export type SeriesMetadataFinding = {
+  book_numbers?: string[];
   code: "no_external_metadata" | "authors_not_linked" | "title_language_mismatch" | string;
   label: string; detected_language?: string; series_language?: string;
   volumes?: { chapter_id: string; unit: "volume" | "chapter"; number: string | null; pages: number[] }[];
