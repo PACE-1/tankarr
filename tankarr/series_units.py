@@ -18,9 +18,9 @@ from tankarr.chapter_map import (
 from tankarr.chapter_mapping import (
     MAX_CANONICAL_SEQUENCE,
     build_chapter_index,
-    canonical_decimal_labels,
     counted_chapter_total,
     effective_edition_book_count,
+    series_decimal_labels,
     suspect_volume_reasons,
 )
 from tankarr.database import Database
@@ -154,16 +154,7 @@ def build_series_units(
         # read from this edition or set by its operator survive.
         entries = [entry for entry in entries if entry.source in {"ocr", "operator"}]
     chapter_total = counted_chapter_total(manga, metadata)
-    canonical_decimals = canonical_decimal_labels(
-        entries,
-        rows,
-        chapter_total=chapter_total,
-        strict_cardinality=(
-            str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
-            and manga.get("expected_count_override") is not None
-        ),
-        metadata=metadata,
-    )
+    canonical_decimals = series_decimal_labels(manga, metadata, rows, entries)
     if chapter_total is None and canonical_label(manga.get("last_chapter")):
         # A legacy final-chapter field is an endpoint, not a cardinality.  It
         # cannot make a catalogue omake such as 7.5 one of chapters 1..16.
@@ -435,6 +426,30 @@ def build_series_units(
         and not complete_owned_edition
     ):
         expected_books = managed_volume_count(metadata)
+    # Decimal numbering is the publisher's own, so its book count is the one
+    # those chapters belong to. A later volume of the original edition is
+    # listed from the catalogue; it is not expected yet.
+    published_books = _positive((metadata or {}).get("english_volume_count"))
+    if (
+        published_books
+        and expected_books
+        and published_books < expected_books
+        and canonical_decimals
+        and not edition_count
+        and not any(
+            (number := canonical_label(label)) is not None
+            and Decimal(number) > 0
+            and Decimal(number) == Decimal(number).to_integral_value()
+            for label in {*chapter_slots, *assignments}
+        )
+    ):
+        expected_books = published_books
+        book_slots = {
+            volume: slot
+            for volume, slot in book_slots.items()
+            if (label := canonical_label(volume)) is None
+            or Decimal(label) <= published_books
+        }
     volumes = (
         set(book_releases)
         | set(exact_map)

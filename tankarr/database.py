@@ -2810,7 +2810,7 @@ class Database:
                     numbering_evidence={},
                 )
         from tankarr.chapter_mapping import (
-            canonical_decimal_labels,
+            series_decimal_labels,
         )
 
         manga_row = connection.execute(
@@ -2851,10 +2851,8 @@ class Database:
                     verified_volumes[label].add(entry.volumes[0])
         decisions = reconcile_numbering(
             releases,
-            canonical_labels=canonical_decimal_labels(
-                map_entries,
-                releases,
-                chapter_total=chapter_total,
+            canonical_labels=series_decimal_labels(
+                dict(manga_row or {}), metadata, releases, map_entries
             ),
             canonical_end=chapter_total,
         )
@@ -4300,9 +4298,8 @@ class Database:
             all_chapters = released_chapters
         from tankarr.chapter_mapping import (
             _positive_integer,
-            canonical_decimal_labels,
-            counted_chapter_total,
             effective_edition_book_count,
+            series_decimal_labels,
         )
 
         publication = publication_summary(manga, metadata)
@@ -4336,10 +4333,8 @@ class Database:
                 all_chapters = books_only
 
         map_entries = self.chapter_map(manga_id)
-        canonical_labels = canonical_decimal_labels(
-            map_entries,
-            all_chapters,
-            chapter_total=counted_chapter_total(manga, metadata),
+        canonical_labels = series_decimal_labels(
+            manga, metadata, all_chapters, map_entries
         )
         series_unit: str | None = None
         if len(all_chapters) != len(offered_chapters):
@@ -4347,10 +4342,8 @@ class Database:
                 manga,
                 metadata,
                 offered_chapters,
-                canonical_labels=canonical_decimal_labels(
-                    map_entries,
-                    offered_chapters,
-                    chapter_total=counted_chapter_total(manga, metadata),
+                canonical_labels=series_decimal_labels(
+                    manga, metadata, offered_chapters, map_entries
                 ),
             )[0]["unit"]
         _unit_info, chapters = select_releases(

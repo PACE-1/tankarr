@@ -3037,12 +3037,20 @@ class TankarrService:
         self, manga_id: str, candidates: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Only recover mapped chapters after the whole-book path is exhausted."""
+        from tankarr.chapter_mapping import series_decimal_labels
         from tankarr.series_unit import is_volume_release, select_releases
 
         manga = self.database.get_manga(manga_id)
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
         releases = self.database.list_all_chapters(manga_id)
-        unit = select_releases(manga, metadata, releases)[0]["unit"]
+        unit = select_releases(
+            manga,
+            metadata,
+            releases,
+            canonical_labels=series_decimal_labels(
+                manga, metadata, releases, self.database.chapter_map(manga_id)
+            ),
+        )[0]["unit"]
         if unit != "volumes":
             return candidates
         books = {

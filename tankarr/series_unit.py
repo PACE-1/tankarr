@@ -134,8 +134,13 @@ def coverage_for_units(
     *,
     normalized_chapters: list[dict[str, Any]] | None = None,
     pending_volumes: set[int] | None = None,
+    canonical_labels: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, dict[str, Any]]:
     """How far each unit can go, aggregating every source and the indexers.
+
+    ``canonical_labels`` are the decimal chapters that count as chapters of
+    the work. A work numbered only in decimals has no whole chapter to offer,
+    and would otherwise look as if nothing but books existed.
 
     A book already on its way (a grab queued or downloading) counts as
     available whatever the indexer ledger says about it: Yokohama Kaidashi
@@ -154,17 +159,20 @@ def coverage_for_units(
     usable_offers = set(indexer_volumes or ()) - set(unobtainable_volumes or ())
     chapters = normalized_chapters
     if chapters is None:
-        chapters, _dropped = normalize_chapter_releases(releases)
+        chapters, _dropped = normalize_chapter_releases(releases, canonical_labels)
 
     # Count prologues with the same source-neutral rule as the chapter index.
     prologue = _prologue_releases(releases, chapters, metadata)
     if prologue:
         chapters = [*prologue, *chapters]
-    chapter_numbers: set[int] = set()
+    chapter_numbers: set[Decimal] = set()
     for release in chapters:
         number = _number(release["chapter"])
-        if number is not None and number == number.to_integral_value():
-            chapter_numbers.add(int(number))
+        if number is not None and (
+            number == number.to_integral_value()
+            or str(release["chapter"]) in canonical_labels
+        ):
+            chapter_numbers.add(number)
     volume_numbers = set(usable_offers) | {
         int(number) for number in (pending_volumes or ()) if int(number) > 0
     }
@@ -727,7 +735,9 @@ def select_releases(
 
     items = [dict(release) for release in releases] if copy else list(releases)
     context = _context(manga)
-    normalized, normalization_dropped = normalize_chapter_releases(items)
+    normalized, normalization_dropped = normalize_chapter_releases(
+        items, canonical_labels
+    )
     coverage = coverage_for_units(
         manga,
         metadata,
@@ -736,6 +746,7 @@ def select_releases(
         context.get("unobtainable_volumes"),
         normalized_chapters=normalized,
         pending_volumes=context.get("pending_volumes"),
+        canonical_labels=canonical_labels,
     )
     # Resolving the unit and reporting its coverage use exactly the same
     # evidence. Recomputing it here normalized and ranked the whole series
@@ -758,11 +769,7 @@ def select_releases(
             else {}
         )
     else:
-        selected, dropped = (
-            normalize_chapter_releases(items, canonical_labels)
-            if canonical_labels
-            else (list(normalized), dict(normalization_dropped))
-        )
+        selected, dropped = list(normalized), dict(normalization_dropped)
         selected, unconfirmed = confirm_chapter_numbers(selected)
         if unconfirmed:
             dropped = {**dropped, "unconfirmed": unconfirmed}
