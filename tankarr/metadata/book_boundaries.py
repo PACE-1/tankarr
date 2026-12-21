@@ -11,16 +11,25 @@ refresh from two structured sources:
    cross-catalogue IDs (never unverified title guesses).
 
 Every candidate map must pass strict monotonicity, non-overlap, density, and
-completed-edition cardinality checks before being persisted. Operator-saved
-boundaries and explicit book readings always take priority over automatic
-boundaries.
+completed-edition cardinality checks before being persisted. A map that skips
+chapters, or that contradicts the publisher or the catalogue's chapter total,
+is kept as a hint (``exact=False``). Operator-saved boundaries and explicit book
+readings always take priority over automatic boundaries.
+
+Identity is strict: a page, sub-page or section belongs to a work only when its
+name equals one of the work's titles after normalisation. "Tokyo Ghoul" is not
+"Tokyo Ghoul:re", although one name contains the other.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
+import unicodedata
+from collections.abc import Awaitable, Iterable
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +39,18 @@ import httpx
 from tankarr import USER_AGENT
 from tankarr.chapter_map import MapEntry, canonical_label
 from tankarr.config import Settings
+
+logger = logging.getLogger(__name__)
+
+# Raise this when the rules that accept an automatic map change: every stored
+# automatic map is then rebuilt once, including those of completed works.
+BOUNDARY_POLICY_VERSION = 1
+
+FOUND = "found"  # an exact map
+HINT = "hint"  # a map with gaps or a conflict: kept, never exact
+NONE = "none"  # the source answered and has no usable map
+ERROR = "error"  # the source did not answer: nothing can be concluded
+SKIPPED = "skipped"  # not asked
 
 WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php"
 MANGADEX_API_URL = "https://api.mangadex.org"
@@ -51,7 +72,28 @@ _NUMBERED_LIST_RE = re.compile(
 )
 _OL_RE = re.compile(r"<ol\b([^>]*)>(.*?)</ol>", re.IGNORECASE | re.DOTALL)
 _LI_RE = re.compile(r"<li\b([^>]*)>", re.IGNORECASE)
-_TRANSCLUSION_RE = re.compile(r"\{\{\s*:(List[s]?\s+of\s+[^}|]+)", re.IGNORECASE)
+_TRANSCLUSION_RE = re.compile(
+    r"\{\{\s*:(Lists?\s+of\s+[^}|]+)(?:\|[^}]*)?\}\}", re.IGNORECASE
+)
+_HEADING_RE = re.compile(r"^[ \t]*(={2,6})[ \t]*(.+?)[ \t]*\1[ \t]*$", re.MULTILINE)
+# "(manga)", "(1–186)", "(Part II, volumes 28–48)" qualify a page of the same
+# work; "(TV series)" or "(novel)" names something else.
+_PAGE_QUALIFIER_RE = re.compile(
+    r"\s*\((?:manga|manhwa|manhua|comics?|(?:(?:parts?|volumes?|vols?\.?|chapters?|"
+    r"seasons?|to|and|current|present|onwards?|[ivx]+|\d+)[\s,\-\u2013\u2014]*)+)\)\s*$",
+    re.IGNORECASE,
+)
+_LIST_SUFFIX_RE = re.compile(
+    r"\s+(?:manga\s+)?(?:chapters?|volumes?)(?:\s+(?:and|&)\s+(?:chapters?|volumes?))?$",
+    re.IGNORECASE,
+)
+# Headings that structure one work's list without naming another work.
+_GENERIC_HEADING_WORDS = frozenset(
+    "a and chapter chapters collected current format in list lists main manga media "
+    "not of part publication published release releases season serialization series "
+    "tankobon the to volume volumes yet i ii iii iv v vi vii viii ix x".split()
+)
+_BOLD_RE = re.compile(r"'''(.+?)'''")
 _SUBLINK_RE = re.compile(
     r"(?:\{\{\s*(?:Main|Further|See also)\s*\|([^}]+)\}\}"
     r"|\[\[(List[s]?\s+of\s+[^\]|#]+))",
@@ -77,14 +119,94 @@ _NEGATIVE_LINE_RE = re.compile(r"^-\d+\s*[.:\-\u2013\u2014\"'\u201c(]")
 
 
 def _norm_text(value: str) -> str:
+    folded = "".join(
+        char
+        for char in unicodedata.normalize("NFKD", value)
+        if not unicodedata.combining(char)
+    )
     cleaned = (
-        value.replace("\u2019", "'")
+        folded.replace("&", " and ")
+        .replace("\u2019", "'")
         .replace("\u2018", "'")
         .replace("\u00d7", " ")
         .replace("\u2013", "-")
         .replace("\u2014", "-")
     )
     return re.sub(r"[^a-z0-9]+", " ", cleaned.casefold()).strip()
+
+
+def page_identity(title: str) -> str:
+    """The normalised name of the work a list page or section heading is about."""
+    text = re.sub(r"'{2,}", "", title).strip()
+    while (stripped := _PAGE_QUALIFIER_RE.sub("", text)) != text:
+        text = stripped
+    if prefix := re.match(r"lists?\s+of\s+", text, re.IGNORECASE):
+        text = text[prefix.end() :]
+    return _norm_text(_LIST_SUFFIX_RE.sub("", text))
+
+
+def _is_generic_heading(heading: str) -> bool:
+    words = _norm_text(heading).split()
+    return all(word in _GENERIC_HEADING_WORDS or word.isdigit() for word in words)
+
+
+def select_series_section(
+    wikitext: str, titles: Iterable[str], *, require_section: bool = False
+) -> str:
+    """The volume templates of one work, from a page that may list several.
+
+    ``titles`` are normalised names. Volume numbers that repeat with different
+    contents mean several works (or editions) share the page. The sections
+    named after this work are then used, else those under headings that name no
+    work at all; when that still leaves a repeated volume, nothing is returned.
+    With ``require_section`` the page is about a parent work, so only a section
+    named after this one counts.
+    """
+    names = set(titles)
+    text = _strip_alternate_edition_sections(wikitext)
+    headings = [
+        (match.start(), len(match.group(1)), match.group(2))
+        for match in _HEADING_RE.finditer(text)
+    ]
+    named: list[str] = []
+    generic: list[str] = []
+    every: list[str] = []
+    path: list[tuple[int, str]] = []
+    cursor = 0
+    for match in _GNL_START_RE.finditer(text):
+        while cursor < len(headings) and headings[cursor][0] < match.start():
+            _, level, heading = headings[cursor]
+            path = [item for item in path if item[0] < level]
+            path.append((level, heading))
+            cursor += 1
+        block = _extract_balanced_template(text, match.start())
+        every.append(block)
+        specific = [
+            heading
+            for _, heading in path
+            if page_identity(heading) in names or not _is_generic_heading(heading)
+        ]
+        if not specific:
+            generic.append(block)
+        elif page_identity(specific[-1]) in names:
+            named.append(block)
+    if require_section:
+        candidates = [named]
+    else:
+        candidates = [every, named, generic]
+    for blocks in candidates:
+        if blocks and not _repeats_a_volume(blocks):
+            return "\n".join(blocks)
+    return ""
+
+
+def _repeats_a_volume(blocks: list[str]) -> bool:
+    seen: dict[int, list[str]] = {}
+    for block in blocks:
+        for volume, chapters in parse_wikipedia_graphic_novel_lists(block).items():
+            if seen.setdefault(volume, chapters) != chapters:
+                return True
+    return False
 
 
 def _base36_to_decimal(value: str) -> str | None:
@@ -324,6 +446,59 @@ def parse_wikipedia_graphic_novel_lists(wikitext: str) -> dict[int, list[str]]:
     return raw_volumes
 
 
+def _skips_chapters(entries: Iterable[MapEntry]) -> bool:
+    """Whether the whole chapters from 1 to the last one are not all mapped.
+
+    Works numbered in parts ("5.3", "6.1") count by their whole number.
+    """
+    numbers = {int(Decimal(label)) for entry in entries for label in entry.chapters}
+    return bool(numbers) and not numbers.issuperset(range(1, max(numbers) + 1))
+
+
+def _as_hint(entries: Iterable[MapEntry]) -> list[MapEntry]:
+    return [replace(entry, exact=False) for entry in entries]
+
+
+def _is_exact(entries: list[MapEntry]) -> bool:
+    return bool(entries) and all(entry.exact for entry in entries)
+
+
+def _contradicts_publisher(
+    entries: Iterable[MapEntry], publisher: dict[int, list[str]]
+) -> bool:
+    """Whether the publisher puts a chapter in another book, or a book holds
+    none of the chapters the publisher lists for it."""
+    volume_of = {
+        label: str(volume) for volume, labels in publisher.items() for label in labels
+    }
+    for entry in entries:
+        listed = publisher.get(int(entry.volumes[0]))
+        if listed and not set(listed) & set(entry.chapters):
+            return True
+        if any(
+            volume_of.get(label, entry.volumes[0]) != entry.volumes[0]
+            for label in entry.chapters
+        ):
+            return True
+    return False
+
+
+def _contradicts_total(entries: list[MapEntry], total: int, volumes: int) -> bool:
+    """Whether a completed work's map ends far from its catalogued length.
+
+    Catalogues count extras and split chapters differently, so a tenth (at
+    least three chapters) is tolerated, and either the last number or the count
+    of labels may agree. A map still lacking books may only be too long.
+    """
+    last = max(int(Decimal(label)) for entry in entries for label in entry.chapters)
+    count = sum(len(entry.chapters) for entry in entries)
+    tolerance = max(3, total // 10)
+    if min(last, count) > total + tolerance:
+        return True
+    complete = max(int(entry.volumes[0]) for entry in entries) >= volumes
+    return complete and max(last, count) < total - tolerance
+
+
 def validate_volume_chapter_map(
     volume_chapters: dict[int, list[str]],
     *,
@@ -331,9 +506,10 @@ def validate_volume_chapter_map(
     expected_volumes: int | None = None,
     completed: bool = False,
 ) -> list[MapEntry]:
-    """Validate and convert ``{volume: [chapters]}`` into exact ``MapEntry`` rows.
+    """Validate and convert ``{volume: [chapters]}`` into ``MapEntry`` rows.
 
-    Rejects sparse, out-of-order, overlapping, or truncated edition maps.
+    Rejects sparse, out-of-order, overlapping, or truncated edition maps. The
+    rows are exact unless chapters are missing between the first and the last.
     """
     if not volume_chapters:
         return []
@@ -414,7 +590,7 @@ def validate_volume_chapter_map(
             )
         )
 
-    return entries
+    return _as_hint(entries) if _skips_chapters(entries) else entries
 
 
 _VIZ_VOL_CONTAINER_RE = re.compile(
@@ -523,6 +699,20 @@ def parse_viz_chapters_html(html: str) -> dict[str, Any]:
     }
 
 
+@dataclass
+class BoundaryReport:
+    """What every source answered, and the one map worth storing."""
+
+    source: str | None = None
+    entries: list[MapEntry] = field(default_factory=list)
+    tracker: dict[str, Any] | None = None
+    outcomes: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def failed(self) -> bool:
+        return ERROR in self.outcomes.values()
+
+
 class BookBoundaryFetcher:
     """Fetches authoritative tankobon volume-to-chapter boundaries."""
 
@@ -607,8 +797,9 @@ class BookBoundaryFetcher:
                 await asyncio.sleep(delay)
                 self._viz_last_request_at = time.monotonic()
                 resp = await self._viz().get(url)
-        if resp.status_code != 200:
+        if resp.status_code == 404:
             return None
+        resp.raise_for_status()
         parsed = parse_viz_chapters_html(resp.text)
         if not parsed["volumes"] and not parsed["uncollected_chapters"]:
             return None
@@ -617,56 +808,99 @@ class BookBoundaryFetcher:
         parsed["language"] = "en"
         return parsed
 
+    async def fetch_report(self, canonical: dict[str, Any]) -> BoundaryReport:
+        """Ask every source on its own and choose one map.
+
+        A failing source is recorded and never costs the others' answers. The
+        first exact map wins in order of authority; a hint is returned only
+        when no source has an exact map.
+        """
+        report = BoundaryReport(
+            outcomes=dict.fromkeys(("wikipedia", "viz", "mangadex_aggregate"), SKIPPED)
+        )
+        if str(canonical.get("content_kind") or "").casefold() == "comic":
+            return report
+
+        def count(key: str) -> int | None:
+            try:
+                return int(canonical[key]) if canonical.get(key) is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        volumes, chapters = count("volume_count"), count("chapter_count")
+        status = str(canonical.get("status") or "").casefold()
+        completed = status in {"completed", "finished", "ended", "cancelled"}
+        publisher: dict[int, list[str]] = {}
+        maps: dict[str, list[MapEntry]] = {}
+
+        def judge(source: str, entries: list[MapEntry]) -> None:
+            conflict = _is_exact(entries) and (
+                _contradicts_publisher(entries, publisher)
+                or bool(
+                    completed
+                    and chapters
+                    and _contradicts_total(entries, chapters, volumes or 0)
+                )
+            )
+            if conflict:
+                entries = _as_hint(entries)
+            maps[source] = entries
+            report.outcomes[source] = (
+                NONE if not entries else FOUND if _is_exact(entries) else HINT
+            )
+
+        async def ask(source: str, request: Awaitable[Any]) -> Any:
+            try:
+                return await request
+            except Exception as exc:  # noqa: BLE001 - one source must not cost the rest
+                logger.info("Book boundaries: %s did not answer: %s", source, exc)
+                report.outcomes[source] = ERROR
+                return None
+
+        if viz_chapters_url(canonical):
+            report.tracker = await ask("viz", self.fetch_viz_snapshot(canonical))
+            publisher = (report.tracker or {}).get("volumes") or {}
+            if report.outcomes["viz"] != ERROR:
+                report.outcomes["viz"] = NONE
+        if volumes == 1:
+            return report
+        if publisher:
+            judge(
+                "viz",
+                validate_volume_chapter_map(
+                    publisher,
+                    source="viz",
+                    expected_volumes=volumes,
+                    completed=completed,
+                ),
+            )
+        for source, fetch_map in (
+            ("wikipedia", self._fetch_wikipedia),
+            ("mangadex_aggregate", self._fetch_mangadex),
+        ):
+            if any(_is_exact(entries) for entries in maps.values()) and (
+                source == "mangadex_aggregate"
+            ):
+                break
+            entries = await ask(
+                source,
+                fetch_map(canonical, expected_volumes=volumes, completed=completed),
+            )
+            if entries is not None:
+                judge(source, entries)
+
+        ranked = [source for source in report.outcomes if maps.get(source)]
+        ranked.sort(key=lambda source: not _is_exact(maps[source]))
+        if ranked:
+            report.source, report.entries = ranked[0], maps[ranked[0]]
+        return report
+
     async def fetch_with_tracker(
         self, canonical: dict[str, Any]
     ) -> tuple[str | None, list[MapEntry], dict[str, Any] | None]:
         """Return ``(boundary_source, entries, official_tracker_snapshot)``."""
-        content_kind = str(canonical.get("content_kind") or "").casefold()
-        if content_kind == "comic":
-            return None, [], None
-        expected_volumes = canonical.get("volume_count")
-        try:
-            expected_int = (
-                int(expected_volumes) if expected_volumes is not None else None
-            )
-        except (TypeError, ValueError):
-            expected_int = None
-        status = str(canonical.get("status") or "").casefold()
-        completed = status in {"completed", "finished", "ended", "cancelled"}
-
-        viz_snapshot: dict[str, Any] | None = None
-        if viz_chapters_url(canonical):
-            try:
-                viz_snapshot = await self.fetch_viz_snapshot(canonical)
-            except Exception:  # noqa: BLE001 - publisher tracking must not break refresh
-                viz_snapshot = None
-
-        if expected_int == 1:
-            return None, [], viz_snapshot
-
-        wiki_entries = await self._fetch_wikipedia(
-            canonical, expected_volumes=expected_int, completed=completed
-        )
-        if wiki_entries:
-            return "wikipedia", wiki_entries, viz_snapshot
-
-        if viz_snapshot and viz_snapshot.get("volumes"):
-            viz_entries = validate_volume_chapter_map(
-                viz_snapshot["volumes"],
-                source="viz",
-                expected_volumes=expected_int,
-                completed=completed,
-            )
-            if viz_entries:
-                return "viz", viz_entries, viz_snapshot
-
-        md_entries = await self._fetch_mangadex(
-            canonical, expected_volumes=expected_int, completed=completed
-        )
-        if md_entries:
-            return "mangadex_aggregate", md_entries, viz_snapshot
-
-        return None, [], viz_snapshot
+        report = await self.fetch_report(canonical)
+        return report.source, report.entries, report.tracker
 
     async def fetch(
         self, canonical: dict[str, Any]
@@ -688,8 +922,7 @@ class BookBoundaryFetcher:
                 "redirects": 1,
             },
         )
-        if resp.status_code != 200:
-            return None, ""
+        resp.raise_for_status()
         pages = (resp.json().get("query") or {}).get("pages") or {}
         for page in pages.values():
             revs = page.get("revisions") or []
@@ -711,33 +944,43 @@ class BookBoundaryFetcher:
                 "format": "json",
             },
         )
-        if resp.status_code != 200:
-            return []
+        resp.raise_for_status()
         hits = (resp.json().get("query") or {}).get("search") or []
         return [str(hit.get("title") or "") for hit in hits if hit.get("title")]
 
-    def _title_variants(self, canonical: dict[str, Any]) -> list[str]:
-        raw_titles: list[str] = []
+    @staticmethod
+    def _titles(canonical: dict[str, Any]) -> tuple[list[str], str | None]:
+        """The work's own titles, and the shorter name before its subtitle.
+
+        That shorter name ("Tokyo Ghoul" for "Tokyo Ghoul:re") may be the parent
+        work or just the short form of this one, so it is never an identity by
+        itself, not even when a catalogue lists it as an alternate title.
+        """
         primary = str(canonical.get("title") or "").strip()
-        if primary:
-            raw_titles.append(primary)
-        for alt in canonical.get("alternate_titles") or []:
-            text = str(alt or "").strip()
-            if text and re.search(r"[A-Za-z]", text):
-                raw_titles.append(text)
-        variants: list[str] = []
-        seen: set[str] = set()
-        for item in raw_titles:
-            ascii_item = item.replace("\u2019", "'").replace("\u2018", "'")
-            for candidate in (
-                ascii_item,
-                ascii_item.split(":", 1)[0].strip() if ":" in ascii_item else "",
+        primary = primary.replace("\u2019", "'").replace("\u2018", "'")
+        own: dict[str, str] = {}
+        for raw in [primary, *(canonical.get("alternate_titles") or [])]:
+            text = str(raw or "").strip()
+            text = text.replace("\u2019", "'").replace("\u2018", "'")
+            norm = _norm_text(text)
+            if (
+                len(norm) >= 3
+                and re.search(r"[A-Za-z]", text)
+                and not _norm_text(primary).startswith(f"{norm} ")
             ):
-                norm = _norm_text(candidate)
-                if len(norm) >= 3 and norm not in seen:
-                    seen.add(norm)
-                    variants.append(candidate)
-        return variants[:4]
+                own.setdefault(norm, text)
+        short = primary.split(":", 1)[0].strip() if ":" in primary else ""
+        return list(own.values()), short if len(_norm_text(short)) >= 3 else None
+
+    async def _wiki_expand(self, text: str, identity: set[str]) -> str:
+        """Put this work's transcluded sub-lists where the page includes them."""
+        bodies: dict[str, str] = {}
+        for sub in dict.fromkeys(_TRANSCLUSION_RE.findall(text)):
+            if page_identity(sub) in identity and len(bodies) < MAX_SUBPAGES:
+                _, bodies[sub] = await self._wiki_fetch_page(sub.strip())
+        return _TRANSCLUSION_RE.sub(
+            lambda match: f"\n{bodies.get(match.group(1), '')}\n", text
+        )
 
     async def _fetch_wikipedia(
         self,
@@ -746,13 +989,14 @@ class BookBoundaryFetcher:
         expected_volumes: int | None,
         completed: bool,
     ) -> list[MapEntry]:
-        variants = self._title_variants(canonical)
-        if not variants:
+        titles, short = self._titles(canonical)
+        if not titles:
             return []
-        base_norms = [_norm_text(v) for v in variants]
+        names = {_norm_text(title) for title in titles}
+        short_name = _norm_text(short) if short else None
 
         candidate_pages: list[str] = []
-        for variant in variants[:2]:
+        for variant in ([titles[0], short] if short else titles)[:2]:
             for query in (
                 f'intitle:"List of {variant}" chapters OR volumes',
                 f'"{variant}" manga volumes chapters',
@@ -761,73 +1005,79 @@ class BookBoundaryFetcher:
                     if hit not in candidate_pages:
                         candidate_pages.append(hit)
 
-        def _score_page(page_title: str) -> int:
-            pn = _norm_text(page_title)
-            if not any(bn in pn for bn in base_norms):
-                return -1
-            if pn.startswith(("list of ", "lists of ")) and (
-                "chapter" in pn or "volume" in pn
-            ):
-                return 3
-            if "manga" in pn:
-                return 2
-            return 1
+        def reading_order(page_title: str) -> int:
+            own = page_identity(page_title) in names
+            is_list = bool(re.match(r"lists?\s+of\s", page_title, re.IGNORECASE))
+            if is_list and re.search(r"\(.*\d.*\)|\(part\b", page_title, re.IGNORECASE):
+                return 2 if own else 5  # one slice of a longer list
+            # The article itself says whether the short name is this work's, so
+            # it is read before a list that only carries the short name.
+            return (0 if is_list else 1) if own else (4 if is_list else 3)
 
         ranked = sorted(
-            [page for page in candidate_pages if _score_page(page) > 0],
-            key=_score_page,
-            reverse=True,
+            (
+                page
+                for page in candidate_pages
+                if page_identity(page) in names or page_identity(page) == short_name
+            ),
+            key=reading_order,
         )
-
+        hint: list[MapEntry] = []
+        short_is_own = False
         for page in ranked[:4]:
-            _, text = await self._wiki_fetch_page(page)
-            if not text:
+            resolved, text = await self._wiki_fetch_page(page)
+            if not text or not resolved:
                 continue
-            combined = text
-            transclusions = list(
-                dict.fromkeys(item.strip() for item in _TRANSCLUSION_RE.findall(text))
+            identity = page_identity(resolved)
+            if identity == short_name and identity not in names:
+                lead = _BOLD_RE.search(text)
+                if lead and _norm_text(lead.group(1)) in names:
+                    short_is_own = True
+            elif identity not in names:
+                continue  # a redirect to another work
+            accepted = names | ({short_name} if short_is_own and short_name else set())
+            own_page = identity in accepted
+            readable = accepted | {identity}
+            text = await self._wiki_expand(text, readable)
+            section = select_series_section(
+                text, accepted, require_section=not own_page
             )
-            for sub in transclusions[:MAX_SUBPAGES]:
-                _, sub_text = await self._wiki_fetch_page(sub)
-                if sub_text:
-                    combined += "\n" + sub_text
-
-            parsed = parse_wikipedia_graphic_novel_lists(combined)
-            if not parsed:
-                sub_pages: list[str] = []
-                for main_arg, bracket_link in _SUBLINK_RE.findall(text):
-                    raw_items = main_arg.split("|") if main_arg else [bracket_link]
-                    for item in raw_items:
-                        cleaned_item = item.split("{{!}}")[0].strip()
-                        inorm = _norm_text(cleaned_item)
-                        if ("chapter" in inorm or "volume" in inorm) and any(
-                            bn in inorm for bn in base_norms
-                        ):
-                            sub_pages.append(cleaned_item)
-                for sub_page in list(dict.fromkeys(sub_pages))[:MAX_SUBPAGES]:
-                    _, sub_text = await self._wiki_fetch_page(sub_page)
-                    if not sub_text:
-                        continue
-                    for nested in list(
-                        dict.fromkeys(
-                            item.strip() for item in _TRANSCLUSION_RE.findall(sub_text)
-                        )
-                    )[:MAX_SUBPAGES]:
-                        _, nested_text = await self._wiki_fetch_page(nested)
-                        if nested_text:
-                            sub_text += "\n" + nested_text
-                    parsed.update(parse_wikipedia_graphic_novel_lists(sub_text))
-
+            if not section and not _GNL_START_RE.search(text):
+                section = await self._wiki_linked_lists(text, readable, accepted)
             validated = validate_volume_chapter_map(
-                parsed,
+                parse_wikipedia_graphic_novel_lists(section),
                 source="wikipedia",
                 expected_volumes=expected_volumes,
                 completed=completed,
             )
-            if validated:
+            if _is_exact(validated):
                 return validated
+            hint = hint or validated
+        return hint
 
-        return []
+    async def _wiki_linked_lists(
+        self, text: str, readable: set[str], accepted: set[str]
+    ) -> str:
+        """The work's volumes from the list pages an article links to."""
+        links: list[str] = []
+        for main_arg, bracket_link in _SUBLINK_RE.findall(text):
+            for item in main_arg.split("|") if main_arg else [bracket_link]:
+                link = item.split("{{!")[0].split("#")[0].strip()
+                if (
+                    re.match(r"lists?\s+of\s", link, re.IGNORECASE)
+                    and _LIST_SUFFIX_RE.search(_PAGE_QUALIFIER_RE.sub("", link))
+                    and page_identity(link) in readable
+                ):
+                    links.append(link)
+        pages: dict[str, str] = {}
+        for link in list(dict.fromkeys(links))[:MAX_SUBPAGES]:
+            resolved, body = await self._wiki_fetch_page(link)
+            if resolved and page_identity(resolved) in readable:
+                pages[resolved] = await self._wiki_expand(body, readable)
+        own = all(page_identity(page) in accepted for page in pages)
+        return select_series_section(
+            "\n".join(pages.values()), accepted, require_section=not own
+        )
 
     async def _resolve_mangadex_id(self, canonical: dict[str, Any]) -> str | None:
         external_ids = canonical.get("external_ids") or {}
@@ -851,8 +1101,7 @@ class BookBoundaryFetcher:
             f"{MANGADEX_API_URL}/manga",
             params={"title": title, "limit": 10},
         )
-        if resp.status_code != 200:
-            return None
+        resp.raise_for_status()
         for item in resp.json().get("data") or []:
             links = (item.get("attributes") or {}).get("links") or {}
             if target_al and str(links.get("al") or "").strip() == target_al:
@@ -880,8 +1129,9 @@ class BookBoundaryFetcher:
         if not md_id:
             return []
         resp = await self._md().get(f"{MANGADEX_API_URL}/manga/{md_id}/aggregate")
-        if resp.status_code != 200:
+        if resp.status_code == 404:
             return []
+        resp.raise_for_status()
         volumes_payload = resp.json().get("volumes")
         if not isinstance(volumes_payload, dict):
             return []

@@ -28,7 +28,11 @@ from tankarr import USER_AGENT
 from tankarr.archive import IMAGE_SUFFIXES
 from tankarr.artwork_urls import series_artwork_url, volume_artwork_url
 from tankarr.catalogue_consensus import AGREED, corroborate
-from tankarr.chapter_map import canonical_label, entries_from_releases
+from tankarr.chapter_map import (
+    AUTOMATIC_BOUNDARY_SOURCES,
+    canonical_label,
+    entries_from_releases,
+)
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
@@ -44,7 +48,12 @@ from tankarr.metadata.base import (
     normalized_title,
     work_title_variants,
 )
-from tankarr.metadata.book_boundaries import BookBoundaryFetcher
+from tankarr.metadata.book_boundaries import (
+    BOUNDARY_POLICY_VERSION,
+    ERROR,
+    BookBoundaryFetcher,
+    BoundaryReport,
+)
 from tankarr.metadata.correlations import (
     CORRELATION_LABELS,
     EDITABLE_CORRELATION_SOURCES,
@@ -66,7 +75,7 @@ from tankarr.series_summary import automatic_updates_paused
 
 AUTO_MATCH_THRESHOLD = 0.86
 AUTO_MATCH_MIN_MARGIN = 0.06
-MATCH_POLICY_VERSION = 16
+MATCH_POLICY_VERSION = 17
 MATCH_POLICY_SETTING_KEY = "_metadata_match_policy_version"
 KOMGA_SYNC_POLICY_SETTING_KEY = "_komga_sync_policy_version"
 KOMGA_SYNC_POLICY_VERSION = 1
@@ -1312,7 +1321,7 @@ class MetadataService:
         existing_auto = [
             entry
             for entry in self.database.chapter_map(manga_id, raw=True)
-            if entry.source in {"wikipedia", "viz", "mangadex_aggregate"}
+            if entry.source in AUTOMATIC_BOUNDARY_SOURCES
         ]
         status = str(canonical.get("status") or "").casefold()
         completed = status in {"completed", "finished", "ended", "cancelled"}
@@ -1323,37 +1332,26 @@ class MetadataService:
                 "official_latest_chapter",
                 "official_uncollected_chapters",
                 "official_tracker",
+                "boundary_map",
             ):
                 if canonical.get(key) is None and previous_data.get(key) is not None:
                     canonical[key] = previous_data[key]
 
-        if not force and completed and existing_auto:
+        previous_report = previous_data.get("boundary_map") or {}
+        current_policy = previous_report.get("policy") == BOUNDARY_POLICY_VERSION
+        if not force and completed and existing_auto and current_policy:
             _carry_previous_tracker()
             return
         try:
-            custom_fetch = (
-                isinstance(self.boundary_fetcher, BookBoundaryFetcher)
-                and type(self.boundary_fetcher).fetch is not BookBoundaryFetcher.fetch
-            )
-            fetch_with_tracker = (
-                None
-                if custom_fetch
-                else getattr(self.boundary_fetcher, "fetch_with_tracker", None)
-            )
-            if callable(fetch_with_tracker):
-                (
-                    boundary_source,
-                    boundary_entries,
-                    tracker,
-                ) = await fetch_with_tracker(canonical)
+            if type(self.boundary_fetcher).fetch is not BookBoundaryFetcher.fetch:
+                source_name, entries = await self.boundary_fetcher.fetch(canonical)
+                report = BoundaryReport(source_name, entries)
             else:
-                boundary_source, boundary_entries = await self.boundary_fetcher.fetch(
-                    canonical
-                )
-                tracker = None
+                report = await self.boundary_fetcher.fetch_report(canonical)
         except Exception:  # noqa: BLE001 - boundary lookup must not fail metadata refresh
             _carry_previous_tracker()
             return
+        tracker = report.tracker
         if isinstance(tracker, dict):
             vol_count = tracker.get("volume_count")
             latest_ch = tracker.get("latest_chapter")
@@ -1386,10 +1384,23 @@ class MetadataService:
                     canonical["latest_release_chapter"] = latest_int
         else:
             _carry_previous_tracker()
-        if boundary_source and boundary_entries:
-            self.database.replace_chapter_map(
-                manga_id, boundary_source, boundary_entries
+        # A source that did not answer has not withdrawn the map it gave before;
+        # only an exact map from elsewhere replaces that one.
+        unanswered = any(
+            report.outcomes.get(entry.source) == ERROR for entry in existing_auto
+        )
+        keep = unanswered and not any(entry.exact for entry in report.entries)
+        if not keep:
+            self.database.replace_automatic_chapter_map(
+                manga_id, report.source, report.entries
             )
+        canonical["boundary_map"] = {
+            # Unset after a failure, so the next refresh asks again.
+            "policy": None if report.failed else BOUNDARY_POLICY_VERSION,
+            "source": report.source,
+            "outcomes": report.outcomes,
+            "checked_at": utc_now(),
+        }
 
     @staticmethod
     def _correlation_supplier(correlation: dict[str, Any]) -> str:
