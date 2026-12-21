@@ -100,6 +100,7 @@ from tankarr.logs import (
 from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
+from tankarr.metadata.book_boundaries import BookBoundaryFetcher
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -633,6 +634,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library_publisher=service.publish_metadata_to_library,
         origin_refresher=service.refresh_metadata,
         canonical_title_publisher=service.apply_metadata_title,
+        boundary_fetcher=BookBoundaryFetcher(settings),
     )
     catalogue_metadata = next(
         source
