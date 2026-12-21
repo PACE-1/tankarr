@@ -57,16 +57,28 @@ class Coverage:
         return self.volume is not None
 
 
+BOUNDARY_AUTHORITY_ORDER: tuple[str, ...] = (
+    "operator",
+    "ocr",
+    "wikipedia",
+    "mangadex_aggregate",
+)
+AUTHORITATIVE_BOUNDARY_SOURCES: frozenset[str] = frozenset(BOUNDARY_AUTHORITY_ORDER)
+
+
 def edition_entries(
     entries: Iterable[MapEntry], metadata: dict[str, Any] | None
 ) -> list[MapEntry]:
-    """Only explicitly supplied boundaries describe the managed edition.
+    """Boundaries authoritative enough to describe the managed edition.
 
-    Catalogue and provider volume tags remain suggestions, even when dense
-    and ordered. ``ocr`` is the explicit book-reading API, not an automatic
-    catalogue source; the operator can still override those supplied ranges.
+    Operator boundaries and explicit book readings (``ocr``) always take top
+    priority, followed by validated tankobon boundary tables from Wikipedia and
+    MangaDex. Sparse scanlation release feeds (such as ``mangaupdates``) remain
+    suggestions only.
     """
-    return [entry for entry in entries if entry.source in {"operator", "ocr"}]
+    return [
+        entry for entry in entries if entry.source in AUTHORITATIVE_BOUNDARY_SOURCES
+    ]
 
 
 def _plain_decimal(value: str) -> bool:
@@ -202,10 +214,10 @@ def effective_entries(entries: Iterable[MapEntry]) -> list[MapEntry]:
         for entry in entries
         if entry.source != "estimate"
     ]
-    # Two sources own what they describe: the operator first, then a reading
-    # of the books themselves ("ocr", pages read by an external reader). A
-    # catalogue's entry for a book they describe gives way to them.
-    for authority in ("operator", "ocr"):
+    # Authorities own what they describe in strict precedence order:
+    # operator > ocr > wikipedia > mangadex. Higher-priority entries are never
+    # trimmed by lower-priority sources.
+    for authority in BOUNDARY_AUTHORITY_ORDER:
         items = _resolve_authority(items, authority)
     return items
 
@@ -218,14 +230,15 @@ def _resolve_authority(items: list[MapEntry], authority: str) -> list[MapEntry]:
     ]
     if not operator:
         return items
+    higher = set(BOUNDARY_AUTHORITY_ORDER[: BOUNDARY_AUTHORITY_ORDER.index(authority)])
     volumes = {volume for entry in operator for volume in entry.volumes}
     chapters = {chapter for entry in operator for chapter in entry.chapters}
     resolved = list(operator)
     for entry in items:
         if entry.source == authority and entry.exact and len(entry.volumes) == 1:
             continue
-        if entry.source == "operator" and authority == "ocr":
-            resolved.append(entry)  # the operator's word is never trimmed by a reading
+        if entry.source in higher:
+            resolved.append(entry)  # higher-priority authorities are never trimmed
             continue
         remaining_volumes = tuple(
             volume for volume in entry.volumes if volume not in volumes
