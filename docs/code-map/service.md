@@ -115,7 +115,7 @@ After `failed`, the worker calls `failover_failed_release` (S:3447). A `release`
 | Refresh and title | `refresh_metadata` 1752 (remote), `rename_manga` 1778, `apply_metadata_title` 1800, `refresh_manga` 2101 (remote) |
 | Queue | `create_manual_download_job` 2191, `create_missing_download_jobs` 2989, `rerank_queued_jobs` 3194, `reconcile_persisted_explicit_chapters` 3399, `failover_failed_release` 3457 |
 | Delete | `remove_release_source` 3918 (remote), `delete_manga` 3974, `process_series_deletions` 4054, `delete_chapter_file` 4253, `delete_chapter_files` 4659, `delete_volume_files` 4720, `delete_duplicate_chapter_files` 4966 |
-| Library care | `publish_metadata_to_library` 5392, `delete_empty_library_folders` 5791, `delete_library_orphans` 5937 (remote), `automatic_library_cleanup` 5968 (remote), `organize_library` 6136 (remote), `rename_library` 6961 (remote) |
+| Library care | `publish_metadata_to_library` 5392, `delete_empty_library_folders` 5791, `recycle_library_orphans`, `automatic_library_cleanup`, `organize_library` 6136 (remote), `rename_library` 6961 (remote) |
 | Recovery | `recover_file_quarantines` 8021, `purge_recycle_bin` 8309, `_reconcile_replacement_receipt` 8506 and 8524 |
 | Download | `process_download_job` 8956 (claim), 9181 (publish), 9214 (complete), 9231 (pause), 9263 (fail or retry); `_complete_recovered_import` 9381 and 9395 |
 | Other modules | `worker.py:209` `remove`; `audit_actions.py:261` `apply`; `operator_map.py:468` `change`; `translation.py:198` `_queue_sources`, `:964` `_publish`; `translation_routes.py:33` `retry`, `:50` `cancel`, `:113` `upload`; `translation_acquisition.py:366` `stage_torrent`; `verified_books.py:200` `change`; `chapter_recovery.py:95` `queue`; `assemble.py:697` `assemble`; `native_reader.py:581` `read_book`, `:589` `read_page`, `:609` `save_bookmark`; `readonly_libraries.py:709` `adopt` |
@@ -153,7 +153,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 
 ## 6. Traps
 
-- **Lock order is reconciliation first, then mutation.** Never call `_request_komga_reconciliation` while holding `_mutation_lock`: a pending replacement receipt makes it wait for that same lock. `delete_library_orphans` (S:5953) and `automatic_library_cleanup` (S:5974) currently do this; do not copy them.
+- **Lock order is reconciliation first, then mutation.** Never call `_request_komga_reconciliation` while holding `_mutation_lock`: a pending replacement receipt makes it wait for that same lock. The lock raises an error if one task takes it twice.
 - `_locked` means "the caller holds the lock". `_reconcile_release_units` and `_relabel_reclassified_books` need it too, but have no suffix.
 - `_replacement_receipt_path(organize=True)` can move a file.
 - `_rerank_queued_jobs_locked` also cancels jobs. `mark_chapter_downloaded` also deletes queued jobs of the slot, even when only a hash changed.

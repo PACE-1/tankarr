@@ -121,7 +121,7 @@ from tankarr.models import (
     ImportListRetryRequest,
     ImportRequest,
     LibraryNamingApplyRequest,
-    LibraryOrphanDeleteRequest,
+    LibraryOrphanRecycleRequest,
     LoginRequest,
     MangaDeletionPreview,
     ManualImportRequest,
@@ -173,6 +173,7 @@ from tankarr.service import (
     FutureMonitoringUnavailable,
     LibraryRenameError,
     LibraryUnavailable,
+    OrphanReviewStale,
     RecoveryBlocked,
     SeriesRenameError,
     StaleMangaDeletionError,
@@ -6420,13 +6421,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/library/orphans")
     async def list_library_orphans():
-        return service.library_orphans()
+        return await asyncio.to_thread(service.library_orphans)
 
-    @app.post("/api/library/orphans/delete")
-    async def delete_library_orphans(request: LibraryOrphanDeleteRequest):
+    @app.post("/api/library/orphans/recycle")
+    async def recycle_library_orphans(request: LibraryOrphanRecycleRequest):
         try:
-            return await service.delete_library_orphans(request.folders)
-        except LibraryUnavailable as exc:
+            return await service.recycle_library_orphans(
+                {item.folder: item.snapshot for item in request.folders}
+            )
+        except OrphanReviewStale as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (LibraryUnavailable, RecoveryBlocked) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.get("/api/library/naming/preview")

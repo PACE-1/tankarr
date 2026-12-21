@@ -575,8 +575,9 @@ moved into a quarantine with a manifest, so an interruption is recovered on the
 next start instead of leaving a half-finished deletion.
 
 **System → Untracked library files** lists files on disk that no series claims,
-usually left by a series removed without its files. Nothing is deleted there
-until you click **Delete**.
+usually left by a series removed without its files. **Move to recycle bin**
+asks for confirmation with the folders, file count and size. If the files
+changed since they were listed, nothing is removed and the list is refreshed.
 
 ### Removing a series
 
