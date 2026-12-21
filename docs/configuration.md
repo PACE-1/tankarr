@@ -446,6 +446,8 @@ scanned and up to date.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
+| `TANKARR_READER_INDEX_WORKERS` | `false` | Settings → Reader → External chapter review workers. Allow trusted workers to propose chapters for unresolved volumes. Requires automatic indexing. See [running workers](#running-chapter-review-workers). |
+| `TANKARR_READER_CONFIRM_OCR` | `false` | Settings → Reader → Publish confirmed OCR matches. Requires automatic indexing and external review workers. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
 | `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
@@ -629,3 +631,55 @@ Each object identifies an exact `release_id` and full `sha256` for the
 alternate. Both copies must be owned in the same series and language.
 Changing either file invalidates the association. The alternate remains
 accessible directly. This does not alter acquisition or bookmarks.
+
+### Running chapter review workers
+
+Enable **Automatic chapter indexing** and **External chapter review workers**
+under Settings → Reader. Both default to off. This second pass covers unresolved
+CBZ volumes across all library categories, including novels stored as images.
+Individual chapter files, native ebooks and volumes with an approved index stay
+out of the queue. The primary scanner continues to work without a worker.
+
+Run one process on each trusted machine with the same Tankarr package installed.
+Use HTTPS and store the Tankarr API key in a private file readable only by the
+worker account. This is the full API key. Never put it in a notebook or share it
+with an inference service. The worker needs no library mount.
+
+```sh
+python -m tankarr.index_worker --server https://nas.local --key-file /run/secrets/reader-key
+```
+
+By default the worker reads every page with Tesseract. Install its Italian and
+English language data. For local vision inference instead, install a vision
+model such as a multimodal Qwen variant in Ollama on that machine. Append
+`--ollama-model MODEL` using the exact installed model name. Use a local model
+and disable cloud features on the inference host for private libraries.
+The worker sends a resized grayscale page to the local Ollama chat endpoint
+on port 11434. It uses [image input](https://docs.ollama.com/capabilities/vision)
+and a [structured response](https://docs.ollama.com/capabilities/structured-outputs).
+No account with an AI assistant is required.
+
+For a persistent OCR process use [the worker Compose example](https://github.com/Renzodef/tankarr/blob/main/contrib/reader-worker/compose.yaml).
+For a single job add `--once` to the Python command. Each process takes one
+volume at a time. Up to eight volumes can be leased concurrently on a server.
+The server offers the newest additions first. Reservations expire after ten
+minutes without renewal. A server restart releases reservations. Failed jobs
+back off for 15 minutes. A worker that cannot reach the server retries after
+90 seconds. Stopping either switch rejects new jobs and results. An ongoing
+page request or inference can finish before the next heartbeat.
+
+Open **Chapter index** in Reader settings to see OCR and AI results. Review
+the suggested positions against the pages in the Reader before saving. An
+empty or ambiguous result leaves the previous suggestion intact. If OCR found
+no proposals, a vision worker may try that volume once. Completed
+proposals persist per file revision, even across restarts. A changed file or
+a manual decision invalidates a late result. Workers cannot mark a book as a single story or change reading progress.
+
+**Publish confirmed OCR matches** is optional and off by default. It applies
+to new scans where the server located every heading except one interior
+chapter, found no competing number at that position, and measured a constant
+page offset across a consecutive contents list. A trusted Tesseract worker
+must then scan the whole volume and report exactly the same chapter numbers
+and reader pages. The server publishes the index only on full agreement.
+Existing reviews without this evidence, conflicts, gaps at either end and
+all vision proposals stay in review. This never edits pages or archives.

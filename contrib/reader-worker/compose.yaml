@@ -1,0 +1,13 @@
+# Set READER_SERVER to the HTTPS base URL. Put the key outside this checkout.
+services:
+  chapter-review:
+    image: ghcr.io/renzodef/tankarr:${TANKARR_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    healthcheck:
+      disable: true
+    command: ["python", "-m", "tankarr.index_worker", "--server", "${READER_SERVER:?Set READER_SERVER}", "--key-file", "/run/secrets/reader-key"]
+    secrets: [reader-key]
+secrets:
+  reader-key:
+    file: "${READER_KEY_FILE:?Set READER_KEY_FILE to a private file}"
