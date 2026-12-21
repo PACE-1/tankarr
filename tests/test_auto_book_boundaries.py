@@ -114,7 +114,7 @@ def test_validate_volume_chapter_map_gates_and_deduplication():
     assert (
         validate_volume_chapter_map(
             {1: ["1", "2", "3", "4", "5"]},
-            source="mangadex",
+            source="mangadex_aggregate",
             expected_volumes=74,
             completed=True,
         )
@@ -134,20 +134,32 @@ def test_validate_volume_chapter_map_gates_and_deduplication():
             1: ["1", "2", "3", "4", "5", "6", "7"],
             2: ["7", "8", "9", "10", "11", "12"],
         },
-        source="mangadex",
+        source="mangadex_aggregate",
         expected_volumes=2,
         completed=True,
     )
     assert [(e.volumes, e.chapters, e.source) for e in entries] == [
-        (("1",), ("1", "2", "3", "4", "5", "6", "7"), "mangadex"),
-        (("2",), ("8", "9", "10", "11", "12"), "mangadex"),
+        (("1",), ("1", "2", "3", "4", "5", "6", "7"), "mangadex_aggregate"),
+        (("2",), ("8", "9", "10", "11", "12"), "mangadex_aggregate"),
     ]
+    # Bonus omake chapter (e.g. Bleach Vol 12 ch 0.8 before ch 99..107) must not trip monotonicity
+    omake_entries = validate_volume_chapter_map(
+        {
+            1: ["1", "2", "3"],
+            2: ["0.8", "4", "5", "6"],
+        },
+        source="wikipedia",
+        expected_volumes=2,
+        completed=True,
+    )
+    assert len(omake_entries) == 2
+    assert omake_entries[1].volumes == ("2",)
 
 
 def test_authority_precedence_and_bridged_flashback_confidence():
     entries = [
         MapEntry(("1",), ("1", "2"), True, source="mangaupdates"),
-        MapEntry(("1",), ("1", "2", "3"), True, source="mangadex"),
+        MapEntry(("1",), ("1", "2", "3"), True, source="mangadex_aggregate"),
         MapEntry(("1",), ("1", "2", "3", "4"), True, source="wikipedia"),
         MapEntry(("2",), ("5", "6", "7"), True, source="wikipedia"),
         MapEntry(("2",), ("5", "6", "7", "8"), True, source="operator"),
@@ -298,7 +310,7 @@ async def test_fetcher_wikipedia_transclusions_and_mangadex_fallback(tmp_path: P
                 "external_ids": {"anilist": "99999"},
             }
         )
-        assert src2 == "mangadex"
+        assert src2 == "mangadex_aggregate"
         assert [(e.volumes, e.chapters) for e in entries2] == [
             (("1",), ("1", "2", "3")),
             (("2",), ("4", "5", "6")),
