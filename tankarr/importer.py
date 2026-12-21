@@ -438,6 +438,61 @@ def _rar_image_count(path: Path) -> int:
     return sum(1 for name in names if Path(name).suffix.lower() in IMAGE_SUFFIXES)
 
 
+def _directory_has_book_entries(directory: Path) -> bool:
+    """Return True when a directory directly contains an archive or page images."""
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return False
+    image_count = 0
+    for entry in entries:
+        if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+            continue
+        suffix = entry.suffix.lower()
+        if suffix in ARCHIVE_SUFFIXES:
+            return True
+        if suffix in IMAGE_SUFFIXES:
+            image_count += 1
+            if image_count >= MIN_FOLDER_IMAGES:
+                return True
+    return False
+
+
+def direct_folder_book_images(directory: Path) -> list[Path]:
+    """Return direct page images when a directory is a loose-page image book.
+
+    A directory that also holds archives (for example ``.cbz`` files paired
+    with per-book ``.jpg`` sidecar covers) or child book folders (for example
+    chapter directories alongside series artwork) is a container folder rather
+    than a single image book. Returning an empty list lets the walker descend
+    into it instead of swallowing the books inside.
+    """
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return []
+    images: list[Path] = []
+    subdirs: list[Path] = []
+    for entry in entries:
+        if entry.name.startswith(".") or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            subdirs.append(entry)
+            continue
+        if not entry.is_file():
+            continue
+        suffix = entry.suffix.lower()
+        if suffix in ARCHIVE_SUFFIXES:
+            return []
+        if suffix in IMAGE_SUFFIXES:
+            images.append(entry)
+    if len(images) < MIN_FOLDER_IMAGES:
+        return []
+    if any(_directory_has_book_entries(sub) for sub in subdirs):
+        return []
+    return images
+
+
 class LibraryImporter:
     """Scan a drop directory and ingest local archives as `local` series."""
 
@@ -776,12 +831,8 @@ class LibraryImporter:
                 continue
             relative = str(child.relative_to(root))
             if child.is_dir():
-                direct_images = [
-                    entry
-                    for entry in child.iterdir()
-                    if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
-                ]
-                if len(direct_images) >= MIN_FOLDER_IMAGES:
+                direct_images = direct_folder_book_images(child)
+                if direct_images:
                     items.append(self._folder_item(child, relative, len(direct_images)))
                 else:
                     self._walk(child, root, items, skipped)

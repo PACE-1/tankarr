@@ -990,3 +990,71 @@ def test_pdf_books_are_scanned_and_adopted_without_writing(
     finally:
         make_writable(collection)
     assert after == before
+
+
+def test_sidecar_cover_images_next_to_archives_do_not_hide_series_books(
+    tmp_path: Path, app_settings: Settings
+):
+    collection = tmp_path / "collection"
+    series_dir = collection / "Sidecar Saga"
+    for volume in range(1, 5):
+        make_volume_zip(series_dir / f"Sidecar Saga - v{volume:02d}.cbz")
+        (series_dir / f"Sidecar Saga - v{volume:02d}.jpg").write_bytes(PNG)
+    make_read_only(collection)
+    before = snapshot(collection)
+    try:
+        with TestClient(create_app(app_settings)) as client:
+            wait_until_ready(client)
+            root_row = client.post(
+                "/api/readonly-libraries", json={"path": str(collection)}
+            ).json()
+            preview = client.get(
+                f"/api/readonly-libraries/{root_row['id']}/scan"
+            ).json()
+            assert preview["unsupported"] == []
+            assert len(preview["groups"]) == 1
+            group = preview["groups"][0]
+            assert [(book["volume"], book["format"]) for book in group["books"]] == [
+                ("1", "zip"),
+                ("2", "zip"),
+                ("3", "zip"),
+                ("4", "zip"),
+            ]
+        after = snapshot(collection)
+    finally:
+        make_writable(collection)
+    assert after == before
+
+
+def test_series_artwork_next_to_chapter_folders_descends_into_chapters(
+    tmp_path: Path, app_settings: Settings
+):
+    collection = tmp_path / "collection"
+    series_dir = collection / "Artwork Saga"
+    series_dir.mkdir(parents=True)
+    for name in ("cover.jpg", "poster.jpg", "fanart.jpg"):
+        (series_dir / name).write_bytes(PNG)
+    for chapter in (1, 2):
+        chapter_dir = series_dir / f"Chapter {chapter:02d}"
+        chapter_dir.mkdir()
+        for page in range(1, 5):
+            (chapter_dir / f"{page:03d}.png").write_bytes(PNG)
+    make_read_only(collection)
+    try:
+        with TestClient(create_app(app_settings)) as client:
+            wait_until_ready(client)
+            root_row = client.post(
+                "/api/readonly-libraries", json={"path": str(collection)}
+            ).json()
+            preview = client.get(
+                f"/api/readonly-libraries/{root_row['id']}/scan"
+            ).json()
+            assert preview["unsupported"] == []
+            assert len(preview["groups"]) == 1
+            group = preview["groups"][0]
+            assert [
+                (book["chapter"], book["format"], book["images"])
+                for book in group["books"]
+            ] == [("1", "folder", 4), ("2", "folder", 4)]
+    finally:
+        make_writable(collection)
