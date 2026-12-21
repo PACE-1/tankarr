@@ -12,7 +12,7 @@ import uuid
 import zipfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -418,7 +418,7 @@ class TankarrService:
         self._mutation_lock = asyncio.Lock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
-        self.import_artwork: Callable[[str, str], Awaitable[None]] | None = None
+        self.import_artwork: Callable[[str, str, Path | None], None] | None = None
         self._komga_refresh_post_scan: (
             Callable[[], Awaitable[dict[str, Any]]] | None
         ) = None
@@ -827,25 +827,32 @@ class TankarrService:
             )
             return self.database.get_manga(saved["id"])
 
-    async def _fill_import_artwork(self, manga: dict, chapter: dict) -> None:
-        """Cover failures must never cause a committed book to be imported twice."""
+    @contextmanager
+    def _book_publication(
+        self, manga_id: str, chapter: dict, cover_source: Path | None = None
+    ):
+        """Keep the book ledger and its required cover records in one commit."""
+        from tankarr.series_unit import is_volume_release
+
         volume = chapter.get("volume")
         if (
-            self.import_artwork is None
+            not self.import_artwork
             or volume in (None, "")
-            or chapter.get("chapter") not in (None, "")
-            or chapter.get("provider") == "assembled"
-            or chapter.get("assembled_from")
+            or not is_volume_release(chapter)
         ):
+            yield
             return
-        try:
-            await self.import_artwork(str(manga["id"]), str(volume))
-        except Exception as exc:  # noqa: BLE001 - book publication already succeeded
-            logger.warning(
-                "Could not fill artwork for series %s volume %s (%s)",
-                manga["id"],
-                volume,
-                type(exc).__name__,
+        # Assembly and replacement already own a write snapshot.
+        nested = getattr(self.database._read_snapshot, "connection", None) is not None
+        with nullcontext() if nested else self.database.write_snapshot():
+            yield
+            self.import_artwork(manga_id, str(volume), cover_source)
+
+    def _record_download(self, chapter_id: str, destination: Path, archive_sha256: str):
+        chapter = self.database.get_chapter(chapter_id)
+        with self._book_publication(chapter["manga_id"], chapter):
+            self.database.mark_chapter_downloaded(
+                chapter_id, destination, archive_sha256
             )
 
     async def publish_local_import(
@@ -870,7 +877,6 @@ class TankarrService:
                 cover_source,
             )
         already_imported = bool(result.pop("_already_imported", False))
-        await self._fill_import_artwork(manga, result["chapter"])
         if not already_imported:
             await self.notifier.chapter_imported(manga, result["chapter"])
         return result
@@ -1021,7 +1027,6 @@ class TankarrService:
             )
             manga = self.database.get_manga(manga_id)
         already_imported = bool(result.pop("_already_imported", False))
-        await self._fill_import_artwork(manga, result["chapter"])
         if result.get("assembly_retirement"):
             result["assembly_retirement"][
                 "komga_scan"
@@ -1213,13 +1218,14 @@ class TankarrService:
                     stored_archive_sha256=existing.get("library_sha256"),
                     stored_content_sha256=stored_content_sha256 or None,
                 )
-                self.database.publish_external_chapter(
-                    manga_id,
-                    imported_chapter,
-                    recorded,
-                    archive_info["sha256"],
-                    content_sha256,
-                )
+                with self._book_publication(manga_id, imported_chapter):
+                    self.database.publish_external_chapter(
+                        manga_id,
+                        imported_chapter,
+                        recorded,
+                        archive_info["sha256"],
+                        content_sha256,
+                    )
                 destination = self._organize_imported_chapter_locked(
                     str(imported_chapter["id"]), archive_info["sha256"]
                 )
@@ -1252,13 +1258,14 @@ class TankarrService:
             install_atomically(staged_cbz, destination, expected_sha256=archive_sha256)
             published_info = staged_info
         try:
-            self.database.publish_external_chapter(
-                manga_id,
-                imported_chapter,
-                destination,
-                published_info["sha256"],
-                content_sha256,
-            )
+            with self._book_publication(manga_id, imported_chapter):
+                self.database.publish_external_chapter(
+                    manga_id,
+                    imported_chapter,
+                    destination,
+                    published_info["sha256"],
+                    content_sha256,
+                )
         except Exception as exc:
             if not destination_preexisted:
                 try:
@@ -1381,9 +1388,10 @@ class TankarrService:
                     raise ExternalImportConflict(
                         "The assembled book changed before publication"
                     )
-                self.database.publish_external_chapter(
-                    manga_id, chapter, replacement, archive_sha256, content_sha256
-                )
+                with self._book_publication(manga_id, chapter):
+                    self.database.publish_external_chapter(
+                        manga_id, chapter, replacement, archive_sha256, content_sha256
+                    )
                 self.database.mark_deletion_replacement(
                     quarantine.operation_id, chapter_id, archive_sha256
                 )
@@ -1564,14 +1572,17 @@ class TankarrService:
                     stored_archive_sha256=existing.get("library_sha256"),
                     stored_content_sha256=stored_content_sha256 or None,
                 )
-                self.database.publish_local_chapter(
-                    current_manga["id"],
-                    imported_chapter,
-                    recorded,
-                    archive_info["sha256"],
-                    content_sha256,
-                    allow_catalogue_series=catalogue_local_target,
-                )
+                with self._book_publication(
+                    current_manga["id"], imported_chapter, cover_source
+                ):
+                    self.database.publish_local_chapter(
+                        current_manga["id"],
+                        imported_chapter,
+                        recorded,
+                        archive_info["sha256"],
+                        content_sha256,
+                        allow_catalogue_series=catalogue_local_target,
+                    )
                 destination = self._organize_imported_chapter_locked(
                     str(imported_chapter["id"]), archive_info["sha256"]
                 )
@@ -1603,14 +1614,17 @@ class TankarrService:
             published_info = staged_info
 
         try:
-            self.database.publish_local_chapter(
-                current_manga["id"],
-                imported_chapter,
-                destination,
-                published_info["sha256"],
-                content_sha256,
-                allow_catalogue_series=catalogue_local_target,
-            )
+            with self._book_publication(
+                current_manga["id"], imported_chapter, cover_source
+            ):
+                self.database.publish_local_chapter(
+                    current_manga["id"],
+                    imported_chapter,
+                    destination,
+                    published_info["sha256"],
+                    content_sha256,
+                    allow_catalogue_series=catalogue_local_target,
+                )
         except Exception as exc:
             if not destination_preexisted:
                 try:
@@ -8749,7 +8763,7 @@ class TankarrService:
         """
 
         install_atomically(staged, destination, expected_sha256=archive_sha256)
-        self.database.mark_chapter_downloaded(chapter_id, destination, archive_sha256)
+        self._record_download(chapter_id, destination, archive_sha256)
         if supersedes_chapter_id:
             self._retire_superseded_download_locked(chapter_id, supersedes_chapter_id)
         return self._organize_imported_chapter_locked(chapter_id, archive_sha256)
@@ -8870,7 +8884,7 @@ class TankarrService:
         evidence: dict[str, Any],
         supersedes_chapter_id: str | None = None,
     ) -> Path:
-        self.database.mark_chapter_downloaded(chapter_id, destination, archive_sha256)
+        self._record_download(chapter_id, destination, archive_sha256)
         self.database.update_job(
             job_id,
             status="importing",
@@ -9212,7 +9226,6 @@ class TankarrService:
                     result_path=destination,
                     language_evidence=evidence,
                 )
-            await self._fill_import_artwork(manga, chapter)
             await self.notifier.chapter_imported(manga, chapter)
         except RecoveryBlocked:
             async with self._mutation_lock:
@@ -9393,7 +9406,6 @@ class TankarrService:
                 language_evidence=evidence,
             )
         manga = self.database.get_manga(str(job["manga_id"]))
-        await self._fill_import_artwork(manga, chapter)
         await self.notifier.chapter_imported(manga, chapter)
 
     def _published_import_matches_persisted_hash(

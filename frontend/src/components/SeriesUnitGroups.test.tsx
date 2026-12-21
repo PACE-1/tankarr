@@ -334,3 +334,25 @@ it("uses issue headings for Western comic series", () => {
   expect(screen.getByRole("region", { name: "Series issues" })).toBeTruthy();
   expect(screen.getByText(/1 of 2 issues on disk/)).toBeTruthy();
 });
+
+it("surfaces catalogue-only unowned books with 1-click interactive search and quick target jump", () => {
+  const onSearchTarget = vi.fn();
+  const owned = book("1", [], { owned: true, status: "owned", plan_state: "book" });
+  const cat = book("21", [], { expected: false, catalogue_only: true, status: "catalogue", plan_state: "missing" });
+  const actions = {
+    busy: false, readerLabel: "Komga", readerUrl: () => undefined,
+    onSetBookMonitoring: vi.fn(), onAutomaticSearchBook: vi.fn(), onSearchBook: vi.fn(),
+    onSearchTarget, onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
+    renderChapterRows: (chapters: SeriesUnitChapter[]) => chapters.map((item) => <tr key={item.key}><td>{`Chapter ${item.chapter}`}</td></tr>),
+  };
+  render(<SeriesUnitGroups data={data([owned, cat], { catalogue_volume_count: 24, catalogue_chapter_count: 232 })} {...actions} />);
+  const row21 = screen.getByRole("region", { name: "Book 21" });
+  expect(within(row21).getByText("In catalogue")).toBeTruthy();
+  fireEvent.click(within(row21).getByRole("button", { name: "Interactive search for book 21" }));
+  expect(actions.onSearchBook).toHaveBeenCalledWith(cat);
+
+  fireEvent.change(screen.getByLabelText("Quick search unit type"), { target: { value: "chapter" } });
+  fireEvent.change(screen.getByLabelText("Quick search unit number"), { target: { value: "232" } });
+  fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  expect(onSearchTarget).toHaveBeenCalledWith({ key: "chapter:232", volume: null, chapter: "232" });
+});
