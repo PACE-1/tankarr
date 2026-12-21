@@ -323,6 +323,18 @@ it("shows the selected volume file's acquisition date and marks reconstructed ti
 });
 
 
+it("uses issue headings for Western comic series", () => {
+  const actions = {
+    busy: false, readerLabel: "Komga", readerUrl: () => undefined,
+    onSetBookMonitoring: vi.fn(), onAutomaticSearchBook: vi.fn(), onSearchBook: vi.fn(),
+    onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
+    renderChapterRows: (chapters: SeriesUnitChapter[]) => chapters.map((item) => <tr key={item.key}><td>{`Issue #${item.chapter}`}</td></tr>),
+  };
+  render(<SeriesUnitGroups data={data([], { form: "chapters", uniform: "chapters", unassigned_chapters: [chapter("1", { downloaded: true, missing: false }), chapter("2")] })} isComic {...actions} />);
+  expect(screen.getByRole("region", { name: "Series issues" })).toBeTruthy();
+  expect(screen.getByText(/1 of 2 issues on disk/)).toBeTruthy();
+});
+
 it("surfaces catalogue-only unowned books with 1-click interactive search and quick target jump", () => {
   const onSearchTarget = vi.fn();
   const owned = book("1", [], { owned: true, status: "owned", plan_state: "book" });
