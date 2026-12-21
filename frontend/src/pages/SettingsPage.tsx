@@ -717,6 +717,19 @@ const SECTIONS: SectionDef[] = [
         kind: "boolean",
       },
       {
+        key: "reader_index_workers",
+        label: msg("External chapter review workers"),
+        hint: msg("Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader."),
+        kind: "boolean",
+      },
+      {
+        key: "reader_confirm_ocr",
+        label: msg("Publish confirmed OCR matches"),
+        hint: msg("With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review."),
+        kind: "boolean",
+        visibleWhen: { key: "reader_index_workers", equals: "true" },
+      },
+      {
         key: "reader_display_mode",
         label: msg("Default reading mode"),
         hint: msg("Automatic uses series metadata and page shape. Manga turns pages from right to left; webtoons scroll vertically."),
@@ -1995,7 +2008,7 @@ function ChapterQueue() {
       {queue.review.length > 0 && <>
         <input type="search" aria-label={t("Search series")} placeholder={t("Search series")} value={query} onChange={e => setQuery(e.target.value)} />
         <ul>{matches.slice(0,limit).map(r => <li key={r.id}>
-          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.suggested ? " · OCR" : ""}</a>
+          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.worker === "vision" ? " · AI" : r.worker === "ocr" || r.suggested ? " · OCR" : ""}{r.worker && !r.suggested ? " · " + t("No proposal") : ""}</a>
         </li>)}</ul>
         {matches.length > limit && <button className="btn btn-small" type="button" onClick={() => setLimit(n => n+25)}>{t("Show more")}</button>}
       </>}

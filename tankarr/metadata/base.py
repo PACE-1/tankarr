@@ -739,6 +739,14 @@ class MetadataSource(abc.ABC):
     ) -> list[dict[str, Any]]:
         return []
 
+    async def list_volumes(
+        self,
+        series: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Return catalogue volume/issue records for a series in one bulk lookup."""
+
+        return []
+
     async def search_series_by_author(
         self, author: str, limit: int = 50
     ) -> list[dict[str, Any]]:

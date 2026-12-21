@@ -205,6 +205,8 @@ def plan_text(book: dict[str, Any], preference: str, kind: str) -> str:
         if preference == "chapters":
             return f"{downloaded} of {count} chapters · search chapters, the book only if they fall short"
         return f"{downloaded} of {count} chapters · search the book, then the missing chapters"
+    if book.get("catalogue_only"):
+        return "Listed in catalogue · interactive search available"
     if preference == "chapters":
         return "Search chapters, then the book"
     return "Search the book, then chapters"
