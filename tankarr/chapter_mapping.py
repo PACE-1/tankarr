@@ -495,8 +495,12 @@ def canonical_decimal_labels(
     places inside a volume, and the ones a source's complete list ends with
     (see count_aligned_tail_labels). Infix decimal releases are never promoted
     merely because catalogue cardinality includes them; that total may count
-    extras. One rule is used by the index, download candidate selection and
-    numbering reconciliation alike."""
+    extras. A decimal placed in a book by an automatic map counts when it fills
+    the work's total exactly, or when the work is officially numbered in
+    decimals: the publisher lists it, or that map has no whole chapters at all.
+    Otherwise "3.5" is one upload's split part. Callers use
+    ``series_decimal_labels`` so that one rule serves the index, download
+    candidate selection and numbering reconciliation alike."""
 
     releases = list(releases)
     entries = effective_entries(chapter_map or [])
@@ -510,16 +514,30 @@ def canonical_decimal_labels(
         and number != number.to_integral_value()
         and number > 0
     )
-    inferred = frozenset(
-        label
-        for entry in entries
-        if getattr(entry, "exact", False)
-        and getattr(entry, "source", "") not in {"ocr", "operator"}
-        for label in getattr(entry, "chapters", ())
-        if (number := _decimal(label)) is not None
-        and number != number.to_integral_value()
-        and number > 0
-    ) | count_aligned_tail_labels(releases, chapter_total)
+    aligned_tail = count_aligned_tail_labels(releases, chapter_total)
+    mapped_decimals: dict[str, set[str]] = defaultdict(set)
+    whole_numbered_sources: set[str] = set()
+    for entry in entries:
+        source = getattr(entry, "source", "")
+        if not getattr(entry, "exact", False) or source in {"ocr", "operator"}:
+            continue
+        for label in getattr(entry, "chapters", ()):
+            number = _decimal(label)
+            if number is None or number <= 0:
+                continue
+            if number == number.to_integral_value():
+                whole_numbered_sources.add(source)
+            else:
+                mapped_decimals[source].add(label)
+    inferred = aligned_tail.union(*mapped_decimals.values())
+    officially_decimal = aligned_tail.union(
+        *(
+            labels
+            for source, labels in mapped_decimals.items()
+            if source == "viz" or source not in whole_numbered_sources
+        )
+    )
+    fills_the_total = False
     observed_wholes = {
         int(number)
         for release in releases
@@ -590,7 +608,8 @@ def canonical_decimal_labels(
             # every such omake canonical.  Complete lists such as AND
             # (1..44 + 5.5 = 45) and SPRIGGAN (1..60 + two tails = 62) still
             # prove their decimal chapters.
-            if len(inferred) != room:
+            fills_the_total = len(inferred) == room
+            if not fills_the_total:
                 inferred = frozenset()
             if len(whole) + len(authoritative) > int(chapter_total) and len(
                 all_read_labels
@@ -601,6 +620,8 @@ def canonical_decimal_labels(
                 # 1..213 manual sequence and remains an extra.  A complete
                 # read map whose own cardinality matches the total still wins.
                 authoritative = frozenset()
+    if not fills_the_total:
+        inferred &= officially_decimal
     # A second season opener numbered 0 on the official platform is a
     # published episode even when its reconciled number is fractional.
     season_openers = frozenset(
@@ -658,6 +679,30 @@ def canonical_decimal_labels(
         | season_openers
         | official_decimals
         | decimal_only_downloads
+    )
+
+
+def series_decimal_labels(
+    manga: dict[str, Any],
+    metadata: dict[str, Any] | None,
+    releases: Iterable[dict[str, Any]],
+    chapter_map: Iterable[Any] | None,
+) -> frozenset[str]:
+    """The decimal chapters of one series, with all the evidence it has.
+
+    Display, Wanted, numbering and grabbing all ask here, so that a chapter
+    shown as missing is also one that can be queued.
+    """
+
+    return canonical_decimal_labels(
+        chapter_map,
+        releases,
+        chapter_total=counted_chapter_total(manga, metadata or {}),
+        strict_cardinality=(
+            str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
+            and _positive_integer(manga.get("expected_count_override")) is not None
+        ),
+        metadata=metadata,
     )
 
 
@@ -908,15 +953,8 @@ def build_chapter_index(
     # "…60, 60.5, 60.6"). Those are chapters, and the numbering ends there.
     counted_total = counted_chapter_total(manga, metadata)
     count_aligned_tail = count_aligned_tail_labels(all_releases, counted_total)
-    canonical_decimals = canonical_decimal_labels(
-        map_entries,
-        all_releases,
-        chapter_total=counted_total,
-        strict_cardinality=(
-            str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
-            and _positive_integer(manga.get("expected_count_override")) is not None
-        ),
-        metadata=metadata,
+    canonical_decimals = series_decimal_labels(
+        manga, metadata, all_releases, map_entries
     )
     unit_info, releases = select_releases(
         manga, metadata, all_releases, canonical_labels=canonical_decimals, copy=False
