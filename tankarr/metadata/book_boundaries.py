@@ -18,9 +18,12 @@ boundaries.
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -414,6 +417,112 @@ def validate_volume_chapter_map(
     return entries
 
 
+_VIZ_VOL_CONTAINER_RE = re.compile(
+    r'<div[^>]*class="[^"]*\bo_chapter-vol-container\b[^"]*"[^>]*>',
+    re.IGNORECASE,
+)
+_VIZ_VOL_NUMBER_RE = re.compile(r"\bVol\.\s*0*(\d+)\b", re.IGNORECASE)
+_VIZ_UNCOLLECTED_ANCHOR_RE = re.compile(
+    r'<a[^>]*\bid="ch-[^"]*"[^>]*\bname="(\d+(?:\.\d+)?)"',
+    re.IGNORECASE,
+)
+_VIZ_CH_LABEL_RE = re.compile(
+    r"(?:\bCh\.|Chapter)(?:\s|&nbsp;|\xa0)+0*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_VIZ_BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def viz_chapters_url(canonical: dict[str, Any]) -> str | None:
+    """Return the official English VIZ chapters page URL if linked."""
+    for link in canonical.get("official_links") or []:
+        if not isinstance(link, dict):
+            continue
+        url = str(link.get("url") or "").strip()
+        if not url:
+            continue
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").casefold().removeprefix("www.")
+        path = parsed.path.casefold()
+        if host == "viz.com" and "/chapters/" in path:
+            lang = str(link.get("language") or "").strip().casefold()
+            if lang in {"", "en", "unknown"}:
+                return url
+    return None
+
+
+def parse_viz_chapters_html(html: str) -> dict[str, Any]:
+    """Parse VIZ chapters page HTML into volume boundaries and live chapters.
+
+    VIZ renders uncollected chapters at the top of ``#chpt_rows`` followed by
+    one ``.o_chapter-vol-container`` block per released English tankobon volume
+    listing every chapter contained in that volume.
+    """
+    if not html:
+        return {
+            "volumes": {},
+            "uncollected_chapters": [],
+            "latest_chapter": None,
+            "volume_count": None,
+        }
+    idx = html.find('id="chpt_rows"')
+    chunk = html[idx:] if idx != -1 else html
+    end = chunk.find("</section>")
+    if end != -1:
+        chunk = chunk[:end]
+
+    parts = _VIZ_VOL_CONTAINER_RE.split(chunk)
+
+    raw_uncollected = _VIZ_UNCOLLECTED_ANCHOR_RE.findall(parts[0])
+    if not raw_uncollected:
+        raw_uncollected = _VIZ_CH_LABEL_RE.findall(parts[0])
+
+    volumes: dict[int, list[str]] = {}
+    collected_labels: set[str] = set()
+    for block in parts[1:]:
+        vol_match = _VIZ_VOL_NUMBER_RE.search(block)
+        if not vol_match:
+            continue
+        volume = int(vol_match.group(1))
+        if volume <= 0 or volume in volumes:
+            continue
+        labels = sorted(
+            {
+                label
+                for raw in _VIZ_CH_LABEL_RE.findall(block)
+                if (label := canonical_label(raw)) is not None
+            },
+            key=Decimal,
+        )
+        if labels:
+            volumes[volume] = labels
+            collected_labels.update(labels)
+
+    uncollected = sorted(
+        {
+            label
+            for raw in raw_uncollected
+            if (label := canonical_label(raw)) is not None
+            and label not in collected_labels
+        },
+        key=Decimal,
+    )
+
+    all_labels = sorted(collected_labels | set(uncollected), key=Decimal)
+    latest_chapter = all_labels[-1] if all_labels else None
+    volume_count = max(volumes) if volumes else None
+
+    return {
+        "volumes": volumes,
+        "uncollected_chapters": uncollected,
+        "latest_chapter": latest_chapter,
+        "volume_count": volume_count,
+    }
+
+
 class BookBoundaryFetcher:
     """Fetches authoritative tankobon volume-to-chapter boundaries."""
 
@@ -423,12 +532,19 @@ class BookBoundaryFetcher:
         *,
         wikipedia_client: httpx.AsyncClient | None = None,
         mangadex_client: httpx.AsyncClient | None = None,
+        viz_client: httpx.AsyncClient | None = None,
+        viz_min_interval: float = 1.5,
     ) -> None:
         self.settings = settings
         self._owns_wiki = wikipedia_client is None
         self._owns_md = mangadex_client is None
+        self._owns_viz = viz_client is None
         self._wiki_client = wikipedia_client
         self._md_client = mangadex_client
+        self._viz_client = viz_client
+        self._viz_min_interval = max(0.0, float(viz_min_interval))
+        self._viz_last_request_at = 0.0
+        self._viz_lock = asyncio.Lock()
 
     def _wiki(self) -> httpx.AsyncClient:
         if self._wiki_client is None:
@@ -448,6 +564,15 @@ class BookBoundaryFetcher:
             )
         return self._md_client
 
+    def _viz(self) -> httpx.AsyncClient:
+        if self._viz_client is None:
+            self._viz_client = httpx.AsyncClient(
+                headers={"User-Agent": _VIZ_BROWSER_UA},
+                timeout=20.0,
+                follow_redirects=True,
+            )
+        return self._viz_client
+
     async def aclose(self) -> None:
         if self._owns_wiki and self._wiki_client is not None:
             await self._wiki_client.aclose()
@@ -455,14 +580,50 @@ class BookBoundaryFetcher:
         if self._owns_md and self._md_client is not None:
             await self._md_client.aclose()
             self._md_client = None
+        if self._owns_viz and self._viz_client is not None:
+            await self._viz_client.aclose()
+            self._viz_client = None
 
-    async def fetch(
+    async def fetch_viz_snapshot(
         self, canonical: dict[str, Any]
-    ) -> tuple[str | None, list[MapEntry]]:
-        """Return ``(source_name, entries)`` from Wikipedia or MangaDex."""
+    ) -> dict[str, Any] | None:
+        """Fetch official English volumes and uncollected chapters from VIZ."""
+        url = viz_chapters_url(canonical)
+        if not url:
+            return None
+        async with self._viz_lock:
+            if self._viz_min_interval > 0:
+                elapsed = time.monotonic() - self._viz_last_request_at
+                if elapsed < self._viz_min_interval:
+                    await asyncio.sleep(self._viz_min_interval - elapsed)
+            self._viz_last_request_at = time.monotonic()
+            resp = await self._viz().get(url)
+            if resp.status_code == 429:
+                retry_raw = resp.headers.get("Retry-After")
+                try:
+                    delay = min(5.0, max(1.0, float(retry_raw))) if retry_raw else 2.5
+                except ValueError:
+                    delay = 2.5
+                await asyncio.sleep(delay)
+                self._viz_last_request_at = time.monotonic()
+                resp = await self._viz().get(url)
+        if resp.status_code != 200:
+            return None
+        parsed = parse_viz_chapters_html(resp.text)
+        if not parsed["volumes"] and not parsed["uncollected_chapters"]:
+            return None
+        parsed["url"] = url
+        parsed["source"] = "viz"
+        parsed["language"] = "en"
+        return parsed
+
+    async def fetch_with_tracker(
+        self, canonical: dict[str, Any]
+    ) -> tuple[str | None, list[MapEntry], dict[str, Any] | None]:
+        """Return ``(boundary_source, entries, official_tracker_snapshot)``."""
         content_kind = str(canonical.get("content_kind") or "").casefold()
         if content_kind == "comic":
-            return None, []
+            return None, [], None
         expected_volumes = canonical.get("volume_count")
         try:
             expected_int = (
@@ -470,24 +631,49 @@ class BookBoundaryFetcher:
             )
         except (TypeError, ValueError):
             expected_int = None
-        if expected_int == 1:
-            return None, []
         status = str(canonical.get("status") or "").casefold()
         completed = status in {"completed", "finished", "ended", "cancelled"}
+
+        viz_snapshot: dict[str, Any] | None = None
+        if viz_chapters_url(canonical):
+            try:
+                viz_snapshot = await self.fetch_viz_snapshot(canonical)
+            except Exception:  # noqa: BLE001 - publisher tracking must not break refresh
+                viz_snapshot = None
+
+        if expected_int == 1:
+            return None, [], viz_snapshot
 
         wiki_entries = await self._fetch_wikipedia(
             canonical, expected_volumes=expected_int, completed=completed
         )
         if wiki_entries:
-            return "wikipedia", wiki_entries
+            return "wikipedia", wiki_entries, viz_snapshot
+
+        if viz_snapshot and viz_snapshot.get("volumes"):
+            viz_entries = validate_volume_chapter_map(
+                viz_snapshot["volumes"],
+                source="viz",
+                expected_volumes=expected_int,
+                completed=completed,
+            )
+            if viz_entries:
+                return "viz", viz_entries, viz_snapshot
 
         md_entries = await self._fetch_mangadex(
             canonical, expected_volumes=expected_int, completed=completed
         )
         if md_entries:
-            return "mangadex_aggregate", md_entries
+            return "mangadex_aggregate", md_entries, viz_snapshot
 
-        return None, []
+        return None, [], viz_snapshot
+
+    async def fetch(
+        self, canonical: dict[str, Any]
+    ) -> tuple[str | None, list[MapEntry]]:
+        """Return ``(source_name, entries)`` from Wikipedia, VIZ, or MangaDex."""
+        source, entries, _tracker = await self.fetch_with_tracker(canonical)
+        return source, entries
 
     async def _wiki_fetch_page(self, title: str) -> tuple[str | None, str]:
         resp = await self._wiki().get(
@@ -542,9 +728,10 @@ class BookBoundaryFetcher:
         variants: list[str] = []
         seen: set[str] = set()
         for item in raw_titles:
+            ascii_item = item.replace("\u2019", "'").replace("\u2018", "'")
             for candidate in (
-                item,
-                item.split(":", 1)[0].strip() if ":" in item else "",
+                ascii_item,
+                ascii_item.split(":", 1)[0].strip() if ":" in ascii_item else "",
             ):
                 norm = _norm_text(candidate)
                 if len(norm) >= 3 and norm not in seen:

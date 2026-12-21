@@ -254,6 +254,7 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
   if (form === "chapters") {
     const all = [...data.books.flatMap((book) => book.chapters), ...data.unassigned_chapters];
     const onDisk = all.filter((chapter) => chapter.downloaded).length;
+    const coveredByBooks = all.filter((chapter) => !chapter.downloaded && Boolean(chapter.covered_by_volume)).length;
     const ownedBooks = orderedRows(data.books.filter((book) => book.owned), order);
     const chapterFilesComplete = ownedBooks.length > 0 && all.length > 0 && onDisk === all.length;
     const hideBooks = (ongoing && all.length > 0) || chapterFilesComplete;
@@ -272,6 +273,8 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
       </div>
       <p className="muted small units-summary">
         {isComic ? t("{onDisk} of {total} issues on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" }) : t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
+        {coveredByBooks > 0 ? <>{" · "}{t("{count} in owned books", { count: coveredByBooks })}</> : null}
+        {data.english_volume_count || data.official_latest_chapter ? <>{" · "}{t("Official (EN):")}{data.english_volume_count ? ` ${t("Vol. {volume}", { volume: data.english_volume_count })}` : ""}{data.english_volume_count && data.official_latest_chapter ? " ·" : ""}{data.official_latest_chapter ? ` ${t("Ch. {chapter}", { chapter: data.official_latest_chapter })}` : ""}</> : null}
         {data.catalogue_volume_count || data.catalogue_chapter_count ? <>{" · "}{t("Catalogue:")}{data.catalogue_volume_count ? ` ${tn(data.catalogue_volume_count, "{count} book", "{count} books")}` : ""}{data.catalogue_volume_count && data.catalogue_chapter_count ? " ·" : ""}{data.catalogue_chapter_count ? ` ${tn(data.catalogue_chapter_count, "{count} chapter", "{count} chapters")}` : ""}</> : null}
       </p>
       {!hideBooks ? <CompletenessSummary data={data} /> : null}
@@ -308,10 +311,11 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
       {data.edition_book_count !== null ? <> · {t("Managed edition: {count} books.", { count: data.edition_book_count })}</> : null}
       {data.form_reason ? <> · {data.form_reason}</> : null}
       </>}
+      {data.english_volume_count || data.official_latest_chapter ? <>{" · "}{t("Official (EN):")}{data.english_volume_count ? ` ${t("Vol. {volume}", { volume: data.english_volume_count })}` : ""}{data.english_volume_count && data.official_latest_chapter ? " ·" : ""}{data.official_latest_chapter ? ` ${t("Ch. {chapter}", { chapter: data.official_latest_chapter })}` : ""}</> : null}
     </p>
     <CompletenessSummary data={data} />
     {data.content_notes?.length ? <p className="muted small units-map">{data.content_notes.join(" ")}</p> : null}
-    <p className="muted small units-map">{describeConfidence(data)} <button type="button" className="link-button" onClick={onSetBoundaries}>{completeBooks ? t("Edit book boundaries") : data.mode === "flat" ? t("Set boundaries") : t("Correct the map")}</button>{hasProblem && filter === "all" ? <> · <button type="button" className="link-button" onClick={() => setFilter("problems")}>{t("Problems only")}</button></> : null}</p>
+    {!isComic ? <p className="muted small units-map">{describeConfidence(data)} <button type="button" className="link-button" onClick={onSetBoundaries}>{completeBooks ? t("Edit book boundaries") : data.mode === "flat" ? t("Set boundaries") : t("Correct the map")}</button>{hasProblem && filter === "all" ? <> · <button type="button" className="link-button" onClick={() => setFilter("problems")}>{t("Problems only")}</button></> : null}</p> : null}
     {data.warning ? <p className="muted">{data.warning}</p> : null}
     {books.map(({ book, chapters }) => <BookRow key={book.key} book={book} chapters={chapters} filter={filter} order={order} {...actions} />)}
     {!books.length ? <p className="muted">{filter === "all" ? t("No book releases are available.") : filter === "problems" ? t("No problems: every book is on disk or completes from its chapters.") : t("No books match this filter.")}</p> : null}

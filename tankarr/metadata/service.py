@@ -1303,21 +1303,89 @@ class MetadataService:
 
         if self.boundary_fetcher is None or not canonical:
             return
+        previous_row = self.database.get_series_metadata(manga_id) or {}
+        previous_data = (
+            previous_row.get("data")
+            if isinstance(previous_row.get("data"), dict)
+            else {}
+        )
         existing_auto = [
             entry
             for entry in self.database.chapter_map(manga_id, raw=True)
-            if entry.source in {"wikipedia", "mangadex_aggregate"}
+            if entry.source in {"wikipedia", "viz", "mangadex_aggregate"}
         ]
         status = str(canonical.get("status") or "").casefold()
         completed = status in {"completed", "finished", "ended", "cancelled"}
+
+        def _carry_previous_tracker() -> None:
+            for key in (
+                "english_volume_count",
+                "official_latest_chapter",
+                "official_uncollected_chapters",
+                "official_tracker",
+            ):
+                if canonical.get(key) is None and previous_data.get(key) is not None:
+                    canonical[key] = previous_data[key]
+
         if not force and completed and existing_auto:
+            _carry_previous_tracker()
             return
         try:
-            boundary_source, boundary_entries = await self.boundary_fetcher.fetch(
-                canonical
+            custom_fetch = (
+                isinstance(self.boundary_fetcher, BookBoundaryFetcher)
+                and type(self.boundary_fetcher).fetch is not BookBoundaryFetcher.fetch
             )
+            fetch_with_tracker = (
+                None
+                if custom_fetch
+                else getattr(self.boundary_fetcher, "fetch_with_tracker", None)
+            )
+            if callable(fetch_with_tracker):
+                (
+                    boundary_source,
+                    boundary_entries,
+                    tracker,
+                ) = await fetch_with_tracker(canonical)
+            else:
+                boundary_source, boundary_entries = await self.boundary_fetcher.fetch(
+                    canonical
+                )
+                tracker = None
         except Exception:  # noqa: BLE001 - boundary lookup must not fail metadata refresh
+            _carry_previous_tracker()
             return
+        if isinstance(tracker, dict):
+            vol_count = tracker.get("volume_count")
+            latest_ch = tracker.get("latest_chapter")
+            uncollected = list(tracker.get("uncollected_chapters") or [])
+            if isinstance(vol_count, int) and vol_count > 0:
+                canonical["english_volume_count"] = vol_count
+            if latest_ch:
+                canonical["official_latest_chapter"] = str(latest_ch)
+            canonical["official_uncollected_chapters"] = uncollected
+            canonical["official_tracker"] = {
+                "source": str(tracker.get("source") or "viz"),
+                "url": tracker.get("url"),
+                "language": str(tracker.get("language") or "en"),
+                "volume_count": vol_count
+                if isinstance(vol_count, int) and vol_count > 0
+                else None,
+                "latest_chapter": str(latest_ch) if latest_ch else None,
+                "uncollected_count": len(uncollected),
+            }
+            if not completed and latest_ch and str(latest_ch).isdigit():
+                latest_int = int(str(latest_ch))
+                current_latest = canonical.get("latest_release_chapter")
+                try:
+                    current_int = (
+                        int(current_latest) if current_latest is not None else 0
+                    )
+                except (TypeError, ValueError):
+                    current_int = 0
+                if latest_int > current_int:
+                    canonical["latest_release_chapter"] = latest_int
+        else:
+            _carry_previous_tracker()
         if boundary_source and boundary_entries:
             self.database.replace_chapter_map(
                 manga_id, boundary_source, boundary_entries

@@ -162,19 +162,29 @@ def build_series_units(
             str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
             and manga.get("expected_count_override") is not None
         ),
+        metadata=metadata,
     )
     if chapter_total is None and canonical_label(manga.get("last_chapter")):
         # A legacy final-chapter field is an endpoint, not a cardinality.  It
         # cannot make a catalogue omake such as 7.5 one of chapters 1..16.
-        # Keep decimals only when this edition was actually read or the
-        # operator explicitly mapped them.
-        canonical_decimals = frozenset(
-            label
-            for entry in entries
-            if entry.exact and entry.source in {"ocr", "operator"}
-            for label in entry.chapters
-            if (number := canonical_label(label)) is not None
+        # Keep decimals when this edition was read, operator-mapped, or listed
+        # by an official publisher tracker (e.g. VIZ).
+        official_uncollected_decimals = {
+            number
+            for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+            if (number := canonical_label(raw)) is not None
             and Decimal(number) != Decimal(number).to_integral_value()
+        }
+        canonical_decimals = (
+            frozenset(
+                label
+                for entry in entries
+                if entry.exact and entry.source in {"ocr", "operator", "viz"}
+                for label in entry.chapters
+                if (number := canonical_label(label)) is not None
+                and Decimal(number) != Decimal(number).to_integral_value()
+            )
+            | official_uncollected_decimals
         )
     entries = [
         MapEntry(
@@ -576,21 +586,73 @@ def build_series_units(
         else:
             children[volume].append(slot)
 
+    present_chapters = {
+        str(slot.get("chapter"))
+        for slot in [*unassigned, *(s for grp in children.values() for s in grp)]
+        if slot.get("chapter") is not None
+    }
+    added_catalogue = False
+    official_uncollected = [
+        label
+        for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+        if (label := canonical_label(raw)) is not None
+    ]
+    for label in official_uncollected:
+        if label in present_chapters or label in assignments:
+            continue
+        unassigned.append(
+            {
+                "key": f"chapter:{label}",
+                "chapter": label,
+                "volume": None,
+                "expected": False,
+                "special": False,
+                "catalogue_only": True,
+                "evidence": "official_tracker",
+                "volume_inferred": False,
+                "split_parts": [],
+                "releases": [],
+                "files": [],
+                "open_release_id": None,
+                "pages": None,
+                "available": False,
+                "downloaded": False,
+                "monitored": False,
+                "ignored": False,
+                "queue_status": None,
+                "searchable": True,
+                "volume_monitor_state": "automatic",
+                "covered_by_volume": None,
+                "covered_by_chapters": False,
+                "coverage_exact": False,
+                "covered_unmapped": False,
+                "duplicate_of_volume": None,
+                "missing": False,
+            }
+        )
+        present_chapters.add(label)
+        added_catalogue = True
+
+    decimal_only_series = bool(canonical_decimals) and not any(
+        (num := canonical_label(label)) is not None
+        and Decimal(num) > 0
+        and Decimal(num) == Decimal(num).to_integral_value()
+        for label in present_chapters
+    )
     if (
         index["series_unit"] == "chapters"
         and catalogue_chapter_count
         and catalogue_chapter_count <= MAX_CANONICAL_SEQUENCE
         and not edition_count
         and not manual_expected_count
-        and not exact_map
+        and not decimal_only_series
     ):
-        present_chapters = {
-            str(slot.get("chapter"))
-            for slot in [*unassigned, *(s for grp in children.values() for s in grp)]
-            if slot.get("chapter") is not None
-        }
-        added_catalogue = False
-        for number in range(1, catalogue_chapter_count + 1):
+        upper_bound = (
+            min(catalogue_chapter_count, int(sequence_end))
+            if sequence_end is not None
+            else catalogue_chapter_count
+        )
+        for number in range(1, upper_bound + 1):
             label = str(number)
             if label in present_chapters:
                 continue
@@ -624,11 +686,10 @@ def build_series_units(
                     "missing": False,
                 }
             )
+            present_chapters.add(label)
             added_catalogue = True
-        if added_catalogue:
-            unassigned.sort(
-                key=lambda item: _sort_number(str(item.get("chapter") or "0"))
-            )
+    if added_catalogue:
+        unassigned.sort(key=lambda item: _sort_number(str(item.get("chapter") or "0")))
 
     books = []
     for volume in sorted(volumes, key=_sort_number):
@@ -784,6 +845,9 @@ def build_series_units(
         # searchable unowned slots.
         "catalogue_volume_count": catalogue_volume_count,
         "catalogue_chapter_count": catalogue_chapter_count,
+        "english_volume_count": _positive((metadata or {}).get("english_volume_count")),
+        "official_latest_chapter": (metadata or {}).get("official_latest_chapter"),
+        "official_tracker": (metadata or {}).get("official_tracker"),
         "chapter_sequence_end": index.get("sequence_end"),
         "exact_sources": sorted(
             {entry.source for entry in entries if entry.exact and entry.source}

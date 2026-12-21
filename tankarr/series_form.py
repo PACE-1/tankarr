@@ -369,7 +369,12 @@ def estimate_ranges_from_count(
         return not item.get("chapters") and not (item.get("chapter_range") or {})
 
     numbered = sorted(
-        (item for item in books if ordinal(item) is not None), key=ordinal
+        (
+            item
+            for item in books
+            if ordinal(item) is not None and not item.get("catalogue_only")
+        ),
+        key=ordinal,
     )
     # A total no larger than the number of books is a placeholder, not a
     # chapter count - unless there is a single book, where "1 chapter" is
@@ -479,7 +484,12 @@ def spread_unmapped_chapters(
     span = _book_span
 
     numbered = sorted(
-        (item for item in books if ordinal(item) is not None), key=ordinal
+        (
+            item
+            for item in books
+            if ordinal(item) is not None and not item.get("catalogue_only")
+        ),
+        key=ordinal,
     )
     candidates = sorted(
         (
@@ -1047,6 +1057,8 @@ def apply_series_form(
             for book in books
             if book.get("expected")
             or book.get("owned")
+            or book.get("exact")
+            or book.get("catalogue_only")
             or int(book.get("downloaded_chapter_count") or 0) > 0
         ]
         # Reject legacy catalogue shapes that repeat book numbers as
@@ -1185,12 +1197,32 @@ def apply_series_form(
     units["form_reason"] = reason
     units["uniform"] = kind
     units["preference"] = preference
+    highest_mapped = max(
+        (
+            last_num
+            for book in books
+            if book.get("exact")
+            and not book.get("estimated")
+            and (last_num := _number((book.get("chapter_range") or {}).get("last")))
+            is not None
+        ),
+        default=None,
+    )
+    unfinished = _status(manga) in RUNNING_STATUSES | PAUSED_STATUSES
     units["map_confidence"] = map_confidence(
         books if form == "volumes" else [],
         [str(hint.get("source")) for hint in units.get("hints") or []],
         exact_sources or [],
         unassigned_chapters=any(
-            slot.get("downloaded") and not slot.get("special") for slot in unassigned
+            slot.get("downloaded")
+            and not slot.get("special")
+            and not (
+                unfinished
+                and highest_mapped is not None
+                and (slot_num := _number(slot.get("chapter"))) is not None
+                and slot_num > highest_mapped
+            )
+            for slot in unassigned
         ),
     )
     # Keep file ownership, known chapter coverage and layout estimates separate.
