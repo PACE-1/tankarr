@@ -914,7 +914,15 @@ export default function SeriesPage({ id }: { id: string }) {
         <Icon name="info" />
         {t("Complete volumes only: chapter releases and releases in another language are never queued for this series. A missing volume stays Wanted until a whole volume is offered.")}
       </div> : null}
-      {units?.manga_id === manga.id && units.form === "volumes" ? <section className="banner banner-info">
+      {units?.manga_id === manga.id &&
+      units.form === "volumes" &&
+      !(manga.category === "comic" || manga.metadata?.content_kind === "comic") &&
+      !(
+        units.expected_book_count === 1 &&
+        (units.expected_chapter_count ?? 1) <= 1 &&
+        units.books.length === 1 &&
+        units.unassigned_chapters.length === 0
+      ) ? <section className="banner banner-info">
         {units.map_confidence?.level !== "exact" ? <p>{t("Book boundaries are missing or incomplete. Whole volumes can still be downloaded. Confirm a map before assembling chapters.")}</p> : null}
         <div className="toolbar-group">
           <button className="btn" onClick={() => setShowChapterMap(true)}>{t("Compile or import map")}</button>

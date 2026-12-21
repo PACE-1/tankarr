@@ -489,6 +489,7 @@ def canonical_decimal_labels(
     *,
     chapter_total: int | None = None,
     strict_cardinality: bool = False,
+    metadata: dict[str, Any] | None = None,
 ) -> frozenset[str]:
     """Decimal chapters that are chapters of the work: the ones the map
     places inside a volume, and the ones a source's complete list ends with
@@ -612,7 +613,52 @@ def canonical_decimal_labels(
         and number > 0
         and number != number.to_integral_value()
     )
-    return authoritative | inferred | season_openers
+    official_decimals = frozenset(
+        label
+        for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+        if (label := canonical_number(raw)) is not None
+        and (number := _decimal(label)) is not None
+        and number > 0
+        and number != number.to_integral_value()
+    )
+    # Decimal-numbered manga (e.g. Mujina into the Deep: 0.1..9.1) have zero
+    # whole-integer story chapters. Never drop or collapse their downloaded
+    # decimal chapters into phantom split-parts.
+    mapped_wholes = {
+        label
+        for entry in entries
+        if getattr(entry, "exact", False)
+        for label in getattr(entry, "chapters", ())
+        if (number := _decimal(label)) is not None
+        and number > 0
+        and number == number.to_integral_value()
+    }
+    downloaded_decimals = (
+        {
+            label
+            for release in releases
+            if release.get("downloaded")
+            and not is_volume_release(release)
+            and (label := canonical_number(release.get("chapter"))) is not None
+            and (number := _decimal(label)) is not None
+            and number > 0
+            and number != number.to_integral_value()
+        }
+        if not observed_wholes and not mapped_wholes
+        else set()
+    )
+    decimal_only_downloads = (
+        frozenset(downloaded_decimals)
+        if len({int(Decimal(label)) for label in downloaded_decimals}) >= 2
+        else frozenset()
+    )
+    return (
+        authoritative
+        | inferred
+        | season_openers
+        | official_decimals
+        | decimal_only_downloads
+    )
 
 
 def _complete_parts_on_disk(
@@ -870,6 +916,7 @@ def build_chapter_index(
             str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
             and _positive_integer(manga.get("expected_count_override")) is not None
         ),
+        metadata=metadata,
     )
     unit_info, releases = select_releases(
         manga, metadata, all_releases, canonical_labels=canonical_decimals, copy=False

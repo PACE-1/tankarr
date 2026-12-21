@@ -1756,7 +1756,7 @@ export type SeriesUnits = {
   // The form of the series: a list of books or a list of chapters, never both.
   form?: "volumes" | "chapters"; form_reason?: string; uniform?: "books" | "chapters" | "mixed";
   preference?: "volumes" | "chapters"; map_confidence?: SeriesMapConfidence;
-  expected_chapter_count?: number | null; catalogue_volume_count?: number | null; catalogue_chapter_count?: number | null; exact_sources?: string[];
+  expected_chapter_count?: number | null; catalogue_volume_count?: number | null; catalogue_chapter_count?: number | null; english_volume_count?: number | null; official_latest_chapter?: string | null; official_tracker?: { source: string; url?: string | null; language?: string | null; volume_count?: number | null; latest_chapter?: string | null; uncollected_count?: number } | null; exact_sources?: string[];
   // What the pages said where they disagreed with the map, one line each.
   content_notes?: string[];
 };
