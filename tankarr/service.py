@@ -6046,6 +6046,100 @@ class TankarrService:
         )
         return tagged * 2 > len(downloaded)
 
+    @staticmethod
+    def _chapter_number(chapter: dict[str, Any]) -> str:
+        return str(chapter.get("canonical_chapter") or chapter.get("chapter") or "")
+
+    @classmethod
+    def _chapters_numbered_per_volume(cls, chapters: list[dict[str, Any]]) -> set[str]:
+        """Chapter numbers this series uses in more than one book.
+
+        Their filenames must keep the book number: without it, chapter 1 of
+        book 1 and chapter 1 of book 2 would want the same name.
+        """
+
+        books: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for chapter in chapters:
+            number = cls._chapter_number(chapter)
+            volume = str(chapter.get("volume") or "").strip()
+            if (
+                number
+                and volume
+                and str(chapter.get("release_unit") or "chapter") != "volume"
+            ):
+                books[(str(chapter.get("language") or ""), number)].add(volume)
+        return {number for (_, number), volumes in books.items() if len(volumes) > 1}
+
+    @staticmethod
+    def _claimed_volumes(claims: list[tuple[dict[str, Any], Path]]) -> set[str]:
+        return {
+            volume
+            for chapter, _source in claims
+            if (volume := str(chapter.get("volume") or "").strip())
+        }
+
+    def _interchangeable_chapter_claims(
+        self, claims: list[tuple[dict[str, Any], Path]]
+    ) -> list[list[tuple[dict[str, Any], Path]]]:
+        """Split the files claiming one chapter number into copies of one chapter.
+
+        A number that appears in two different books is not proof of a
+        duplicate: some works restart their numbering in every book. Such
+        files are copies of each other only when their pages are identical.
+        """
+
+        if len(claims) < 2 or len(self._claimed_volumes(claims)) < 2:
+            return [claims]
+        groups: dict[str, list[tuple[dict[str, Any], Path]]] = defaultdict(list)
+        for chapter, source in claims:
+            content = self._verified_content_sha256(chapter, source)
+            groups[content or f"unverified:{chapter['id']}"].append((chapter, source))
+        return list(groups.values())
+
+    def _verified_content_sha256(
+        self, chapter: dict[str, Any], source: Path
+    ) -> str | None:
+        """Hash of the ordered pages of an intact tracked archive, or None."""
+
+        try:
+            expected = self._expected_library_digest(chapter)
+            if (
+                source.is_symlink()
+                or not source.is_file()
+                or not expected
+                or sha256(source) != expected
+            ):
+                return None
+            return self._local_cbz_content_sha256(source)
+        except (OSError, ValueError, zipfile.BadZipFile, LocalImportConflict):
+            return None
+
+    def _same_verified_content(self, claims: list[tuple[dict[str, Any], Path]]) -> bool:
+        contents = {
+            self._verified_content_sha256(chapter, source) for chapter, source in claims
+        }
+        return len(contents) == 1 and None not in contents
+
+    def _retire_duplicate_download(
+        self, chapter: dict[str, Any], source: Path | None
+    ) -> None:
+        """Clear a duplicate's ledger and move its file to the recycle bin."""
+
+        if source is None or not source.exists():
+            self.database.forget_duplicate_download(chapter["id"])
+            return
+        quarantine = self._stage_library_files([source], disposition="retain")
+        try:
+            self.database.forget_duplicate_download(
+                chapter["id"], quarantine.operation_id
+            )
+        except Exception as exc:
+            self._handle_deletion_database_exception(quarantine, exc)
+            raise
+        result = self._commit_file_quarantine(quarantine)
+        if result["cleanup_errors"]:
+            raise RuntimeError("; ".join(result["cleanup_errors"]))
+
     async def _purge_stale_komga_trash(
         self, expected: tuple[str, ...]
     ) -> dict[str, Any]:
@@ -6285,6 +6379,7 @@ class TankarrService:
                 continue
             chapters = downloaded_by_manga.get(str(manga["id"]), [])
             names_books = self._series_names_books(chapters)
+            restarted = self._chapters_numbered_per_volume(chapters)
             for chapter in chapters:
                 downloaded_files += 1
                 recorded = chapter.get("library_path")
@@ -6297,7 +6392,9 @@ class TankarrService:
                     source = self._recorded_library_path(str(recorded), root)
                     named = (
                         chapter
-                        if names_books or not chapter.get("volume")
+                        if names_books
+                        or not chapter.get("volume")
+                        or self._chapter_number(chapter) in restarted
                         else {**chapter, "volume": None}
                     )
                     destination = self._confined_library_path(
@@ -6385,9 +6482,7 @@ class TankarrService:
         for _manga, chapter, source, _destination in candidates:
             if str(chapter.get("release_unit") or "chapter") == "volume":
                 continue
-            chapter_number = str(
-                chapter.get("canonical_chapter") or chapter.get("chapter") or ""
-            )
+            chapter_number = self._chapter_number(chapter)
             if not chapter_number:
                 continue
             logical_claims[
@@ -6398,66 +6493,35 @@ class TankarrService:
                 )
             ].append((chapter, source))
 
-        duplicates_removed = 0
-        planned_duplicate_removals = 0
+        # Nothing is removed until the whole pass is known to be clean: the
+        # losers are only collected here, and retired after the last check.
+        removals: list[tuple[dict[str, Any], Path, str]] = []
         logical_losers: set[str] = set()
-        for claims in logical_claims.values():
-            if len(claims) < 2:
-                continue
-            keeper = self._preferred_duplicate_download_keeper(claims)
-            if keeper is None:
-                continue
-            logical_losers.update(
-                str(chapter["id"])
-                for chapter, _source in claims
-                if chapter["id"] != keeper["id"]
-            )
-        retained_paths = {
-            source
-            for _manga, chapter, source, _destination in candidates
-            if str(chapter["id"]) not in logical_losers
-        }
-        logical_loser_paths = {
-            source
-            for _manga, chapter, source, _destination in candidates
-            if str(chapter["id"]) in logical_losers
-        }
-        for manga, chapter, source, destination in list(candidates):
-            if str(chapter["id"]) not in logical_losers:
-                continue
-            planned_duplicate_removals += 1
-            if dry_run:
-                actions.append(
-                    self._repair_action(
-                        chapter["id"],
-                        "duplicate",
-                        source,
-                        destination,
-                        "Another tracked release owns this canonical chapter; review both files before removal.",
-                        safe=False,
+        for number_claims in logical_claims.values():
+            for claims in self._interchangeable_chapter_claims(number_claims):
+                if len(claims) < 2:
+                    continue
+                keeper = self._preferred_duplicate_download_keeper(claims)
+                if keeper is None:
+                    continue
+                for chapter, source in claims:
+                    if chapter["id"] == keeper["id"]:
+                        continue
+                    logical_losers.add(str(chapter["id"]))
+                    removals.append((chapter, source, str(keeper["id"])))
+        if dry_run:
+            for _manga, chapter, source, destination in candidates:
+                if str(chapter["id"]) in logical_losers:
+                    actions.append(
+                        self._repair_action(
+                            chapter["id"],
+                            "duplicate",
+                            source,
+                            destination,
+                            "Another tracked release owns this canonical chapter; review both files before removal.",
+                            safe=False,
+                        )
                     )
-                )
-                continue
-            self.database.forget_duplicate_download(chapter["id"])
-            if source.exists() and source not in retained_paths:
-                try:
-                    quarantine = self._stage_library_files([source])
-                    self._commit_file_quarantine(quarantine)
-                except Exception as exc:  # noqa: BLE001 - fall back to a plain removal
-                    logger.info(
-                        "Logical duplicate %s removed without the deletion journal: %s",
-                        source,
-                        exc,
-                    )
-                    source.unlink(missing_ok=True)
-            logger.info(
-                "Removed logical duplicate %s (%s): chapter %s of %s",
-                chapter["id"],
-                source,
-                chapter.get("chapter"),
-                manga.get("title") or manga.get("id"),
-            )
-            duplicates_removed += 1
         candidates = [
             item for item in candidates if str(item[1]["id"]) not in logical_losers
         ]
@@ -6486,13 +6550,10 @@ class TankarrService:
                     f"{', '.join(sorted(owners))}: {destination}"
                 )
                 continue
-            other_paths = {
-                source for chapter, source in claims if chapter["id"] != keeper["id"]
-            }
             for chapter, source in claims:
                 if chapter["id"] == keeper["id"]:
                     continue
-                planned_duplicate_removals += 1
+                removals.append((chapter, source, str(keeper["id"])))
                 if dry_run:
                     actions.append(
                         self._repair_action(
@@ -6504,37 +6565,18 @@ class TankarrService:
                             safe=False,
                         )
                     )
-                    continue
-                self.database.forget_duplicate_download(chapter["id"])
-                if source != destination and source.exists() and source in other_paths:
-                    # Same journaled two-phase deletion as every other file
-                    # Tankarr removes: a crash between the ledger and the
-                    # disk is recovered at startup instead of leaving a
-                    # stray file, and the operation is on record.
-                    try:
-                        quarantine = self._stage_library_files([source])
-                        self._commit_file_quarantine(quarantine)
-                    except Exception as exc:  # noqa: BLE001 - fall back to a plain removal
-                        logger.info(
-                            "Duplicate %s removed without the deletion journal: %s",
-                            source,
-                            exc,
-                        )
-                        source.unlink(missing_ok=True)
-                logger.info(
-                    "Removed duplicate download %s (%s): chapter %s of %s is kept as %s",
-                    chapter["id"],
-                    source,
-                    chapter.get("chapter"),
-                    chapter.get("manga_id"),
-                    keeper["id"],
-                )
-                duplicates_removed += 1
             candidates = [
                 item
                 for item in candidates
                 if item[3] != destination or item[1]["id"] == keeper["id"]
             ]
+
+        # A file that also belongs to a release being kept stays on disk; only
+        # the ledger of its duplicate is cleared.
+        kept_paths = {source for _manga, _chapter, source, _wanted in candidates}
+        retired_paths = {
+            source for _chapter, source, _keeper in removals if source not in kept_paths
+        }
 
         # Renumbering a source shifts a whole run of files, so a destination
         # is legitimate when the file sitting there is itself moving away.
@@ -6550,7 +6592,10 @@ class TankarrService:
                 recorded = str(chapter["library_path"])
                 expected_digest = self._expected_library_digest(chapter)
                 source_exists = source.exists()
-                destination_exists = destination.exists()
+                # A duplicate leaves its name before anything moves onto it.
+                destination_exists = (
+                    destination.exists() and destination not in retired_paths
+                )
 
                 if source == destination:
                     if not source_exists:
@@ -6605,7 +6650,6 @@ class TankarrService:
                     source_exists
                     and destination_exists
                     and destination not in moving_sources
-                    and destination not in logical_loser_paths
                 ):
                     warnings.append(
                         "Refusing to overwrite an existing standardized path: "
@@ -6790,16 +6834,45 @@ class TankarrService:
                     for plan in plans
                 ),
                 planned_adoptions=sum(plan.adopt_existing for plan in plans),
-                planned_duplicate_removals=planned_duplicate_removals,
+                planned_duplicate_removals=len(removals),
                 hashes_to_record=hashed,
                 proposed_moves=self._proposed_moves(candidates),
+            )
+
+        duplicates_removed = 0
+        source_parents: set[Path] = set()
+        for chapter, source, keeper_id in removals:
+            try:
+                self._retire_duplicate_download(
+                    chapter, source if source in retired_paths else None
+                )
+            except Exception as exc:  # noqa: BLE001 - keep the file, report why
+                return self._organization_report(
+                    chapters_scanned=chapters_scanned,
+                    downloaded_files=downloaded_files,
+                    duplicates_removed=duplicates_removed,
+                    scan_required=bool(duplicates_removed),
+                    warnings=[
+                        f"Unable to recycle duplicate {source}: "
+                        f"{type(exc).__name__}: {exc}"
+                    ],
+                    organization_blocked=True,
+                )
+            duplicates_removed += 1
+            source_parents.add(source.parent)
+            logger.info(
+                "Recycled duplicate download %s (%s): chapter %s of %s is kept as %s",
+                chapter["id"],
+                source,
+                chapter.get("chapter"),
+                chapter.get("manga_id"),
+                keeper_id,
             )
 
         moved = 0
         adopted = 0
         normalized_records = 0
         hashes_recorded = 0
-        source_parents: set[Path] = set()
         moved_pairs: list[tuple[Path, Path]] = []
         execution_warnings: list[str] = []
         ordered, cycles = self._relocation_order(plans)
@@ -7270,21 +7343,7 @@ class TankarrService:
                 return None
             # A volume number alone cannot prove two editions interchangeable.
             # Compare every ordered image, ignoring only container metadata.
-            fingerprints = set()
-            try:
-                for chapter, source in claims:
-                    expected = self._expected_library_digest(chapter)
-                    if (
-                        source.is_symlink()
-                        or not source.is_file()
-                        or not expected
-                        or sha256(source) != expected
-                    ):
-                        return None
-                    fingerprints.add(self._local_cbz_content_sha256(source))
-            except (OSError, ValueError, zipfile.BadZipFile, LocalImportConflict):
-                return None
-            if len(fingerprints) != 1:
+            if not self._same_verified_content(claims):
                 return None
 
         # Only copies of one chapter can be duplicates of each other. When the
@@ -7297,6 +7356,13 @@ class TankarrService:
             for chapter, _source in claims
         }
         if not volume_claims and (len(numbers) > 1 or "" in numbers):
+            return None
+        # The same number in two books may be two different chapters.
+        if (
+            not volume_claims
+            and len(self._claimed_volumes(claims)) > 1
+            and not self._same_verified_content(claims)
+        ):
             return None
 
         settled = [
