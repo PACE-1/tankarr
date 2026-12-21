@@ -1144,6 +1144,9 @@ export type InternetArchiveProbe = {
   user_agent: string;
 };
 
+/** ``snapshot`` identifies the exact files listed, so nothing unseen is removed. */
+export type LibraryOrphanFolder = { folder: string; files: number; bytes: number; sample: string[]; snapshot: string };
+
 /** Library files on disk that no Tankarr release claims. */
 export type LibraryOrphans = {
   available: boolean;
@@ -1151,7 +1154,7 @@ export type LibraryOrphans = {
   count: number;
   bytes?: number;
   truncated?: boolean;
-  folders: { folder: string; files: number; bytes: number; sample: string[] }[];
+  folders: LibraryOrphanFolder[];
 };
 
 export type WantedRecoveryChannel = {

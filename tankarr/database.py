@@ -7194,6 +7194,42 @@ class Database:
                 sibling_ids,
             )
 
+    def record_metadata_rewrite(
+        self, chapter_id: str, library_path: Path, library_sha256: str
+    ) -> None:
+        """Store the new digest after Tankarr rewrote a book's ``ComicInfo.xml``.
+
+        The pages did not change, so queued work for the chapter stays queued.
+        A pending receipt that names this book as a replacement follows it:
+        with the old digest it could never be verified again.
+        """
+
+        if not self._valid_sha256(library_sha256):
+            raise ValueError("Invalid chapter library SHA-256")
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT library_sha256, provider FROM chapter_release "
+                "WHERE id=? AND downloaded=1",
+                (chapter_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(chapter_id)
+            if row["provider"] == ADOPTED_PROVIDER:
+                raise AdoptedFileProtected(
+                    "A book adopted from a read-only library cannot be rewritten"
+                )
+            now = utc_now()
+            connection.execute(
+                "UPDATE chapter_release SET library_path=?, library_sha256=?, "
+                "updated_at=? WHERE id=?",
+                (str(library_path), library_sha256, now, chapter_id),
+            )
+            connection.execute(
+                "UPDATE deletion_operation SET replacement_sha256=?, updated_at=? "
+                "WHERE replacement_chapter_id=? AND replacement_sha256=?",
+                (library_sha256, now, chapter_id, row["library_sha256"]),
+            )
+
     def forget_duplicate_download(
         self, chapter_id: str, deletion_operation_id: str | None = None
     ) -> None:
