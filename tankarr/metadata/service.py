@@ -1306,7 +1306,7 @@ class MetadataService:
         existing_auto = [
             entry
             for entry in self.database.chapter_map(manga_id, raw=True)
-            if entry.source in {"wikipedia", "mangadex"}
+            if entry.source in {"wikipedia", "mangadex_aggregate"}
         ]
         status = str(canonical.get("status") or "").casefold()
         completed = status in {"completed", "finished", "ended", "cancelled"}

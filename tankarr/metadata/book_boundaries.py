@@ -385,23 +385,23 @@ def validate_volume_chapter_map(
         filtered = [label for label in labels if label not in seen_chapters]
         if not filtered:
             return []
-        first = Decimal(filtered[0])
-        last = Decimal(filtered[-1])
-        if previous_first is not None and first <= previous_first:
+        whole_filtered = [
+            Decimal(label)
+            for label in filtered
+            if Decimal(label) >= 1
+            and Decimal(label) == Decimal(label).to_integral_value()
+        ]
+        # Bonus omake / prologue labels (e.g. Bleach Vol. 12 chapter 0.8 alongside
+        # 99..107) must not break whole-chapter monotonicity checks.
+        anchor_first = whole_filtered[0] if whole_filtered else Decimal(filtered[0])
+        anchor_last = whole_filtered[-1] if whole_filtered else Decimal(filtered[-1])
+        if previous_first is not None and anchor_first <= previous_first:
             return []
-        if previous_last is not None and first < previous_last:
-            # Allow a decimal extra belonging to the earlier volume, not an
-            # inverted whole-number chapter sequence.
-            whole_filtered = [
-                Decimal(label)
-                for label in filtered
-                if Decimal(label) == Decimal(label).to_integral_value()
-            ]
-            if not whole_filtered or whole_filtered[0] <= previous_first:
-                return []
+        if previous_last is not None and anchor_first < previous_last:
+            return []
         seen_chapters.update(filtered)
-        previous_first = first
-        previous_last = last
+        previous_first = anchor_first
+        previous_last = anchor_last
         entries.append(
             MapEntry(
                 volumes=(str(vol),),
@@ -485,7 +485,7 @@ class BookBoundaryFetcher:
             canonical, expected_volumes=expected_int, completed=completed
         )
         if md_entries:
-            return "mangadex", md_entries
+            return "mangadex_aggregate", md_entries
 
         return None, []
 
@@ -719,7 +719,7 @@ class BookBoundaryFetcher:
 
         return validate_volume_chapter_map(
             parsed,
-            source="mangadex",
+            source="mangadex_aggregate",
             expected_volumes=expected_volumes,
             completed=completed,
         )
