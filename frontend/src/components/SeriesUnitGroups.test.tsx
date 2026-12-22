@@ -406,3 +406,9 @@ it("hides tankobon book boundary prompts for comics", () => {
   );
   expect(screen.queryByText(/Book boundaries:/)).toBeNull();
 });
+
+it("marks an owned book whose file has degraded pages", () => {
+  const file = { id: "owned-book", title: "Book 1", provider: "manual", source_name: null, language: "en", pages: 12, library_path: "/library/book.cbz", library_added_at: null, library_added_estimated: false, page_quality: { verdict: "degraded", reason: "Pages are too small" } };
+  view(data([book("1", [], { owned: true, status: "owned", open_release_id: file.id, files: [file] })]));
+  expect(screen.getByText("Degraded pages").title).toBe("Pages are too small");
+});
