@@ -126,6 +126,7 @@ async def test_series_delete_preview_counts_every_language_and_file(tmp_path: Pa
     assert preview["downloaded_chapters"] == 2
     assert preview["files"] == 2
     assert preview["existing_files"] == 2
+    assert preview["size_bytes"] == len("en-1") + len("it-1")
     assert preview["missing_files"] == 0
     assert len(preview["snapshot"]) == 64
     assert preview["languages"] == [

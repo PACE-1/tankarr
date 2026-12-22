@@ -4253,6 +4253,7 @@ class TankarrService:
             "files": len(path_states),
             "existing_files": sum(bool(state["exists"]) for state in path_states),
             "missing_files": sum(not bool(state["exists"]) for state in path_states),
+            "size_bytes": sum(int(state.get("size") or 0) for state in path_states),
             "languages": languages,
         }
         return preview, paths

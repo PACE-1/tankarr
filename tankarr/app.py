@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -2487,6 +2487,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.info("User %r signed in from %s", credentials.username[:64], client)
         response = JSONResponse(
             {
+                "configured": authentication.configured,
                 "authenticated": True,
                 "method": authentication.method,
                 "username": settings.auth_username,
@@ -4466,12 +4467,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         manga_id: str | None = Query(default=None),
         status: list[str] | None = Query(default=None),
         limit: int = Query(default=200, ge=1, le=500),
+        before_id: int | None = Query(default=None, ge=1),
     ):
         downloads = await run_api_blocking(
             database.list_torrent_downloads,
             manga_id=manga_id,
             statuses=status,
             limit=limit,
+            before_id=before_id,
         )
         return [_public_torrent_download(download, settings) for download in downloads]
 
@@ -4541,6 +4544,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return torrents.release_blocklist()
 
+    @app.delete("/api/release-blocklist")
+    async def clear_release_blocklist():
+        try:
+            return {"removed": torrents.clear_release_blocklist()}
+        except RecoveryBlocked as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
     @app.delete("/api/release-blocklist/{info_hash}", status_code=204)
     async def remove_release_block(info_hash: str):
         try:
@@ -4604,6 +4614,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await run_api_blocking(
             database.list_jobs, limit, status, manga_id=manga_id
         )
+
+    @app.get("/api/history")
+    async def list_history(
+        state: Literal["completed", "failed"] | None = None,
+        q: str = Query(default="", max_length=200),
+        sort: Literal["updated", "series", "item", "state"] = "updated",
+        descending: bool = True,
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ):
+        history = await run_api_blocking(
+            database.list_history,
+            state=state,
+            query=q,
+            sort=sort,
+            descending=descending,
+            limit=limit,
+            offset=offset,
+        )
+        for record in history["records"]:
+            if record["kind"] == "torrent":
+                record["torrent"] = _public_torrent_download(
+                    record["torrent"], settings
+                )
+        return history
 
     @app.post("/api/jobs/prune-duplicates")
     async def prune_duplicate_jobs():

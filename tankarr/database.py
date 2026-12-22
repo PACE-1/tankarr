@@ -801,6 +801,68 @@ JOIN manga ON manga.id = torrent.manga_id
 LEFT JOIN series_metadata AS series_artwork ON series_artwork.manga_id = manga.id
 """
 
+
+def _joined(*columns: str) -> str:
+    return " || ' ' || ".join(f"COALESCE({column}, '')" for column in columns)
+
+
+# Finished chapter jobs and releases as one list. "review" is left by older
+# versions and by a restored backup; like a failure, it waits for a retry.
+HISTORY_CTE = f"""
+WITH history AS (
+    SELECT 'job' AS kind, job.id, job.manga_id, job.status AS state, job.updated_at,
+        COALESCE(NULLIF(trim(manga.title_override), ''),
+                 NULLIF(trim(manga.metadata_title), ''), manga.title) AS series,
+        COALESCE(chapter.chapter, chapter.volume) AS item,
+        {
+    _joined(
+        "chapter.title",
+        "'Volume ' || chapter.volume",
+        "'Chapter ' || chapter.chapter",
+        "chapter.provider",
+        "chapter.source_name",
+        "job.status",
+        "job.message",
+        "job.result_path",
+    )
+} AS detail
+    FROM download_job AS job
+    LEFT JOIN manga ON manga.id = job.manga_id
+    LEFT JOIN chapter_release AS chapter ON chapter.id = job.chapter_id
+    WHERE job.status IN ('completed', 'failed')
+    UNION ALL
+    SELECT 'torrent', torrent.id, torrent.manga_id,
+        CASE torrent.status WHEN 'imported' THEN 'completed' ELSE 'failed' END,
+        torrent.updated_at,
+        COALESCE(NULLIF(trim(manga.title_override), ''),
+                 NULLIF(trim(manga.metadata_title), ''), manga.title),
+        COALESCE(torrent.chapter_hint, torrent.volume_hint),
+        {
+    _joined(
+        "torrent.title",
+        "'Volume ' || torrent.volume_hint",
+        "'Chapter ' || torrent.chapter_hint",
+        "torrent.source",
+        "torrent.indexer",
+        "torrent.status",
+        "torrent.message",
+        "torrent.imported_paths_json",
+        "CASE WHEN json_valid(torrent.language_evidence_json) THEN json_extract("
+        "torrent.language_evidence_json, '$.import_decisions') END",
+    )
+}
+    FROM torrent_download AS torrent
+    JOIN manga ON manga.id = torrent.manga_id
+    WHERE torrent.status IN ('imported', 'failed', 'review')
+)
+"""
+HISTORY_ORDER = {
+    "updated": ("updated_at",),
+    "series": ("title_order(series)", "CAST(item AS REAL)"),
+    "item": ("CAST(item AS REAL)", "title_order(series)"),
+    "state": ("state = 'completed'", "title_order(series)", "CAST(item AS REAL)"),
+}
+
 ACTIVE_DOWNLOAD_STATUSES = ("running", "downloading", "packaging", "importing")
 CANCELLABLE_DOWNLOAD_STATUSES = ("queued", "running", "downloading", "packaging")
 ACTIVE_TORRENT_STATUSES = (
@@ -850,6 +912,19 @@ def release_title_key(title: object) -> str:
 def _canonical_local_text(value: object) -> str:
     normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
     return " ".join(normalized.split())
+
+
+def _search_text(value: object) -> str:
+    """Text without case and accents, for operator searches."""
+
+    decomposed = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _title_order(value: object) -> str:
+    """Sort key that puts "Series 2" before "Series 10"."""
+
+    return re.sub(r"\d+", lambda match: match[0].zfill(12), _search_text(value))
 
 
 def _canonical_local_number(value: object) -> str | None:
@@ -1050,6 +1125,8 @@ class Database:
         connection.create_function(
             "source_gate_key", 3, source_gate_key, deterministic=True
         )
+        connection.create_function("search_text", 1, _search_text, deterministic=True)
+        connection.create_function("title_order", 1, _title_order, deterministic=True)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=30000")
@@ -8011,6 +8088,65 @@ class Database:
             rows = connection.execute(query, parameters).fetchall()
         return [self._decode_job(row) for row in rows]
 
+    def list_history(
+        self,
+        *,
+        state: str | None = None,
+        query: str = "",
+        sort: str = "updated",
+        descending: bool = True,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """One page of finished downloads, filtered before it is cut."""
+
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        if state:
+            clauses.append("state = ?")
+            parameters.append(state)
+        if text := _search_text(query.strip()):
+            clauses.append(
+                "instr(search_text(COALESCE(series, '') || ' ' || manga_id "
+                "|| ' ' || detail), ?) > 0"
+            )
+            parameters.append(text)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        direction = "DESC" if descending else "ASC"
+        order = ", ".join(f"{key} {direction}" for key in HISTORY_ORDER[sort])
+        with self.read_snapshot(), self.connect() as connection:
+            counts = {"completed": 0, "failed": 0}
+            for row in connection.execute(
+                HISTORY_CTE + "SELECT state, COUNT(*) AS n FROM history GROUP BY state"
+            ):
+                counts[row["state"]] = int(row["n"])
+            series = [
+                row["name"]
+                for row in connection.execute(
+                    HISTORY_CTE + "SELECT DISTINCT COALESCE(series, manga_id) AS name "
+                    "FROM history ORDER BY title_order(name)"
+                )
+            ]
+            total = connection.execute(
+                HISTORY_CTE + "SELECT COUNT(*) FROM history" + where, parameters
+            ).fetchone()[0]
+            page = connection.execute(
+                HISTORY_CTE
+                + f"SELECT kind, id FROM history{where} "
+                + f"ORDER BY {order}, kind, id DESC LIMIT ? OFFSET ?",
+                (*parameters, limit, offset),
+            ).fetchall()
+            records = [
+                {
+                    "kind": row["kind"],
+                    row["kind"]: self.get_job(row["id"])
+                    if row["kind"] == "job"
+                    else self.get_torrent_download(row["id"]),
+                }
+                for row in page
+            ]
+        return {"total": total, "counts": counts, "series": series, "records": records}
+
     def job_series_summary(self) -> list[dict[str, Any]]:
         """One row per series with active jobs, in download order: how many
         are queued and which chapter is being worked on right now."""
@@ -10290,7 +10426,12 @@ class Database:
             return [
                 dict(row)
                 for row in connection.execute(
-                    "SELECT * FROM release_blocklist ORDER BY created_at DESC LIMIT ?",
+                    "SELECT release_blocklist.*, COALESCE("
+                    "NULLIF(trim(manga.title_override), ''), "
+                    "NULLIF(trim(manga.metadata_title), ''), manga.title) AS manga_title "
+                    "FROM release_blocklist "
+                    "LEFT JOIN manga ON manga.id = release_blocklist.manga_id "
+                    "ORDER BY release_blocklist.created_at DESC LIMIT ?",
                     (max(1, min(limit, 5000)),),
                 ).fetchall()
             ]
@@ -10322,6 +10463,10 @@ class Database:
                 return False
             self._clear_release_blocks(connection, row)
             return True
+
+    def clear_release_blocklist(self) -> int:
+        with self.connect() as connection:
+            return connection.execute("DELETE FROM release_blocklist").rowcount
 
     def delete_torrent_download(self, download_id: int) -> None:
         with self.connect() as connection:
