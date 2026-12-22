@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections import Counter
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from tankarr.database import Database
+from tankarr.database import ACTIVE_DOWNLOAD_STATUSES, Database
 from tankarr.download_tuning import AdaptivePipelineConcurrency
+from tankarr.failures import pauses_downloads
 from tankarr.service import RecoveryBlocked, TankarrService
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,7 @@ class DownloadWorker:
             "adaptive": pipeline_status,
             "error": error,
             "last_job_error": self._last_job_error,
+            "local_fault": self._local_fault(),
         }
 
     def _downloads_paused(self) -> bool:
@@ -105,9 +108,43 @@ class DownloadWorker:
             getattr(getattr(self.service, "settings", None), "downloads_paused", False)
         )
 
+    def _local_fault(self) -> dict | None:
+        fault = getattr(self.service, "local_fault", None)
+        return fault() if fault is not None else None
+
+    def _held(self) -> bool:
+        """Paused by the operator, or waiting out a fault of this host."""
+
+        return self._downloads_paused() or bool(
+            (self._local_fault() or {}).get("paused")
+        )
+
     async def _wait_for_downloads(self) -> None:
-        while self._downloads_paused():
+        while self._held():
             await asyncio.sleep(0.5)
+
+    async def _requeue_after_local_fault(self, job_id: int) -> None:
+        """Return a job to the queue once the database can be written again.
+
+        The fault also stopped the job from recording how it ended; without
+        this it would look active, and hold its slot, until a restart.
+        """
+
+        while True:
+            try:
+                if self.database.get_job(job_id)["status"] in ACTIVE_DOWNLOAD_STATUSES:
+                    self.database.update_job(
+                        job_id,
+                        status="queued",
+                        progress=0.0,
+                        message="Waiting for this host: the job could not be recorded",
+                    )
+                return
+            except KeyError:
+                return
+            except sqlite3.Error as exc:
+                self.service.note_local_fault(exc)
+                await asyncio.sleep(30)
 
     def _pipeline_depth(self) -> int:
         provider = getattr(self.service, "provider", None)
@@ -254,7 +291,7 @@ class DownloadWorker:
                 # or source recovery. Retain the token until resumed.
                 await self._wait_for_downloads()
                 async with self._selection_lock:
-                    if self._downloads_paused():
+                    if self._held():
                         continue
                     # The slot may have been waiting on an empty queue while
                     # memory/source pressure lowered the permitted depth.
@@ -320,6 +357,10 @@ class DownloadWorker:
                         logger.exception(
                             "Download job %s failed outside its own handling", job_id
                         )
+                        if pauses_downloads(exc):
+                            self.service.note_local_fault(exc)
+                            await self._requeue_after_local_fault(job_id)
+                            requeue = True
                     await self._failover_failed_release(job_id)
                 except RecoveryBlocked:
                     # A runtime recovery failure must not kill the long-lived

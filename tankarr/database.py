@@ -10,7 +10,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import Lock, local
@@ -981,6 +981,30 @@ logger = logging.getLogger(__name__)
 REVIEW_REFUSED_BY_RULES = "rejected: not verified by the automatic rules"
 
 
+# A release whose download failed through no fault of its own is tried again
+# after an hour, then two; after an outage that lasted longer, once a week.
+TORRENT_RETRY_CAP = 3
+TORRENT_RETRY_PAUSE = timedelta(hours=1)
+TORRENT_RETRY_REST = timedelta(days=7)
+
+
+def torrent_failure_retryable(
+    status: str, failure_scope: str, failure_count: int, updated_at: str
+) -> bool:
+    """Whether automatic searches may take a release that already has a job."""
+
+    if status != "failed" or failure_scope not in {"local", "service"}:
+        return False
+    pause = TORRENT_RETRY_PAUSE * 2 ** max(0, failure_count - 1)
+    if failure_count >= TORRENT_RETRY_CAP:
+        # An outage ends without anybody telling Tankarr; a local fault that
+        # came back every time needs the operator's Retry.
+        if failure_scope == "local":
+            return False
+        pause = TORRENT_RETRY_REST
+    return datetime.now(UTC) - datetime.fromisoformat(updated_at) >= pause
+
+
 class ReleaseBlocked(RuntimeError):
     """A release that failed before cannot be queued automatically."""
 
@@ -1015,7 +1039,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 class Database:
@@ -1533,6 +1557,29 @@ class Database:
                 "WHERE status IN ('adding', 'importing')",
                 (utc_now(),),
             )
+            # A restart is the usual cure for a local fault: try again at once.
+            connection.execute(
+                "UPDATE download_job SET next_retry_at=0 "
+                "WHERE status='queued' AND failure_scope='local'"
+            )
+            self._ensure_column(connection, "release_block", "expires_at", "REAL")
+            self._ensure_column(
+                connection,
+                "torrent_download",
+                "failure_scope",
+                "TEXT NOT NULL DEFAULT ''",
+            )
+            self._ensure_column(
+                connection,
+                "torrent_download",
+                "failure_count",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._ensure_column(
+                connection, "torrent_download", "metadata_since", "TEXT"
+            )
+            if previous_version < 16:
+                self._clear_blocks_without_release_fault(connection)
             self._retire_direct_providers(connection)
             self._reconcile_all_numbering_connection(connection)
             # Older multi-provider builds silently routed an unavailable remote
@@ -1629,6 +1676,40 @@ class Database:
             install_status_revision_triggers(connection)
             if previous_version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @staticmethod
+    def _clear_blocks_without_release_fault(connection: sqlite3.Connection) -> None:
+        """Undo, once, the blocks that local faults and outages left behind.
+
+        Only a stored reason that clearly names such a fault counts; any other
+        block stays for the operator to judge.
+        """
+
+        from tankarr.failures import stored_failure_blames_no_release
+
+        for select, repair in (
+            (
+                "SELECT chapter_id, reason FROM release_block",
+                "DELETE FROM release_block WHERE chapter_id=?",
+            ),
+            (
+                "SELECT info_hash, reason FROM release_blocklist",
+                "DELETE FROM release_blocklist WHERE info_hash=?",
+            ),
+            (
+                "SELECT id, message FROM torrent_download WHERE status='failed'",
+                "UPDATE torrent_download SET failure_scope='service', "
+                "failure_count=1 WHERE id=?",
+            ),
+        ):
+            wrong = [
+                (key,)
+                for key, reason in connection.execute(select).fetchall()
+                if stored_failure_blames_no_release(reason)
+            ]
+            connection.executemany(repair, wrong)
+            if wrong:
+                logger.info("Repaired %s wrong blocks: %s", len(wrong), repair)
 
     @staticmethod
     def _retire_direct_providers(connection: sqlite3.Connection) -> None:
@@ -7767,6 +7848,15 @@ class Database:
                 ).fetchone()
                 if blocked is not None:
                     raise ReleaseBlocked(chapter_id)
+                review = connection.execute(
+                    "SELECT 1 FROM download_job WHERE chapter_id=? "
+                    "AND status='failed' AND failure_scope='review'",
+                    (chapter_id,),
+                ).fetchone()
+                if review is not None:
+                    raise ValueError(
+                        "An earlier download of this release needs review in History"
+                    )
             active = connection.execute(
                 JOB_SELECT
                 + """
@@ -9323,10 +9413,18 @@ class Database:
             | self.global_demoted_sources()
         )
 
-    def block_release(self, chapter_id: str, *, reason: str) -> dict[str, Any] | None:
-        """Exclude one failed release from automatic selection until unblocked."""
+    def block_release(
+        self, chapter_id: str, *, reason: str, expires_in: timedelta | None = None
+    ) -> dict[str, Any] | None:
+        """Exclude one failed release from automatic selection until unblocked.
+
+        ``expires_in`` ends the block by itself (see expire_release_blocks).
+        """
 
         now = utc_now()
+        expires_at = (
+            (datetime.now(UTC) + expires_in).timestamp() if expires_in else None
+        )
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT manga_id FROM chapter_release WHERE id=?", (chapter_id,)
@@ -9335,13 +9433,15 @@ class Database:
                 return None
             connection.execute(
                 """
-                INSERT INTO release_block (chapter_id, manga_id, reason, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO release_block (
+                    chapter_id, manga_id, reason, created_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(chapter_id) DO UPDATE SET
                     reason=excluded.reason,
-                    created_at=excluded.created_at
+                    created_at=excluded.created_at,
+                    expires_at=excluded.expires_at
                 """,
-                (chapter_id, str(row["manga_id"]), reason[:1000], now),
+                (chapter_id, str(row["manga_id"]), reason[:1000], now, expires_at),
             )
         return {
             "chapter_id": chapter_id,
@@ -9349,6 +9449,16 @@ class Database:
             "reason": reason[:1000],
             "created_at": now,
         }
+
+    def expire_release_blocks(self) -> int:
+        """Drop the blocks whose time is up."""
+
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM release_block WHERE expires_at <= ?",
+                (datetime.now(UTC).timestamp(),),
+            )
+        return cursor.rowcount
 
     def unblock_release(self, chapter_id: str) -> bool:
         with self.connect() as connection:
@@ -9631,13 +9741,14 @@ class Database:
 
         A failure that the failover already repaired is history, not a
         problem: keeping it in the count hides the failures that still need
-        someone. The row goes; the block on the failing release stays.
+        someone. The row goes; the block on the failing release stays. An
+        import that needs review owns a file in the slot, so it stays too.
         """
 
         with self.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT job.id, job.manga_id, job.chapter_id
+                SELECT job.id, job.manga_id, job.chapter_id, job.failure_scope
                 FROM download_job AS job
                 WHERE job.status = 'failed'
                 """
@@ -9658,7 +9769,7 @@ class Database:
                 recovered.append(int(row["id"]))
                 continue
             done = None
-            if slot:
+            if row["failure_scope"] != "review":
                 placeholders = ",".join("?" for _ in slot)
                 with self.connect() as connection:
                     done = connection.execute(
@@ -9889,8 +10000,8 @@ class Database:
                     SET title=?, language=?, category=?, indexer=?, size_bytes=?,
                         seeders=?, leechers=?, trusted=?, remake=?, volume_hint=?,
                         chapter_hint=?, publish_at=?, source_url=?, torrent_url=?,
-                        status='adding', progress=0,
-                        message=?, updated_at=?
+                        status='adding', progress=0, failure_scope='',
+                        metadata_since=NULL, message=?, updated_at=?
                     WHERE id=?
                     """,
                     (
@@ -10030,12 +10141,20 @@ class Database:
                 chunk = values[start : start + 500]
                 placeholders = ",".join("?" for _ in chunk)
                 rows = connection.execute(
-                    "SELECT info_hash, id, status, progress, message FROM torrent_download "
+                    "SELECT info_hash, id, status, progress, message, "
+                    "failure_scope, failure_count, updated_at FROM torrent_download "
                     f"WHERE manga_id=? AND info_hash IN ({placeholders})",
                     (manga_id, *chunk),
                 )
                 for row in rows:
                     status = dict(row)
+                    if torrent_failure_retryable(
+                        status["status"],
+                        status.pop("failure_scope"),
+                        status.pop("failure_count"),
+                        status.pop("updated_at"),
+                    ):
+                        status["retryable"] = True
                     history[status.pop("info_hash")] = status
         return history
 
@@ -10136,8 +10255,16 @@ class Database:
         chapter_hint: str | None = None,
         selected_paths: list[str] | None = None,
         assigned: dict[str, dict[str, Any]] | None = None,
+        failure_scope: str = "",
+        metadata_since: str | None = None,
     ) -> dict[str, Any]:
+        """Record progress. ``failure_scope`` says whose fault a failure is
+        ("local" or "service"); without one a failed release is not tried
+        again automatically."""
+
         updates: dict[str, Any] = {"updated_at": utc_now()}
+        if metadata_since is not None:
+            updates["metadata_since"] = metadata_since
         if selected_paths is not None:
             updates["selected_paths_json"] = json.dumps(sorted(set(selected_paths)))
         if assigned is not None:
@@ -10146,6 +10273,8 @@ class Database:
             if status not in TORRENT_STATUSES:
                 raise ValueError(f"Unsupported torrent status: {status}")
             updates["status"] = status
+            if status == "failed":
+                updates["failure_scope"] = failure_scope
         if progress is not None:
             updates["progress"] = max(0.0, min(1.0, float(progress)))
         if qbit_state is not None:
@@ -10172,6 +10301,8 @@ class Database:
         if message is not None:
             updates["message"] = message[:1000]
         assignments = ", ".join(f"{key}=?" for key in updates)
+        if updates.get("failure_scope"):
+            assignments += ", failure_count=failure_count + (status <> 'failed')"
         with self.connect() as connection:
             cursor = connection.execute(
                 f"UPDATE torrent_download SET {assignments} WHERE id=?",
@@ -10200,7 +10331,8 @@ class Database:
             cursor = connection.execute(
                 """
                 UPDATE torrent_download
-                SET status='queued', message='Retry requested', updated_at=?
+                SET status='queued', message='Retry requested', failure_scope='',
+                    failure_count=0, metadata_since=NULL, updated_at=?
                 WHERE id=? AND status IN ('failed', 'review', 'completed')
                 """,
                 (utc_now(), download_id),
