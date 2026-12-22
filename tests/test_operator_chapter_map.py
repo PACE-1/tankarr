@@ -306,7 +306,8 @@ def test_a_reading_of_the_books_is_stored_as_its_own_source(mapped_series):
     assert ("ocr", ("1",), ("0", "1")) in sources and (
         "ocr",
         ("2",),
-        ("2", "3", "4"),
+        # 2.5 is a known chapter, so the printed range 2-4 contains it.
+        ("2", "2.5", "3", "4"),
     ) in sources
     overlapping = {
         "books": [
@@ -317,3 +318,46 @@ def test_a_reading_of_the_books_is_stored_as_its_own_source(mapped_series):
     assert client.put(url, json=overlapping).status_code == 422
     backwards = {"books": [{"volume": "1", "first_chapter": "5", "last_chapter": "3"}]}
     assert client.put(url, json=backwards).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "first, last, expected",
+    [
+        ("9.5", "13", ["9.5", "10", "11", "12", "12.5", "13"]),
+        ("9.5", "9.5", ["9.5"]),
+        ("9.5", "12.5", ["9.5", "10", "11", "12", "12.5"]),
+        ("10", "12", ["10", "11", "12"]),
+    ],
+)
+def test_a_read_range_expands_over_the_known_chapters(
+    mapped_series, first, last, expected
+):
+    database, _service, client = mapped_series
+    database.upsert_chapters(
+        "manga-1",
+        [chapter(f"ch-{n}", n) for n in ("9", "9.5", "10", "11", "12.5", "13")],
+    )
+    # An earlier reading with invented numbers must not vouch for them.
+    wrong = MapEntry(("3",), ("9.5", "10.5", "11.5", "12.5"), True, source="ocr")
+    database.replace_chapter_map("manga-1", "ocr", [wrong])
+    books = [{"volume": "3", "first_chapter": first, "last_chapter": last}]
+    response = client.put(f"{URL}/ocr", json={"books": books})
+    assert response.status_code == 200, response.text
+    (entry,) = (e for e in database.chapter_map("manga-1") if e.source == "ocr")
+    assert entry.volumes == ("3",)
+    assert sorted(entry.chapters, key=float) == expected
+
+
+def test_a_reading_accepts_book_zero_and_refuses_absurd_ranges(mapped_series):
+    database, _service, client = mapped_series
+    books = [{"volume": "0", "first_chapter": "0", "last_chapter": "1"}]
+    assert client.put(f"{URL}/ocr", json={"books": books}).status_code == 200
+    before = database.chapter_map("manga-1")
+    assert any(entry.volumes == ("0",) for entry in before)
+    books[0]["last_chapter"] = "20000"
+    refused = client.put(f"{URL}/ocr", json={"books": books})
+    assert refused.status_code == 422
+    assert "Book 0" in refused.json()["detail"]
+    assert database.chapter_map("manga-1") == before
+    missing = client.put("/api/manga/missing/chapter-map/ocr", json={"books": books})
+    assert missing.status_code == 404
