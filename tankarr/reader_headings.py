@@ -137,12 +137,17 @@ def _groups(pages, gap=3):
     return result
 
 
+def _front(count):
+    """The last page where the first chapter of a volume normally opens."""
+    return max(16, count * 0.09)
+
+
 def _plausible(sections, count):
     pages = [page for _, page in sections]
     lengths = [b - a for a, b in zip(pages, pages[1:])]
     if len(sections) < 2 or min(lengths) < 5 or count - pages[-1] < 3:
         return False
-    if pages[0] > max(16, count * 0.09):
+    if pages[0] > _front(count):
         return False
     lengths.append(count - pages[-1])
     return len(lengths) < 3 or max(lengths) <= 2.7 * statistics.median(lengths)
@@ -168,18 +173,99 @@ def _chain(labels, starts, titled):
     return max(best.values(), key=lambda v: (round(v[0], 3), v[1]))[2]
 
 
-def _runs(labels):
-    runs: list[list[str]] = []
-    for label in sorted((x for x in labels if "." not in x), key=int):
-        if runs and int(label) == int(runs[-1][-1]) + 1:
+def _without_volume_number(headings, count, volume, previous):
+    """Drop the volume number where a front page prints it like a chapter number."""
+    if volume is None or volume == 1:
+        return headings
+    result = {}
+    for page, heading in headings.items():
+        if heading["number"] == f"{volume:g}" and page <= _front(count):
+            later = next(
+                (
+                    float(h["number"])
+                    for p, h in sorted(headings.items())
+                    if p > page and h["number"] not in (None, heading["number"])
+                ),
+                volume,
+            )
+            # Numbers that restart, or a chapter that an earlier volume already has.
+            if later < volume or (
+                later > volume
+                and (
+                    volume <= int(float(previous))
+                    if previous is not None
+                    else later > volume + 2
+                )
+            ):
+                if not heading["title"]:
+                    continue
+                heading = {**heading, "number": None}
+        result[page] = heading
+    return result
+
+
+def _runs(labels, previous):
+    """Chapter lists worth trying when nothing says which chapters to expect."""
+    runs: list[list[int]] = []
+    for label in sorted(int(x) for x in labels if "." not in x):
+        if runs and label == runs[-1][-1] + 1:
             runs[-1].append(label)
         else:
             runs.append([label])
-    return [run for run in sorted(runs, key=len, reverse=True)[:2] if len(run) > 1]
+    # One unread number must not cut off the chapters on its other side.
+    joined: list[list[int]] = []
+    for run in runs:
+        if joined and run[0] == joined[-1][-1] + 2:
+            joined[-1] += [run[0] - 1, *run]
+        else:
+            joined.append([*run])
+    read = {label for run in runs for label in run}
+    joined = [
+        run
+        for run in joined
+        if len(run) > 3 and len(read.intersection(run)) > 2 * len(set(run) - read)
+    ]
+    result = [
+        run
+        for group in (runs, joined)
+        for run in sorted(group, key=len, reverse=True)[:2]
+        if len(run) > 1
+    ]
+    # The first chapters may show a title without a number.
+    for run in [*result]:
+        first = 1 if previous is None else int(float(previous)) + 1
+        if first > run[0]:
+            first = 1
+        if 0 < run[0] - first <= 3:
+            result.append([*range(first, run[0]), *run])
+    return [[str(label) for label in run] for run in result]
+
+
+def _fill_front(labels, found, headings, count):
+    """Place first chapters whose heading has a title but no number."""
+    missing = next((i for i, label in enumerate(labels) if label in found), 0)
+    if not missing:
+        return False
+    openings = _groups(
+        page
+        for page, h in headings.items()
+        if 0 < page < found[labels[missing]] - 3
+        and h["number"] is None
+        and not h["final"]
+        and not h["closing"]
+    )
+    if len(openings) != missing or openings[0][0] > _front(count):
+        return False
+    found.update(zip(labels, (group[0] for group in openings)))
+    return True
 
 
 def _fill(labels, found, headings):
-    """Place chapters whose heading has a title but no number."""
+    """Place chapters whose heading has a title but no number.
+
+    Returns whether a title alone decided. It may belong to an extra instead.
+    """
+    guessed = False
     finals = _groups(p for p, h in headings.items() if h["final"])
     if labels[-1] not in found and finals and found:
         if finals[-1][0] > max(found.values()):
@@ -204,7 +290,9 @@ def _fill(labels, found, headings):
                     openings.append(group[0])
             if len(openings) == end - i:
                 found.update(zip(labels[i:end], openings))
+                guessed = True
         i = end + 1
+    return guessed
 
 
 def _unexplained(sections, headings, count):
@@ -227,7 +315,7 @@ def _unexplained(sections, headings, count):
             heading["bare"]
             or heading["closing"]
             or any(0 <= page - start <= 3 for start in starts)
-            or (page < starts[0] and page <= max(16, count * 0.09))
+            or (page < starts[0] and page <= _front(count))
             or (heading["number"] is not None and heading["number"] == current)
             or (current is not None and len(running) >= 2)
             or (
@@ -241,6 +329,16 @@ def _unexplained(sections, headings, count):
     return result
 
 
+def _hole(sections, known, previous, following):
+    """Whether a chapter is known to exist just outside the ones found."""
+    first, last = int(float(sections[0][0])), int(float(sections[-1][0]))
+    return (
+        (previous is not None and first - int(float(previous)) > 1)
+        or (following is not None and int(float(following)) - last > 1)
+        or any(str(n) in labels for labels in known for n in (first - 1, last + 1))
+    )
+
+
 def _continues(sections, count, previous, following, volume):
     """Whether the neighbouring volumes leave no room for a missed first or last chapter."""
     first, last = float(sections[0][0]), float(sections[-1][0])
@@ -248,13 +346,16 @@ def _continues(sections, count, previous, following, volume):
     after = following is not None and int(float(following)) - 1 == last
     if (previous is not None and not before) or (following is not None and not after):
         return False
+    # The next volume says nothing about a missed first chapter.
+    if not before and first != 1:
+        return False
     if after:
         return True
     # Nothing vouches for the last chapter. A long tail may hide another opening.
     pages = [page for _, page in sections]
     typical = statistics.median(b - a for a, b in zip(pages, pages[1:]))
     return (
-        (before or (volume == 1 and first == 1))
+        (before or volume == 1)
         and len(sections) > 2
         and count - pages[-1] <= typical * 1.6
     )
@@ -274,8 +375,9 @@ def resolve(
 
     ``expected`` holds chapter lists from the catalogue or the printed contents.
     ``previous`` and ``following`` are the last and first chapters of the
-    neighbouring volumes. One of them has to agree: consecutive numbers alone
-    cannot show that the first or last chapter was not missed.
+    neighbouring volumes. Consecutive numbers alone cannot show that the first
+    or last chapter was not missed. A chapter placed by its title alone is
+    proposed, never certain.
     """
     headings = {
         page: heading
@@ -285,6 +387,7 @@ def resolve(
     # The number on a cover is the volume.
     if volume is not None and headings.get(0, {}).get("number") == f"{volume:g}":
         del headings[0]
+    headings = _without_volume_number(headings, count, volume, previous)
     # Facing front pages with different numbers list chapters. They do not open any.
     listed = {
         q
@@ -322,12 +425,13 @@ def resolve(
     titled = {p for p, h in headings.items() if h["title"]}
 
     known = [labels for labels in expected or [] if len(labels) > 1]
-    best: tuple[tuple, list[list], bool] = ((-(10**6),), [], False)
-    for labels in [*known, *(r for r in _runs(starts) if r not in known)]:
+    best: tuple[tuple, list[list], bool] = ((-(10.0**6),), [], False)
+    for labels in [*known, *(r for r in _runs(starts, previous) if r not in known)]:
         found = dict(_chain(labels, starts, titled))
         if not found:
             continue
-        _fill(labels, found, headings)
+        guessed = _fill_front(labels, found, headings, count)
+        guessed |= _fill(labels, found, headings)
         sections = [[n, found[n]] for n in labels if n in found]
         if len(sections) < 2 or any(
             b[1] <= a[1] for a, b in zip(sections, sections[1:])
@@ -347,18 +451,21 @@ def resolve(
             )
         numbers = [float(n) for n, _ in sections]
         consecutive = all(b - a == 1 for a, b in zip(numbers, numbers[1:]))
-        confirmed = labels in known or _continues(
-            sections, count, previous, following, volume
+        confirmed = not _hole(sections, known, previous, following) and (
+            labels in known or _continues(sections, count, previous, following, volume)
         )
         certain = (
             not missing
+            and not guessed
             and not stray
             and not ambiguous
             and consecutive
             and confirmed
             and _plausible(sections, count)
         )
-        score = (len(sections) - 2 * missing - len(stray), labels in known)
+        # A listed chapter is known to exist. A number missing from a run is not.
+        penalty = (2 if labels in known else 0.5) * missing
+        score = (len(sections) - penalty - len(stray), labels in known)
         if (certain, score) > (best[2], best[0]):
             best = (score, sections, certain)
     return best[1], best[2]

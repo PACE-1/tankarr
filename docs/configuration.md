@@ -714,11 +714,15 @@ Results appear in **Chapter index** as suggestions. With **Publish indexes
 confirmed by the vision model** on, Tankarr publishes a result by itself only
 when all of these hold:
 
-- every chapter has one opening and the numbers are consecutive
+- every chapter has one opening and the numbers are consecutive. A chapter
+  recognised by its title alone stays a suggestion
 - no other heading in the volume remains unexplained
 - chapter lengths are plausible
 - the chapter list from the catalogue or the printed contents matches in full,
-  or the index of a neighbouring volume continues the same numbering. A first
-  volume can also simply start from chapter 1.
+  or the index of the previous volume continues the same numbering. Numbering
+  that starts from chapter 1 can also be confirmed by the next volume. A first
+  volume can simply start from chapter 1
+- neither a neighbouring volume nor another chapter list shows a chapter missing
+  before the first one or after the last one
 
 Everything else stays in review. Pages and archives are never edited.

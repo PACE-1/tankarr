@@ -61,7 +61,9 @@ def test_consecutive_numbers_need_independent_evidence():
     sections = [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
     assert resolve(100, book(FOUR)) == (sections, False)
     assert resolve(100, book(FOUR), previous="8") == (sections, True)
-    assert resolve(100, book(FOUR), following="13") == (sections, True)
+    # The next volume vouches for the last chapter, never for the first one.
+    assert resolve(100, book(FOUR), following="13") == (sections, False)
+    assert resolve(100, book(FOUR), previous="8", following="13") == (sections, True)
     assert resolve(100, book(FOUR), previous="7") == (sections, False)
     assert resolve(100, book(FOUR), previous="8", following="15")[1] is False
     listed = [["9", "10", "11", "12"]]
@@ -123,12 +125,93 @@ def test_contents_series_title_and_end_pages_are_not_openings():
 def test_titles_without_a_number_fill_gaps_between_known_chapters():
     listed = [["9", "10", "11", "12"]]
     complete = [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
-    pages = {**FOUR, 52: "YES | - | Lighthouse", 77: "YES | Final Chapter"}
+    pages = {**FOUR, 77: "YES | Final Chapter"}
     assert resolve(100, book(pages), expected=listed) == (complete, True)
+    # The title could belong to an extra: a proposal, never a certain result.
+    pages[52] = "YES | - | Lighthouse"
+    assert resolve(100, book(pages), expected=listed) == (complete, False)
     # Two titles for one missing number: nothing says which one it is.
     pages[62] = "YES | - | Harbour"
     sections, certain = resolve(100, book(pages), expected=listed)
     assert ["11", 52] not in sections and not certain
+
+
+def test_volume_number_on_a_front_page_does_not_hide_the_first_chapter():
+    pages = {
+        0: "YES | 7 | -",
+        1: "YES | 7 | -",
+        3: "YES | 7 | King of the Hill",
+        28: "YES | Chapter 2 | B",
+        52: "YES | Chapter 3 | C",
+        77: "YES | 4 | D",
+    }
+    sections, certain = resolve(100, book(pages), volume=7, previous="3")
+    assert sections == [["1", 3], ["2", 28], ["3", 52], ["4", 77]]
+    # Its number was worked out, not read.
+    assert not certain
+
+
+def test_volume_number_beside_the_first_chapter_is_not_a_contents_page():
+    pages = {4: "YES | 3 | -", 5: "YES | 9 | A", 28: "YES | 10 | B"}
+    pages |= {52: "YES | 11 | C", 77: "YES | 12 | D"}
+    sections = [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
+    assert resolve(100, book(pages), volume=3, previous="8") == (sections, True)
+
+
+def test_first_chapters_numbered_like_the_volume_are_kept():
+    pages = {5: "YES | 9 | A", 52: "YES | 11 | C", 77: "YES | 12 | D"}
+    pages[28] = "YES | - | Bridge"
+    sections, _ = resolve(100, book(pages), volume=9, previous="8")
+    assert sections == [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
+    pages = {
+        5: "YES | 1 | A",
+        28: "YES | - | Bridge",
+        52: "YES | 3 | C",
+        77: "YES | 4 | D",
+    }
+    sections, certain = resolve(100, book(pages), volume=1)
+    assert sections == [["1", 5], ["2", 28], ["3", 52], ["4", 77]] and not certain
+
+
+def test_missing_number_does_not_drop_the_chapters_before_it():
+    pages = {5: "YES | 9 | A", 52: "YES | 11 | C", 77: "YES | 12 | D"}
+    sections, certain = resolve(100, book(pages), previous="8")
+    assert sections == [["9", 5], ["11", 52], ["12", 77]] and not certain
+
+
+def test_first_title_without_a_number_is_only_proposed():
+    pages = {5: "YES | - | A Long Road", 28: "YES | 10 | B"}
+    pages |= {52: "YES | 11 | C", 77: "YES | 12 | D"}
+    complete = [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
+    assert resolve(100, book(pages), previous="8") == (complete, False)
+    assert resolve(100, book(pages), previous="8", following="13") == (complete, False)
+    listed = [["9", "10", "11", "12"]]
+    assert resolve(100, book(pages), expected=listed) == (complete, False)
+    # Two titles for one missing number: nothing says which one it is.
+    pages[14] = "YES | - | Harbour"
+    assert resolve(100, book(pages), previous="8")[0] == complete[1:]
+    # Far more chapters missing than titles found.
+    del pages[14]
+    assert resolve(100, book(pages), previous="2")[0] == complete[1:]
+
+
+def test_missing_first_chapter_is_never_certain():
+    for start in (28, 12):
+        pages = {start: "YES | 2 | B", 52: "YES | 3 | C", 77: "YES | 4 | D"}
+        assert resolve(100, book(pages), volume=1, following="5")[1] is False
+
+
+def test_short_chapter_list_does_not_hide_a_first_or_last_chapter():
+    sections = [["9", 5], ["10", 28], ["11", 52], ["12", 77]]
+    short = ["9", "10", "11", "12"]
+    assert resolve(100, book(FOUR), expected=[short]) == (sections, True)
+    # Another source or a neighbouring volume knows of one more chapter.
+    for longer in (["8", *short], [*short, "13"]):
+        assert resolve(100, book(FOUR), expected=[short, longer])[1] is False
+    assert resolve(100, book(FOUR), expected=[short], previous="7")[1] is False
+    assert resolve(100, book(FOUR), expected=[short], following="14")[1] is False
+    # Numbers that restart in every volume leave no such hole.
+    assert resolve(100, book(FOUR), expected=[short], following="1")[1] is True
 
 
 def test_implausible_lengths_stay_in_review():
