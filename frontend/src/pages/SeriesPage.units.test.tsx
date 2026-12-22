@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api";
+import payloads from "../apiPayloads.json";
 import { AppContext } from "../components";
 import type { Chapter, Manga, SeriesUnits } from "../types";
 import SeriesPage, { FileDeleteModal } from "./SeriesPage";
@@ -141,4 +142,42 @@ it("shows the bookmarked book and page, and refreshes after returning from anoth
   view.unmount();
   render(page);
   expect((await screen.findByRole("link", { name: "Continue from bookmark" })).getAttribute("href")).toBe("#/reader/book-2?page=42");
+});
+
+/** The page with the replies the API really sends (see apiPayloads.test.ts). */
+function recordedSeries(form: SeriesUnits["form"] = "chapters") {
+  vi.spyOn(api, "manga").mockResolvedValue(payloads.series as unknown as Manga);
+  vi.spyOn(api, "seriesUnits").mockResolvedValue({ ...payloads.units, form } as unknown as SeriesUnits);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "readerLink").mockRejectedValue(new Error("Unavailable"));
+  const context = { health: null, notify: vi.fn(), refreshJobs: vi.fn().mockResolvedValue(undefined), refreshHealth: vi.fn().mockResolvedValue(undefined) };
+  render(<AppContext.Provider value={context}><SeriesPage id="example" /></AppContext.Provider>);
+  return context;
+}
+
+it("lists the files of a book for deletion although the series payload has no chapters", async () => {
+  recordedSeries("volumes");
+  vi.spyOn(api, "chapterFiles").mockResolvedValue(payloads.chapterFiles as unknown as Chapter[]);
+  const remove = vi.spyOn(api, "deleteVolumeFiles").mockRejectedValue(new Error("Stop here"));
+  fireEvent.click(await screen.findByLabelText("Delete files for book 1"));
+  await screen.findByRole("dialog", { name: "Delete volume 1 files" });
+  fireEvent.click(screen.getByLabelText("I understand and confirm this permanent file deletion"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete files" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("example", "1", "en", 1, ["example-book"]));
+});
+
+it("shows a degraded chapter file as degraded, not as downloaded", async () => {
+  recordedSeries();
+  expect(await screen.findByText("Degraded pages")).toBeTruthy();
+});
+
+it("refreshes the metadata even when the download sources fail", async () => {
+  const context = recordedSeries();
+  vi.spyOn(api, "refreshManga").mockRejectedValue(new Error("Source offline"));
+  const metadata = vi.spyOn(api, "refreshMetadata").mockRejectedValue(new Error("Catalogue offline"));
+  const refresh = await screen.findByRole("button", { name: "Refresh" });
+  expect(refresh.title).toContain("New chapters of a monitored series are queued for download.");
+  fireEvent.click(refresh);
+  await waitFor(() => expect(context.notify).toHaveBeenCalledWith("error", "Error: Source offline"));
+  expect(metadata).toHaveBeenCalledWith("example");
 });
