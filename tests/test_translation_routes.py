@@ -115,3 +115,71 @@ def test_queue_read_does_not_expose_provider_keys(translation):
     assert response.status_code == 200
     assert "ai-test-secret" not in response.text
     assert "processor-secret" not in response.text
+
+
+UPLOAD = "/api/manga/manga-1/translations/upload?source_language=ja&volume=2"
+
+
+def test_a_job_cancelled_by_an_edition_change_can_be_uploaded_again(translation):
+    manager, database, _service, _source = translation
+    client = client_for(manager)
+    job = client.post(UPLOAD, content=source_cbz()).json()
+    database.update_manga("manga-1", {"edition_book_count": 12})
+    assert manager._current(manager.store.get(job["id"])) is None
+    assert manager.store.get(job["id"])["status"] == "cancelled"
+    # The staged archive may be another book now: a blind retry is refused.
+    refused = client.post(f"/api/translations/{job['id']}/retry")
+    assert refused.status_code == 409 and "Upload" in refused.json()["detail"]
+    again = client.post(UPLOAD, content=source_cbz())
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == job["id"] and again.json()["attempts"] == 1
+    assert manager._current(again.json()) is not None
+    # While it is queued the slot is taken, as before.
+    assert client.post(UPLOAD, content=source_cbz()).status_code == 409
+
+
+def test_retry_follows_an_edition_change_when_the_source_is_still_listed(translation):
+    manager, database, _service, source = translation
+    job = manager.store.create("manga-1", source, "en")
+    database.update_manga("manga-1", {"edition_book_count": 12})
+    assert manager._current(job) is None
+    response = client_for(manager).post(f"/api/translations/{job['id']}/retry")
+    assert response.status_code == 200, response.text
+    assert manager._current(response.json()) is not None
+
+
+def test_a_translation_that_left_the_library_can_be_made_again(translation):
+    manager, database, _service, source = translation
+    client = client_for(manager)
+    job = manager.store.create("manga-1", source, "en")
+    result = {
+        **source,
+        "id": f"translated:{job['id']}",
+        "provider": "translated",
+        "language": "en",
+    }
+    database.upsert_chapters("manga-1", [result], monitor_new=False)
+    manager.store.update(job["id"], status="completed", result_chapter_id=result["id"])
+    get_chapter = database.get_chapter
+    downloaded = True
+
+    def chapter(identifier):
+        return {**get_chapter(identifier), "downloaded": downloaded}
+
+    database.get_chapter = chapter
+    assert client.post(f"/api/translations/{job['id']}/retry").status_code == 409
+    downloaded = False
+    response = client.post(f"/api/translations/{job['id']}/retry")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "queued"
+    assert response.json()["result_chapter_id"] is None
+
+
+def test_retry_asks_for_an_upload_that_no_longer_exists(translation):
+    manager, _database, _service, _source = translation
+    client = client_for(manager)
+    job = client.post(UPLOAD, content=source_cbz()).json()
+    client.post(f"/api/translations/{job['id']}/cancel")
+    (manager.directory(job) / "source.cbz").unlink()
+    assert client.post(f"/api/translations/{job['id']}/retry").status_code == 409
+    assert client.post(UPLOAD, content=source_cbz()).status_code == 200

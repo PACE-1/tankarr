@@ -8,6 +8,7 @@ import logging
 import shutil
 import time
 import zipfile
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 
@@ -17,8 +18,8 @@ from tankarr.archive import package_cbz_validated, sha256, validate_cbz
 from tankarr.http import async_client
 from tankarr.importer import LibraryImporter
 from tankarr.local_translation import LocalTranslationError, translate_archive
-from tankarr.providers.base import ProviderRequestError
-from tankarr.service import local_page_content_sha256
+from tankarr.providers.base import ProviderRequestError, ProviderUnavailableError
+from tankarr.service import RecoveryBlocked, local_page_content_sha256
 from tankarr.translation_policy import (
     eligible_source,
     matches_slot,
@@ -29,9 +30,41 @@ from tankarr.translation_policy import (
     validate_translation_url,
 )
 from tankarr.translation_store import TranslationStore
-from tankarr.translation_worker import WorkerUnavailable, run_worker, worker_executable
+from tankarr.translation_worker import (
+    WorkerInterrupted,
+    WorkerReviewRequired,
+    WorkerUnavailable,
+    run_worker,
+    worker_executable,
+)
 
 logger = logging.getLogger(__name__)
+
+# Retries wait one minute, then twice as long each time, up to an hour. A worker
+# is asked more often: it may only have been busy.
+RETRY_DELAY = 60
+MAX_RETRY_DELAY = 3600
+MAX_WORKER_RETRY_DELAY = 600
+# An outage never fails a job, however long it lasts. The other failures do:
+# "call", a request the endpoint accepted and did not answer (about 19 hours of
+# retries); "run", a whole run that may repeat paid calls; "error", a bug.
+FAILURE_LIMITS = {"call": 24, "run": 5, "error": 5}
+OUTAGE_STATUSES = {408, 429, 502, 503, 504}
+MAX_RECEIPT_BYTES = 4 * 1024**2
+
+
+def processor_failure(result: dict) -> dict:
+    failure = result.get("failure")
+    return failure if isinstance(failure, dict) else {}
+
+
+def failure_code(output: Path) -> str | None:
+    """The category a runner recorded beside its missing result, when it did."""
+    try:
+        failure = json.loads(output.with_suffix(".failure.json").read_text())
+        return failure.get("code")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 async def file_chunks(path: Path):
@@ -50,7 +83,9 @@ class TranslationManager:
         self.importer = LibraryImporter(settings, database, service)
         self.task = None
         self.acquisition = None
-        self._hook_retry_after: dict[tuple[str, int], float] = {}
+        self._retry_after: dict[tuple[str, int], float] = {}
+        self._failures: dict[tuple[str, int], Counter[str]] = {}
+        self._resubmit: set[tuple[str, int]] = set()
         self.lock = asyncio.Lock()
 
     def directory(self, job: dict) -> Path:
@@ -293,25 +328,31 @@ class TranslationManager:
                     job["created_at"],
                 )
             )
+            now = time.monotonic()
+            active_attempts = {(job["id"], job["attempts"]) for job in active}
+            self._retry_after = {
+                key: deadline
+                for key, deadline in self._retry_after.items()
+                if key in active_attempts and deadline > now
+            }
+            for key in self._failures.keys() - active_attempts:
+                del self._failures[key]
+            self._resubmit &= active_attempts
+            # A busy or offline worker must not keep the same jobs at the head
+            # of every pass. Retry them after other eligible work; when there is
+            # no other work, the first retry keeps the normal cadence.
+            active.sort(
+                key=lambda job: (job["id"], job["attempts"]) in self._retry_after
+            )
             if self.settings.translation_backend == "hook":
-                now = time.monotonic()
-                active_attempts = {(job["id"], job["attempts"]) for job in active}
-                self._hook_retry_after = {
-                    key: deadline
-                    for key, deadline in self._hook_retry_after.items()
-                    if key in active_attempts and deadline > now
-                }
-                # A busy or offline worker must not keep the same jobs at
-                # the head of every pass. Retry them after other eligible work;
-                # when there is no other work, keep the normal retry cadence.
-                active.sort(
-                    key=lambda job: (
-                        (job["id"], job["attempts"]) in self._hook_retry_after
-                    )
-                )
                 await self._process_hooks(active)
             else:
-                for job in active[:2]:
+                ready = [
+                    job
+                    for job in active
+                    if not self._backing_off((job["id"], job["attempts"]), now)
+                ]
+                for job in ready[:2]:
                     await self._process_attempt(job)
             if self.acquisition is not None:
                 await self.acquisition.finish_sources()
@@ -354,7 +395,7 @@ class TranslationManager:
                 )
                 for job in active:
                     key = (job["id"], job["attempts"])
-                    deadline = self._hook_retry_after.get(key)
+                    deadline = self._retry_after.get(key)
                     if not capacity:
                         break
                     if job["id"] in running_ids:
@@ -363,7 +404,9 @@ class TranslationManager:
                         continue
                     if not first_pass and deadline is not None and deadline > now:
                         continue
-                    self._hook_retry_after.pop(key, None)
+                    if self._backing_off(key, now):
+                        continue
+                    self._retry_after.pop(key, None)
                     task = asyncio.create_task(self._process_attempt(job))
                     pending[task] = key
                     visited.add(key)
@@ -401,11 +444,11 @@ class TranslationManager:
                         )
                 active.sort(
                     key=lambda job: (
-                        (job["id"], job["attempts"]) in self._hook_retry_after,
+                        (job["id"], job["attempts"]) in self._retry_after,
                         # Retry the longest-waiting attempt first. Otherwise
                         # early jobs can repeatedly overtake later retries
                         # while another book keeps this loop running.
-                        self._hook_retry_after.get((job["id"], job["attempts"]), 0.0),
+                        self._retry_after.get((job["id"], job["attempts"]), 0.0),
                         job["status"] == "waiting_native",
                         job["status"] == "queued",
                         job["created_at"],
@@ -417,49 +460,160 @@ class TranslationManager:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
+    def _backing_off(self, key: tuple[str, int], now: float) -> bool:
+        """Whether an attempt that failed more than once must still wait."""
+        return (
+            self._retry_after.get(key, 0.0) > now
+            and sum(self._failures.get(key, {}).values()) > 1
+        )
+
+    def _retry_later(
+        self,
+        job: dict,
+        problem: str,
+        kind: str = "outage",
+        *,
+        longest: float = MAX_RETRY_DELAY,
+    ):
+        """Wait longer after each failure, and stop at the limit of its kind."""
+        key = (job["id"], job["attempts"])
+        counts = self._failures.setdefault(key, Counter())
+        counts[kind] += 1
+        failures = counts[kind]
+        self._retry_after[key] = time.monotonic() + min(
+            longest, RETRY_DELAY * 2 ** min(failures - 1, 10)
+        )
+        limit = FAILURE_LIMITS.get(kind)
+        if limit is not None and failures >= limit:
+            self._update_attempt(
+                job,
+                status="failed",
+                message=f"{problem}; stopped after {failures} failures",
+            )
+        else:
+            self._update_attempt(job, message=f"{problem}; retrying automatically")
+
     async def _process_attempt(self, job: dict):
+        """Run one attempt. Whatever goes wrong stays inside this job."""
+        key = (job["id"], job["attempts"])
+        try:
+            await self._run_attempt(job)
+        except Exception as exc:  # noqa: BLE001 - deleted series, or a busy database while recording a failure
+            logger.warning("Translation job deferred (%s)", type(exc).__name__)
+            self._failures.setdefault(key, Counter())["error"] += 1
+            self._retry_after[key] = max(
+                self._retry_after.get(key, 0.0), time.monotonic() + RETRY_DELAY
+            )
+
+    async def _run_attempt(self, job: dict):
         endpoint = (
             "Translation processor"
             if self.settings.translation_processor_url
             or self.settings.translation_backend != "auto"
             else "AI provider"
         )
+        waiting = f"Waiting for {endpoint.lower()}"
+        key = (job["id"], job["attempts"])
+        self._retry_after.pop(key, None)
         try:
             await self.process(job)
+            # A processor that answers may still be running the same page again.
+            runs = self._failures.pop(key, Counter())["run"]
+            if runs:
+                self._failures[key] = Counter(run=runs)
+        except WorkerInterrupted as exc:
+            self._retry_later(job, str(exc), "run")
         except WorkerUnavailable as exc:
-            if self.settings.translation_backend == "hook":
-                self._hook_retry_after[(job["id"], job["attempts"])] = (
-                    time.monotonic() + 60
-                )
-            self._update_attempt(job, message=str(exc))
-        except LocalTranslationError as exc:
+            self._retry_later(job, str(exc), longest=MAX_WORKER_RETRY_DELAY)
+        except (LocalTranslationError, WorkerReviewRequired) as exc:
             self._update_attempt(job, status="failed", message=str(exc))
         except httpx.HTTPStatusError as exc:
-            if (
-                400 <= exc.response.status_code < 500
-                and exc.response.status_code != 429
-            ):
+            status = exc.response.status_code
+            if status in {401, 402}:
+                self._retry_later(
+                    job,
+                    f"{endpoint} refused the account (HTTP {status}); check its settings",
+                )
+            elif status in OUTAGE_STATUSES:
+                self._retry_later(job, f"{waiting} (HTTP {status})")
+            elif 400 <= status < 500:
                 self._update_attempt(
                     job,
                     status="failed",
-                    message=f"{endpoint} rejected the request (HTTP {exc.response.status_code}); check its settings before retrying",
+                    message=f"{endpoint} rejected the request (HTTP {status}); check its settings before retrying",
                 )
             else:
-                self._update_attempt(
-                    job,
-                    message=f"Waiting for {endpoint.lower()}; retrying automatically",
-                )
-        except (httpx.HTTPError, OSError):
-            self._update_attempt(
-                job,
-                message=f"Waiting for {endpoint.lower()}; retrying automatically",
+                self._retry_later(job, f"{waiting} (HTTP {status})", "call")
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            self._retry_later(job, waiting)
+        except httpx.HTTPError:
+            self._retry_later(job, waiting, "call")
+        except TimeoutError:
+            self._retry_later(
+                job, "The translation worker reached its time limit", "run"
             )
-        except (ValueError, KeyError, zipfile.BadZipFile, ProviderRequestError):
+        except OSError:
+            self._retry_later(job, waiting)
+        except RecoveryBlocked:
+            self._retry_later(
+                job,
+                "Waiting for library maintenance to finish",
+                longest=MAX_WORKER_RETRY_DELAY,
+            )
+        except (
+            ValueError,
+            KeyError,
+            zipfile.BadZipFile,
+            ProviderRequestError,
+        ) as exc:
+            if isinstance(exc, ProviderUnavailableError) or (
+                getattr(exc, "transient", False) is True
+            ):
+                self._retry_later(job, "Waiting for the source of this release")
+                return
             self._update_attempt(
                 job,
                 status="failed",
                 message="Translation or archive validation failed; retry after checking the processor",
             )
+        except Exception as exc:  # noqa: BLE001 - an unknown error is this job's problem only
+            logger.warning("Translation attempt failed (%s)", type(exc).__name__)
+            self._retry_later(
+                job,
+                f"Unexpected translation error ({type(exc).__name__})",
+                "error",
+            )
+
+    def can_redo(self, job: dict) -> bool:
+        """A finished job whose translation is not in the library may run again."""
+        if job["status"] in {"failed", "cancelled"}:
+            return True
+        if job["status"] != "completed":
+            return False
+        try:
+            release = self.database.get_chapter(job["result_chapter_id"] or "")
+        except KeyError:
+            return True
+        return not release.get("downloaded")
+
+    def has_source(self, job: dict) -> bool:
+        """Whether the archive of this job can still be read or downloaded."""
+        source = job["source"]
+        try:
+            if matches_slot(self.database.get_chapter(source["id"]), job["slot_key"]):
+                return True
+        except KeyError:
+            pass  # An uploaded or torrent archive exists only in staging.
+        if not (self.directory(job) / "source.cbz").is_file():
+            return False
+        # Book numbers mean other books in another edition: assign it again.
+        edition = self.database.get_manga(
+            job["manga_id"], include_logical_counts=False
+        ).get("edition_book_count")
+        return (
+            job["slot_key"].startswith("chapter:")
+            or source.get("target_edition_book_count", edition) == edition
+        )
 
     def cancel_job(self, job, message=None):
         current = self.store.get(job["id"])
@@ -506,11 +660,18 @@ class TranslationManager:
         async with async_client(
             headers=headers, timeout=10, follow_redirects=False
         ) as client:
-            for path in list(root.glob("*.json"))[:20]:
-                request = json.loads(path.read_text())
-                if request["base"] != base:
+            requests = []
+            for path in root.glob("*.json"):
+                try:
+                    request = json.loads(path.read_text())
                     # Never send a new processor's credential to a previous endpoint.
-                    continue
+                    if request["base"] == base:
+                        requests.append((path, {"remote_id": request["remote_id"]}))
+                except (OSError, ValueError, KeyError, TypeError):
+                    logger.warning("Ignoring an unreadable translation cancellation")
+                    with suppress(OSError):
+                        path.replace(path.with_suffix(".invalid"))
+            for path, request in requests[:20]:
                 try:
                     response = await client.delete(
                         f"{base}/jobs/{request['remote_id']}"
@@ -692,6 +853,30 @@ class TranslationManager:
             else:
                 response.raise_for_status()
             result = response.json()
+            key = (job["id"], job["attempts"])
+            if (
+                result.get("status") == "failed"
+                and processor_failure(result).get("retryable") is True
+            ):
+                if key not in self._resubmit:
+                    self._resubmit.add(key)
+                    raise (
+                        WorkerInterrupted
+                        if processor_failure(result).get("code") == "translation_failed"
+                        else WorkerUnavailable
+                    )("The translation processor was interrupted")
+                # The wait is over. The same ID keeps the finished pages.
+                self._resubmit.discard(key)
+                response = await client.post(
+                    url,
+                    json=self._worker_request(
+                        job, await asyncio.to_thread(sha256, source)
+                    ),
+                )
+                response.raise_for_status()
+                result = response.json()
+            if processor_failure(result).get("code") == "page_review_required":
+                raise WorkerReviewRequired
             if result.get("status") in {"failed", "cancelled", "cancelling"}:
                 raise ValueError("Processor failed")
             if result.get("status") not in {"queued", "running", "completed"}:
@@ -799,9 +984,12 @@ class TranslationManager:
             "result_path": str(output.absolute()),
             "checkpoint_directory": str((directory / "worker-checkpoints").resolve()),
         }
+        cancel_marker = directory / "worker-checkpoints" / "cancel-requested"
         if await self._current_async(job) is None:
             return
         output.unlink(missing_ok=True)
+        output.with_suffix(".failure.json").unlink(missing_ok=True)
+        cancel_marker.unlink(missing_ok=True)
         self._update_attempt(
             job,
             status="processing",
@@ -828,7 +1016,12 @@ class TranslationManager:
                 ):
                     return
                 await asyncio.wait({task}, timeout=0.5)
-            await task
+            try:
+                await task
+            except WorkerUnavailable as exc:
+                if failure_code(output) == "translation_failed":
+                    raise WorkerInterrupted(str(exc)) from None
+                raise
             if not output.is_file() or output.is_symlink():
                 raise ValueError("Translation worker did not produce an archive")
             if output.stat().st_size > self.settings.import_max_expanded_bytes:
@@ -838,9 +1031,26 @@ class TranslationManager:
             await self._publish(job, output, source, worker_request=request)
         finally:
             if not task.done():
+                # A restart or a pause stops the hook in the same way. Only this
+                # file tells it that nobody will ask for the attempt again.
+                with suppress(OSError, ValueError):
+                    if self._abandoned(job) or not settings_match():
+                        cancel_marker.parent.mkdir(parents=True, exist_ok=True)
+                        cancel_marker.touch()
                 task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, Exception):
                 await task
+
+    def _abandoned(self, job: dict) -> bool:
+        try:
+            current = self.store.get(job["id"])
+        except KeyError:
+            return True
+        return current["attempts"] != job["attempts"] or current["status"] in {
+            "cancelled",
+            "failed",
+            "completed",
+        }
 
     async def _process_local(self, job: dict, source: Path):
         output = self.attempt_directory(job) / "result.cbz"
@@ -912,7 +1122,7 @@ class TranslationManager:
             raise ValueError("Translated archive lost or added pages")
         with zipfile.ZipFile(output) as archive:
             info = archive.getinfo("translation.json")
-            if info.file_size > 64 * 1024:
+            if info.file_size > MAX_RECEIPT_BYTES:
                 raise ValueError("Translation receipt too large")
             receipt = json.loads(archive.read(info))
         if worker_request and (
