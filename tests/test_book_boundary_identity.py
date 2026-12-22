@@ -238,6 +238,27 @@ async def test_the_publisher_and_the_total_outrank_a_scraped_page(tmp_path: Path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("last", [16, 40])
+async def test_the_publishers_newest_book_may_hold_chapters_of_later_books(
+    tmp_path: Path, last: int
+):
+    """VIZ keeps chapters without an English book under its newest one."""
+    pages = {"List of Example chapters": SEQUEL + _book(3, 14, 20) + _book(4, 21, 40)}
+    canonical = {"title": "Example", "official_links": [VIZ_LINK]}
+    viz = {1: range(1, 7), 2: range(7, 14), 3: range(14, last + 1)}
+
+    report = await _fetcher(tmp_path, pages, viz=viz).fetch_report(canonical)
+    assert report.source == "wikipedia"
+    assert _books(report.entries)["3"] == ("14", "20")
+
+    alone = await _fetcher(tmp_path, viz=viz).fetch_report(canonical)
+    assert alone.source == "viz"
+    # A catch-all book is left out instead of claiming every later chapter.
+    assert _books(alone.entries).get("3") == (("14", "16") if last == 16 else None)
+    assert alone.tracker and alone.tracker["volume_count"] == 3
+
+
+@pytest.mark.asyncio
 async def test_a_failing_source_costs_nobody_elses_answer(tmp_path: Path):
     fetcher = _fetcher(tmp_path, wiki_status=503, viz={1: range(1, 6), 2: range(6, 14)})
     report = await fetcher.fetch_report(
