@@ -6,7 +6,7 @@ import { t, tn } from "../i18n";
 import ReadOnlyLibraries from "../components/ReadOnlyLibraries";
 
 const NEW_LOCAL_SERIES = "__new_local_series__";
-const SUPPORTED_ARCHIVES = new Set(["cbz", "zip", "cbr", "rar", "pdf"]);
+const SUPPORTED_ARCHIVES = new Set(["cbz", "zip", "cbr", "rar", "pdf", "epub"]);
 const SUPPORTED_IMAGES = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
 const IMPORT_NUMBER = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?$/;
 
@@ -178,7 +178,10 @@ export default function ImportPage() {
           bytesDone += file.size;
         }
         const result = await api.importScanUpload(uploadId);
-        loadScan(result);
+        const unsupported = allFiles
+          .filter((file) => !supportedFile(file))
+          .map((file) => ({ path: file.webkitRelativePath || file.name, reason: t("Unsupported file type") }));
+        loadScan({ ...result, skipped: [...result.skipped, ...unsupported] });
         activeUpload.current = uploadId;
         if (previousUpload && previousUpload !== uploadId) void discardUpload(previousUpload);
         if (allFiles.length !== files.length) {
@@ -317,6 +320,12 @@ export default function ImportPage() {
     }
   };
 
+  const skippedFiles = scan?.skipped.length ? (
+    <section className="panel import-skipped">
+      <h2>{t("Skipped")}</h2>
+      {scan.skipped.map((item) => <div key={item.path} className="muted small">{item.path} · {item.reason}</div>)}
+    </section>
+  ) : null;
   const running = state?.running ?? false;
   const busy = running || scanning || uploading !== null;
 
@@ -417,10 +426,13 @@ export default function ImportPage() {
           </div>
         </div>
       ) : scan.groups.length === 0 ? (
-        <div className="panel import-picker">
-          <Icon name="search" size={42} />
-          <h2>{t("Nothing importable found")}</h2>
-        </div>
+        <>
+          <div className="panel import-picker">
+            <Icon name="search" size={42} />
+            <h2>{t("Nothing importable found")}</h2>
+          </div>
+          {skippedFiles}
+        </>
       ) : (
         <>
           <div className="muted small import-root">
@@ -525,12 +537,7 @@ export default function ImportPage() {
               </section>
             );
           })}
-          {scan.skipped.length ? (
-            <section className="panel import-skipped">
-              <h2>{t("Skipped")}</h2>
-              {scan.skipped.map((item) => <div key={item.path} className="muted small">{item.path} · {item.reason}</div>)}
-            </section>
-          ) : null}
+          {skippedFiles}
         </>
       )}
 

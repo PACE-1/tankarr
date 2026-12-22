@@ -1058,3 +1058,129 @@ def test_series_artwork_next_to_chapter_folders_descends_into_chapters(
             ] == [("1", "folder", 4), ("2", "folder", 4)]
     finally:
         make_writable(collection)
+
+
+def test_a_renamed_adopted_file_is_adopted_again_with_its_record(
+    tmp_path: Path, app_settings: Settings
+):
+    collection = tmp_path / "collection"
+    folder = collection / "Moved Saga"
+    old = folder / "Moved Saga v01.cbz"
+    make_volume_zip(old)
+    with TestClient(create_app(app_settings)) as client:
+        wait_until_ready(client)
+        database: Database = client.app.state.database
+        add_series(database, "moved", "Moved Saga", "none")
+        root = client.post(
+            "/api/readonly-libraries", json={"path": str(collection)}
+        ).json()
+        base = f"/api/readonly-libraries/{root['id']}"
+
+        def adopt() -> dict:
+            scan = client.get(f"{base}/scan").json()
+            response = client.post(
+                f"{base}/adopt",
+                json={
+                    "groups": [
+                        {"key": group["key"], "target_manga_id": "moved"}
+                        for group in scan["groups"]
+                    ]
+                },
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def books() -> dict[str, tuple[str, str]]:
+            with database.connect() as connection:
+                rows = connection.execute(
+                    "SELECT a.relative_path, a.chapter_id, c.volume FROM adopted_file a "
+                    "JOIN chapter_release c ON c.id=a.chapter_id"
+                ).fetchall()
+            return {row[0]: (row[1], row[2]) for row in rows}
+
+        assert adopt()["registered"] == 1
+        identifier = books()["Moved Saga/Moved Saga v01.cbz"][0]
+        renamed = folder / "Moved Saga v01 (Digital).cbz"
+        old.rename(renamed)
+
+        scan = client.get(f"{base}/scan").json()
+        assert [book["status"] for book in scan["groups"][0]["books"]] == ["changed"]
+        assert scan["missing"] == []
+        result = adopt()
+        assert (result["updated"], result["duplicates"]) == (1, [])
+        assert books() == {"Moved Saga/Moved Saga v01 (Digital).cbz": (identifier, "1")}
+        assert adopt()["unchanged"] == 1
+
+        # Another book at the old path is a new record, not the moved one.
+        make_volume_zip(folder / "source.cbz")
+        (folder / "source.cbz").rename(old)
+        assert adopt()["registered"] == 0  # Two files now claim volume 1.
+        old.rename(folder / "Moved Saga v02.cbz")
+        assert adopt()["registered"] == 1
+        # While the adopted file is there, a copy of its volume stays a duplicate.
+        assert len(books()) == 2
+
+
+def test_a_new_book_can_take_the_old_path_of_a_moved_one(
+    tmp_path: Path, app_settings: Settings
+):
+    from tankarr.readonly_libraries import ReadOnlyLibraries
+
+    collection = tmp_path / "collection"
+    first = collection / "Saga" / "Saga v01.cbz"
+    make_volume_zip(first)
+    database = Database(app_settings.database_path)
+    database.initialize()
+    for manga_id in ("one", "two"):
+        add_series(database, manga_id, manga_id, "none")
+    service = type("Service", (), {"assert_mutations_allowed": lambda *_a, **_k: None})
+    libraries = ReadOnlyLibraries(app_settings, database, service())
+    root = libraries.add_root(str(collection))
+
+    def register(manga_id: str, folder: str) -> dict:
+        groups, _unsupported = libraries._scan_groups(collection)
+        group = next(g for g in groups if g["items"][0]["path"].startswith(folder))
+        return libraries._register_group(
+            root["id"], collection, group, database.get_manga(manga_id)
+        )
+
+    assert register("one", "Saga")["registered"] == 1
+    moved = collection / "Archive" / "Saga v01.cbz"
+    moved.parent.mkdir()
+    first.rename(moved)
+    assert register("one", "Archive")["updated"] == 1
+    make_volume_zip(first, pages=5)
+    assert register("two", "Saga")["registered"] == 1
+    assert len(libraries.volumes()) == 2
+
+
+def test_an_extras_folder_does_not_hide_an_adopted_folder_book(
+    tmp_path: Path, app_settings: Settings
+):
+    pages = tmp_path / "collection" / "Saga" / "Vol 1"
+    extras = pages / "extras"
+    extras.mkdir(parents=True)
+    for index in range(1, 7):
+        (pages / f"{index:03d}.png").write_bytes(PNG)
+    for index in range(1, 4):
+        (extras / f"{index:03d}.png").write_bytes(PNG)
+    loose = tmp_path / "collection" / "Mixed"
+    (loose / "Chapter 1").mkdir(parents=True)
+    for index in range(1, 4):
+        (loose / f"{index:03d}.png").write_bytes(PNG)
+        (loose / "Chapter 1" / f"{index:03d}.png").write_bytes(PNG)
+    with TestClient(create_app(app_settings)) as client:
+        wait_until_ready(client)
+        root = client.post(
+            "/api/readonly-libraries", json={"path": str(tmp_path / "collection")}
+        ).json()
+        scan = client.get(f"/api/readonly-libraries/{root['id']}/scan").json()
+
+    assert sorted(
+        (book["path"], book["images"])
+        for group in scan["groups"]
+        for book in group["books"]
+    ) == [("Mixed/Chapter 1", 3), ("Saga/Vol 1", 6)]
+    unsupported = {item["path"]: item["reason"] for item in scan["unsupported"]}
+    assert set(unsupported) == {"Mixed", "Saga/Vol 1/extras"}
+    assert "Loose pages not adopted: 3" in unsupported["Mixed"]

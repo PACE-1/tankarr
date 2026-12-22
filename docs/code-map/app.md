@@ -164,7 +164,7 @@ Chapter map (not OCR), recovery, assembly and audit actions share one pattern: c
 | Task | Schedule |
 |---|---|
 | `initialization_loop` 2192 | Once; retries after 30 s |
-| `run_indexer` (`reader_scan.py:284`) | After initialization; every 30 s, at most 40 books per pass |
+| `run_indexer` (`reader_scan.py:296`) | After initialization; every 30 s, at most 40 books per pass |
 | `library_maintenance_loop` 2106 | Every 60 s; alignment every 1800 s, with back-off of 2 to 30 min after a failure |
 | `translation_strip_loop` 2077 | After 15 min; one file every 2 s, hourly when done |
 | `series_deletion_loop` 2067 | Every 5 s |

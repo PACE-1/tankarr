@@ -698,6 +698,17 @@ with a wrong extension and read with `bsdtar` (libarchive), `unar`, `unrar` or
 in OPF spine order without modifying the source file (reflowable text books,
 DRM-protected files and ambiguous multi-image pages are rejected).
 
+Files and folders the scan leaves out are listed under **Skipped** with the
+reason, and one damaged file does not stop the scan. A folder of numbered pages
+stays one book when it also holds a smaller folder such as `extras`; that
+folder is listed as skipped. Hidden files and the metadata that macOS and NAS
+systems add, such as `._001.jpg`, `__MACOSX` and `@eaDir`, are never treated as
+pages. Text, metadata and database files kept next to books are not listed.
+
+A volume whose scan runs backwards is put in reading order only when its last
+page shows the picture of the catalogue cover and its first page does not.
+Otherwise the page order is left as it is.
+
 Every file is normalized to a CBZ with `ComicInfo.xml` and published through
 the same atomic, hash-checked import as a download. A new local series has no
 remote source, so it is never polled.
@@ -765,7 +776,9 @@ guarantee.
   Deleting a series with its files removes only its managed files.
 - If the folder is not mounted, its books are shown as unavailable and keep
   counting as owned; nothing is deleted or rewritten, and they come back when
-  the folder does. **Forget this library** removes the folder and its adopted
+  the folder does. An adopted file that was renamed or moved inside the folder
+  is shown as changed by the next scan; adopt its series again to follow it to
+  the new path, with its bookmarks. **Forget this library** removes the folder and its adopted
   books from Tankarr; the files stay where they are.
 
 Read-only libraries adopt CBZ, ZIP, CBR/RAR, PDF and folders of images. The

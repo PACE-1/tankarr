@@ -20,6 +20,7 @@ from fastapi.responses import Response
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
+from tankarr.archive import is_junk_name
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
 from tankarr.reader_index import alternate_ids, indexes, navigation
@@ -96,7 +97,8 @@ def archive_page_names(archive: zipfile.ZipFile) -> tuple[str, ...]:
         item.filename
         for item in archive.infolist()
         if not item.is_dir()
-        and not item.filename.startswith(("__MACOSX/", "."))
+        and not item.filename.startswith(".")
+        and not is_junk_name(item.filename)
         and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
     ]
     return tuple(sorted(pages, key=_natural_key))
