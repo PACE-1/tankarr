@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { allTorrents, api } from "../api";
 import { SeriesFilter } from "../components/SeriesFilter";
 import { LoadError } from "../components/LoadError";
 import ForeignTorrents from "../components/ForeignTorrents";
@@ -25,6 +25,7 @@ import { locale, t, tn } from "../i18n";
 
 const TERMINAL = new Set(["completed", "failed"]);
 const TORRENT_TERMINAL = new Set(["imported", "failed", "review"]);
+const OPEN_TORRENT_STATUSES = ["adding", "queued", "downloading", "checking", "completed", "importing"];
 const ACTIVE_STATUSES = ["running", "downloading", "packaging", "importing", "queued"];
 const PAGE_SIZE = 15;
 
@@ -116,7 +117,7 @@ export default function ActivityPage() {
     // Each source publishes independently: an unavailable torrent client must
     // not hide the direct-download queue (or the other way around).
     await Promise.all([
-      api.torrents(undefined, undefined, 200).then((torrents) => {
+      allTorrents(undefined, OPEN_TORRENT_STATUSES).then((torrents) => {
         if (!current()) return;
         setTorrentJobs(torrents);
         setTorrentsLoaded(true);

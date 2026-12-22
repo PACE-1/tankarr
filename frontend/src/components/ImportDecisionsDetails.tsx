@@ -35,11 +35,6 @@ function reasonLabel(reason: string) {
 }
 function basename(path: string) { return path.replaceAll("\\", "/").split("/").filter(Boolean).at(-1) ?? path; }
 
-export function importDecisionsSearchText(evidence: Record<string, unknown>, importedPaths: readonly string[] = []) {
-  const result = decisions(evidence, importedPaths);
-  return [...result.imported, ...result.alreadyOwned, ...result.skipped.map((item) => `${item.path} ${reasonLabel(item.reason)} ${item.detail ?? ""}`)].join(" ");
-}
-
 export default function ImportDecisionsDetails({ evidence, importedPaths = [] }: {
   evidence: Record<string, unknown>; importedPaths?: readonly string[];
 }) {
