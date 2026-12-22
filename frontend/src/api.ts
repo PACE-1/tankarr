@@ -341,7 +341,7 @@ export const api = {
   readerLink: (id: string) =>
     request<ReaderLink>(`/api/manga/${encodeURIComponent(id)}/reader-link`),
   readerBookmarks: () => request<ReaderBookmark[]>("/api/reader/bookmarks"),
-  readerIndex: () => request<{total:number; indexed:number; single:number; pending:number; review:{id:string; series:string; volume:string; suggested:boolean; worker?: "ocr" | "vision" | null}[]}>("/api/reader/index"),
+  readerIndex: () => request<{total:number; indexed:number; single:number; pending:number; review:{id:string; series:string; volume:string; suggested:boolean; worker?: "ocr" | "vision" | "text" | null}[]}>("/api/reader/index"),
   replaceReaderIndex: (id:string, revision:string, sections:[string, number][], single:boolean) =>
     request<{ok:boolean}>(`/api/reader/books/${encodeURIComponent(id)}/index`,
       {method:"PUT", body:JSON.stringify({revision,sections,single})}),

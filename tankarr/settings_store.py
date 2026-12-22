@@ -152,6 +152,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "reader_auto_index": SettingSpec("bool"),
     "reader_index_workers": SettingSpec("bool"),
     "reader_confirm_ocr": SettingSpec("bool"),
+    "reader_page_ocr": SettingSpec("bool"),
     "reader_vision_url": SettingSpec("optional_str", max_length=300),
     "reader_vision_model": SettingSpec("str", min_length=1, max_length=130),
     "reader_confirm_vision": SettingSpec("bool"),

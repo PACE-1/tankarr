@@ -68,7 +68,7 @@ def metadata_index_hook(directory, row):
         return None
     if entry.get("release_id", row["id"]) != row["id"]:
         return None
-    if entry.get("source") != "single" and not navigation(
+    if entry.get("source") not in ("single", "excluded") and not navigation(
         row, entries, entry.get("pages")
     ):
         return None

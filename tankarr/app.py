@@ -155,6 +155,7 @@ from tankarr.read_model_cache import (
 )
 from tankarr.reader_discovery import discover_reader as discover_local_reader
 from tankarr.reader_scan import run_indexer
+from tankarr.reader_text_index import ReaderText
 from tankarr.reader_vision import ReaderVision, register_reader_vision_routes
 from tankarr.readers import READER_LABELS, effective_reader_kind, resolve_reader_link
 from tankarr.readonly_catalogue import match_catalogue
@@ -546,6 +547,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     load_metadata_secret_overrides(settings)
     database = Database(settings.database_path)
     reader_vision = ReaderVision(settings, database)
+    reader_text = ReaderText(settings, database)
     database.initialize(before_migration=lambda: create_pre_migration_backup(settings))
     apply_setting_overrides(settings, database)
     ensure_login(settings)
@@ -2331,6 +2333,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     asyncio.create_task(
                         reader_vision.run(initialization_task),
                         name="tankarr-vision-index",
+                    ),
+                    asyncio.create_task(
+                        reader_text.run(initialization_task),
+                        name="tankarr-text-index",
                     ),
                     asyncio.create_task(library_maintenance_loop()),
                     asyncio.create_task(
@@ -6433,6 +6439,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
     register_native_reader_routes(app, settings, database)
+    reader_text.queue = app.state.reader_workers
+    app.state.reader_workers.local = reader_text
     register_reader_vision_routes(app, reader_vision)
     assembler = register_assemble_routes(app, database, service)
     assembly_batch = BookAssemblyBatch(

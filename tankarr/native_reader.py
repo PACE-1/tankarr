@@ -22,7 +22,12 @@ from starlette.concurrency import run_in_threadpool
 
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
-from tankarr.reader_index import alternate_ids, indexes, navigation
+from tankarr.reader_index import (
+    alternate_ids,
+    indexes,
+    navigation,
+    without_chapters,
+)
 from tankarr.reading_direction import infer_reading_direction
 from tankarr.series_form import _is_webtoon
 
@@ -383,6 +388,7 @@ def register_native_reader_routes(
     from tankarr.reader_workers import ReviewQueue
 
     workers = ReviewQueue(settings, database)
+    app.state.reader_workers = workers
 
     @app.post("/api/reader/index/claim")
     def claim_review(payload: dict):
@@ -405,7 +411,7 @@ def register_native_reader_routes(
             entry = entries.get(row["library_sha256"])
             if navigation(row, entries):
                 indexed += 1
-            elif isinstance(entry, dict) and entry.get("source") == "single":
+            elif without_chapters(row, entries):
                 skipped += 1
             elif isinstance(entry, dict) and entry.get("source") == "review":
                 review.append(
@@ -445,6 +451,8 @@ def register_native_reader_routes(
         entry = {"release_id": release_id, "pages": len(pages), "sections": sections}
         if sections == [] and payload.get("single") is True:
             result = {"source": "single"}
+        elif sections == [] and payload.get("excluded") is True:
+            result = {"source": "excluded"}
         elif navigation(release, {digest: entry}, len(pages)):
             result = {"source": "manual", "sections": sections}
         else:

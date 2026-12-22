@@ -718,6 +718,13 @@ const SECTIONS: SectionDef[] = [
         kind: "boolean",
       },
       {
+        key: "reader_page_ocr",
+        label: msg("Read every page of unresolved volumes"),
+        hint: msg("When the contents page is not enough, read the printed text of the whole volume in the background and propose an index to confirm in the Reader. Uses one processor core. Waits while a page text worker is active."),
+        kind: "boolean",
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
+      },
+      {
         key: "reader_index_workers",
         label: msg("External chapter review workers"),
         hint: msg("Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader."),
@@ -726,9 +733,9 @@ const SECTIONS: SectionDef[] = [
       {
         key: "reader_confirm_ocr",
         label: msg("Publish confirmed OCR matches"),
-        hint: msg("With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review."),
+        hint: msg("Publish an index without asking when the printed text of the whole volume confirms every chapter and page. Off keeps it as a proposal in the Reader. AI results still require review."),
         kind: "boolean",
-        visibleWhen: { key: "reader_index_workers", equals: "true" },
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
       },
       {
         key: "reader_vision_url",
@@ -2036,7 +2043,7 @@ function ChapterQueue() {
       {queue.review.length > 0 && <>
         <input type="search" aria-label={t("Search series")} placeholder={t("Search series")} value={query} onChange={e => setQuery(e.target.value)} />
         <ul>{matches.slice(0,limit).map(r => <li key={r.id}>
-          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.worker === "vision" ? " · AI" : r.worker === "ocr" || r.suggested ? " · OCR" : ""}{r.worker && !r.suggested ? " · " + t("No proposal") : ""}</a>
+          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.worker === "vision" ? " · AI" : r.worker === "ocr" || r.worker === "text" || r.suggested ? " · OCR" : ""}{r.worker && !r.suggested ? " · " + t("No proposal") : ""}</a>
         </li>)}</ul>
         {matches.length > limit && <button className="btn btn-small" type="button" onClick={() => setLimit(n => n+25)}>{t("Show more")}</button>}
       </>}

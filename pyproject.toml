@@ -50,6 +50,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Reads the text of whole volumes for chapter indexes. The container includes it.
+ocr = [
+  "onnxruntime>=1.22,<2",
+  "rapidocr>=3.10,<3.11",
+]
 dev = [
   "joserfc>=1.6,<2",
   "numpy>=2,<3",

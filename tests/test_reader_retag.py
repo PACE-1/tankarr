@@ -14,6 +14,7 @@ from tankarr.reader_scan import metadata_index_hook, persist
         "manual",
         "legacy_index",
         "single",
+        "excluded",
         "review",
         "stale",
         "different",
@@ -37,7 +38,7 @@ def test_retag_requires_the_same_archive_and_verified_decision(tmp_path, case):
         "downloaded": True,
     }
     entry = {"source": "manual", "sections": [["1", 0], ["2", 1]]}
-    if case in ("review", "single"):
+    if case in ("review", "single", "excluded"):
         entry = {"source": case}
     if case == "count":
         row["pages"] = 3
@@ -65,7 +66,7 @@ def test_retag_requires_the_same_archive_and_verified_decision(tmp_path, case):
     new = sha256(path)
     assert new != old
     saved = indexes(tmp_path)
-    if case in ("manual", "single"):
+    if case in ("manual", "single", "excluded"):
         assert saved[new] == saved[old]
     elif case == "legacy_index":
         assert saved[new] == {**entry, "release_id": row["id"]}

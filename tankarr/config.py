@@ -344,6 +344,8 @@ class Settings(BaseSettings):
     reader_auto_index: bool = False
     reader_index_workers: bool = False
     reader_confirm_ocr: bool = False
+    # Volumes the first scan cannot settle: read all their pages on this host.
+    reader_page_ocr: bool = True
     # Second pass by a vision model on the local network. Pages go nowhere else.
     reader_vision_url: str | None = None
     reader_vision_model: str = "qwen3-vl:4b-instruct"

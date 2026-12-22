@@ -35,6 +35,16 @@ def indexes(directory: Path) -> dict:
     }
 
 
+def without_chapters(release: dict[str, Any], entries: dict) -> bool:
+    """A book somebody marked: it has no chapters, or it is left out on purpose."""
+    entry = entries.get(release.get("library_sha256"))
+    return (
+        isinstance(entry, dict)
+        and entry.get("source") in ("single", "excluded")
+        and entry.get("release_id") == release["id"]
+    )
+
+
 def alternate_ids(releases, entries):
     owned = {
         r["id"]: r for r in releases if r.get("downloaded") and r.get("library_path")

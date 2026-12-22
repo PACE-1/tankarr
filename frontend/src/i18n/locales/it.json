@@ -1,6 +1,9 @@
 {
+  "Read every page of unresolved volumes": "Leggi tutte le pagine dei volumi irrisolti",
+  "When the contents page is not enough, read the printed text of the whole volume in the background and propose an index to confirm in the Reader. Uses one processor core. Waits while a page text worker is active.": "Quando il sommario non basta, legge in background il testo stampato di tutto il volume e propone un indice da confermare nel Reader. Usa un solo core del processore. Resta in attesa finché è attivo un worker per il testo delle pagine.",
+  "Add a chapter index in the Reader, or mark as having no chapters: {numbers}.": "Aggiungi l’indice dei capitoli nel Reader, oppure segna come senza capitoli: {numbers}.",
   "Publish confirmed OCR matches": "Pubblica le conferme OCR",
-  "With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review.": "Con indicizzazione automatica e worker autorizzati attivi, pubblica un solo titolo mancante se la scansione OCR completa conferma tutti i capitoli e le pagine. Le proposte AI richiedono sempre la revisione.",
+  "Publish an index without asking when the printed text of the whole volume confirms every chapter and page. Off keeps it as a proposal in the Reader. AI results still require review.": "Pubblica l’indice senza chiedere quando il testo stampato di tutto il volume conferma ogni capitolo e ogni pagina. Se disattivato, l’indice resta una proposta nel Reader. I risultati dell’AI richiedono sempre una verifica.",
   "External chapter review workers": "Worker esterni per la revisione dei capitoli",
   "Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader.": "Consenti ai worker autorizzati di controllare i volumi incerti. Richiede indicizzazione automatica e un worker in esecuzione. Conferma le proposte nel Reader.",
   "No proposal": "Nessuna proposta",
