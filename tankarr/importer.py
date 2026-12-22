@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 from tankarr.archive import (
     IMAGE_SUFFIXES,
+    is_junk_name,
+    is_page_name,
     package_cbz_validated,
     publish_without_overwrite,
     sha256,
@@ -64,6 +66,8 @@ ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf", ".epub"}
 logger = logging.getLogger(__name__)
 RAR_SUFFIXES = {".cbr", ".rar"}
 PDF_SUFFIXES = {".pdf"}
+# Files kept next to books. They are neither books nor worth reporting.
+SIDECAR_SUFFIXES = frozenset({".xml", ".nfo", ".json", ".txt", ".md", ".opf", ".db"})
 MIN_FOLDER_IMAGES = 3
 MAX_UPLOAD_FILE_BYTES = 16 * 1024 * 1024 * 1024
 UPLOAD_WRITE_BUFFER_BYTES = 4 * 1024 * 1024
@@ -429,12 +433,7 @@ def infer_numbered_name(stem: str) -> tuple[str, str | None, str | None]:
 def _zip_image_count(path: Path) -> int:
     try:
         with zipfile.ZipFile(path) as archive:
-            return sum(
-                1
-                for name in archive.namelist()
-                if Path(name).suffix.lower() in IMAGE_SUFFIXES
-                and not name.startswith("__MACOSX")
-            )
+            return sum(1 for name in archive.namelist() if is_page_name(name))
     except (OSError, zipfile.BadZipFile):
         return 0
 
@@ -443,7 +442,7 @@ def _rar_image_count(path: Path) -> int:
     names = _rar_list(path)
     if names is None:
         return -1
-    return sum(1 for name in names if Path(name).suffix.lower() in IMAGE_SUFFIXES)
+    return sum(1 for name in names if is_page_name(name))
 
 
 def _directory_has_book_entries(directory: Path) -> bool:
@@ -466,6 +465,54 @@ def _directory_has_book_entries(directory: Path) -> bool:
     return False
 
 
+def looks_like_page_run(images: list[Path]) -> bool:
+    """Whether images are mostly numbered, as pages are and artwork is not."""
+
+    numbered = sum(1 for image in images if re.search(r"\d", image.stem))
+    return len(images) >= MIN_FOLDER_IMAGES and numbered * 2 > len(images)
+
+
+def _is_bonus_folder(directory: Path, pages: int) -> bool:
+    """Whether a child of a book folder is bonus material, not a book.
+
+    A numbered name, an archive or as many images as the book itself mean the
+    child is a book of its own.
+    """
+
+    if CHAPTER_DIR_PATTERN.match(directory.name) or VOLUME_DIR_PATTERN.match(
+        directory.name
+    ):
+        return False
+    _base, volume, chapter = infer_numbered_name(directory.name)
+    if volume is not None or chapter is not None:
+        return False
+    try:
+        names = [entry.name for entry in directory.iterdir() if entry.is_file()]
+    except OSError:
+        return False
+    return (
+        not any(Path(name).suffix.lower() in ARCHIVE_SUFFIXES for name in names)
+        and sum(1 for name in names if is_page_name(name)) < pages
+    )
+
+
+def ignored_subfolders(directory: Path) -> list[Path]:
+    """Child folders of a loose-page book that hold files left out of it."""
+
+    return [
+        child
+        for child in sorted(directory.iterdir(), key=lambda p: natural_key(p.name))
+        if child.is_dir()
+        and not child.is_symlink()
+        and not is_junk_name(child.name)
+        and any(
+            Path(name).suffix.lower() in ARCHIVE_SUFFIXES or is_page_name(name)
+            for _parent, _folders, names in os.walk(child)
+            for name in names
+        )
+    ]
+
+
 def direct_folder_book_images(directory: Path) -> list[Path]:
     """Return direct page images when a directory is a loose-page image book.
 
@@ -473,7 +520,8 @@ def direct_folder_book_images(directory: Path) -> list[Path]:
     with per-book ``.jpg`` sidecar covers) or child book folders (for example
     chapter directories alongside series artwork) is a container folder rather
     than a single image book. Returning an empty list lets the walker descend
-    into it instead of swallowing the books inside.
+    into it instead of swallowing the books inside. Numbered pages next to a
+    smaller, unnumbered folder such as ``extras`` are still a book.
     """
     try:
         entries = list(directory.iterdir())
@@ -482,7 +530,7 @@ def direct_folder_book_images(directory: Path) -> list[Path]:
     images: list[Path] = []
     subdirs: list[Path] = []
     for entry in entries:
-        if entry.name.startswith(".") or entry.is_symlink():
+        if is_junk_name(entry.name) or entry.is_symlink():
             continue
         if entry.is_dir():
             subdirs.append(entry)
@@ -496,7 +544,12 @@ def direct_folder_book_images(directory: Path) -> list[Path]:
             images.append(entry)
     if len(images) < MIN_FOLDER_IMAGES:
         return []
-    if any(_directory_has_book_entries(sub) for sub in subdirs):
+    page_run = looks_like_page_run(images)
+    if any(
+        _directory_has_book_entries(sub)
+        and not (page_run and _is_bonus_folder(sub, len(images)))
+        for sub in subdirs
+    ):
         return []
     return images
 
@@ -824,10 +877,17 @@ class LibraryImporter:
     ) -> None:
         try:
             children = sorted(directory.iterdir(), key=lambda p: natural_key(p.name))
-        except OSError:
+        except OSError as exc:
+            skipped.append(
+                {
+                    "path": str(directory.relative_to(root)),
+                    "reason": f"Folder cannot be read: {exc.strerror or exc}",
+                }
+            )
             return
+        loose_images = 0
         for child in children:
-            if child.name.startswith("."):
+            if is_junk_name(child.name):
                 continue
             if child.is_symlink():
                 skipped.append(
@@ -842,11 +902,28 @@ class LibraryImporter:
                 direct_images = direct_folder_book_images(child)
                 if direct_images:
                     items.append(self._folder_item(child, relative, len(direct_images)))
+                    skipped.extend(
+                        {
+                            "path": str(folder.relative_to(root)),
+                            "reason": "Folder inside a book; its files are not imported",
+                        }
+                        for folder in ignored_subfolders(child)
+                    )
                 else:
                     self._walk(child, root, items, skipped)
                 continue
             suffix = child.suffix.lower()
+            if suffix in IMAGE_SUFFIXES:
+                loose_images += 1
+                continue
             if suffix not in ARCHIVE_SUFFIXES:
+                if suffix not in SIDECAR_SUFFIXES:
+                    skipped.append(
+                        {
+                            "path": relative,
+                            "reason": f"Unsupported format: {suffix or 'no extension'}",
+                        }
+                    )
                 continue
             if suffix in PDF_SUFFIXES:
                 images = _pdf_page_count(child)
@@ -887,6 +964,17 @@ class LibraryImporter:
                 )
                 continue
             items.append(self._archive_item(child, relative, images))
+        if loose_images:
+            skipped.append(
+                {
+                    "path": str(directory.relative_to(root)),
+                    "reason": (
+                        f"Loose images not imported: {loose_images}. Pages need a "
+                        f"folder of their own with at least {MIN_FOLDER_IMAGES} "
+                        "images and no other books"
+                    ),
+                }
+            )
 
     @staticmethod
     def _folder_item(path: Path, relative: str, images: int) -> dict[str, Any]:
@@ -1398,7 +1486,7 @@ class LibraryImporter:
                 (
                     entry
                     for entry in source.iterdir()
-                    if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
+                    if entry.is_file() and is_page_name(entry.name)
                 ),
                 key=lambda entry: natural_key(entry.name),
             )
@@ -1433,10 +1521,7 @@ class LibraryImporter:
                     (
                         entry
                         for entry in archive.infolist()
-                        if not entry.is_dir()
-                        and Path(entry.filename).suffix.lower() in IMAGE_SUFFIXES
-                        and not entry.filename.startswith("__MACOSX")
-                        and not Path(entry.filename).name.startswith(".")
+                        if not entry.is_dir() and is_page_name(entry.filename)
                     ),
                     key=lambda entry: archive_page_key(entry.filename),
                 )
@@ -1496,11 +1581,7 @@ class LibraryImporter:
             if not isinstance(entry, dict):
                 continue
             name = str(entry.get("XADFileName") or "")
-            if (
-                Path(name).suffix.casefold() not in IMAGE_SUFFIXES
-                or name.startswith("__MACOSX")
-                or Path(name).name.startswith(".")
-            ):
+            if not is_page_name(name):
                 continue
             size = entry.get("XADFileSize")
             crc = entry.get("RARCRC32")
@@ -1519,10 +1600,7 @@ class LibraryImporter:
                 (
                     entry
                     for entry in archive.infolist()
-                    if not entry.is_dir()
-                    and Path(entry.filename).suffix.lower() in IMAGE_SUFFIXES
-                    and not entry.filename.startswith("__MACOSX")
-                    and not Path(entry.filename).name.startswith(".")
+                    if not entry.is_dir() and is_page_name(entry.filename)
                 ),
                 key=lambda entry: archive_page_key(entry.filename),
             )
@@ -2376,7 +2454,7 @@ class LibraryImporter:
                 (
                     entry
                     for entry in source.iterdir()
-                    if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
+                    if entry.is_file() and is_page_name(entry.name)
                 ),
                 key=lambda entry: natural_key(entry.name),
             )
@@ -2405,7 +2483,8 @@ class LibraryImporter:
                 (
                     entry
                     for entry in extracted.rglob("*")
-                    if entry.is_file() and entry.suffix.lower() in IMAGE_SUFFIXES
+                    if entry.is_file()
+                    and is_page_name(str(entry.relative_to(extracted)))
                 ),
                 key=lambda entry: archive_page_key(str(entry.relative_to(extracted))),
             )
@@ -2415,10 +2494,7 @@ class LibraryImporter:
                 (
                     item
                     for item in archive.infolist()
-                    if not item.is_dir()
-                    and Path(item.filename).suffix.lower() in IMAGE_SUFFIXES
-                    and not item.filename.startswith("__MACOSX")
-                    and not Path(item.filename).name.startswith(".")
+                    if not item.is_dir() and is_page_name(item.filename)
                 ),
                 key=lambda item: archive_page_key(item.filename),
             )

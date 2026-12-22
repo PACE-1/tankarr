@@ -13,7 +13,8 @@ from PIL import Image
 
 from tankarr.app import create_app
 from tankarr.config import Settings
-from tankarr.epub import EpubUnsupportedError, epub_page_count
+from tankarr.epub import EpubUnsupportedError, epub_page_count, extract_epub_pages
+from tankarr.import_limits import ImportLimitError, ImportLimits
 from tankarr.importer import LibraryImporter
 from tests.test_importer import (
     provision_library_identity,
@@ -377,3 +378,65 @@ def test_readonly_libraries_still_report_epub_as_unsupported(tmp_path: Path):
                 "reason": "Unsupported format: .epub",
             }
         ]
+
+
+def _damage_epub(path: Path, damage: str) -> None:
+    page = '<html xmlns="http://www.w3.org/1999/xhtml"><body>{}</body></html>'
+    templates = {
+        "encoding": '<?xml version="1.0" encoding="Shift_JIS"?>' + page.format(""),
+        "image address": page.format('<img src="//[x"/>'),
+        "nesting": page.format("<div>" * 3000 + "</div>" * 3000),
+    }
+    _write_epub(
+        path,
+        pages=[("p1", "01.png", _png_bytes((1, 2, 3)))],
+        xhtml_templates={"p1": templates[damage]} if damage in templates else None,
+    )
+    with zipfile.ZipFile(path) as archive:
+        members = {item.filename: archive.read(item) for item in archive.infolist()}
+    name = next(item for item in members if item.endswith("p1.xhtml"))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member, content in members.items():
+            archive.writestr(member, content)
+        info = archive.getinfo(name)
+    data = bytearray(path.read_bytes())
+    if damage == "compressed data":
+        start = info.header_offset + 30 + len(name.encode())
+        data[start : start + info.compress_size] = b"\xff" * info.compress_size
+    elif damage == "encrypted member":
+        central = data.rindex(name.encode()) - 46
+        data[central + 8] |= 1
+        data[info.header_offset + 6] |= 1
+    path.write_bytes(data)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["encoding", "image address", "nesting", "compressed data", "encrypted member"],
+)
+def test_a_malformed_epub_is_skipped_and_the_scan_continues(
+    tmp_path: Path, damage: str
+):
+    _damage_epub(tmp_path / "Broken v01.epub", damage)
+    good = [("p1", "01.png", _png_bytes((1, 2, 3)))]
+    _write_epub(tmp_path / "Good v02.epub", pages=good)
+
+    scan = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)
+
+    assert [item["path"] for group in scan["groups"] for item in group["items"]] == [
+        "Good v02.epub"
+    ]
+    assert scan["skipped"] == [
+        {
+            "path": "Broken v01.epub",
+            "reason": "EPUB archive is unreadable or invalid",
+        }
+    ]
+
+
+def test_an_import_limit_is_not_reported_as_a_damaged_epub(tmp_path: Path):
+    pages = [(f"p{n}", f"{n}.png", _png_bytes((n, 2, 3))) for n in (1, 2)]
+    source = _write_epub(tmp_path / "Good v01.epub", pages=pages)
+
+    with pytest.raises(ImportLimitError, match="1-page safety limit"):
+        extract_epub_pages(source, tmp_path / "pages", limits=ImportLimits(pages=1))

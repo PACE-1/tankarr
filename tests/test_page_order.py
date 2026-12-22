@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from tankarr.importer import LibraryImporter
 from tankarr.page_order import restore_cover_first
@@ -117,3 +117,54 @@ def test_import_keeps_order_when_artwork_is_library_derived_or_unproven(
             if name.endswith(".png")
         ]
     assert actual == expected
+
+
+def _picture(path: Path, *, offset: int = 0, paper: int = 235) -> None:
+    """A pale cover: some line art and a title on light paper."""
+
+    image = Image.new("RGB", (400, 600), (paper, paper, paper - 5))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((60 + offset, 40, 340 + offset, 110), fill=(150, 40, 40))
+    draw.ellipse((120 + offset, 220, 300 + offset, 520), fill=(90, 100, 140))
+    image.save(path)
+
+
+def _pale_volume(root: Path) -> tuple[list[Path], Path]:
+    cover = root / "cover.png"
+    _picture(cover)
+    pages = []
+    for number in range(1, 26):
+        path = root / f"{number:04d}.png"
+        shade = 0 if number == 1 else 255
+        Image.new("RGB", (400, 600), (shade, shade, shade)).save(path)
+        pages.append(path)
+    return pages, cover
+
+
+@pytest.mark.parametrize("plain_cover", [False, True])
+def test_a_blank_last_page_is_no_evidence_of_a_reversed_book(
+    tmp_path: Path, plain_cover: bool
+):
+    pages, cover = _pale_volume(tmp_path)
+    if plain_cover:
+        Image.new("RGB", (400, 600), (250, 248, 240)).save(cover)
+
+    assert not restore_cover_first(pages, cover)
+    assert pages[0] == tmp_path / "0001.png"
+
+
+def test_a_different_picture_on_the_last_page_is_no_evidence(tmp_path: Path):
+    pages, cover = _pale_volume(tmp_path)
+    image = Image.new("RGB", (400, 600), (240, 240, 240))
+    ImageDraw.Draw(image).rectangle((20, 400, 380, 580), fill=(60, 60, 60))
+    image.save(pages[-1])
+
+    assert not restore_cover_first(pages, cover)
+
+
+def test_a_reversed_book_with_a_pale_cover_is_restored(tmp_path: Path):
+    pages, cover = _pale_volume(tmp_path)
+    # The scan is a little off centre and darker than the catalogue image.
+    _picture(pages[-1], offset=12, paper=215)
+
+    assert restore_cover_first(pages, cover)
