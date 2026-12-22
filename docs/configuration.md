@@ -445,7 +445,7 @@ scanned and up to date.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
+| `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. When Tankarr rewrites only ComicInfo.xml, it preserves confirmed navigation and single-volume decisions if the original archive digest and page count match. External file changes still need verification. |
 | `TANKARR_READER_INDEX_WORKERS` | `false` | Settings → Reader → External chapter review workers. Allow trusted workers to propose chapters for unresolved volumes. Requires automatic indexing. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_CONFIRM_OCR` | `false` | Settings → Reader → Publish confirmed OCR matches. Requires automatic indexing and external review workers. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |

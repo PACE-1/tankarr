@@ -8,6 +8,7 @@ import shutil
 import sys
 import uuid
 import zipfile
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -84,7 +85,11 @@ def validate_cbz(path: Path) -> dict[str, Any]:
 
 
 def replace_comic_info(
-    path: Path, comic_info: bytes, *, allow_missing: bool = False
+    path: Path,
+    comic_info: bytes,
+    *,
+    allow_missing: bool = False,
+    before_replace: Callable[[str, str, int], None] | None = None,
 ) -> dict[str, Any]:
     """Atomically replace ComicInfo.xml while preserving every page payload."""
 
@@ -114,6 +119,7 @@ def replace_comic_info(
             "changed": False,
         }
 
+    original = path.stat()
     partial = path.with_name(f".{path.name}.comicinfo-{uuid.uuid4().hex}.partial")
     try:
         with (
@@ -131,6 +137,15 @@ def replace_comic_info(
                 ):
                     shutil.copyfileobj(reader, writer, length=1024 * 1024)
         after = validate_cbz(partial)
+        if before_replace is not None:
+            previous = sha256(path)
+            current = path.stat()
+            if not os.path.samestat(original, current) or (
+                original.st_mtime_ns,
+                original.st_size,
+            ) != (current.st_mtime_ns, current.st_size):
+                raise ValueError("Archive changed during metadata update")
+            before_replace(previous, after["sha256"], after["page_count"])
         with partial.open("rb") as handle:
             os.fsync(handle.fileno())
         os.replace(partial, path)
