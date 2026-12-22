@@ -13,6 +13,8 @@ import re
 import stat
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -20,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 from PIL import Image, UnidentifiedImageError
 
 from tankarr.archive import IMAGE_SUFFIXES
-from tankarr.import_limits import ImportLimits, check_page_geometry
+from tankarr.import_limits import ImportLimitError, ImportLimits, check_page_geometry
 
 EPUB_SUFFIXES = {".epub"}
 
@@ -56,6 +58,22 @@ _ENTITY_DECL_RE = re.compile(rb"<!\s*ENTITY\b", re.IGNORECASE)
 
 class EpubUnsupportedError(ValueError):
     """Raised when an EPUB cannot be imported as a fixed-layout image book."""
+
+
+@contextmanager
+def _damage_as_unsupported() -> Iterator[None]:
+    """Report anything a damaged EPUB makes a decoder raise as unsupported.
+
+    zipfile, zlib, expat and urllib each raise their own errors for malformed
+    input, and one bad file must not stop the scan of the others.
+    """
+
+    try:
+        yield
+    except (EpubUnsupportedError, ImportLimitError):
+        raise
+    except Exception as exc:
+        raise EpubUnsupportedError("EPUB archive is unreadable or invalid") from exc
 
 
 def _local_name(tag: str) -> str:
@@ -397,6 +415,7 @@ def _inspect_spine_document(raw: bytes) -> list[str]:
     return _inspect_xml_page(root)
 
 
+@_damage_as_unsupported()
 def epub_spine_image_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     """Resolve every linear OPF spine item to its single image ZipInfo in order."""
     members = _build_member_index(archive)
@@ -514,15 +533,11 @@ def epub_spine_image_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return pages
 
 
+@_damage_as_unsupported()
 def epub_page_count(path: Path) -> int:
     """Validate an EPUB and return its fixed-layout image page count."""
-    try:
-        with zipfile.ZipFile(path) as archive:
-            return len(epub_spine_image_members(archive))
-    except EpubUnsupportedError:
-        raise
-    except (OSError, zipfile.BadZipFile) as exc:
-        raise EpubUnsupportedError("EPUB archive is unreadable or invalid") from exc
+    with zipfile.ZipFile(path) as archive:
+        return len(epub_spine_image_members(archive))
 
 
 def epub_page_signature(path: Path) -> tuple[tuple[int, int], ...]:
@@ -535,36 +550,32 @@ def epub_page_signature(path: Path) -> tuple[tuple[int, int], ...]:
         return ()
 
 
+@_damage_as_unsupported()
 def extract_epub_pages(
     source: Path, target: Path, *, limits: ImportLimits
 ) -> list[Path]:
     """Extract fixed-layout EPUB images in exact OPF spine order into target."""
     target.mkdir(parents=True, exist_ok=True)
-    try:
-        with zipfile.ZipFile(source) as archive:
-            members = epub_spine_image_members(archive)
-            limits.check(sum(item.file_size for item in members), len(members), target)
-            pages: list[Path] = []
-            total = 0
-            for index, item in enumerate(members, start=1):
-                suffix = Path(item.filename).suffix.lower()
-                page = target / f"{index:04d}{suffix}"
-                with archive.open(item) as member, page.open("wb") as handle:
-                    while chunk := member.read(1024 * 1024):
-                        total += len(chunk)
-                        limits.check(total, index, target, reserve_output=False)
-                        handle.write(chunk)
-                check_page_geometry(page)
-                try:
-                    with Image.open(page) as img:
-                        img.verify()
-                except (UnidentifiedImageError, OSError) as exc:
-                    raise EpubUnsupportedError(
-                        f"EPUB page {index} is corrupt or unreadable"
-                    ) from exc
-                pages.append(page)
-            return pages
-    except EpubUnsupportedError:
-        raise
-    except (OSError, zipfile.BadZipFile) as exc:
-        raise EpubUnsupportedError("EPUB archive is unreadable or invalid") from exc
+    with zipfile.ZipFile(source) as archive:
+        members = epub_spine_image_members(archive)
+        limits.check(sum(item.file_size for item in members), len(members), target)
+        pages: list[Path] = []
+        total = 0
+        for index, item in enumerate(members, start=1):
+            suffix = Path(item.filename).suffix.lower()
+            page = target / f"{index:04d}{suffix}"
+            with archive.open(item) as member, page.open("wb") as handle:
+                while chunk := member.read(1024 * 1024):
+                    total += len(chunk)
+                    limits.check(total, index, target, reserve_output=False)
+                    handle.write(chunk)
+            check_page_geometry(page)
+            try:
+                with Image.open(page) as img:
+                    img.verify()
+            except (UnidentifiedImageError, OSError) as exc:
+                raise EpubUnsupportedError(
+                    f"EPUB page {index} is corrupt or unreadable"
+                ) from exc
+            pages.append(page)
+        return pages

@@ -19,11 +19,13 @@ from tankarr.config import Settings
 from tankarr.database import Database
 from tankarr.importer import (
     LibraryImporter,
+    _rar_image_count,
     infer_numbered_name,
     natural_key,
     split_author_title,
 )
 from tankarr.naming import final_library_path
+from tankarr.native_reader import archive_page_names
 from tankarr.service import (
     ExternalImportConflict,
     TankarrService,
@@ -1750,3 +1752,99 @@ def test_scan_ignores_sidecar_images_next_to_archives_and_keeps_leaf_folders(tmp
         (item["kind"], item["chapter"], item["images"])
         for item in by_title["Leaf Series"]
     ] == [("folder", "01", 4)]
+
+
+def _write_pages(directory: Path, count: int, name: str = "{:03d}.png") -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for index in range(1, count + 1):
+        (directory / name.format(index)).write_bytes(PNG)
+
+
+def test_a_book_folder_with_an_extras_folder_is_still_listed(tmp_path):
+    _write_pages(tmp_path / "Saga" / "Vol 1", 6)
+    _write_pages(tmp_path / "Saga" / "Vol 1" / "extras", 3)
+
+    scan = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)
+
+    items = [item for group in scan["groups"] for item in group["items"]]
+    assert [(item["path"], item["images"]) for item in items] == [("Saga/Vol 1", 6)]
+    assert scan["skipped"] == [
+        {
+            "path": "Saga/Vol 1/extras",
+            "reason": "Folder inside a book; its files are not imported",
+        }
+    ]
+
+
+@pytest.mark.parametrize("child,pages", [("Chapter 01", 3), ("Prologue", 8)])
+def test_a_child_folder_that_is_a_book_keeps_its_parent_a_container(
+    tmp_path, child, pages
+):
+    _write_pages(tmp_path / "Saga", 6)
+    _write_pages(tmp_path / "Saga" / child, pages)
+
+    scan = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)
+
+    items = [item for group in scan["groups"] for item in group["items"]]
+    assert [item["path"] for item in items] == [f"Saga/{child}"]
+    # The images left beside it are not dropped in silence.
+    assert [item["path"] for item in scan["skipped"]] == ["Saga"]
+    assert "Loose images not imported: 6" in scan["skipped"][0]["reason"]
+
+
+def test_scan_reports_every_file_it_leaves_out(tmp_path):
+    _write_pages(tmp_path / "Short", 2)
+    (tmp_path / "Saga v01.cb7").write_bytes(b"7z")
+    (tmp_path / "Saga v02.cbz").write_bytes(b"damaged")
+    (tmp_path / "info.nfo").write_text("notes")
+
+    scan = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)
+
+    assert scan["groups"] == []
+    reasons = {item["path"]: item["reason"] for item in scan["skipped"]}
+    assert reasons.pop("Short").startswith("Loose images not imported: 2.")
+    assert reasons == {
+        "Saga v01.cb7": "Unsupported format: .cb7",
+        "Saga v02.cbz": "No images found in archive",
+    }
+
+
+def test_system_metadata_files_are_never_pages(tmp_path, monkeypatch):
+    importer = LibraryImporter.__new__(LibraryImporter)
+    importer.settings = Settings(data_dir=tmp_path / "data")
+    junk = ["._001.png", "__MACOSX/._001.png", "book/._002.png", "@eaDir/001.png"]
+
+    folder = tmp_path / "in" / "Saga" / "Vol 1"
+    _write_pages(folder, 3)
+    (folder / "._001.png").write_bytes(b"\x00\x05\x16\x07")
+    _write_pages(folder / "@eaDir", 4)
+    assert len(importer._extract_pages(folder, tmp_path / "folder-pages")) == 3
+
+    archive_path = tmp_path / "in" / "Saga v02.cbz"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for name in ["book/001.png", "book/002.png", *junk]:
+            archive.writestr(name, PNG)
+    assert len(importer._extract_pages(archive_path, tmp_path / "zip-pages")) == 2
+    with zipfile.ZipFile(archive_path) as archive:
+        assert archive_page_names(archive) == ("book/001.png", "book/002.png")
+
+    scan = importer._scan_root(tmp_path / "in")
+    assert {
+        item["path"]: item["images"]
+        for group in scan["groups"]
+        for item in group["items"]
+    } == {"Saga/Vol 1": 3, "Saga v02.cbz": 2}
+    assert scan["skipped"] == []
+
+    def unpack(_source, target, **_kwargs):
+        for name in ["001.png", *junk]:
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            (target / name).write_bytes(PNG)
+
+    monkeypatch.setattr("tankarr.importer._rar_extract", unpack)
+    monkeypatch.setattr("tankarr.importer._rar_list", lambda _path: ["001.png", *junk])
+    rar = tmp_path / "rar" / "Saga v03.cbr"
+    rar.parent.mkdir()
+    rar.write_bytes(b"Rar!")
+    assert len(importer._extract_pages(rar, rar.parent / "pages")) == 1
+    assert _rar_image_count(rar) == 1

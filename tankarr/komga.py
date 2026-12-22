@@ -108,7 +108,7 @@ class KomgaClient:
             )
         matched: dict[str, dict[str, Any]] = {}
         for book in books:
-            raw_url = unquote(urlparse(str(book.get("url") or "")).path)
+            raw_url = self._normal_catalogue_path(str(book.get("url") or ""))
             try:
                 relative = PurePosixPath(raw_url).relative_to(root).as_posix()
             except ValueError:

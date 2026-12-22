@@ -128,6 +128,32 @@ async def test_catalogue_lookup_can_use_hidden_docker_route_with_one_public_url(
 
 @pytest.mark.asyncio
 @respx.mock
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "Steins;Gate (Author)/Steins;Gate - v001 [en].cbz",
+        "Agent #1 (Author)/Agent #1 - v001 [en].cbz",
+        "Who? (Author)/Who? - v001 [en].cbz",
+    ],
+)
+async def test_catalogue_matches_paths_with_url_punctuation(relative: str):
+    respx.get(f"{BASE_URL}/api/v1/libraries").mock(
+        return_value=Response(200, json=[library()])
+    )
+    respx.post(f"{BASE_URL}/api/v1/books/list").mock(
+        return_value=page(
+            {"id": "book", "seriesId": "series", "url": f"/comics/{relative}"}
+        )
+    )
+    respx.post(f"{BASE_URL}/api/v1/series/list").mock(return_value=page())
+
+    result = await KomgaClient(settings()).catalogue_for_paths([relative])
+
+    assert result["books"][relative]["id"] == "book"
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_scan_enforces_hashing_and_disables_automatic_empty_trash():
     respx.get(f"{BASE_URL}/api/v1/libraries").mock(
         return_value=Response(

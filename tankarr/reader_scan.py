@@ -9,11 +9,13 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree
 
+from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 from tankarr.assembly_provenance import proven_assembly
@@ -21,6 +23,8 @@ from tankarr.reader_index import indexes, navigation
 
 logger = logging.getLogger(__name__)
 _writer = threading.Lock()
+# How long a book whose file cannot be reached waits for its next scan.
+UNAVAILABLE_RETRY_SECONDS = 600
 _heading = re.compile(
     r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
     re.I,
@@ -281,14 +285,25 @@ def pending(settings, database):
     ]
 
 
+def file_unavailable(exc):
+    """A missing or unreadable file, for example a dropped mount, not a damaged one."""
+    if isinstance(exc, HTTPException):
+        return exc.status_code in {404, 503}
+    # Pillow reports damaged images as OSError too, but without an errno.
+    return isinstance(exc, OSError) and exc.errno is not None
+
+
 async def run_indexer(settings, database, initialization):
     await asyncio.shield(initialization)
+    retry_at = {}
     while True:
         await asyncio.sleep(30)
         if not settings.reader_auto_index:
             continue
         try:
             rows = await asyncio.to_thread(pending, settings, database)
+            now = time.monotonic()
+            rows = [row for row in rows if retry_at.get(row["id"], now) <= now]
             for row in rows[:40]:
                 if not settings.reader_auto_index:
                     break
@@ -296,11 +311,16 @@ async def run_indexer(settings, database, initialization):
                     await asyncio.to_thread(scan, settings, database, row)
                 except InterruptedError:
                     break
-                except Exception:  # noqa: BLE001 - individual damaged archives must not block later books
+                except Exception as exc:  # noqa: BLE001 - individual damaged archives must not block later books
                     logger.warning("Chapter scan unavailable for %s", row["id"])
-                    await asyncio.to_thread(
-                        persist, settings.data_dir, row, {"source": "review"}
-                    )
+                    if file_unavailable(exc):
+                        retry_at[row["id"]] = (
+                            time.monotonic() + UNAVAILABLE_RETRY_SECONDS
+                        )
+                    else:
+                        await asyncio.to_thread(
+                            persist, settings.data_dir, row, {"source": "review"}
+                        )
                 await asyncio.sleep(2)
         except Exception:
             logger.warning("Chapter indexing deferred", exc_info=True)
