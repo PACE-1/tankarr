@@ -16,7 +16,7 @@ describes the workflow in full.
 
 ## Requirements
 
-- **Python 3.12 or newer.** CI and the Docker image use Python 3.13.
+- **Python 3.12 or newer.** CI and the Docker image use Python 3.14.
 - **Node.js 22** with npm, for the frontend.
 
 Optional tools, needed only by the features that use them:

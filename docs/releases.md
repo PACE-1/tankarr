@@ -74,6 +74,9 @@ change needs a pull request with passing checks. Release tags are immutable.
    git push origin vX.Y.Z
    ```
 
+   The tag runs the CI checks again; images and notes are published only when
+   they pass.
+
 7. **Watch the `Release` workflow.** It refuses a tag that does not match
    `__version__` or does not point at `main`, builds and pushes the images,
    then publishes the GitHub release with the tag message as its notes.
