@@ -139,6 +139,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 
 | Rule | Enforced at | Test |
 |---|---|---|
+| A replaced download is hash-checked and moved to the recycle bin | `_retire_superseded_download_locked` | `test_download_replacement.py` |
 | The new file is published before the old one is retired | S:8765-8769 | `test_download_replacement.py:37`, `:69` |
 | The manifest is durable before the first move | S:7614 | `test_deletion.py:958`, `:1003` |
 | After a database commit, files are never rolled back | S:7694 | `test_deletion.py:1136` |
@@ -157,7 +158,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 - `_locked` means "the caller holds the lock". `_reconcile_release_units` and `_relabel_reclassified_books` need it too, but have no suffix.
 - `_replacement_receipt_path(organize=True)` can move a file.
 - `_rerank_queued_jobs_locked` also cancels jobs. `mark_chapter_downloaded` also deletes queued jobs of the slot, even when only a hash changed.
-- `create_manual_download_job` is also used by the automatic source upgrade (`tankarr/monitor.py:1400`). Such jobs have origin `manual`, so re-ranking leaves them alone.
+- `create_manual_download_job` is also used by the automatic source upgrade (`tankarr/monitor.py:1400`). Such jobs have origin `upgrade`: re-ranking changes or cancels them (`_queued_upgrade_targets`), and leaves `manual` jobs alone.
 - `enqueue_manga_deletion` does not take the lock, on purpose.
 - `organize_library` returns a blocked report instead of raising. That report then blocks later changes.
 - `_library_root` may create or adopt the marker file on first use.

@@ -108,6 +108,9 @@ from tankarr.wanted_recovery import SERIES_SLOT
 
 logger = logging.getLogger(__name__)
 PRIMARY_SOURCE_FAILURE_NOTE = "tankarr:primary-source-request-failed"
+SUPERSEDED_FILE_CHANGED = (
+    "The file to replace changed after its import; it was left in the library"
+)
 
 
 class FutureMonitoringUnavailable(ValueError):
@@ -2206,14 +2209,17 @@ class TankarrService:
         replace: bool = False,
         supersedes: str | None = None,
         quality_override: bool = False,
+        origin: str = "manual",
     ) -> dict[str, Any]:
-        """Queue one release by hand.
+        """Queue one release by hand, or an automatic upgrade.
 
         ``replace`` (or an explicit ``supersedes``) names the file already in
-        the library for the same logical chapter; it is deleted only after
-        this download has itself passed every gate, never before. Measured
-        live: deleting first and refusing the replacement cost a chapter.
-        ``quality_override`` waives the length gate for this job.
+        the library for the same logical chapter; it moves to the recycle bin
+        only after this download has itself passed every gate, never before.
+        Measured live: deleting first and refusing the replacement cost a
+        chapter. ``quality_override`` waives the length gate for this job.
+        ``origin="upgrade"`` marks a job no person asked for: re-ranking may
+        change or cancel it, and it never clears a block.
         """
 
         async with self._mutation_lock:
@@ -2249,15 +2255,21 @@ class TankarrService:
                     if key == wanted:
                         supersedes = str(sibling["id"])
                         break
-            # An explicit retry is the operator's answer to a failed release:
-            # it clears the block that keeps automation away from it.
-            self.database.unblock_release(str(chapter["id"]))
+            manual = origin == "manual"
+            if not manual:
+                # An older upgrade of this slot follows the ranking first, so
+                # the slot never holds two jobs.
+                self._rerank_queued_jobs_locked(str(manga["id"]))
+            else:
+                # An explicit retry is the operator's answer to a failed release:
+                # it clears the block that keeps automation away from it.
+                self.database.unblock_release(str(chapter["id"]))
             job = self.database.create_job(
                 manga["id"],
                 chapter["id"],
                 manga["preferred_language"],
-                force=True,
-                origin="manual",
+                force=manual,
+                origin=origin,
             )
             if supersedes or quality_override:
                 job = self.database.annotate_job(
@@ -3182,6 +3194,11 @@ class TankarrService:
         replacements: dict[int, str] = {}
         manual_job_ids = self.database.manual_queued_job_ids(manga_id)
         eligible_job_ids: set[int] = set(manual_job_ids)
+        # An upgrade's slot already has a file, so it is never "missing".
+        for job_id, selected_id in self._queued_upgrade_targets(manga_id).items():
+            eligible_job_ids.add(job_id)
+            if queued.get(job_id) != selected_id:
+                replacements[job_id] = selected_id
         for candidate in self.database.preferred_missing_releases(manga_id):
             if not self.can_download_release(candidate):
                 continue
@@ -3203,6 +3220,48 @@ class TankarrService:
             changed += 1
         return changed
 
+    def _queued_upgrade_targets(self, manga_id: str) -> dict[int, str]:
+        """The release each queued automatic upgrade should fetch now.
+
+        A job that is missing from the result is no longer an upgrade: the
+        ranking changed, or the file it was to replace is gone.
+        """
+
+        jobs = [
+            self.database.get_job(job_id)
+            for job_id in self.database.queued_job_ids_with_origin(manga_id, "upgrade")
+        ]
+        if not jobs:
+            return {}
+        from tankarr.source_upgrade import series_upgrade_candidates
+
+        candidates = {
+            str(release["id"])
+            for release in series_upgrade_candidates(
+                self.database, self.settings, self.database.get_manga(manga_id)
+            )
+            if self.can_download_release(release)
+        }
+        targets: dict[int, str] = {}
+        for job in jobs:
+            chapter_id = str(job["chapter_id"])
+            try:
+                if self.database.get_chapter(chapter_id)["downloaded"]:
+                    # Already published: the job only has to finish.
+                    targets[int(job["id"])] = chapter_id
+                    continue
+                old = self.database.get_chapter(str(job["supersedes_chapter_id"]))
+            except KeyError:
+                continue
+            if not old["downloaded"]:
+                continue
+            selected = candidates.intersection(
+                self.database.slot_release_ids(manga_id, chapter_id)
+            )
+            if selected:
+                targets[int(job["id"])] = selected.pop()
+        return targets
+
     def _queued_job_is_acquisition_allowed(
         self,
         manga_id: str,
@@ -3213,6 +3272,8 @@ class TankarrService:
     ) -> bool:
         if str(origin or "automatic").casefold() == "manual":
             return True
+        if str(origin or "").casefold() == "upgrade":
+            return self._queued_upgrade_targets(manga_id).get(job_id) == chapter_id
         if any(
             self.can_download_release(candidate)
             and candidate.get("queue_status") == "queued"
@@ -8990,11 +9051,29 @@ class TankarrService:
         in the bounded blocking pool without yielding halfway through it.
         """
 
+        if supersedes_chapter_id:
+            self._assert_superseded_file_unchanged(supersedes_chapter_id)
         install_atomically(staged, destination, expected_sha256=archive_sha256)
         self._record_download(chapter_id, destination, archive_sha256)
         if supersedes_chapter_id:
             self._retire_superseded_download_locked(chapter_id, supersedes_chapter_id)
         return self._organize_imported_chapter_locked(chapter_id, archive_sha256)
+
+    def _assert_superseded_file_unchanged(self, supersedes_chapter_id: str) -> None:
+        """Refuse a replacement early when the old file is not the recorded one."""
+
+        try:
+            old = self.database.get_chapter(supersedes_chapter_id)
+        except KeyError:
+            return
+        if not old.get("downloaded") or not old.get("library_path"):
+            return
+        path = self._recorded_library_path(
+            str(old["library_path"]), self._library_root()
+        )
+        expected = self._expected_library_digest(old)
+        if expected and path.is_file() and sha256(path) != expected:
+            raise UnsafeLibraryPath(SUPERSEDED_FILE_CHANGED)
 
     def _retire_superseded_download_locked(
         self, chapter_id: str, supersedes_chapter_id: str
@@ -9057,16 +9136,17 @@ class TankarrService:
         self.database.assert_chapter_file_deletion_ready(
             manga_id, supersedes_chapter_id
         )
-        quarantine = self._stage_library_files(
-            paths, disposition="retain" if retiring_assembly else "delete"
-        )
+        expected = self._expected_library_digest(old)
+        # The old file waits in the recycle bin: a replacement that turns out
+        # worse can be undone until the retention period ends.
+        quarantine = self._stage_library_files(paths, disposition="retain")
         try:
+            if (expected or retiring_assembly) and any(
+                original.suffix.casefold() == ".cbz" and sha256(staged) != expected
+                for original, staged in quarantine.moved
+            ):
+                raise UnsafeLibraryPath(SUPERSEDED_FILE_CHANGED)
             if retiring_assembly:
-                if any(
-                    sha256(staged) != old.get("library_sha256")
-                    for _original, staged in quarantine.moved
-                ):
-                    raise UnsafeLibraryPath("Assembled book changed before retirement")
                 with self.database.write_snapshot():
                     current = self.database.get_chapter(supersedes_chapter_id)
                     if any(

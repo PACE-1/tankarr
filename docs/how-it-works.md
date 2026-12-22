@@ -583,7 +583,10 @@ and free disk space (512 MiB kept in reserve), all adjustable in
 ### Recycle bin and deletions
 
 Files retired from the library, for example with **Audit files** or
-**Retire duplicate chapter files**, go to a recycle bin. They are kept for the
+**Retire duplicate chapter files**, go to a recycle bin. So does a file that a
+new download replaces, by hand or automatically, so a replacement that turns
+out worse can be undone. If the old file is not the one Tankarr imported (you
+edited it), the replacement is refused and your file stays. Retired files are kept for the
 **Recycle bin retention (days)** set in **Settings → Data** (seven by default,
 `TANKARR_RECYCLE_BIN_RETENTION_DAYS`) and then removed by the nightly
 maintenance. Every removal, recycled or not, is journalled: files are first

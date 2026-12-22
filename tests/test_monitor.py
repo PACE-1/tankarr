@@ -73,7 +73,7 @@ class FakeService:
         ]
 
     async def create_manual_download_job(
-        self, chapter_id: str, *, replace: bool = False
+        self, chapter_id: str, *, replace: bool = False, origin: str = "manual"
     ) -> dict:
         self.manual_downloads.append((chapter_id, replace))
         return {
