@@ -9,6 +9,7 @@ import re
 import tempfile
 import uuid
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
@@ -27,10 +28,14 @@ from tankarr import USER_AGENT
 from tankarr.archive import IMAGE_SUFFIXES
 from tankarr.artwork_urls import series_artwork_url, volume_artwork_url
 from tankarr.catalogue_consensus import AGREED, corroborate
-from tankarr.chapter_map import canonical_label, entries_from_releases
+from tankarr.chapter_map import (
+    AUTOMATIC_BOUNDARY_SOURCES,
+    canonical_label,
+    entries_from_releases,
+)
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
-from tankarr.database import Database, utc_now
+from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
 from tankarr.komga import KomgaClient
 from tankarr.metadata import MetadataSource
 from tankarr.metadata.base import (
@@ -42,6 +47,12 @@ from tankarr.metadata.base import (
     normalized_person,
     normalized_title,
     work_title_variants,
+)
+from tankarr.metadata.book_boundaries import (
+    BOUNDARY_POLICY_VERSION,
+    ERROR,
+    BookBoundaryFetcher,
+    BoundaryReport,
 )
 from tankarr.metadata.correlations import (
     CORRELATION_LABELS,
@@ -56,11 +67,15 @@ from tankarr.metadata.publications import (
 )
 from tankarr.providers.base import Provider, ProviderHTTP
 from tankarr.reading_direction import infer_reading_direction
+from tankarr.readonly_libraries import (
+    AdoptedBookUnavailable,
+    adopted_book_location_with_root,
+)
 from tankarr.series_summary import automatic_updates_paused
 
 AUTO_MATCH_THRESHOLD = 0.86
 AUTO_MATCH_MIN_MARGIN = 0.06
-MATCH_POLICY_VERSION = 16
+MATCH_POLICY_VERSION = 17
 MATCH_POLICY_SETTING_KEY = "_metadata_match_policy_version"
 KOMGA_SYNC_POLICY_SETTING_KEY = "_komga_sync_policy_version"
 KOMGA_SYNC_POLICY_VERSION = 1
@@ -441,10 +456,20 @@ class ArtworkStore:
             "comicvine1.cbsistatic.com",
             "static.comicvine.com",
         ),
+        "metron": (
+            "static.metron.cloud",
+            "metron.cloud",
+        ),
         "google_books": (
             "books.google.com",
             "books.googleusercontent.com",
             ".googleusercontent.com",
+        ),
+        "mangadex": ("uploads.mangadex.org",),
+        "openlibrary": (
+            "covers.openlibrary.org",
+            "archive.org",
+            ".archive.org",
         ),
     }
 
@@ -810,6 +835,7 @@ class MetadataService:
         canonical_title_publisher: (
             Callable[[str, str | None], Awaitable[dict[str, Any]]] | None
         ) = None,
+        boundary_fetcher: BookBoundaryFetcher | None = None,
     ):
         self.settings = settings
         self.database = database
@@ -819,6 +845,7 @@ class MetadataService:
         self.canonical_title_publisher = canonical_title_publisher
         self.providers = providers
         self.sources = sources
+        self.boundary_fetcher = boundary_fetcher
         self.artwork = ArtworkStore(settings)
         self.task: asyncio.Task | None = None
         self.bulk_task: asyncio.Task | None = None
@@ -868,6 +895,8 @@ class MetadataService:
         self._bulk_refresh_pending = False
         self._bulk_refresh_pending_force = False
         await self.artwork.aclose()
+        if self.boundary_fetcher is not None:
+            await self.boundary_fetcher.aclose()
         for source in self.sources:
             await source.aclose()
 
@@ -1251,12 +1280,18 @@ class MetadataService:
         return result
 
     async def _refresh_chapter_map(
-        self, manga_id: str, records: list[dict[str, Any]]
+        self,
+        manga_id: str,
+        records: list[dict[str, Any]],
+        *,
+        canonical: dict[str, Any] | None = None,
+        force: bool = False,
     ) -> None:
-        """Persist the chapter↔volume map from MangaUpdates' release feed.
+        """Persist volume-to-chapter boundaries from MangaUpdates and authoritative catalogues.
 
-        Structure is a separate concern from identity: it is fetched by the
-        already-verified MangaUpdates ID and never influences matching.
+        Structure is a separate concern from identity: it never influences
+        matching and never overwrites operator-saved boundaries or book
+        readings.
         """
 
         record = next(
@@ -1264,18 +1299,108 @@ class MetadataService:
         )
         source = next((s for s in self.sources if s.name == "mangaupdates"), None)
         external_id = str((record or {}).get("external_id") or "").strip()
-        if record is None or source is None or not external_id:
+        if record is not None and source is not None and external_id:
+            list_releases = getattr(source, "list_releases", None)
+            if list_releases is not None:
+                try:
+                    releases = await list_releases(external_id)
+                except Exception:  # noqa: BLE001 - structure refresh must not fail identity
+                    releases = []
+                entries = entries_from_releases(releases, source="mangaupdates")
+                if entries:
+                    self.database.replace_chapter_map(manga_id, "mangaupdates", entries)
+
+        if self.boundary_fetcher is None or not canonical:
             return
-        list_releases = getattr(source, "list_releases", None)
-        if list_releases is None:
+        previous_row = self.database.get_series_metadata(manga_id) or {}
+        previous_data = (
+            previous_row.get("data")
+            if isinstance(previous_row.get("data"), dict)
+            else {}
+        )
+        existing_auto = [
+            entry
+            for entry in self.database.chapter_map(manga_id, raw=True)
+            if entry.source in AUTOMATIC_BOUNDARY_SOURCES
+        ]
+        status = str(canonical.get("status") or "").casefold()
+        completed = status in {"completed", "finished", "ended", "cancelled"}
+
+        def _carry_previous_tracker() -> None:
+            for key in (
+                "english_volume_count",
+                "official_latest_chapter",
+                "official_uncollected_chapters",
+                "official_tracker",
+                "boundary_map",
+            ):
+                if canonical.get(key) is None and previous_data.get(key) is not None:
+                    canonical[key] = previous_data[key]
+
+        previous_report = previous_data.get("boundary_map") or {}
+        current_policy = previous_report.get("policy") == BOUNDARY_POLICY_VERSION
+        if not force and completed and existing_auto and current_policy:
+            _carry_previous_tracker()
             return
         try:
-            releases = await list_releases(external_id)
-        except Exception:  # noqa: BLE001 - structure refresh must not fail identity
+            if type(self.boundary_fetcher).fetch is not BookBoundaryFetcher.fetch:
+                source_name, entries = await self.boundary_fetcher.fetch(canonical)
+                report = BoundaryReport(source_name, entries)
+            else:
+                report = await self.boundary_fetcher.fetch_report(canonical)
+        except Exception:  # noqa: BLE001 - boundary lookup must not fail metadata refresh
+            _carry_previous_tracker()
             return
-        entries = entries_from_releases(releases, source="mangaupdates")
-        if entries:
-            self.database.replace_chapter_map(manga_id, "mangaupdates", entries)
+        tracker = report.tracker
+        if isinstance(tracker, dict):
+            vol_count = tracker.get("volume_count")
+            latest_ch = tracker.get("latest_chapter")
+            uncollected = list(tracker.get("uncollected_chapters") or [])
+            if isinstance(vol_count, int) and vol_count > 0:
+                canonical["english_volume_count"] = vol_count
+            if latest_ch:
+                canonical["official_latest_chapter"] = str(latest_ch)
+            canonical["official_uncollected_chapters"] = uncollected
+            canonical["official_tracker"] = {
+                "source": str(tracker.get("source") or "viz"),
+                "url": tracker.get("url"),
+                "language": str(tracker.get("language") or "en"),
+                "volume_count": vol_count
+                if isinstance(vol_count, int) and vol_count > 0
+                else None,
+                "latest_chapter": str(latest_ch) if latest_ch else None,
+                "uncollected_count": len(uncollected),
+            }
+            if not completed and latest_ch and str(latest_ch).isdigit():
+                latest_int = int(str(latest_ch))
+                current_latest = canonical.get("latest_release_chapter")
+                try:
+                    current_int = (
+                        int(current_latest) if current_latest is not None else 0
+                    )
+                except (TypeError, ValueError):
+                    current_int = 0
+                if latest_int > current_int:
+                    canonical["latest_release_chapter"] = latest_int
+        else:
+            _carry_previous_tracker()
+        # A source that did not answer has not withdrawn the map it gave before;
+        # only an exact map from elsewhere replaces that one.
+        unanswered = any(
+            report.outcomes.get(entry.source) == ERROR for entry in existing_auto
+        )
+        keep = unanswered and not any(entry.exact for entry in report.entries)
+        if not keep:
+            self.database.replace_automatic_chapter_map(
+                manga_id, report.source, report.entries
+            )
+        canonical["boundary_map"] = {
+            # Unset after a failure, so the next refresh asks again.
+            "policy": None if report.failed else BOUNDARY_POLICY_VERSION,
+            "source": report.source,
+            "outcomes": report.outcomes,
+            "checked_at": utc_now(),
+        }
 
     @staticmethod
     def _correlation_supplier(correlation: dict[str, Any]) -> str:
@@ -1691,6 +1816,7 @@ class MetadataService:
             "mangaupdates": 10,
             "anilist": 15,
             "myanimelist": 20,
+            "metron": 25,
             "comicvine": 30,
             # Google Books is intentionally last: for manga it is an edition
             # fallback only after both specialist work catalogues had a chance
@@ -1911,7 +2037,6 @@ class MetadataService:
                 status.update(_source_failure_status(exc, cached=bool(cached)))
             source_status.append(status)
 
-        await self._refresh_chapter_map(manga_id, records)
         present_sources = {str(record.get("source") or "") for record in records}
         records.extend(
             self._correlation_stub(manga, correlation)
@@ -1920,6 +2045,9 @@ class MetadataService:
             and source_name not in present_sources
         )
         canonical = self._merge_series(manga, records)
+        await self._refresh_chapter_map(
+            manga_id, records, canonical=canonical, force=force
+        )
         title_result = await self._apply_canonical_title(manga_id, canonical)
         manga = self.database.get_manga(manga_id)
         previous = self.database.get_series_metadata(manga_id)
@@ -2405,7 +2533,7 @@ class MetadataService:
                 (
                     source
                     for source in self.sources
-                    if source.name == "comicvine"
+                    if source.name in {"metron", "comicvine"}
                     and source.configured
                     and source.supports_volumes
                 ),
@@ -2414,20 +2542,141 @@ class MetadataService:
             if is_comic
             else None
         )
+        bulk_volume_sources = [
+            source
+            for source in self.sources
+            if source.configured
+            and source.supports_volumes
+            and source.name not in {"comicvine", "metron"}
+            and not (is_comic and source.name == "mangadex")
+        ]
         previous_by_volume = {
             item["volume_key"]: item
             for item in self.database.list_volume_metadata(manga["id"])
         }
+        comic_source_name = comicvine.name if comicvine is not None else "comicvine"
+        stored_volume_records = [
+            item
+            for item in self.database.list_metadata_source_records(manga["id"])
+            if item["entity_type"] in {"volume", "issue"}
+        ]
         cached_comicvine = (
             {
                 item["entity_key"]: item
-                for item in self.database.list_metadata_source_records(manga["id"])
-                if item["source"] == "comicvine"
-                and item["entity_type"] in {"volume", "issue"}
+                for item in stored_volume_records
+                if item["source"] in {"metron", "comicvine"}
             }
             if is_comic
             else {}
         )
+        cached_by_source: dict[str, dict[str, dict[str, Any]]] = {}
+        for item in stored_volume_records:
+            cached_by_source.setdefault(str(item["source"]), {})[
+                str(item["entity_key"])
+            ] = item
+
+        lookup_external_ids = dict(canonical.get("external_ids") or {})
+        if str(manga.get("provider") or "").casefold() == "mangadex" and manga.get(
+            "external_id"
+        ):
+            lookup_external_ids.setdefault("mangadex", str(manga["external_id"]))
+        lookup_series = {
+            **canonical,
+            "external_ids": lookup_external_ids,
+            "preferred_language": manga.get("preferred_language") or "en",
+        }
+
+        bulk_matches_by_key: dict[str, list[dict[str, Any]]] = {}
+        bulk_source_status: dict[str, dict[str, Any]] = {}
+        for source in bulk_volume_sources:
+            cached_map = cached_by_source.get(source.name, {})
+            owned_keys = set(publications.keys())
+            all_owned_cached = bool(cached_map) and (
+                not owned_keys or owned_keys.issubset(cached_map.keys())
+            )
+            if not force and all_owned_cached:
+                bulk_source_status[source.name] = {"state": "cached", "error": None}
+                for key, item in cached_map.items():
+                    data = item.get("data")
+                    if isinstance(data, dict):
+                        bulk_matches_by_key.setdefault(key, []).append(data)
+                continue
+            try:
+                fetched = await source.list_volumes(lookup_series)
+                if fetched:
+                    bulk_source_status[source.name] = {
+                        "state": "matched",
+                        "error": None,
+                    }
+                else:
+                    bulk_source_status[source.name] = {
+                        "state": "no_match",
+                        "error": None,
+                    }
+                for item in fetched:
+                    number = str(
+                        item.get("volume_number") or item.get("issue_number") or ""
+                    ).strip()
+                    if not number:
+                        continue
+                    kind = (
+                        "issue"
+                        if str(item.get("entity_kind") or "").casefold() == "issue"
+                        else "volume"
+                    )
+                    key = f"issue:{number}" if kind == "issue" else number
+                    self._persist_source_match(
+                        manga["id"],
+                        item,
+                        0.95 if source.name == "mangadex" else 0.85,
+                        f"Matched {source.label} volume {number}",
+                        entity_type=kind,
+                        entity_key=key,
+                    )
+                    bulk_matches_by_key.setdefault(key, []).append(item)
+            except Exception as exc:  # noqa: BLE001 - retain other volume sources
+                bulk_source_status[source.name] = {
+                    "state": "cached" if cached_map else "error",
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                }
+                for key, item in cached_map.items():
+                    data = item.get("data")
+                    if isinstance(data, dict):
+                        bulk_matches_by_key.setdefault(key, []).append(data)
+
+        # Include catalogue-matched unowned volumes (up to catalogue volume_count
+        # or 200) so missing volumes get official covers and edition metadata too.
+        max_catalogue_volumes = min(
+            self._positive_integer(canonical.get("volume_count")) or 200,
+            200,
+        )
+        for key, items in bulk_matches_by_key.items():
+            if key in publications or not items:
+                continue
+            sample = items[0]
+            kind = (
+                "issue"
+                if key.startswith("issue:")
+                or str(sample.get("entity_kind") or "").casefold() == "issue"
+                else "volume"
+            )
+            number = key[6:] if key.startswith("issue:") else key
+            if kind == "volume":
+                try:
+                    if float(number) > max_catalogue_volumes:
+                        continue
+                except ValueError:
+                    continue
+            publications[key] = {"key": key, "number": number, "kind": kind}
+
+        ordered_publications = sorted(
+            publications.values(),
+            key=lambda item: (
+                item["kind"] == "issue",
+                self._number_sort_key(item["number"]),
+            ),
+        )
+
         output: list[dict[str, Any]] = []
         for publication in ordered_publications:
             key = publication["key"]
@@ -2468,7 +2717,7 @@ class MetadataService:
                         )
                     else:
                         self.database.delete_metadata_source_records(
-                            manga["id"], source="comicvine", entity_key=key
+                            manga["id"], source=comic_source_name, entity_key=key
                         )
                         matched = None
                         confidence = 0.0
@@ -2480,52 +2729,135 @@ class MetadataService:
                     source_state = "cached" if cached else "error"
                     source_error = f"{type(exc).__name__}: {exc}"[:500]
 
+            bulk_matches = list(bulk_matches_by_key.get(key, []))
+            all_matches: list[dict[str, Any]] = [
+                *([] if matched is None else [matched]),
+                *bulk_matches,
+            ]
+            if matched is None and bulk_matches:
+                matched = bulk_matches[0]
+                confidence = 0.95 if str(matched.get("source")) == "mangadex" else 0.85
+
             default_title = (
                 f"Issue {number}" if entity_kind == "issue" else f"Volume {number}"
             )
-            matched_creators = (matched or {}).get("creators") or []
-            matched_authors = (matched or {}).get("authors") or []
+            chosen_title = next(
+                (
+                    str(item.get("issue_title") or "").strip()
+                    for item in all_matches
+                    if str(item.get("issue_title") or "").strip()
+                    and str(item.get("issue_title") or "").strip().casefold()
+                    != default_title.casefold()
+                ),
+                None,
+            ) or (
+                str((matched or {}).get("issue_title") or "").strip() or default_title
+            )
+            matched_creators = next(
+                (item.get("creators") for item in all_matches if item.get("creators")),
+                [],
+            )
+            matched_authors = next(
+                (item.get("authors") for item in all_matches if item.get("authors")),
+                [],
+            )
+            merged_links: list[dict[str, Any]] = []
+            seen_link_urls: set[str] = set()
+            for item in all_matches:
+                for link in item.get("links") or []:
+                    url = str(link.get("url") or "")
+                    if url and url not in seen_link_urls:
+                        seen_link_urls.add(url)
+                        merged_links.append(link)
+            merged_external_ids = {
+                str(item["source"]): str(item["external_id"])
+                for item in all_matches
+                if item.get("source") and item.get("external_id")
+            }
+            merged_source_status: dict[str, dict[str, Any]] = {}
+            if is_comic:
+                merged_source_status[comic_source_name] = {
+                    "state": source_state,
+                    "error": source_error,
+                }
+            for source_name, status_entry in bulk_source_status.items():
+                has_match = any(
+                    str(item.get("source")) == source_name for item in bulk_matches
+                )
+                merged_source_status[source_name] = {
+                    "state": (
+                        "matched"
+                        if has_match and status_entry["state"] != "cached"
+                        else status_entry["state"]
+                    ),
+                    "error": status_entry["error"],
+                }
+
             volume_data = {
                 "number": number,
                 "entity_kind": entity_kind,
-                "title": (matched or {}).get("issue_title") or default_title,
-                "description": (matched or {}).get("description") or "",
+                "title": chosen_title,
+                "description": next(
+                    (
+                        str(item.get("description") or "")
+                        for item in all_matches
+                        if item.get("description")
+                    ),
+                    "",
+                ),
                 "authors": matched_authors or canonical.get("authors") or [],
                 "creators": matched_creators or canonical.get("creators") or [],
-                "publisher": (matched or {}).get("publisher")
+                "publisher": next(
+                    (
+                        item.get("publisher")
+                        for item in all_matches
+                        if item.get("publisher")
+                    ),
+                    None,
+                )
                 or canonical.get("publisher"),
-                "release_date": (matched or {}).get("release_date"),
-                "isbn": (matched or {}).get("isbn"),
-                "page_count": (matched or {}).get("page_count"),
+                "release_date": next(
+                    (
+                        item.get("release_date")
+                        for item in all_matches
+                        if item.get("release_date")
+                    ),
+                    None,
+                ),
+                "isbn": next(
+                    (item.get("isbn") for item in all_matches if item.get("isbn")),
+                    None,
+                ),
+                "page_count": next(
+                    (
+                        item.get("page_count")
+                        for item in all_matches
+                        if item.get("page_count")
+                    ),
+                    None,
+                ),
                 "genres": _unique_strings(
                     [
                         *(canonical.get("genres") or []),
-                        *((matched or {}).get("genres") or []),
+                        *(
+                            genre
+                            for item in all_matches
+                            for genre in (item.get("genres") or [])
+                        ),
                     ]
                 ),
-                "links": (matched or {}).get("links") or [],
-                "external_ids": (
-                    {str(matched["source"]): str(matched["external_id"])}
-                    if matched
-                    else {}
-                ),
+                "links": merged_links,
+                "external_ids": merged_external_ids,
                 "match_confidence": confidence if matched else None,
-                "source_status": (
-                    {
-                        "comicvine": {
-                            "state": source_state,
-                            "error": source_error,
-                        }
-                    }
-                    if is_comic
-                    else {}
-                ),
+                "source_status": merged_source_status,
             }
             previous = previous_by_volume.get(key)
+            extra_matches = [item for item in all_matches if item is not matched]
             artwork = await self._select_volume_artwork(
                 manga,
                 key,
                 matched,
+                extra_matches=extra_matches,
                 previous=previous,
                 force=force,
             )
@@ -2645,7 +2977,64 @@ class MetadataService:
                 continue
 
         if not contenders:
-            return cached
+            if cached is not None:
+                return cached
+            local_series = await asyncio.to_thread(
+                self._local_series_cover_candidate, manga
+            )
+            if local_series is None:
+                return None
+            try:
+                prepared = await asyncio.to_thread(
+                    self.artwork.prepare_bytes,
+                    bytes(local_series["content"]),
+                    trusted_local=True,
+                )
+                quality = self._artwork_quality(
+                    str(local_series["source"]),
+                    prepared,
+                    work_type=work_type,
+                    entity_kind="series",
+                )
+                candidate_id = _json_hash(
+                    {
+                        "source": str(local_series["source"]),
+                        "identifier": str(local_series["identifier"]),
+                    }
+                )[:24]
+                stored = await asyncio.to_thread(
+                    self.artwork.store_prepared,
+                    manga["id"],
+                    f"series-candidate-{candidate_id}",
+                    prepared,
+                )
+                contenders.append(
+                    {
+                        "source": str(local_series["source"]),
+                        "url": None,
+                        "origin_url": None,
+                        "identifier": str(local_series["identifier"]),
+                        "reported_width": int(prepared["source_width"]),
+                        "reported_height": int(prepared["source_height"]),
+                        **stored,
+                        "candidate_id": candidate_id,
+                        "prepared": prepared,
+                        "quality": quality,
+                        "score": round(float(quality["score"]), 3),
+                        "source_priority": int(quality["source_priority"]),
+                        "source_url": str(local_series["identifier"]),
+                    }
+                )
+                signature = self._artwork_candidate_signature(
+                    [
+                        {
+                            "source": str(local_series["source"]),
+                            "identifier": str(local_series["identifier"]),
+                        }
+                    ]
+                )
+            except Exception:  # noqa: BLE001 - a bad local cover must not break enrichment
+                return None
         automatic = max(contenders, key=self._artwork_selection_key)
         persisted = self.database.replace_series_artwork_candidates(
             manga["id"],
@@ -2690,6 +3079,7 @@ class MetadataService:
         volume: str,
         matched: dict[str, Any] | None,
         *,
+        extra_matches: list[dict[str, Any]] | None = None,
         previous: dict[str, Any] | None,
         force: bool,
         respect_manual: bool = True,
@@ -2713,16 +3103,21 @@ class MetadataService:
         if respect_manual and self._is_manual_artwork(cached):
             return cached
         candidates: list[dict[str, Any]] = []
-        cover = (matched or {}).get("cover") or {}
-        url = str(cover.get("url") or "")
-        if url:
-            candidates.append(
-                {
-                    "source": str(matched["source"]),
-                    "url": url,
-                    "identifier": url,
-                }
-            )
+        seen_urls: set[str] = set()
+        for match_item in [matched, *(extra_matches or [])]:
+            if not isinstance(match_item, dict):
+                continue
+            cover = match_item.get("cover") or {}
+            url = str(cover.get("url") or "")
+            if url and url not in seen_urls:
+                seen_urls.add(url)
+                candidates.append(
+                    {
+                        "source": str(match_item["source"]),
+                        "url": url,
+                        "identifier": url,
+                    }
+                )
         # A book rebuilt from chapters starts on a story page. When a poster
         # already sits beside that CBZ, keep it instead of that page.
         skip_archive_page = bool(files.get("reassembled") and sidecar is not None)
@@ -2944,39 +3339,238 @@ class MetadataService:
             saved = True
         return saved
 
+    @classmethod
+    def _front_cover_index_from_comic_info(cls, archive: zipfile.ZipFile) -> int | None:
+        info_entry = next(
+            (
+                item
+                for item in archive.infolist()
+                if not item.is_dir()
+                and Path(item.filename).name.casefold() == "comicinfo.xml"
+                and 0 < item.file_size <= 512 * 1024
+            ),
+            None,
+        )
+        if info_entry is None:
+            return None
+        try:
+            raw = archive.read(info_entry)
+            if b"<!ENTITY" in raw.upper():
+                return None
+            root = ET.fromstring(raw)
+        except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile, RuntimeError):
+            return None
+        for page in root.iter():
+            tag = page.tag.rsplit("}", 1)[-1].casefold()
+            if tag != "page":
+                continue
+            page_type = str(page.attrib.get("Type") or "").casefold()
+            if "frontcover" not in page_type:
+                continue
+            try:
+                index = int(str(page.attrib.get("Image") or "").strip())
+            except ValueError:
+                continue
+            if index >= 0:
+                return index
+        return None
+
+    @classmethod
+    def _extract_archive_cover(
+        cls, chapter: dict[str, Any], path: Path, file_format: str
+    ) -> dict[str, Any] | None:
+        try:
+            if file_format == "folder":
+                entries = sorted(
+                    (
+                        entry
+                        for entry in path.iterdir()
+                        if not entry.name.startswith(".")
+                        and not entry.is_symlink()
+                        and entry.is_file()
+                        and entry.suffix.casefold() in IMAGE_SUFFIXES
+                    ),
+                    key=lambda entry: cls._natural_artwork_key(entry.name),
+                )
+                for entry in entries:
+                    stat_info = entry.stat()
+                    if 0 < stat_info.st_size <= MAX_LOCAL_ARTWORK_BYTES:
+                        content = entry.read_bytes()
+                        digest = hashlib.sha256(content).hexdigest()[:16]
+                        return {
+                            "source": "local",
+                            "content": content,
+                            "identifier": f"local-volume:{chapter['id']}:{digest}",
+                        }
+                return None
+            with zipfile.ZipFile(path) as archive:
+                images = sorted(
+                    (
+                        item
+                        for item in archive.infolist()
+                        if not item.is_dir()
+                        and not item.filename.startswith("__MACOSX")
+                        and not Path(item.filename).name.startswith(".")
+                        and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
+                        and 0 < item.file_size <= MAX_LOCAL_ARTWORK_BYTES
+                    ),
+                    key=lambda item: cls._natural_artwork_key(item.filename),
+                )
+                if not images:
+                    return None
+                front_index = cls._front_cover_index_from_comic_info(archive)
+                chosen = (
+                    images[front_index]
+                    if front_index is not None and 0 <= front_index < len(images)
+                    else images[0]
+                )
+                content = archive.read(chosen)
+            digest = str(chapter.get("library_sha256") or "")[:16]
+            if not digest:
+                digest = hashlib.sha256(content).hexdigest()[:16]
+            return {
+                "source": "local",
+                "content": content,
+                "identifier": f"local-volume:{chapter['id']}:{digest}",
+            }
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+            return None
+
     def _local_volume_cover_candidate(
         self, manga: dict[str, Any], volume: str
     ) -> dict[str, Any] | None:
-        for chapter, path in self._volume_books(manga, volume):
-            try:
-                with zipfile.ZipFile(path) as archive:
-                    images = sorted(
-                        (
-                            item
-                            for item in archive.infolist()
-                            if not item.is_dir()
-                            and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
-                            and 0 < item.file_size <= MAX_LOCAL_ARTWORK_BYTES
-                        ),
-                        key=lambda item: self._natural_artwork_key(item.filename),
-                    )
-                    if not images:
-                        continue
-                    content = archive.read(images[0])
-                digest = str(chapter.get("library_sha256") or "")[:16]
-                return {
-                    "source": "local",
-                    "content": content,
-                    "identifier": f"local-volume:{chapter['id']}:{digest}",
-                }
-            except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
-                continue
+        for chapter, path, _root, file_format in self._readable_volume_books(
+            manga, volume
+        ):
+            candidate = self._extract_archive_cover(chapter, path, file_format)
+            if candidate is not None:
+                return candidate
         return None
+
+    def _local_series_cover_candidate(
+        self, manga: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Fallback series poster extracted read-only from the first owned/adopted book."""
+        releases = [
+            chapter
+            for chapter in self.database.list_all_chapters(manga["id"])
+            if chapter.get("downloaded")
+            and (
+                chapter.get("library_path")
+                or str(chapter.get("provider") or "") == ADOPTED_PROVIDER
+            )
+        ]
+        if not releases:
+            return None
+        releases.sort(
+            key=lambda ch: (
+                ch.get("chapter") not in (None, ""),
+                self._number_sort_key(str(ch.get("volume") or ch.get("chapter") or "")),
+                str(ch.get("provider") or "") == ADOPTED_PROVIDER,
+                str(ch.get("language") or "")
+                != str(manga.get("preferred_language") or ""),
+                str(ch["id"]),
+            )
+        )
+        try:
+            library_root = self.settings.library_dir.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            library_root = None
+        for chapter in releases:
+            resolved = self._resolve_readable_book(chapter, library_root)
+            if resolved is None:
+                continue
+            path, root, file_format = resolved
+            if file_format != "folder":
+                sidecar = self._read_volume_sidecar(path, root)
+                if sidecar is not None:
+                    return {
+                        "source": "local",
+                        "content": sidecar["content"],
+                        "identifier": f"local-series-sidecar:{chapter['id']}:{sidecar['sha256'][:16]}",
+                    }
+            extracted = self._extract_archive_cover(chapter, path, file_format)
+            if extracted is not None:
+                return {
+                    **extracted,
+                    "identifier": extracted["identifier"].replace(
+                        "local-volume:", "local-series:", 1
+                    ),
+                }
+        return None
+
+    @staticmethod
+    def _matches_publication_key(chapter: dict[str, Any], volume: str) -> bool:
+        if volume.startswith("issue:"):
+            target = volume[len("issue:") :]
+            raw_chapter = str(chapter.get("chapter") or "")
+            if raw_chapter == target:
+                return True
+            target_label = canonical_label(target)
+            return bool(target_label and canonical_label(raw_chapter) == target_label)
+        if chapter.get("chapter") not in (None, ""):
+            return False
+        raw_volume = str(chapter.get("volume") or "")
+        if raw_volume == volume:
+            return True
+        target_label = canonical_label(volume)
+        return bool(target_label and canonical_label(raw_volume) == target_label)
+
+    def _resolve_readable_book(
+        self, chapter: dict[str, Any], library_root: Path | None
+    ) -> tuple[Path, Path, str] | None:
+        if str(chapter.get("provider") or "") == ADOPTED_PROVIDER:
+            try:
+                return adopted_book_location_with_root(
+                    self.database, str(chapter["id"])
+                )
+            except AdoptedBookUnavailable:
+                return None
+        if library_root is None:
+            return None
+        path = self._confined_volume_archive(chapter, library_root)
+        if path is None:
+            return None
+        return path, library_root, "zip"
+
+    def _readable_volume_books(
+        self, manga: dict[str, Any], volume: str
+    ) -> list[tuple[dict[str, Any], Path, Path, str]]:
+        """Readable managed and adopted books for one volume or comic issue."""
+        candidates = [
+            chapter
+            for chapter in self.database.list_all_chapters(manga["id"])
+            if self._matches_publication_key(chapter, volume)
+            and chapter.get("downloaded")
+            and (
+                chapter.get("library_path")
+                or str(chapter.get("provider") or "") == ADOPTED_PROVIDER
+            )
+        ]
+        candidates.sort(
+            key=lambda chapter: (
+                str(chapter.get("provider") or "") == ADOPTED_PROVIDER,
+                str(chapter.get("language") or "")
+                != str(manga.get("preferred_language") or ""),
+                str(chapter["id"]),
+            )
+        )
+        try:
+            library_root = self.settings.library_dir.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            library_root = None
+        books: list[tuple[dict[str, Any], Path, Path, str]] = []
+        for chapter in candidates:
+            resolved = self._resolve_readable_book(chapter, library_root)
+            if resolved is not None:
+                path, root, file_format = resolved
+                books.append((chapter, path, root, file_format))
+        return books
 
     def _volume_books(
         self, manga: dict[str, Any], volume: str
     ) -> list[tuple[dict[str, Any], Path]]:
-        """Downloaded volume archives for one book, preferred language first."""
+        """Managed library volume archives for one book, preferred language first."""
 
         candidates = [
             chapter
@@ -2985,6 +3579,7 @@ class MetadataService:
             and chapter.get("chapter") in (None, "")
             and chapter.get("downloaded")
             and chapter.get("library_path")
+            and str(chapter.get("provider") or "") != ADOPTED_PROVIDER
         ]
         candidates.sort(
             key=lambda chapter: (
@@ -3025,21 +3620,18 @@ class MetadataService:
         return path
 
     def _volume_cover_files(self, manga: dict[str, Any], volume: str) -> dict[str, Any]:
-        books = self._volume_books(manga, volume)
+        books = self._readable_volume_books(manga, volume)
         sidecar = None
-        try:
-            root = self.settings.library_dir.resolve(strict=True)
-        except (FileNotFoundError, OSError):
-            root = None
-        if root is not None:
-            for _chapter, path in books:
-                sidecar = self._read_volume_sidecar(path, root)
-                if sidecar is not None:
-                    break
+        for _chapter, path, root, file_format in books:
+            if file_format == "folder":
+                continue
+            sidecar = self._read_volume_sidecar(path, root)
+            if sidecar is not None:
+                break
         reassembled = any(
             str(chapter.get("provider") or "") == "assembled"
             or chapter.get("assembled_from")
-            for chapter, _path in books
+            for chapter, _path, _root, _fmt in books
         )
         return {"sidecar": sidecar, "reassembled": reassembled}
 
@@ -3227,79 +3819,93 @@ class MetadataService:
             "komga": komga,
         }
 
-    async def fill_import_artwork(self, manga_id: str, volume: str) -> None:
-        """Use local book art only for unfilled slots. Never pin a guessed cover."""
-        async with self._series_lock(manga_id):
-            manga = self.database.get_manga(manga_id, include_logical_counts=False)
-            key = self._resolve_volume_key(manga_id, volume)
-            # A catalogue may call a book "01" while the imported release is "1".
-            # Use its existing metadata slot and look up the archive by its actual label.
-            label = canonical_label(key)
-            rows = self.database.list_volume_metadata(manga_id)
-            previous = next((r for r in rows if r["volume_key"] == key), None)
-            if previous is None and label is not None:
-                previous = next(
-                    (r for r in rows if canonical_label(r["volume_key"]) == label), None
-                )
-            slot = previous["volume_key"] if previous else key
-            series = self.database.get_series_metadata(manga_id)
-            series_data = dict((series or {}).get("data") or {})
-            needs_series = not (
-                manga.get("cover_url")
-                or (series or {}).get("artwork_path")
-                or series_data.get("cover_url")
-                or self.database.get_series_artwork_preference(manga_id)
+    def require_import_artwork(
+        self, manga_id: str, volume: str, cover_source: Path | None = None
+    ) -> None:
+        """Run on the publication thread, inside its book transaction.
+
+        Only use local files here. A URL alone is not a Reader cover.
+        Prefer existing artwork, including explicitly selected posters.
+        """
+        from tankarr.cover_audit import usable_artwork
+
+        key = self._resolve_volume_key(manga_id, volume)
+        rows = self.database.list_volume_metadata(manga_id)
+        label = canonical_label(key)
+        previous = next((r for r in rows if r["volume_key"] == key), None)
+        if previous is None and label is not None:
+            previous = next(
+                (r for r in rows if canonical_label(r["volume_key"]) == label), None
             )
-            if (previous or {}).get("artwork_path"):
-                if not needs_series:
-                    return
-                art = await asyncio.to_thread(
-                    self._cached_artwork, manga_id, f"volume-{slot}", previous
+        slot = previous["volume_key"] if previous else key
+        series = self.database.get_series_metadata(manga_id)
+        root = self.settings.data_dir
+
+        def usable(record):
+            return usable_artwork(root, (record or {}).get("artwork_path"))
+
+        if usable(previous) and usable(series):
+            return
+        manga = self.database.get_manga(manga_id, include_logical_counts=False)
+        if not usable(previous):
+            if ((previous or {}).get("data") or {}).get(
+                "artwork_selection_mode"
+            ) == "manual":
+                raise ValueError("Restore the selected book cover before importing")
+            files = self._volume_cover_files(manga, key)
+            source = files["sidecar"]
+            if not source and not files["reassembled"]:
+                source = self._local_volume_cover_candidate(manga, key)
+            if not source:
+                raise ValueError(
+                    "A book cover is required. Supply a volume poster before importing."
                 )
-            elif ((previous or {}).get("data") or {}).get("cover_url"):
-                return
-            else:
-                art = await self._select_volume_artwork(
-                    manga, key, None, previous=previous, force=False
-                )
-                if art:
-                    self._save_volume_artwork(
-                        manga_id, slot, art, base=(previous or {}).get("data")
-                    )
-            if not art or not needs_series:
-                return
-            # Give the series an independent copy. Replacing a volume poster
-            # must not silently change the series or invalidate its digest.
-            source = self._stored_artwork_file(art)
-            if source is None:
-                return
-            content = await asyncio.to_thread(source.read_bytes)
-            stored = await asyncio.to_thread(
-                self.artwork.store_bytes,
-                manga_id,
-                "series",
-                content,
-                trusted_local=True,
+            art = self.artwork.store_bytes(
+                manga_id, f"volume-{slot}", source["content"], trusted_local=True
             )
-            fallback = {
-                **stored,
-                "source": "local",
-                "source_url": f"local-volume:{key}",
-                "selection_mode": "automatic",
-                "selection_version": ARTWORK_SELECTION_VERSION,
-            }
-            data = series_data or self._merge_series(manga, [])
-            data["cover_url"] = series_artwork_url(manga_id, stored["sha256"])
-            self._apply_artwork_metadata(data, fallback)
-            self.database.save_series_metadata(
-                manga_id,
-                data,
-                artwork_path=stored["path"],
-                artwork_sha256=stored["sha256"],
-                artwork_media_type=stored["media_type"],
-                source_status=list((series or {}).get("source_status") or []),
-                error=(series or {}).get("last_error"),
+            art.update(
+                source=source["source"],
+                source_url=source["identifier"],
+                selection_mode="automatic",
+                selection_version=ARTWORK_SELECTION_VERSION,
             )
+            previous = self._save_volume_artwork(
+                manga_id, slot, art, base=(previous or {}).get("data")
+            )
+        if usable(series):
+            return
+        if self.database.get_series_artwork_preference(manga_id):
+            raise ValueError("Restore the selected series cover before importing")
+        source_path = root / previous["artwork_path"]
+        if (
+            cover_source
+            and not cover_source.is_symlink()
+            and cover_source.is_file()
+            and cover_source.stat().st_size <= MAX_LOCAL_ARTWORK_BYTES
+        ):
+            source_path = cover_source
+        stored = self.artwork.store_bytes(
+            manga_id, "series", source_path.read_bytes(), trusted_local=True
+        )
+        fallback = {
+            **stored,
+            "source": "local",
+            "source_url": f"local-volume:{key}",
+            "selection_mode": "automatic",
+            "selection_version": ARTWORK_SELECTION_VERSION,
+        }
+        data = dict((series or {}).get("data") or {}) or self._merge_series(manga, [])
+        data["cover_url"] = series_artwork_url(manga_id, stored["sha256"])
+        self._apply_artwork_metadata(data, fallback)
+        self.database.save_series_metadata(
+            manga_id,
+            data,
+            artwork_path=stored["path"],
+            artwork_sha256=stored["sha256"],
+            artwork_media_type=stored["media_type"],
+            source_status=list((series or {}).get("source_status") or []),
+            error=(series or {}).get("last_error"),
+        )
 
     async def upload_volume_artwork(
         self, manga_id: str, volume: str, content: bytes
@@ -4311,6 +4917,7 @@ class MetadataService:
         sync_payload = bool(getattr(self.komga, "supports_catalogue_metadata", True))
         sync_artwork = bool(getattr(self.komga, "supports_catalogue_artwork", True))
         series_payload = self._komga_series_payload(canonical, chapters)
+        reading_positions = self._komga_reading_positions(chapters)
         for series_id in sorted(series_ids):
             updates.append(
                 self._komga_update(
@@ -4329,7 +4936,12 @@ class MetadataService:
             if not item:
                 continue
             volume = volume_by_key.get(publication_metadata_key(chapter, canonical))
-            payload = self._komga_book_payload(chapter, canonical, volume)
+            payload = self._komga_book_payload(
+                chapter,
+                canonical,
+                volume,
+                reading_position=reading_positions.get(chapter["id"]),
+            )
             artwork = (
                 volume
                 if canonical.get("content_kind") == "comic"
@@ -4496,10 +5108,82 @@ class MetadataService:
         return payload
 
     @staticmethod
+    def _komga_reading_positions(chapters: list[dict[str, Any]]) -> dict[str, int]:
+        """Reading position of every book when a series mixes volumes and chapters.
+
+        Komga sorts books by one number. A volume number and a chapter number
+        are not comparable (volume 7 versus chapter 8 of volume 2), so a series
+        holding both kinds gets its position in reading order instead: volumes
+        by volume number (a range such as 1-5 by its first number), a volume's
+        own chapters after it, and chapters past the last chapter that has a
+        volume (or in a series where none has one) after every volume. A chapter
+        without a volume below such a chapter follows the volume of its nearest
+        lower neighbour. Series with a single kind keep their own numbers and
+        get no positions.
+        """
+
+        def number(value: object) -> float | None:
+            found = re.match(r"\s*(\d+(?:\.\d+)?)", str(value or ""))
+            return float(found.group(1)) if found else None
+
+        books: list[tuple[str, float | None, float | None, bool]] = []
+        kinds: set[str] = set()
+        for chapter in chapters:
+            has_chapter = chapter.get("chapter") not in (None, "")
+            kinds.add("chapter" if has_chapter else "volume")
+            books.append(
+                (
+                    str(chapter["id"]),
+                    number(chapter.get("volume")),
+                    number(chapter.get("chapter")),
+                    has_chapter,
+                )
+            )
+        if len(kinds) < 2:
+            return {}
+        tagged = sorted(
+            (chapter_number, volume_number)
+            for _, volume_number, chapter_number, has_chapter in books
+            if has_chapter and volume_number is not None and chapter_number is not None
+        )
+
+        def volume_of(
+            volume_number: float | None,
+            chapter_number: float | None,
+            has_chapter: bool,
+        ) -> float:
+            if volume_number is not None:
+                return volume_number
+            if not has_chapter or chapter_number is None or not tagged:
+                return math.inf
+            if chapter_number > tagged[-1][0]:
+                return math.inf
+            lower = [volume for number_, volume in tagged if number_ <= chapter_number]
+            if lower:
+                return lower[-1]
+            # Below every tagged chapter: it belongs to the first tagged volume.
+            return tagged[0][1]
+
+        keyed = sorted(
+            (
+                (
+                    volume_of(volume_number, chapter_number, has_chapter),
+                    1 if has_chapter else 0,
+                    chapter_number if chapter_number is not None else 0.0,
+                    chapter_id,
+                ),
+                chapter_id,
+            )
+            for chapter_id, volume_number, chapter_number, has_chapter in books
+        )
+        return {chapter_id: index for index, (_, chapter_id) in enumerate(keyed, 1)}
+
+    @staticmethod
     def _komga_book_payload(
         chapter: dict[str, Any],
         canonical: dict[str, Any],
         volume: dict[str, Any] | None,
+        reading_position: int | None = None,
     ) -> dict[str, Any]:
         volume_data = (volume or {}).get("data") or {}
         is_chapter = chapter.get("chapter") not in (None, "")
@@ -4519,6 +5203,8 @@ class MetadataService:
             number_sort = float(number)
         except ValueError:
             number_sort = 0.0
+        if reading_position is not None:
+            number_sort = float(reading_position)
         payload: dict[str, Any] = {
             "title": book_data.get("title") or title,
             "titleLock": True,
@@ -5066,6 +5752,7 @@ class MetadataService:
         is_comic = str(work_type or record.get("work_type") or "").casefold() == "comic"
         if is_comic:
             return {
+                "metron": 145,
                 "comicvine": 140,
                 "local": 100,
                 "mangaupdates": 70,
@@ -5505,6 +6192,18 @@ class MetadataService:
     ) -> dict[str, Any]:
         """Classify the work family from trusted origin/catalogue evidence."""
 
+        category_override = str(manga.get("category_override") or "").strip().casefold()
+        if category_override:
+            override_kind = cls._content_kind_for_type(category_override)
+            if override_kind:
+                return {
+                    "kind": override_kind,
+                    "subtype": category_override.title(),
+                    "source": "category_override",
+                    "confidence": 1.0,
+                    "reason": f"operator category override is {category_override}",
+                }
+
         provider = str(manga.get("provider") or "").casefold()
         corroborated_origin = cls._corroborated_asian_origin(records)
         if corroborated_origin:
@@ -5518,6 +6217,7 @@ class MetadataService:
             }
         by_source = {str(record.get("source") or ""): record for record in records}
         for source in (
+            "metron",
             "mangabaka",
             "mangaupdates",
             "anilist",
@@ -5587,8 +6287,11 @@ class MetadataService:
             "mangaupdates",
             "anilist",
             "myanimelist",
+            "mangadex",
         }:
             return False, f"{source.label} is not used for confirmed western comics"
+        if kind in {"manga", "webtoon", "book"} and source.name == "metron":
+            return False, f"{source.label} is only used for western and European comics"
         return True, ""
 
     @classmethod
@@ -5602,9 +6305,11 @@ class MetadataService:
         source = source.casefold().split("/", 1)[0]
         if entity_kind == "volume":
             return {
+                "metron": 62,
                 "comicvine": 60,
+                "mangadex": 58,
+                "openlibrary": 52,
                 "local": 28,
-                "mangadex": 27,
                 "suwayomi": 26,
                 "mangapill": 24,
                 "myanimelist": 20,
@@ -5622,6 +6327,7 @@ class MetadataService:
             }.get(source, 18)
         if str(work_type or "").casefold() == "comic":
             return {
+                "metron": 42,
                 "comicvine": 36,
                 "local": 26,
                 "suwayomi": 24,

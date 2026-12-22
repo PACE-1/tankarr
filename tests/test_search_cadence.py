@@ -137,3 +137,22 @@ def test_a_manual_search_forgets_the_indexers_last_answers_but_not_a_grab(tmp_pa
         ("chapter:62", "indexer_book", "grabbed"),
         ("chapter:63", "sources", "not_offered"),
     ]
+
+
+def test_a_new_missing_slot_is_due_now_whatever_its_series_earned():
+    states = {
+        "resting": SearchState(
+            "resting", next_search_at=NOW + timedelta(days=30), attempts=5
+        ),
+        "late": SearchState("late", next_search_at=NOW - timedelta(days=9)),
+    }
+    entries = [entry("late"), entry("resting")]
+    planned, _skipped = plan_pass(entries, states, NOW, budget=1, new_slots={"resting"})
+    assert [item["manga"]["id"] for item in planned] == ["resting"]
+
+
+def test_a_pass_whose_searches_failed_does_not_climb():
+    state = SearchState("m", attempts=5)
+    failed = after_pass(state, "m", NOW, found=False, discovered=False, unanswered=True)
+    assert failed.attempts == 5
+    assert failed.next_search_at - NOW == timedelta(days=1)

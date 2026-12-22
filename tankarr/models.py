@@ -151,10 +151,17 @@ class LibraryNamingApplyRequest(BaseModel):
     snapshot: str
 
 
-class LibraryOrphanDeleteRequest(BaseModel):
-    """Which untracked library folders to remove; empty means all of them."""
+class LibraryOrphanFolder(BaseModel):
+    """A listed folder and the snapshot it was listed with."""
 
-    folders: list[str] | None = None
+    folder: str
+    snapshot: str
+
+
+class LibraryOrphanRecycleRequest(BaseModel):
+    """The reviewed folders whose untracked files go to the recycle bin."""
+
+    folders: list[LibraryOrphanFolder] = Field(min_length=1, max_length=100)
 
 
 class DismissAlertRequest(BaseModel):

@@ -296,7 +296,11 @@ class ReleaseSourceManager:
         monitor_new: bool,
         language: str | None = None,
         errors_only: bool = False,
+        stored_new: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Refresh every mapping. ``stored_new`` receives each new release as
+        soon as it is stored, so a caller that is cancelled still knows it."""
+
         language = language or str(
             self.database.get_manga(manga_id)["preferred_language"]
         )
@@ -428,6 +432,8 @@ class ReleaseSourceManager:
             if result is not None:
                 seen += int(result["seen"])
                 new_ids.extend(result["new_chapter_ids"])
+                if stored_new is not None:
+                    stored_new.extend(result["new_chapter_ids"])
             statuses[slot] = status
         return {"seen": seen, "new_chapter_ids": new_ids, "sources": statuses}
 

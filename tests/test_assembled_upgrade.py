@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -344,3 +346,68 @@ async def test_provider_download_upgrade_retains_assembly_and_recovers_receipt(u
     assert database.list_deletion_operations() == []
     assert sha256(retained(service)[0]) == old_hash
     assert reader.purged == []
+
+
+async def test_cleanup_drains_a_pending_replacement_without_deadlock(upgrade):
+    database, service, reader, canonical, old_hash, replacement, incoming = upgrade
+    service._publish_external_import_locked("manga-1", replacement, *incoming)
+    assert len(database.list_deletion_operations()) == 1
+    orphan = canonical.parent / "left behind.cbz"
+    orphan.write_bytes(b"untracked")
+    [folder] = service.library_orphans()["folders"]
+
+    result = await asyncio.wait_for(
+        service.recycle_library_orphans({folder["folder"]: folder["snapshot"]}), 10
+    )
+
+    assert result["recycled"] == 1
+    assert not service._mutation_lock.locked()
+    assert canonical.exists()
+    assert database.list_deletion_operations() == []
+
+
+async def test_metadata_rewrite_keeps_a_pending_replacement_receipt_valid(upgrade):
+    database, service, reader, canonical, old_hash, replacement, incoming = upgrade
+    service._publish_external_import_locked("manga-1", replacement, *incoming)
+    [operation] = database.list_deletion_operations()
+    chapter_id = operation["replacement_chapter_id"]
+    with zipfile.ZipFile(canonical, "a") as book:
+        book.writestr("notes.txt", b"rewritten metadata")
+    path = Path(database.get_chapter(chapter_id)["library_path"])
+    database.record_metadata_rewrite(chapter_id, path, sha256(path))
+
+    result = await service.retry_pending_komga_reconciliation()
+
+    assert result["pending_operations"] == 0
+    assert database.list_deletion_operations() == []
+
+
+async def test_one_unverifiable_receipt_does_not_hold_back_the_others(upgrade):
+    database, service, reader, canonical, old_hash, replacement, incoming = upgrade
+    service._publish_external_import_locked("manga-1", replacement, *incoming)
+    [stuck] = database.list_deletion_operations()
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE deletion_operation SET replacement_sha256=?", ("f" * 64,)
+        )
+    orphan = canonical.parent / "left behind.cbz"
+    orphan.write_bytes(b"untracked")
+    [folder] = service.library_orphans()["folders"]
+
+    result = await service.recycle_library_orphans(
+        {folder["folder"]: folder["snapshot"]}
+    )
+
+    assert result["reader_scan"]["pending_operations"] == 1
+    assert "Replacement book" in result["reader_scan"]["error"]
+    [remaining] = database.list_deletion_operations()
+    assert remaining["id"] == stuck["id"]
+    assert remaining["komga_attempts"] == 1
+
+
+async def test_the_library_lock_refuses_to_wait_for_its_own_task(upgrade):
+    _database, service, *_ = upgrade
+    async with service._mutation_lock:
+        with pytest.raises(RuntimeError, match="already held"):
+            await service._mutation_lock.acquire()
+    assert not service._mutation_lock.locked()

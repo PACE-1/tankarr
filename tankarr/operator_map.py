@@ -22,8 +22,8 @@ from tankarr.chapter_map import (
 )
 from tankarr.chapter_mapping import (
     build_chapter_index,
-    canonical_decimal_labels,
     counted_chapter_total,
+    series_decimal_labels,
     suspect_volume_reasons,
 )
 from tankarr.database import Database
@@ -170,12 +170,11 @@ class OperatorChapterMap:
     ) -> list[dict[str, Any]]:
         decisions = reconcile_numbering(
             inputs["numbering_releases"],
-            canonical_labels=canonical_decimal_labels(
-                entries,
+            canonical_labels=series_decimal_labels(
+                inputs["manga"],
+                inputs["metadata"],
                 inputs["numbering_releases"],
-                chapter_total=counted_chapter_total(
-                    inputs["manga"], inputs["metadata"]
-                ),
+                entries,
             ),
             canonical_end=counted_chapter_total(inputs["manga"], inputs["metadata"]),
         )
@@ -230,11 +229,25 @@ class OperatorChapterMap:
         return warnings
 
     def _response(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        from tankarr.chapter_map import AUTHORITATIVE_BOUNDARY_SOURCES
+
         operator = [entry for entry in inputs["entries"] if entry.source == "operator"]
-        catalogue = [entry for entry in inputs["entries"] if entry.source != "operator"]
+        non_operator = [
+            entry for entry in inputs["entries"] if entry.source != "operator"
+        ]
+        authoritative_suggestions = [
+            entry
+            for entry in non_operator
+            if entry.source in AUTHORITATIVE_BOUNDARY_SOURCES
+        ]
+        suggestions = (
+            effective_entries(authoritative_suggestions)
+            if authoritative_suggestions
+            else non_operator
+        )
         return {
             "boundaries": boundaries_of(operator),
-            "suggestions": boundaries_of(catalogue),
+            "suggestions": boundaries_of(suggestions),
             "last_known_chapter": inputs["known"][-1] if inputs["known"] else None,
             "warnings": self._warnings(inputs, operator),
             "revision": self._revision(inputs),

@@ -150,6 +150,8 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "sabnzbd_complete_path": SettingSpec("str", min_length=1, max_length=300),
     "torrent_orphan_grace_hours": SettingSpec("int", minimum=1, maximum=720),
     "reader_auto_index": SettingSpec("bool"),
+    "reader_index_workers": SettingSpec("bool"),
+    "reader_confirm_ocr": SettingSpec("bool"),
     "reader_kind": SettingSpec("str", min_length=3, max_length=8),
     "reader_display_mode": SettingSpec("str", min_length=4, max_length=7),
     "reader_url": SettingSpec("optional_str", max_length=300),

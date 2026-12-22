@@ -20,7 +20,11 @@ from typing import Any
 from tankarr import __version__, source_health
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
-from tankarr.chapter_map import MapEntry, coverage_for_chapter
+from tankarr.chapter_map import (
+    AUTOMATIC_BOUNDARY_SOURCES,
+    MapEntry,
+    coverage_for_chapter,
+)
 from tankarr.chapter_mapping import (
     canonical_number,
     counted_chapter_total,
@@ -2810,7 +2814,7 @@ class Database:
                     numbering_evidence={},
                 )
         from tankarr.chapter_mapping import (
-            canonical_decimal_labels,
+            series_decimal_labels,
         )
 
         manga_row = connection.execute(
@@ -2851,10 +2855,8 @@ class Database:
                     verified_volumes[label].add(entry.volumes[0])
         decisions = reconcile_numbering(
             releases,
-            canonical_labels=canonical_decimal_labels(
-                map_entries,
-                releases,
-                chapter_total=chapter_total,
+            canonical_labels=series_decimal_labels(
+                dict(manga_row or {}), metadata, releases, map_entries
             ),
             canonical_end=chapter_total,
         )
@@ -3980,6 +3982,17 @@ class Database:
                 WHERE wanted_volume.manga_id = m.id
                   AND wanted_volume.state = 'monitored'
             )
+            OR (
+                -- Chapters the publisher released and no source lists yet.
+                m.monitor_mode = 'future'
+                AND EXISTS (
+                    SELECT 1 FROM series_metadata official
+                    WHERE official.manga_id = m.id
+                      AND json_array_length(
+                          official.data_json, '$.official_uncollected_chapters'
+                      ) > 0
+                )
+            )
         """
 
         with self.connect() as connection:
@@ -4300,9 +4313,8 @@ class Database:
             all_chapters = released_chapters
         from tankarr.chapter_mapping import (
             _positive_integer,
-            canonical_decimal_labels,
-            counted_chapter_total,
             effective_edition_book_count,
+            series_decimal_labels,
         )
 
         publication = publication_summary(manga, metadata)
@@ -4336,10 +4348,8 @@ class Database:
                 all_chapters = books_only
 
         map_entries = self.chapter_map(manga_id)
-        canonical_labels = canonical_decimal_labels(
-            map_entries,
-            all_chapters,
-            chapter_total=counted_chapter_total(manga, metadata),
+        canonical_labels = series_decimal_labels(
+            manga, metadata, all_chapters, map_entries
         )
         series_unit: str | None = None
         if len(all_chapters) != len(offered_chapters):
@@ -4347,10 +4357,8 @@ class Database:
                 manga,
                 metadata,
                 offered_chapters,
-                canonical_labels=canonical_decimal_labels(
-                    map_entries,
-                    offered_chapters,
-                    chapter_total=counted_chapter_total(manga, metadata),
+                canonical_labels=series_decimal_labels(
+                    manga, metadata, offered_chapters, map_entries
                 ),
             )[0]["unit"]
         _unit_info, chapters = select_releases(
@@ -4411,10 +4419,12 @@ class Database:
         # books while the series remains counted and searched as volumes.
         # Run the normal chapter selector so numbering and edition gates still
         # apply; catalogue hints alone never enable this fallback.
+        from tankarr.chapter_map import AUTHORITATIVE_BOUNDARY_SOURCES
+
         operator_volumes = {
             label: entry.volumes[0]
             for entry in map_entries
-            if entry.source in {"operator", "ocr"}
+            if entry.source in AUTHORITATIVE_BOUNDARY_SOURCES
             and entry.exact
             and len(entry.volumes) == 1
             for label in entry.chapters
@@ -7195,7 +7205,45 @@ class Database:
                 sibling_ids,
             )
 
-    def forget_duplicate_download(self, chapter_id: str) -> None:
+    def record_metadata_rewrite(
+        self, chapter_id: str, library_path: Path, library_sha256: str
+    ) -> None:
+        """Store the new digest after Tankarr rewrote a book's ``ComicInfo.xml``.
+
+        The pages did not change, so queued work for the chapter stays queued.
+        A pending receipt that names this book as a replacement follows it:
+        with the old digest it could never be verified again.
+        """
+
+        if not self._valid_sha256(library_sha256):
+            raise ValueError("Invalid chapter library SHA-256")
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT library_sha256, provider FROM chapter_release "
+                "WHERE id=? AND downloaded=1",
+                (chapter_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(chapter_id)
+            if row["provider"] == ADOPTED_PROVIDER:
+                raise AdoptedFileProtected(
+                    "A book adopted from a read-only library cannot be rewritten"
+                )
+            now = utc_now()
+            connection.execute(
+                "UPDATE chapter_release SET library_path=?, library_sha256=?, "
+                "updated_at=? WHERE id=?",
+                (str(library_path), library_sha256, now, chapter_id),
+            )
+            connection.execute(
+                "UPDATE deletion_operation SET replacement_sha256=?, updated_at=? "
+                "WHERE replacement_chapter_id=? AND replacement_sha256=?",
+                (library_sha256, now, chapter_id, row["library_sha256"]),
+            )
+
+    def forget_duplicate_download(
+        self, chapter_id: str, deletion_operation_id: str | None = None
+    ) -> None:
         """Release the library ledger of a chapter another copy already covers.
 
         The library organizer calls this when two downloads of the same chapter
@@ -7226,6 +7274,7 @@ class Database:
                 """,
                 (now, chapter_id),
             )
+            self._commit_deletion_operation(connection, deletion_operation_id)
 
     def publish_local_chapter(
         self,
@@ -8834,6 +8883,28 @@ class Database:
     ) -> int:
         """Store one source's chapter↔volume entries, replacing its previous set."""
 
+        return self._replace_chapter_maps(manga_id, (source,), source, entries)
+
+    def replace_automatic_chapter_map(
+        self, manga_id: str, source: str | None, entries: Iterable[Any]
+    ) -> int:
+        """Store the one automatic map of a series and drop every other one.
+
+        Without a source the series is left with no automatic map. Operator
+        boundaries, book readings and release-feed suggestions are untouched.
+        """
+
+        return self._replace_chapter_maps(
+            manga_id, AUTOMATIC_BOUNDARY_SOURCES, source or "", entries
+        )
+
+    def _replace_chapter_maps(
+        self,
+        manga_id: str,
+        replaced: Iterable[str],
+        source: str,
+        entries: Iterable[Any],
+    ) -> int:
         now = utc_now()
         rows = [
             (
@@ -8849,9 +8920,9 @@ class Database:
         ]
         with self.connect() as connection:
             self._require_manga(connection, manga_id)
-            connection.execute(
+            connection.executemany(
                 "DELETE FROM series_chapter_map WHERE manga_id=? AND source=?",
-                (manga_id, source),
+                [(manga_id, item) for item in replaced],
             )
             connection.executemany(
                 """
