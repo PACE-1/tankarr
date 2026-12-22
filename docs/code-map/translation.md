@@ -59,7 +59,7 @@ Not here: job queue, retries, publishing and library import (`tankarr/translatio
 **A. Job to runner, `mit` backend**
 1. `TranslationManager.tick` takes at most two active jobs (`tankarr/translation.py`).
 2. `_process_worker` (`tankarr/translation.py:762`) builds the request and paths.
-3. `run_worker` (`tankarr/translation_worker.py`) sends JSON on stdin. Exit 75 becomes `WorkerUnavailable`; other non-zero codes fail the job.
+3. `run_worker` (`tankarr/translation_worker.py`) sends JSON on stdin. Exit 75 becomes `WorkerUnavailable`, 76 `WorkerReviewRequired`; other non-zero codes fail the job. `_run_attempt` decides which failures wait and which stop.
 4. `contrib/mit_worker.py:86` prepares the engine and starts TA.
 5. `_publish` (`tankarr/translation.py:894`) checks the receipt and imports the archive.
 
@@ -78,7 +78,7 @@ The `auto` backend with a processor URL reaches the same runner through `contrib
 3. If no regions remain, require proof that the page has no dialogue.
 4. Check copied text: English, identifiers, names, then vocatives.
 5. Recover lost lines with `translate_lost` (TA:1235).
-6. Refuse the page if `region_counts` (TA:2674) finds an untranslated region.
+6. Refuse the page if `region_counts` (TA:2674) finds an untranslated region. After a recovery the engine letters the page again with the finished regions (`ArchiveTranslator.redraw`), without provider requests.
 7. Build page data, refuse credentials in it, return the PNG.
 
 **D. Guided lettering**
@@ -113,16 +113,14 @@ There are no locks or database tables. One process runs one archive, one page at
 | Receipt matches job, models and page count | `_publish` | `test_translation.py::test_receipt_checked_and_machine_provenance_published` |
 
 ## 6. Traps
-- Exit 75 does not always mean "temporary". A page that needs human review also exits 75; only the failure file tells them apart.
-- The PNG is rendered before recovery, vocative correction and stray-character removal. Those steps change `page.json`, not the image.
+- Exit 76 means that pages need review and must never be retried automatically. Workers from before this code exit 75 for it; only the failure file tells them apart.
+- The PNG is rendered before stray-character removal. That step changes `page.json`, not the image.
 - `ProviderTrace` compares normalised text. A text change made only at prompt assembly can look like a lost region.
 - `ProviderTrace` filters by hostname only. Wrap the runner's own requests in `trace.muted()`.
-- `translate_lost` and the `verify_*` prompts assume an English target; `LANGUAGES` allows more.
+- The `verify_*` prompts assume an English target; `LANGUAGES` allows more.
 - `verify_*` functions make paid requests.
 - `analyze_page` can replace OCR text before translation.
-- `render_guided` orders regions in a balloon right to left for every source language.
-- `fit_mask` does not check that the font has the needed characters.
-- `_publish` limits the receipt to 64 KiB, but `region_confirmations` adds one entry per region.
+- `fit_mask` and `fit_strip` return None when no font has every character, or the script has no spaces; the engine then letters the region.
 - Patch order matters: later installs wrap earlier ones.
 
 ## 8. Safe first extraction
