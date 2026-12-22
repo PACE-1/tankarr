@@ -396,3 +396,68 @@ async def test_sky_ring_around_balloon_does_not_replace_its_ink_color(monkeypatc
     result = await vision.render_guided(fallback, None, ctx)
     assert np.array_equal(result[90, 150], BLUE)
     assert np.array_equal(result[45, 150], source[45, 150])
+
+
+@pytest.mark.parametrize(
+    "text", ["こんにちは、元気？", "你好吗", "สวัสดี", "안녕 친구", "OK ー"]
+)
+def test_text_the_font_cannot_draw_is_left_to_the_engine(text):
+    """DejaVu Sans draws an empty box for each of these characters."""
+    assert vision.fit_mask(text, np.ones((200, 200), np.uint8)) is None
+    assert vision.fit_strip(text, 300, 40) is None
+
+
+@pytest.mark.parametrize("text", ["Où est-il? — Là…", "Đi đâu thế?", "Где он?"])
+def test_text_the_font_can_draw_is_still_lettered(text):
+    assert vision.fit_mask(text, np.ones((200, 200), np.uint8)) is not None
+    assert vision.fit_strip(text, 300, 40) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("right_to_left", "expected"),
+    [
+        (False, "One two. Three four. Five six."),
+        (True, "Three four. Five six. One two."),
+    ],
+)
+async def test_regions_of_a_balloon_follow_the_direction_of_the_source(
+    monkeypatch, right_to_left, expected
+):
+    source = np.full((900, 700, 3), 60, np.uint8)
+    bounds, mask, color = oval(x=30, width=300, height=260)
+    x, y, right, bottom = bounds
+    source[y:bottom, x:right][mask != 0] = color
+
+    def region(left, top, text):
+        box = [x + left, y + top, x + left + 100, y + top + 50]
+        source[box[1] + 10 : box[1] + 20, box[0] : box[2] : 8] = 0
+        return SimpleNamespace(
+            xyxy=box, center=[x + left + 50, y + top + 25], translation=text
+        )
+
+    ctx = SimpleNamespace(
+        img_rgb=source,
+        img_inpainted=source.copy(),
+        # Side by side, the right one two pixels higher; then one line below.
+        text_regions=[
+            region(160, 58, "Three four."),
+            region(50, 60, "One two."),
+            region(60, 140, "Five six."),
+        ],
+        vision_boxes={bounds: ""},
+    )
+    printed = []
+    draw_text = ImageDraw.ImageDraw.text
+
+    def record(self, xy, text, *args, **kwargs):
+        printed.append(text)
+        return draw_text(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record)
+
+    async def fallback(_config, _ctx):
+        pytest.fail("the balloon holds every region")
+
+    await vision.render_guided(fallback, None, ctx, right_to_left=right_to_left)
+    assert " ".join(printed) == expected

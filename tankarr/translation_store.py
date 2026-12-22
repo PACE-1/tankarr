@@ -79,9 +79,7 @@ class TranslationStore:
             ).fetchall()
         return [self.get(row["id"]) for row in rows]
 
-    def create(self, manga_id: str, source: dict, target_language: str) -> dict:
-        now = utc_now()
-        key = slot_key(source)
+    def _source_json(self, manga_id: str, source: dict) -> str:
         # Whitelist metadata: a provider response can contain arbitrary fields.
         metadata = {
             key: source.get(key)
@@ -101,6 +99,37 @@ class TranslationStore:
         metadata["target_edition_book_count"] = self.database.get_manga(manga_id).get(
             "edition_book_count"
         )
+        return json.dumps(metadata)
+
+    def restart(self, job: dict, message: str, *, source: dict | None = None) -> dict:
+        """Queue a finished job again as a new attempt, for the current edition."""
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE translation_job SET status='queued', message=?, "
+                "attempts=attempts+1, result_chapter_id=NULL, source_json=?, "
+                "updated_at=? WHERE id=? AND attempts=?",
+                (
+                    message,
+                    self._source_json(job["manga_id"], source or job["source"]),
+                    utc_now(),
+                    job["id"],
+                    job["attempts"],
+                ),
+            )
+        return self.get(job["id"])
+
+    def for_slot(self, manga_id: str, key: str, target_language: str) -> dict | None:
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM translation_job "
+                "WHERE manga_id=? AND slot_key=? AND target_language=?",
+                (manga_id, key, target_language),
+            ).fetchone()
+        return self.get(row["id"]) if row else None
+
+    def create(self, manga_id: str, source: dict, target_language: str) -> dict:
+        now = utc_now()
+        key = slot_key(source)
         with self.database.connect() as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO translation_job "
@@ -110,7 +139,7 @@ class TranslationStore:
                     uuid.uuid4().hex,
                     manga_id,
                     key,
-                    json.dumps(metadata),
+                    self._source_json(manga_id, source),
                     target_language,
                     now,
                     now,

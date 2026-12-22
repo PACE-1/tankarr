@@ -27,6 +27,11 @@ from pathlib import Path
 from time import monotonic
 from types import SimpleNamespace
 
+# Exit codes: 75 asks the caller to resume the attempt later; 76 says that pages
+# need review, so running it again would only repeat the same paid requests.
+RETRY_EXIT = 75
+REVIEW_EXIT = 76
+
 LANGUAGES = {
     "en": "ENG",
     "it": "ITA",
@@ -1230,11 +1235,23 @@ LANGUAGE_NAMES = {
     "hu": "Hungarian",
     "ro": "Romanian",
 }
+TARGET_LANGUAGE_NAMES = {
+    **LANGUAGE_NAMES,
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh": "Simplified Chinese",
+    "zh-hk": "Traditional Chinese",
+    "pt-br": "Brazilian Portuguese",
+    "ru": "Russian",
+    "uk": "Ukrainian",
+    "ar": "Arabic",
+    "th": "Thai",
+}
 
 
 async def translate_lost(request, texts):
     """The English of regions the engine's own requests lost, asked for once, directly, one line at a time: a list in the
-    order of texts.
+    order of texts. English stands for the target language of the job, here and in the names below.
 
     The engine sends the regions of a page together, and a short or unfinished line (an interjection, a trailing ellipsis, a
     word the OCR broke) is the usual one the model answers blank or returns unchanged, or that a failed request takes with
@@ -1253,19 +1270,24 @@ async def translate_lost(request, texts):
         str(request.get("source_language") or "").split("-")[0].casefold(),
         "the original language",
     )
+    code = str(request.get("target_language") or "en").casefold()
+    target = TARGET_LANGUAGE_NAMES.get(code) or TARGET_LANGUAGE_NAMES.get(
+        code.split("-")[0], "English"
+    )
     system = (
         (
-            f"You translate one line of dialogue from a comic book from {language} into English. Answer with the English of that "
+            f"You translate one line of dialogue from a comic book from {language} into {target}. Answer with the {target} of that "
             "line and nothing else: no notes, no quotation marks, no numbers. Translate a short or unfinished line too (an "
-            "interjection, a trailing ellipsis). Keep proper names and text already in English unchanged, including "
-            "credits, labels and abbreviation keys within a book in another language. Do not classify readable English "
+            f"interjection, a trailing ellipsis). Keep proper names and text already in {target} unchanged, including "
+            f"credits, labels and abbreviation keys within a book in another language. Do not classify readable {target} "
             "as NOT SPEECH merely because it differs from the book's source language. "
             f"Otherwise, if the line is not speech in {language}, even allowing for OCR mistakes (an invented or made-up language, random "
             "letters, or only the end or the start of a broken word), answer exactly: NOT SPEECH. "
             f"Real {language}, however short or misspelled, is translated."
         )
         + GLOSSARY_NOTE.replace("{{", "{").replace("}}", "}")
-        + (JAPANESE_NOTE if JAPANESE_ACTIVE else "")
+        # The note asks for English sound effects.
+        + (JAPANESE_NOTE if JAPANESE_ACTIVE and target == "English" else "")
     )
     reasoning = (
         {"thinking": {"type": "disabled"}}
@@ -2073,12 +2095,14 @@ def ordered_pairs(regions, recovered, sent):
     return pairs
 
 
-def refused_pages(deferred, early=False):
+def refused_pages(deferred, early=False, interrupted=False):
     """The message of a job that stops because pages were refused: which, and the first one's reason."""
 
     numbers = ", ".join(str(index) for index, _ in deferred)
     if early:
         head = f"Stopped after {len(deferred)} refused pages ({numbers}): the reading looks wrong, not only those pages."
+    elif interrupted:
+        head = f"{len(deferred)} page(s) need review ({numbers}); the provider failed on a later page."
     else:
         head = f"{len(deferred)} page(s) need review ({numbers}); every other page is saved."
     return f"{head} First: {deferred[0][1]}"
@@ -2516,6 +2540,10 @@ def vision_reachable(request):
     return False
 
 
+def temporary_failure(error, request):
+    return transient_error(error) or not vision_reachable(request)
+
+
 def provider_unavailable_reason(request):
     """Ask the provider whether it can serve requests: a reason, or None when it can or is unknown.
 
@@ -2754,7 +2782,7 @@ def checkpoint_identity(request, config):
         value["vision"] = {
             "base_url": vision["base_url"],
             "model": vision["model"],
-            "rendering_version": 7,
+            "rendering_version": 8,
         }
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -2793,6 +2821,10 @@ def load_checkpoint(directory, index, identity, size, *, catalog=None):
                     continue
             if page["untranslated"] != 0 or page["translated"] < 0:
                 continue
+            if (
+                page.get("recovered_regions") or page.get("vocative_evidence")
+            ) and not page.get("redrawn"):
+                continue  # saved before recovered lines were drawn on the page
             sources = page.get("source_text", [])
             if any(
                 is_meta_answer(line, sources[i] if i < len(sources) else None)
@@ -2959,7 +2991,14 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
             # default file logger writes into its shared checkout's result/.
             pass
 
+        sent_regions = ()  # every region of the page, also those the engine drops
+        redraw = None  # finished regions to letter instead of translating again
+
         async def _run_text_translation(self, config, ctx):
+            if self.redraw is not None:
+                redraw, self.redraw = self.redraw, None
+                ctx.vision_boxes = redraw.vision_boxes
+                return redraw.text_regions
             if request.get("vision") and ctx.text_regions:
                 if __package__:
                     from .vision_balloon import InvalidBalloonGeometry, analyze_page
@@ -2967,14 +3006,23 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                     from vision_balloon import InvalidBalloonGeometry, analyze_page
 
                 try:
-                    await analyze_page(
-                        ctx, request["vision"], request["source_language"]
-                    )
+                    # Both providers may share a host; only translations are traced.
+                    with trace.muted():
+                        await analyze_page(
+                            ctx, request["vision"], request["source_language"]
+                        )
                 except InvalidBalloonGeometry:
                     raise SuspectGeometry(
                         "Vision provider returned no usable balloon geometry"
                     ) from None
+            # The trace compares regions with what was sent: correct names here, not
+            # only in the prompt, or a corrected line looks lost.
+            for region in (ctx.text_regions or []) if glossary else []:
+                region.text = normalise_variants(region.text, glossary)
+                if texts := getattr(region, "texts", None):
+                    region.texts = [normalise_variants(t, glossary) for t in texts]
             japanese_columns(ctx.text_regions)
+            self.sent_regions = list(ctx.text_regions or [])
             return await super()._run_text_translation(config, ctx)
 
         async def _run_text_rendering(self, config, ctx):
@@ -2984,7 +3032,12 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                 else:
                     from vision_balloon import render_guided
 
-                return await render_guided(super()._run_text_rendering, config, ctx)
+                return await render_guided(
+                    super()._run_text_rendering,
+                    config,
+                    ctx,
+                    right_to_left=source_language in {"ja", "zh", "zh-hk"},
+                )
             return await super()._run_text_rendering(config, ctx)
 
         async def _dispatch_with_context(self, config, texts, ctx):
@@ -3037,6 +3090,7 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                 nonlocal translator
                 if translator is None:
                     translator = ArchiveTranslator(params)
+                translator.sent_regions = ()
                 trace.page()
                 try:
                     ctx = await translator.translate(image.convert("RGB"), parsed)
@@ -3322,6 +3376,38 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                     raise SuspectPage(
                         f"Page {index} has untranslated or invalid text regions; review the OCR configuration: {problem}"
                     )
+                if recovered or vocatives:
+                    # The engine drew the page before these lines were translated:
+                    # letter it again, without asking any provider.
+                    missing = {entry["key"]: entry["english"] for entry in recovered}
+                    drawn = list(getattr(ctx, "text_regions", None) or [])
+                    for region in translator.sent_regions:
+                        key = normalised(getattr(region, "text", ""))
+                        if key in missing and not any(region is r for r in drawn):
+                            region.translation = missing[key]
+                            drawn.append(region)
+                    unplaced = missing.keys() - {
+                        normalised(getattr(r, "text", "")) for r in drawn
+                    }
+                    if not unplaced:
+                        translator.redraw = SimpleNamespace(
+                            text_regions=drawn,
+                            vision_boxes=getattr(ctx, "vision_boxes", {}),
+                        )
+                        with trace.muted():
+                            again = await translator.translate(
+                                image.convert("RGB"), parsed
+                            )
+                        rendered = getattr(again, "result", None)
+                    if unplaced or translator.redraw is not None:
+                        translator.redraw = None
+                        problem = "recovered lines could not be drawn on the page"
+                        record_rejection(
+                            checkpoints, index, problem, in_source, trace.requests, []
+                        )
+                        raise SuspectPage(f"Page {index}: {problem}")
+                    if rendered is None or rendered.size != image.size:
+                        raise ValueError("Engine did not return a complete page")
                 pairs = ordered_pairs(regions, recovered, trace.sent)
                 page = {
                     "identity": identity,
@@ -3333,6 +3419,8 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                     "source_text": [source for source, _ in pairs],
                     "target_text": [english for _, english in pairs],
                 }
+                if recovered or vocatives:
+                    page["redrawn"] = True
                 if empty_proof:
                     page["empty_proof"] = empty_proof
                 if recovered:
@@ -3398,7 +3486,18 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                     ]
                 page.update(
                     uncovered_notes(
-                        uncovered_lines(lines, regions, trace.sent),
+                        uncovered_lines(
+                            [
+                                SimpleNamespace(
+                                    text=normalise_variants(
+                                        getattr(line, "text", ""), glossary
+                                    )
+                                )
+                                for line in lines
+                            ],
+                            regions,
+                            trace.sent,
+                        ),
                         request.get("source_language"),
                     )
                 )
@@ -3540,6 +3639,15 @@ async def _translate_pages(source, output, request, target, gpu, config, checkpo
                 receipt["source_language_reader"] = reader_check
             result.writestr("translation.json", json.dumps(receipt))
         partial.replace(output)
+    except Exception as error:
+        if (
+            deferred
+            and not isinstance(error, SuspectPage)
+            and temporary_failure(error, request)
+        ):
+            # Resuming would ask for the refused pages again, and pay again.
+            raise SuspectPage(refused_pages(deferred, interrupted=True)) from None
+        raise
     finally:
         restore_japanese()
         restore_glossary()
@@ -3603,19 +3711,17 @@ def main():
     except ProviderUnavailable as error:
         write_failure_receipt(args.output, "provider_unavailable", True)
         print(f"Provider unavailable: {error}", file=sys.stderr)
-        raise SystemExit(75) from None
+        raise SystemExit(RETRY_EXIT) from None
+    except SuspectPage as error:
+        write_failure_receipt(args.output, "page_review_required", False)
+        print(f"Page review required: {error}", file=sys.stderr)
+        raise SystemExit(REVIEW_EXIT) from None
     except TranslationFailed as error:
-        write_failure_receipt(
-            args.output,
-            "page_review_required"
-            if isinstance(error, SuspectPage)
-            else "translation_failed",
-            not isinstance(error, SuspectPage),
-        )
+        write_failure_receipt(args.output, "translation_failed", True)
         print(f"Translation failed: {error}", file=sys.stderr)
-        raise SystemExit(75) from None
+        raise SystemExit(RETRY_EXIT) from None
     except Exception as error:  # noqa: BLE001 - do not print SDK bodies or credentials
-        temporary = transient_error(error) or not vision_reachable(request)
+        temporary = temporary_failure(error, request)
         write_failure_receipt(
             args.output,
             "provider_interrupted" if temporary else "validation_failed",
@@ -3627,7 +3733,7 @@ def main():
             else "Translation or validation failed",
             file=sys.stderr,
         )
-        raise SystemExit(75 if temporary else 1) from None
+        raise SystemExit(RETRY_EXIT if temporary else 1) from None
 
 
 if __name__ == "__main__":
