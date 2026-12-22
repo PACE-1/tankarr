@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { AppActionsContext } from "../components";
@@ -71,4 +71,58 @@ it("filters wanted rows by reading language before pagination and combines with 
   expect(screen.getByText("No wanted items match this filter")).toBeTruthy();
   fireEvent.change(language, { target: { value: "" } });
   expect(screen.getByText("21 of 22 rows")).toBeTruthy();
+});
+
+const exhausted = { verdict: "exhausted", summary: "Nobody has it", channels: [] } as unknown as WantedEntry["recovery"];
+function wanted(entry: WantedEntry) {
+  const notify = vi.fn();
+  vi.spyOn(api, "wantedSnapshot").mockReturnValue(undefined);
+  vi.spyOn(api, "wanted").mockResolvedValue([entry]);
+  vi.spyOn(api, "monitorStatus").mockRejectedValue(new Error("Unavailable"));
+  render(
+    <AppActionsContext.Provider value={{ notify, refreshJobs: vi.fn(), refreshHealth: vi.fn() }}>
+      <WantedPage />
+    </AppActionsContext.Provider>,
+  );
+  return notify;
+}
+
+it("says that a chapter no source lists stops the whole series, and asks first", async () => {
+  wanted({
+    ...english,
+    chapters: [{ id: "expected-57", volume: null, chapter: "57", title: "", provider: "expected", source_name: null, publish_at: null, recovery: exhausted }],
+  });
+  const update = vi.spyOn(api, "updateManga").mockResolvedValue({} as never);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const stop = await screen.findByRole("button", { name: "Stop monitoring series English series" });
+  expect(stop.textContent).toBe("Stop monitoring series");
+  expect(screen.queryByRole("button", { name: /^Ignore/ })).toBeNull();
+  fireEvent.click(stop);
+  expect(confirm.mock.calls[0][0]).toContain("all future chapters");
+  expect(update).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  fireEvent.click(stop);
+  await waitFor(() => expect(update).toHaveBeenCalledWith("english", { monitor_mode: "none" }));
+});
+
+it("still ignores a single listed chapter without a confirmation", async () => {
+  wanted({
+    ...english,
+    chapters: [{ id: "listed-57", volume: null, chapter: "57", title: "", provider: "mangadex", source_name: null, publish_at: null, recovery: exhausted }],
+  });
+  const confirm = vi.spyOn(window, "confirm");
+  const ignore = vi.spyOn(api, "setChapterMonitored").mockResolvedValue({ chapter_id: "listed-57", releases_updated: 1 });
+  fireEvent.click(await screen.findByRole("button", { name: "Ignore Chapter 57" }));
+  await waitFor(() => expect(ignore).toHaveBeenCalledWith("english", "listed-57", false));
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("reports the sources that failed during a search", async () => {
+  const notify = wanted(italian);
+  vi.spyOn(api, "searchMissing").mockResolvedValue({
+    manga_id: "italian", queued: 0, seen: 0, new: 0, sources: [],
+    errors: [{ provider: "example", label: "Example source", error: "Timed out" }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Automatic Search for Italian series" }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith("error", "Italian series: queued 0 chapters. 1 source failed: Example source: Timed out"));
 });

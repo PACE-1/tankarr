@@ -92,3 +92,19 @@ it("lets a slow download-status request finish across poll intervals and aborts 
   await act(async () => { pending.resolve([]); });
   expect(context.notify).not.toHaveBeenCalled();
 });
+
+it("keeps failed and finished packs listed with their buttons, beyond the first ten", async () => {
+  const context = setup();
+  const pack = (id: number, status: string) => ({ id, status, title: `Pack ${id}`, source: "prowlarr", source_id: `release-${id}`, progress: 1, size_bytes: 1, message: "", volume_hint: null, chapter_hint: null, indexer: null }) as unknown as TorrentDownload;
+  const rows = [...Array.from({ length: 10 }, (_, index) => pack(20 - index, "completed")), pack(3, "failed")];
+  const downloads = vi.mocked(api.torrents).mockImplementation(async (_manga, statuses) => rows.filter((row) => statuses!.includes(row.status)));
+  vi.spyOn(api, "searchTorrents").mockResolvedValue(empty);
+  const retry = vi.spyOn(api, "retryTorrent").mockResolvedValue(rows[10]);
+  render(<AppContext.Provider value={context}><SeriesPackSearchPanel manga={manga("one")} open onClose={vi.fn()} /></AppContext.Provider>);
+  expect(await screen.findAllByRole("button", { name: "Import now" })).toHaveLength(10);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("Pack 3")).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
+  expect(retry).toHaveBeenCalledWith(3);
+  expect(downloads).toHaveBeenCalled();
+});

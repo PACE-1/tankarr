@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import ReleaseBlocklist from "../components/ReleaseBlocklist";
 import { SeriesFilter } from "../components/SeriesFilter";
 import { LoadError } from "../components/LoadError";
-import ImportDecisionsDetails, { importDecisionsSearchText } from "../components/ImportDecisionsDetails";
+import ImportDecisionsDetails from "../components/ImportDecisionsDetails";
 import {
   Cover,
   EmptyState,
@@ -11,14 +12,13 @@ import {
   Spinner,
   StatusPill,
   chapterLabel,
-  compareChapterNumbers,
   formatDate,
   jobStatusPill,
   providerChainLabel,
   seriesPath,
   useApp,
 } from "../components";
-import type { Job, TorrentDownload } from "../types";
+import type { HistoryPayload, HistoryQuery, Job, TorrentDownload } from "../types";
 import { t, tn } from "../i18n";
 
 type HistoryRow = Pick<Job, "id" | "manga_id" | "manga_title" | "manga_cover_url" | "chapter_volume" | "chapter_number" | "chapter_title" | "chapter_provider" | "chapter_source_name" | "status" | "message" | "result_path" | "updated_at"> & {
@@ -38,63 +38,19 @@ function torrentHistoryRow(torrent: TorrentDownload): HistoryRow {
 }
 
 type HistoryStateFilter = "all" | "completed" | "failed";
-type HistorySort = "updated" | "series" | "item" | "state";
+type HistorySort = HistoryQuery["sort"];
 type SortDirection = "asc" | "desc";
 const PAGE_SIZE = 20;
-
-function normalized(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLocaleLowerCase();
-}
-
-function historyStateRank(job: HistoryRow): number {
-  return job.status === "failed" ? 0 : 1;
-}
-
-function compareHistory(
-  left: HistoryRow,
-  right: HistoryRow,
-  sort: HistorySort,
-  direction: SortDirection,
-): number {
-  const multiplier = direction === "asc" ? 1 : -1;
-  const seriesComparison = (left.manga_title ?? left.manga_id).localeCompare(
-    right.manga_title ?? right.manga_id,
-    undefined,
-    { sensitivity: "base", numeric: true },
-  );
-  const itemComparison = compareChapterNumbers(
-    left.chapter_number ?? left.chapter_volume,
-    right.chapter_number ?? right.chapter_volume,
-  );
-
-  if (sort === "series") {
-    return seriesComparison * multiplier || itemComparison * multiplier || right.key.localeCompare(left.key, undefined, { numeric: true });
-  }
-  if (sort === "item") {
-    return itemComparison * multiplier || seriesComparison * multiplier || right.key.localeCompare(left.key, undefined, { numeric: true });
-  }
-  if (sort === "state") {
-    return (historyStateRank(left) - historyStateRank(right)) * multiplier ||
-      seriesComparison * multiplier ||
-      itemComparison * multiplier ||
-      right.key.localeCompare(left.key, undefined, { numeric: true });
-  }
-
-  const leftUpdated = Date.parse(left.updated_at);
-  const rightUpdated = Date.parse(right.updated_at);
-  return (leftUpdated - rightUpdated) * multiplier || right.key.localeCompare(left.key, undefined, { numeric: true });
-}
+const NO_SERIES: string[] = [];
 
 export default function HistoryPage() {
   const { notify, refreshJobs } = useApp();
-  const [history, setHistory] = useState<HistoryRow[] | null>(null);
+  const [history, setHistory] = useState<HistoryPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const requestVersion = useRef(0);
+  const pending = useRef<AbortController | null>(null);
   const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState<HistoryStateFilter>("all");
   const [sort, setSort] = useState<HistorySort>("updated");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
@@ -102,103 +58,72 @@ export default function HistoryPage() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const current = ++requestVersion.current;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
     setLoadError(null);
-    const [jobs, torrents] = await Promise.allSettled([
-      api.jobs(["completed", "failed"], 500),
-      api.torrents(undefined, ["imported", "failed"], 500),
-    ]);
-    if (current !== requestVersion.current) return;
-    setHistory((previous) => [
-      ...(jobs.status === "fulfilled" ? jobs.value.filter((job) => ["completed", "failed"].includes(job.status)).map((job) => ({ ...job, key: `job:${job.id}` })) : (previous ?? []).filter((row) => !row.torrent)),
-      ...(torrents.status === "fulfilled" ? torrents.value.filter((torrent) => ["imported", "failed"].includes(torrent.status)).map(torrentHistoryRow) : (previous ?? []).filter((row) => row.torrent)),
-    ]);
-    const errors = [jobs.status === "rejected" ? t("Chapter history unavailable: {error}", { error: String(jobs.reason) }) : "", torrents.status === "rejected" ? t("Release history unavailable: {error}", { error: String(torrents.reason) }) : ""].filter(Boolean);
-    setLoadError(errors.length ? errors.join(" · ") : null);
-    setLoading(false);
-  }, []);
+    try {
+      const next = await api.history({
+        state: stateFilter === "all" ? undefined : stateFilter,
+        q: query, sort, descending: sortDirection === "desc",
+        limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE,
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      setHistory(next);
+      // Removing or retrying the last row of a page can empty it.
+      setPage((current) => Math.min(current, Math.max(1, Math.ceil(next.total / PAGE_SIZE))));
+    } catch (caught) {
+      if (!controller.signal.aborted) setLoadError(t("History unavailable: {error}", { error: String(caught) }));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [page, query, sort, sortDirection, stateFilter]);
+  // A retry finishes with the filters and page shown then, not those it started with.
+  const reload = useRef(load);
+  reload.current = load;
 
   useEffect(() => {
     void load();
-    return () => { requestVersion.current += 1; };
+    return () => pending.current?.abort();
   }, [load]);
 
   useEffect(() => {
-    setPage(1);
-  }, [filter, sort, sortDirection, stateFilter]);
+    const timer = window.setTimeout(() => {
+      setQuery(filter.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [filter]);
 
-  const stateCounts = useMemo(() => {
-    const counts: Record<Exclude<HistoryStateFilter, "all">, number> = {
-      completed: 0,
-      failed: 0,
-    };
-    (history ?? []).forEach((job) => {
-      if (job.status === "completed" || job.status === "failed") counts[job.status] += 1;
-    });
-    return counts;
-  }, [history]);
-
-  const seriesFilterOptions = useMemo(
-    () => (history ?? []).map((job) => job.manga_title ?? job.manga_id),
+  const stateCounts = history?.counts ?? { completed: 0, failed: 0 };
+  const total = stateCounts.completed + stateCounts.failed;
+  const rows = useMemo<HistoryRow[]>(
+    () => (history?.records ?? []).map((record) => record.kind === "job"
+      ? { ...record.job, key: `job:${record.job.id}` }
+      : torrentHistoryRow(record.torrent)),
     [history],
   );
 
-  const filteredHistory = useMemo(() => {
-    const query = normalized(filter.trim());
-    return (history ?? [])
-      .filter((job) => stateFilter === "all" || job.status === stateFilter)
-      .filter((job) => {
-        if (!query) return true;
-        return normalized(
-          [
-            job.manga_title,
-            job.manga_id,
-            job.chapter_title,
-            chapterLabel(job.chapter_volume, job.chapter_number),
-            job.chapter_provider,
-            job.chapter_source_name,
-            providerChainLabel(job.chapter_provider ?? "unknown", job.chapter_source_name),
-            job.status,
-            job.message,
-            job.result_path,
-            job.torrent ? importDecisionsSearchText(job.torrent.language_evidence ?? {}, job.torrent.imported_paths) : "",
-          ]
-            .filter(Boolean)
-            .join(" "),
-        ).includes(query);
-      })
-      .sort((left, right) => compareHistory(left, right, sort, sortDirection));
-  }, [filter, history, sort, sortDirection, stateFilter]);
-
-  useEffect(() => {
-    if (stateFilter !== "all" && stateCounts[stateFilter] === 0) setStateFilter("all");
-  }, [stateCounts, stateFilter]);
-
-  useEffect(() => {
-    const lastPage = Math.max(1, Math.ceil(filteredHistory.length / PAGE_SIZE));
-    setPage((current) => Math.min(current, lastPage));
-  }, [filteredHistory.length]);
-
-  const visibleHistory = filteredHistory.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const changeSort = (nextSort: HistorySort) => {
     setSort(nextSort);
     setSortDirection(nextSort === "updated" ? "desc" : "asc");
+    setPage(1);
   };
   const historyControls = (
     <HistoryControls
       filter={filter}
-      series={seriesFilterOptions}
+      series={history?.series ?? NO_SERIES}
       onFilterChange={setFilter}
       stateFilter={stateFilter}
       stateCounts={stateCounts}
-      onStateFilterChange={setStateFilter}
+      onStateFilterChange={(next) => { setStateFilter(next); setPage(1); }}
       sort={sort}
       sortDirection={sortDirection}
       onSortChange={changeSort}
-      onSortDirectionChange={() => setSortDirection((current) => current === "asc" ? "desc" : "asc")}
-      total={history?.length ?? 0}
-      filteredTotal={filteredHistory.length}
+      onSortDirectionChange={() => { setSortDirection((current) => current === "asc" ? "desc" : "asc"); setPage(1); }}
+      total={total}
+      filteredTotal={history?.total ?? 0}
     />
   );
 
@@ -208,7 +133,7 @@ export default function HistoryPage() {
       if (row.torrent) await api.retryTorrent(row.id);
       else await api.retryJob(row.id, { overrideQuality });
       notify("success", row.torrent ? t("Release requeued.") : overrideQuality ? t("Job requeued; the length gate is waived for it.") : t("Job requeued."));
-      await Promise.all([load(), refreshJobs()]);
+      await Promise.all([reload.current(), refreshJobs()]);
     } catch (caught) {
       notify("error", String(caught));
     } finally {
@@ -220,7 +145,7 @@ export default function HistoryPage() {
     setBusy(true);
     try {
       await api.deleteJob(jobId);
-      await load();
+      await reload.current();
     } catch (caught) {
       notify("error", String(caught));
     } finally {
@@ -243,12 +168,12 @@ export default function HistoryPage() {
           </nav>
         </div>
       </div>
-      {loadError ? <LoadError message={loadError} retryLabel={t("Retry history")} retry={() => void load()} loading={loading} hasData={Boolean(history?.length)} /> : null}
+      {loadError ? <LoadError message={loadError} retryLabel={t("Retry history")} retry={() => void load()} loading={loading} hasData={total > 0} /> : null}
       {history === null ? (
         <Spinner />
-      ) : history.length === 0 ? (
+      ) : total === 0 ? (
         loadError ? null : <EmptyState icon="history" title={t("No history yet")} />
-      ) : filteredHistory.length === 0 ? (
+      ) : history.total === 0 ? (
         <>
           {historyControls}
           <EmptyState icon="search" title={t("No history records match these filters")} />
@@ -271,19 +196,19 @@ export default function HistoryPage() {
             </tr>
           </thead>
           <tbody>
-            {visibleHistory.map((job) => {
+            {rows.map((job) => {
               const pill = jobStatusPill(job.status);
               return (
                 <tr key={job.key}>
                   <td className="col-cover" data-label={t("Cover")}>
                     <Cover url={job.manga_cover_url} title={job.manga_title ?? "?"} className="table-cover" />
                   </td>
-                  <td data-label={t("Series")}>
+                  <td className="history-series" data-label={t("Series")}>
                     <a className="table-link" href={seriesPath(job.manga_id)}>
                       {job.manga_title ?? job.manga_id}
                     </a>
                   </td>
-                  <td data-label={t("Item")}>{chapterLabel(job.chapter_volume, job.chapter_number)}{job.torrent ? <div className="muted small">{job.torrent.title}</div> : null}</td>
+                  <td className="history-item" data-label={t("Item")}>{chapterLabel(job.chapter_volume, job.chapter_number)}{job.torrent ? <div className="muted small">{job.torrent.title}</div> : null}</td>
                   <td className="col-provider" data-label={t("Source")}>
                     <StatusPill kind="provider">
                       {providerChainLabel(job.chapter_provider ?? "unknown", job.chapter_source_name)}
@@ -349,13 +274,14 @@ export default function HistoryPage() {
         <Pagination
           page={page}
           pageSize={PAGE_SIZE}
-          total={filteredHistory.length}
+          total={history.total}
           onPageChange={setPage}
           itemLabel={t("history records")}
           ariaLabel={t("History pages")}
         />
         </>
       )}
+      <ReleaseBlocklist />
     </div>
   );
 }

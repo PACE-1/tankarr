@@ -1,0 +1,145 @@
+"""History pages finished chapter jobs and releases on the server."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from tankarr.app import create_app
+from tankarr.config import Settings
+from tankarr.database import Database
+from tests.test_importer import provision_library_identity
+from tests.test_torrents import release
+
+
+def _client(tmp_path: Path) -> tuple[TestClient, Database]:
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        auth_required=False,
+        monitor_enabled=False,
+        metadata_enabled=False,
+    )
+    provision_library_identity(settings)
+    database = Database(settings.database_path)
+    database.initialize()
+    for manga_id, title in (("ten", "Series 10"), ("two", "Sérié 2")):
+        database.upsert_manga(
+            {
+                "id": manga_id,
+                "provider": "local",
+                "title": title,
+                "description": "",
+                "cover_url": None,
+                "authors": [],
+                "original_language": "ja",
+                "available_languages": ["en"],
+            },
+            "en",
+            "none",
+        )
+    return TestClient(create_app(settings)), database
+
+
+def _jobs(database: Database, manga_id: str, count: int) -> None:
+    database.upsert_chapters(
+        manga_id,
+        [
+            {
+                "id": f"{manga_id}-{number}",
+                "volume": None,
+                "chapter": str(number),
+                "title": "",
+                "language": "en",
+                "provider": "mangadex",
+                "groups": [],
+                "publish_at": None,
+                "source_url": f"https://example.test/{number}",
+            }
+            for number in range(1, count + 1)
+        ],
+    )
+    with database.connect() as connection:
+        connection.executemany(
+            "INSERT INTO download_job (manga_id, chapter_id, requested_language, "
+            "status, progress, message, created_at, updated_at) "
+            "VALUES (?, ?, 'en', 'completed', 1, 'done', ?, ?)",
+            [
+                (manga_id, f"{manga_id}-{number}", stamp, stamp)
+                for number in range(1, count + 1)
+                for stamp in [f"2026-01-02T00:{number // 60:02}:{number % 60:02}"]
+            ],
+        )
+
+
+def _torrent(database: Database, manga_id: str, digit: str, status: str) -> int:
+    item = {**release(), "info_hash": digit * 40, "title": f"Pack {digit}"}
+    item.update(id=f"1-{digit * 40}", provider="prowlarr", indexer="Example")
+    download = database.create_torrent_download(manga_id, item)
+    database.update_torrent_download(download["id"], status=status)
+    return int(download["id"])
+
+
+def test_an_old_failure_stays_findable_behind_many_downloads(tmp_path: Path):
+    client, database = _client(tmp_path)
+    _jobs(database, "ten", 620)
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE download_job SET status='failed', message='Page missing', "
+            "updated_at='2026-01-01' WHERE chapter_id='ten-1'"
+        )
+
+    first = client.get("/api/history", params={"limit": 20}).json()
+    assert (first["total"], len(first["records"])) == (620, 20)
+    assert first["counts"] == {"completed": 619, "failed": 1}
+
+    failed = client.get("/api/history", params={"state": "failed"}).json()
+    assert [row["job"]["chapter_id"] for row in failed["records"]] == ["ten-1"]
+    assert failed["counts"]["completed"] == 619
+    found = client.get("/api/history", params={"q": "page MISSING"}).json()
+    assert found["total"] == 1
+    last = client.get("/api/history", params={"offset": 600, "limit": 20}).json()
+    assert last["records"][-1]["job"]["chapter_id"] == "ten-1"
+
+
+def test_history_merges_releases_and_sorts_by_natural_title(tmp_path: Path):
+    client, database = _client(tmp_path)
+    _jobs(database, "ten", 1)
+    failed = _torrent(database, "two", "a", "failed")
+    review = _torrent(database, "two", "b", "review")
+    _torrent(database, "two", "c", "downloading")
+
+    page = client.get(
+        "/api/history", params={"sort": "series", "descending": False}
+    ).json()
+    assert page["series"] == ["Sérié 2", "Series 10"]
+    assert [row["kind"] for row in page["records"]] == ["torrent", "torrent", "job"]
+    assert {row["torrent"]["id"] for row in page["records"][:2]} == {failed, review}
+    assert "torrent_url" not in page["records"][0]["torrent"]
+    assert page["counts"] == {"completed": 1, "failed": 2}
+    # Accents and case do not matter, as in the rest of the interface.
+    assert client.get("/api/history", params={"q": "SERIE 2"}).json()["total"] == 2
+    assert client.get("/api/history", params={"sort": "nope"}).status_code == 422
+
+
+def test_torrents_can_be_read_past_one_page(tmp_path: Path):
+    client, database = _client(tmp_path)
+    ids = [_torrent(database, "two", digit, "failed") for digit in "abc"]
+    newest = client.get("/api/torrents", params={"limit": 2}).json()
+    rest = client.get(
+        "/api/torrents", params={"limit": 2, "before_id": newest[-1]["id"]}
+    ).json()
+    assert [row["id"] for row in [*newest, *rest]] == ids[::-1]
+
+
+def test_the_whole_blocklist_can_be_cleared(tmp_path: Path):
+    client, database = _client(tmp_path)
+    for digit in "ab":
+        database.block_failed_release(
+            {**release(), "manga_id": "two", "info_hash": digit * 40}, "failed"
+        )
+    assert client.get("/api/release-blocklist").json()[0]["manga_title"] == "Sérié 2"
+    with client:
+        assert client.delete("/api/release-blocklist").json() == {"removed": 2}
+    assert client.get("/api/release-blocklist").json() == []

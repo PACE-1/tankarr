@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { AppContext } from "../components";
-import type { Job, TorrentDownload } from "../types";
+import type { HistoryPayload, Job, TorrentDownload } from "../types";
 import HistoryPage from "./HistoryPage";
 
 const job: Job = {
@@ -17,11 +17,15 @@ const torrent: TorrentDownload = {
   language_evidence: { import_decisions: { imported_paths: ["/srv/library/Beta/Example v12.cbz"], already_owned_paths: ["Example v01.cbz"], skipped: [{ path: "extras.cbz", reason: "unnumbered" }] } }, client_url: null, review_reason: null,
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-03T00:00:00Z",
 };
+const page = (jobs: Job[], torrents: TorrentDownload[], total = jobs.length + torrents.length): HistoryPayload => ({
+  total, counts: { completed: total - 1, failed: 1 }, series: ["Alpha", "Beta"],
+  records: [...torrents.map((item) => ({ kind: "torrent" as const, torrent: item })), ...jobs.map((item) => ({ kind: "job" as const, job: item }))],
+});
 const notify = vi.fn();
 beforeEach(() => {
   notify.mockReset();
-  vi.spyOn(api, "jobs").mockResolvedValue([job]);
-  vi.spyOn(api, "torrents").mockResolvedValue([torrent]);
+  vi.spyOn(api, "history").mockResolvedValue(page([job], [torrent]));
+  vi.spyOn(api, "releaseBlocklist").mockResolvedValue([]);
   vi.spyOn(api, "retryJob").mockResolvedValue(job);
   vi.spyOn(api, "retryTorrent").mockResolvedValue(torrent);
   vi.spyOn(api, "deleteJob").mockResolvedValue(job);
@@ -32,20 +36,19 @@ function history() { return render(<AppContext.Provider value={{ health: null, n
 function row(series: string) { return screen.getByRole("link", { name: series }).closest("tr")!; }
 function seriesOrder() { return screen.getAllByRole("row").slice(1).map((item) => within(item).getByRole("link").textContent); }
 
-it("merges both histories with overlapping IDs and bounded status-filtered requests", async () => {
+it("shows jobs and releases with overlapping IDs in one server-ordered page", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
   history();
   await screen.findByRole("link", { name: "Beta" });
   expect(screen.getByRole("link", { name: "Alpha" })).toBeTruthy();
   expect(seriesOrder()).toEqual(["Beta", "Alpha"]);
   expect(screen.getByText("2 history records")).toBeTruthy();
-  expect(api.jobs).toHaveBeenCalledWith(["completed", "failed"], 500);
-  expect(api.torrents).toHaveBeenCalledWith(undefined, ["imported", "failed"], 500);
+  expect(vi.mocked(api.history).mock.calls[0][0]).toEqual({ state: undefined, q: "", sort: "updated", descending: true, limit: 20, offset: 0 });
   expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
 });
 
 it("retries jobs and torrents through their own APIs even when IDs overlap", async () => {
-  vi.mocked(api.torrents).mockResolvedValue([{ ...torrent, status: "failed" }]);
+  vi.mocked(api.history).mockResolvedValue(page([job], [{ ...torrent, status: "failed" }]));
   history();
   await screen.findByRole("link", { name: "Beta" });
   const releaseRetry = within(row("Beta")).getByTitle("Retry download");
@@ -67,24 +70,22 @@ it("keeps torrent history informational and removes only provider job records", 
   expect(api.discardTorrent).not.toHaveBeenCalled();
 });
 
-it("preserves state, series, item and direction filters across both sources", async () => {
+it("asks the server for filters, sorting and later pages, so old failures stay reachable", async () => {
+  vi.mocked(api.history).mockResolvedValue(page([job], [torrent], 620));
   history();
   await screen.findByRole("link", { name: "Beta" });
-  fireEvent.change(screen.getByLabelText("Filter history by state"), { target: { value: "completed" } });
-  expect(seriesOrder()).toEqual(["Beta"]);
+  const last = () => vi.mocked(api.history).mock.lastCall![0];
+  fireEvent.click(screen.getByRole("button", { name: "Last page" }));
+  await waitFor(() => expect(last().offset).toBe(600));
   fireEvent.change(screen.getByLabelText("Filter history by state"), { target: { value: "failed" } });
-  expect(seriesOrder()).toEqual(["Alpha"]);
-  fireEvent.change(screen.getByLabelText("Filter history by state"), { target: { value: "all" } });
+  await waitFor(() => expect(last()).toMatchObject({ state: "failed", offset: 0 }));
   fireEvent.change(screen.getByLabelText("Sort history"), { target: { value: "series" } });
-  expect(seriesOrder()).toEqual(["Alpha", "Beta"]);
+  await waitFor(() => expect(last()).toMatchObject({ sort: "series", descending: false }));
   fireEvent.click(screen.getByRole("button", { name: "Sort descending" }));
-  expect(seriesOrder()).toEqual(["Beta", "Alpha"]);
-  fireEvent.change(screen.getByLabelText("Sort history"), { target: { value: "item" } });
-  expect(seriesOrder()).toEqual(["Alpha", "Beta"]);
-  fireEvent.change(screen.getByLabelText("Filter history by series or pattern"), { target: { value: "EXAMPLE V12" } });
-  expect(seriesOrder()).toEqual(["Beta"]);
-  fireEvent.change(screen.getByLabelText("Filter history by series or pattern"), { target: { value: "alpha" } });
-  expect(seriesOrder()).toEqual(["Alpha"]);
+  await waitFor(() => expect(last().descending).toBe(true));
+  fireEvent.change(screen.getByLabelText("Filter history by series or pattern"), { target: { value: " example v12 " } });
+  await waitFor(() => expect(last().q).toBe("example v12"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next page" })).toBeTruthy());
 });
 
 it("shows the files imported, already owned and skipped without a confirmation flow", async () => {
@@ -99,27 +100,42 @@ it("shows the files imported, already owned and skipped without a confirmation f
   expect(screen.queryByRole("button", { name: /Confirm English|Choose files/ })).toBeNull();
 });
 
-it("paginates the merged history as one list", async () => {
-  vi.mocked(api.jobs).mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ ...job, id: i, manga_title: `Chapter series ${i}` })));
-  vi.mocked(api.torrents).mockResolvedValue(Array.from({ length: 11 }, (_, i) => ({ ...torrent, id: i, manga_title: `Release series ${i}` })));
-  history();
-  await screen.findByText("21 history records");
-  expect(screen.getAllByRole("row")).toHaveLength(21);
-  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getAllByRole("row")).toHaveLength(2);
-});
-
-it("keeps available chapter history visible when release history fails", async () => {
-  vi.mocked(api.torrents).mockRejectedValue(new Error("Release database unavailable"));
+it("keeps the last page visible when a refresh fails", async () => {
   history();
   await screen.findByRole("link", { name: "Alpha" });
-  expect(screen.getByText(/Release history unavailable/)).toBeTruthy();
+  vi.mocked(api.history).mockRejectedValue(new Error("Database unavailable"));
+  fireEvent.click(within(row("Alpha")).getByTitle("Remove from history"));
+  expect(await screen.findByText(/History unavailable: Error: Database unavailable/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry history" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Beta" })).toBeTruthy();
+});
+
+it("lists blocklisted releases and removes one or all of them", async () => {
+  const block = { info_hash: "a".repeat(40), protocol: "usenet", title: "Blocked pack", size_bytes: 512, indexer: "Example indexer", manga_id: "beta", manga_title: "Beta", reason: "Missing articles", created_at: "2026-01-01T00:00:00Z" };
+  vi.mocked(api.releaseBlocklist).mockResolvedValue([block]);
+  const unblock = vi.spyOn(api, "unblockRelease").mockResolvedValue(undefined);
+  const clear = vi.spyOn(api, "clearReleaseBlocklist").mockResolvedValue({ removed: 1 });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  history();
+  expect(await screen.findByText("Missing articles")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Allow Blocked pack again" }));
+  await waitFor(() => expect(unblock).toHaveBeenCalledWith(block.info_hash));
+  const all = screen.getByRole("button", { name: "Clear blocklist (1)" }) as HTMLButtonElement;
+  await waitFor(() => expect(all.disabled).toBe(false));
+  fireEvent.click(all);
+  expect(clear).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  vi.mocked(api.releaseBlocklist).mockResolvedValue([]);
+  fireEvent.click(all);
+  await waitFor(() => expect(screen.queryByText("Blocked pack")).toBeNull());
+  expect(clear).toHaveBeenCalledOnce();
 });
 
 it("does not offer a chapter quality override for a torrent with a similar error", async () => {
-  vi.mocked(api.jobs).mockResolvedValue([{ ...job, message: "DegradedPagesError: chapter shorter than expected" }]);
-  vi.mocked(api.torrents).mockResolvedValue([{ ...torrent, status: "failed", message: "DegradedPagesError: import rejected" }]);
+  vi.mocked(api.history).mockResolvedValue(page(
+    [{ ...job, message: "DegradedPagesError: chapter shorter than expected" }],
+    [{ ...torrent, status: "failed", message: "DegradedPagesError: import rejected" }],
+  ));
   history();
   await screen.findByRole("link", { name: "Beta" });
   expect(within(row("Beta")).queryByTitle(/Download anyway/)).toBeNull();
@@ -127,12 +143,12 @@ it("does not offer a chapter quality override for a torrent with a similar error
 });
 
 it("ignores a pending history response after unmount", async () => {
-  let finish!: (value: TorrentDownload[]) => void;
-  const pending = new Promise<TorrentDownload[]>((resolve) => { finish = resolve; });
-  vi.mocked(api.torrents).mockReturnValue(pending);
+  let finish!: (value: HistoryPayload) => void;
+  const pending = new Promise<HistoryPayload>((resolve) => { finish = resolve; });
+  vi.mocked(api.history).mockReturnValue(pending);
   const { unmount } = history();
   unmount();
-  await act(async () => { finish([torrent]); await pending; });
+  await act(async () => { finish(page([], [torrent])); await pending; });
   expect(notify).not.toHaveBeenCalled();
   expect(screen.queryByRole("link", { name: "Beta" })).toBeNull();
 });

@@ -3,6 +3,7 @@ import { api } from "../api";
 import { downloadReport } from "../downloadReport";
 import LibraryFolderCleanup from "../components/LibraryFolderCleanup";
 import LibraryOrphanFiles from "../components/LibraryOrphanFiles";
+import { LoadError } from "../components/LoadError";
 import MaintenanceNotice, { maintenanceErrors } from "../components/MaintenanceNotice";
 import SystemIntegrationHealth from "../components/SystemIntegrationHealth";
 import type { MaintenanceStatus } from "../operationTypes";
@@ -16,6 +17,8 @@ export default function SystemPage() {
   const [maintenanceError, setMaintenanceError] = useState<string | null>(null);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [reviews, setReviews] = useState<MatchReview[]>([]);
   const [reviewBusy, setReviewBusy] = useState<number | null>(null);
   const loadReviews = async () => {
@@ -80,14 +83,18 @@ export default function SystemPage() {
   };
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       void loadLogTail(logFilter);
       void loadTasks();
       void api.maintenanceStatus().then((result) => { setMaintenance(result); setMaintenanceError(null); }).catch((caught: unknown) => setMaintenanceError(String(caught)));
       setStatus(await api.systemStatus());
+      setStatusError(null);
       await loadReviews();
     } catch (caught) {
-      notify("error", String(caught));
+      setStatusError(String(caught));
+    } finally {
+      setLoading(false);
     }
   }, [notify]);
 
@@ -112,7 +119,10 @@ export default function SystemPage() {
     }
   };
 
-  if (!status) return <Spinner />;
+  const loadError = statusError ? (
+    <LoadError message={t("System status unavailable: {error}", { error: statusError })} retryLabel={t("Retry system status")} retry={() => void load()} loading={loading} hasData={status !== null} />
+  ) : null;
+  if (!status) return loadError ? <div className="page">{loadError}</div> : <Spinner />;
 
   const organization = health?.library_organization;
   const recovery = health?.deletion_recovery;
@@ -155,6 +165,7 @@ export default function SystemPage() {
           </button>
         </div>
       </div>
+      {loadError}
 
       <div className="system-grid">
         {status.alerts?.length || maintenanceNeedsAttention || maintenanceError ? (

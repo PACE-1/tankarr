@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api } from "../api";
+import { ApiError, allTorrents, api } from "../api";
 import { DiscardedResults } from "../components/DiscardedResults";
 import { LibraryDate } from "../components/LibraryDate";
 import { LoadError } from "../components/LoadError";
@@ -21,6 +21,7 @@ import {
   LANGUAGES,
   MONITOR_OPTIONS,
   Modal,
+  Pagination,
   Spinner,
   StatusPill,
   authorPath,
@@ -52,6 +53,7 @@ import type {
   Job,
   LibraryStatusOverride,
   Manga,
+  MangaDeletionPreview,
   MangaSummary,
   MetadataCorrelationSource,
   MonitorMode,
@@ -228,7 +230,7 @@ export default function SeriesPage({ id }: { id: string }) {
   const activeJobsRef = useRef(false);
   const mounted = useRef(false);
   const seriesRequest = useRef<{ controller: AbortController; promise: Promise<void> } | null>(null);
-  const duplicatePreviewRequest = useRef<AbortController | null>(null);
+  const filePreviewRequest = useRef<AbortController | null>(null);
   const jobsRequest = useRef<{ controller: AbortController; promise: Promise<void> } | null>(null);
 
   const load = useCallback((fresh = false): Promise<void> => {
@@ -302,7 +304,7 @@ export default function SeriesPage({ id }: { id: string }) {
       mounted.current = false;
       seriesRequest.current?.controller.abort();
       jobsRequest.current?.controller.abort();
-      duplicatePreviewRequest.current?.abort();
+      filePreviewRequest.current?.abort();
       seriesRequest.current = null;
       jobsRequest.current = null;
     };
@@ -542,29 +544,48 @@ export default function SeriesPage({ id }: { id: string }) {
     }
   }
 
-  async function previewDuplicateRetirement(book: SeriesBookGroup) {
-    duplicatePreviewRequest.current?.abort();
+  /** Ask the server for the exact files, then show them for confirmation. */
+  async function previewFiles(
+    read: (signal: AbortSignal) => Promise<Chapter[]>,
+    empty: string,
+    target: (chapters: Chapter[]) => FileDeletionTarget,
+  ) {
+    filePreviewRequest.current?.abort();
     const controller = new AbortController();
-    duplicatePreviewRequest.current = controller;
+    filePreviewRequest.current = controller;
     setBusy(true);
     try {
-      const preview = await api.duplicateFiles(id, book.volume, controller.signal);
-      if (!mounted.current || controller.signal.aborted || duplicatePreviewRequest.current !== controller) return;
-      if (!preview.chapters.length) {
-        notify("info", t("No duplicate chapter files remain for this book."));
+      const chapters = await read(controller.signal);
+      if (!mounted.current || controller.signal.aborted || filePreviewRequest.current !== controller) return;
+      if (!chapters.length) {
+        notify("info", empty);
         await load(true);
         return;
       }
-      setFileDeletion({ kind: "duplicates", volume: book.volume, chapters: preview.chapters });
+      setFileDeletion(target(chapters));
     } catch (caught) {
       if (!controller.signal.aborted && mounted.current) notify("error", String(caught));
     } finally {
-      if (duplicatePreviewRequest.current === controller) {
-        duplicatePreviewRequest.current = null;
+      if (filePreviewRequest.current === controller) {
+        filePreviewRequest.current = null;
         if (mounted.current) setBusy(false);
       }
     }
   }
+
+  const previewDuplicateRetirement = (book: SeriesBookGroup) => previewFiles(
+    async (signal) => (await api.duplicateFiles(id, book.volume, signal)).chapters,
+    t("No duplicate chapter files remain for this book."),
+    (chapters) => ({ kind: "duplicates", volume: book.volume, chapters }),
+  );
+
+  const previewBookDeletion = (book: SeriesBookGroup, language: string) => previewFiles(
+    async (signal) => (await api.chapterFiles(id, signal)).filter(
+      (release) => release.downloaded && release.volume !== null && sameVolumeKey(release.volume, book.volume) && release.language === language,
+    ),
+    t("The file list changed. Refresh the series and try again."),
+    (chapters) => ({ kind: "volume", volume: chapters[0].volume ?? book.volume, language, chapters }),
+  );
 
   const deletionNotice = (result: DeleteResult, subject: string): ActionNotice => {
     const bits: string[] = [];
@@ -797,13 +818,16 @@ export default function SeriesPage({ id }: { id: string }) {
                 className="btn"
                 disabled={busy}
                 aria-busy={metadataRefreshing}
-                title={t("Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). Never downloads by itself.")}
+                title={t("Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). New chapters of a monitored series are queued for download.")}
                 onClick={() =>
                   void run(
                     async () => {
-                      const result = await api.refreshManga(manga.id);
-                      await refreshMetadata(manga.id);
-                      return result;
+                      try {
+                        return await api.refreshManga(manga.id);
+                      } finally {
+                        // The catalogue does not depend on the download sources.
+                        await refreshMetadata(manga.id);
+                      }
                     },
                     (result) => t("Refreshed: {found} new releases, {queued} queued.", { found: result.new, queued: result.queued }),
                   )
@@ -950,11 +974,7 @@ export default function SeriesPage({ id }: { id: string }) {
         onAutomaticSearchBook={(book) => void searchOneMissing({ key: book.key, chapter: null, volume: book.volume })}
         onSearchBook={(book) => setChapterSearch({ key: book.key, chapter: null, volume: book.volume })}
         onSearchTarget={(target) => setChapterSearch(target)}
-        onDeleteBookFiles={(book) => {
-          const chapters = (manga.chapters ?? []).filter((release) => release.downloaded && release.volume === book.volume && release.language === manga.preferred_language);
-          if (!chapters.length) { notify("info", t("The file list changed. Refresh the series and try again.")); void load(true); return; }
-          setFileDeletion({ kind: "volume", volume: book.volume, language: manga.preferred_language, chapters });
-        }}
+        onDeleteBookFiles={(book) => void previewBookDeletion(book, manga.preferred_language)}
         onRetireDuplicates={(book) => void previewDuplicateRetirement(book)}
         onChooseBookCover={setVolumeCover}
         bookCoverUrl={(book) => volumeArtwork(manga, book.volume)?.artwork_url ?? null}
@@ -1611,12 +1631,17 @@ function torrentStatusPill(status: string): { kind: string; label: string } {
   return jobStatusPill(status);
 }
 
+/** Finished packs stay listed until they are imported, retried or removed. */
+const PACK_STATUSES = ["adding", "queued", "downloading", "checking", "importing", "completed", "failed"];
+const PACK_PAGE_SIZE = 10;
+
 export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; open: boolean; onClose: () => void }) {
   const { notify } = useApp();
   const [query, setQuery] = useState(manga.title);
   const [results, setResults] = useState<TorrentRelease[] | null>(null);
   const [discarded, setDiscarded] = useState<Record<string, number>>();
   const [downloads, setDownloads] = useState<TorrentDownload[]>([]);
+  const [downloadPage, setDownloadPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
 
@@ -1628,9 +1653,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
     const controller = new AbortController();
     downloadsRequest.current = controller;
     try {
-      const rows = await api.torrents(
-        manga.id, ["adding", "queued", "downloading", "importing"], 100, controller.signal,
-      );
+      const rows = await allTorrents(manga.id, PACK_STATUSES, controller.signal);
       if (!controller.signal.aborted) setDownloads(rows);
     } catch (caught) {
       if (!controller.signal.aborted && open) notify("error", String(caught));
@@ -1745,6 +1768,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
         download.source === release.provider && download.source_id === release.id,
     ) ?? null;
 
+  const visiblePage = Math.min(downloadPage, Math.max(1, Math.ceil(downloads.length / PACK_PAGE_SIZE)));
   if (!open && downloads.length === 0) return null;
   return (
     <section className="panel nyaa-panel" aria-busy={searching}>
@@ -1769,7 +1793,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
 
       {downloads.length ? (
         <div className="torrent-downloads">
-          {downloads.slice(0, 10).map((download) => {
+          {downloads.slice((visiblePage - 1) * PACK_PAGE_SIZE, visiblePage * PACK_PAGE_SIZE).map((download) => {
             const pill = torrentStatusPill(download.status);
             return (
               <div className="torrent-download" key={download.id}>
@@ -1813,6 +1837,9 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
               </div>
             );
           })}
+          {downloads.length > PACK_PAGE_SIZE ? (
+            <Pagination page={visiblePage} pageSize={PACK_PAGE_SIZE} total={downloads.length} onPageChange={setDownloadPage} itemLabel={t("downloads")} ariaLabel={t("Pack download pages")} />
+          ) : null}
         </div>
       ) : null}
 
@@ -1899,7 +1926,8 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                           <td className="col-actions">
                             {current && pill ? (
                               <StatusPill kind={pill.kind}>{pill.label}</StatusPill>
-                            ) : (
+                            ) : null}
+                            {current && current.status !== "failed" ? null : (
                               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void grab(release)}>
                                 <Icon name="download" /> {t("Grab")}
                               </button>
@@ -2259,6 +2287,12 @@ export function EditModal({
       );
       return;
     }
+    const parsedBooks = Number(bookCount);
+    const manualBooks = bookCountMode === "manual" && counts.unit !== "volume";
+    if (manualBooks && (!Number.isInteger(parsedBooks) || parsedBooks < 1 || parsedBooks > 100000)) {
+      notify("error", t("Books in this edition must be a whole number between 1 and 100000."));
+      return;
+    }
     setSaving(true);
     try {
       const messages: string[] = [];
@@ -2315,14 +2349,8 @@ export function EditModal({
       }
       if (bookCountMode === "automatic" && manga.edition_book_count != null) {
         changes.edition_book_count = "automatic";
-      } else if (bookCountMode === "manual" && counts.unit !== "volume") {
-        const parsedBooks = Number(bookCount);
-        if (!Number.isInteger(parsedBooks) || parsedBooks < 1 || parsedBooks > 100000) {
-          notify("error", t("Books in this edition must be a whole number between 1 and 100000."));
-          setSaving(false);
-          return;
-        }
-        if (manga.edition_book_count !== parsedBooks) changes.edition_book_count = parsedBooks;
+      } else if (manualBooks && manga.edition_book_count !== parsedBooks) {
+        changes.edition_book_count = parsedBooks;
       }
       if (Object.keys(changes).length) {
         await api.updateManga(manga.id, changes);
@@ -2751,8 +2779,26 @@ export function DeleteModal({
   onDeleted: (result: DeleteResult, deleteFiles: boolean) => void;
 }) {
   const { notify } = useApp();
-  const [deleteFiles, setDeleteFiles] = useState(true);
+  const [deleteFiles, setDeleteFiles] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [preview, setPreview] = useState<MangaDeletionPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const countFiles = useCallback(async (signal?: AbortSignal) => {
+    setPreviewError(null);
+    try {
+      const next = await api.deleteMangaPreview(manga.id, signal);
+      if (!signal?.aborted) setPreview(next);
+    } catch (caught) {
+      if (!signal?.aborted) setPreviewError(String(caught));
+    }
+  }, [manga.id]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void countFiles(controller.signal);
+    return () => controller.abort();
+  }, [countFiles]);
 
   const remove = async () => {
     setConfirming(true);
@@ -2782,10 +2828,17 @@ export function DeleteModal({
     >
       <p>{t("The series and its chapter index will be removed from Tankarr immediately.")}</p>
       <label className="checkbox-row">
-        <input type="checkbox" checked={deleteFiles} disabled={confirming}
+        <input type="checkbox" checked={deleteFiles} disabled={confirming || !preview}
           onChange={(event) => setDeleteFiles(event.target.checked)} />
         {t("Permanently delete this series’ managed library files in every language")}
       </label>
+      {previewError ? (
+        <LoadError message={t("The files could not be counted, so they cannot be deleted now: {error}", { error: previewError })} retryLabel={t("Count files again")} retry={() => void countFiles()} />
+      ) : (
+        <p>{preview
+          ? tn(preview.existing_files, "{count} file on disk ({size})", "{count} files on disk ({size})", { size: formatBytes(preview.size_bytes) })
+          : t("Counting files…")}</p>
+      )}
       <p className="muted">
         {deleteFiles
           ? t("File removal and reader synchronization continue in the background, including after a restart.")

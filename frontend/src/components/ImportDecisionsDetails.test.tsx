@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import ImportDecisionsDetails, { importDecisionsSearchText } from "./ImportDecisionsDetails";
+import ImportDecisionsDetails from "./ImportDecisionsDetails";
 
 afterEach(cleanup);
 function expand() {
@@ -39,10 +39,9 @@ it("keeps an explicit empty final decision instead of showing older imported pat
   expect(container.textContent).toBe("");
 });
 
-it("ignores malformed evidence without exposing JSON and keeps file outcomes searchable", () => {
+it("ignores malformed evidence without exposing JSON", () => {
   const evidence = { import_decisions: { imported_paths: [null, 12, "", "Book 1.cbz", "Book 1.cbz"], already_owned_paths: "wrong", skipped: [null, { path: 12 }, { path: "Book 2.cbz", reason: "identical_copy" }] } };
   render(<ImportDecisionsDetails evidence={evidence} />);
   expect(screen.getByText("Files: 1 imported · 1 skipped")).toBeTruthy();
-  expect(importDecisionsSearchText(evidence)).toContain("Book 2.cbz Identical duplicate");
   expect(screen.queryByText(/import_decisions/)).toBeNull();
 });

@@ -69,6 +69,9 @@ import type {
   SystemStatus,
   TorrentDownload,
   ForeignTorrent,
+  HistoryPayload,
+  HistoryQuery,
+  ReleaseBlock,
   WantedEntry,
   WantedSearchResult,
   MonitorStatus,
@@ -427,7 +430,7 @@ export const api = {
       seen: number;
       new: number;
       sources: Array<{ state: string; label: string }>;
-      errors: Array<{ provider: string; error: string }>;
+      errors: Array<{ provider: string; label?: string; error: string }>;
     }>(`/api/manga/${encodeURIComponent(id)}/search`, { method: "POST" }),
   searchChapterReleases: (
     id: string,
@@ -559,9 +562,10 @@ export const api = {
       `/api/system/alerts/${encodeURIComponent(key)}/dismiss`,
       { method: "POST", body: JSON.stringify({ signature }) },
     ),
-  torrents: (mangaId?: string, statuses?: string[], limit = 200, signal?: AbortSignal) => {
+  torrents: (mangaId?: string, statuses?: string[], limit = 200, signal?: AbortSignal, beforeId?: number) => {
     const parameters = new URLSearchParams({ limit: String(limit) });
     if (mangaId) parameters.set("manga_id", mangaId);
+    if (beforeId) parameters.set("before_id", String(beforeId));
     (statuses ?? []).forEach((status) => parameters.append("status", status));
     return request<TorrentDownload[]>(`/api/torrents?${parameters}`, { signal });
   },
@@ -585,6 +589,15 @@ export const api = {
         assigned: options.assigned ?? null,
       }),
     }),
+  history: ({ state, ...query }: HistoryQuery, signal?: AbortSignal) => {
+    const parameters = new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]));
+    if (state) parameters.set("state", state);
+    return request<HistoryPayload>(`/api/history?${parameters}`, { signal });
+  },
+  releaseBlocklist: () => request<ReleaseBlock[]>("/api/release-blocklist"),
+  unblockRelease: (infoHash: string) =>
+    request<void>(`/api/release-blocklist/${encodeURIComponent(infoHash)}`, { method: "DELETE" }),
+  clearReleaseBlocklist: () => request<{ removed: number }>("/api/release-blocklist", { method: "DELETE" }),
   foreignTorrents: () => request<ForeignTorrent[]>("/api/torrents/foreign"),
   adoptForeignTorrent: (infoHash: string, mangaId: string) =>
     request<TorrentDownload>(`/api/torrents/foreign/${encodeURIComponent(infoHash)}/adopt`, {
@@ -724,6 +737,7 @@ export const api = {
   previewBooksAssembly: (mangaId: string, signal?: AbortSignal) => request<BooksAssemblyPreview>(`/api/manga/${encodeURIComponent(mangaId)}/assemble?dry_run=true`, { method: "POST", signal }),
   assembleBooks: (mangaId: string, snapshot: string, signal?: AbortSignal) => request<BooksAssemblyResult>(`/api/manga/${encodeURIComponent(mangaId)}/assemble?${new URLSearchParams({ confirmation_snapshot: snapshot })}`, { method: "POST", signal }),
   seriesUnits: (mangaId: string, signal?: AbortSignal) => request<SeriesUnits>(`/api/manga/${encodeURIComponent(mangaId)}/units`, { signal }),
+  chapterFiles: (mangaId: string, signal?: AbortSignal) => request<Chapter[]>(`/api/manga/${encodeURIComponent(mangaId)}/chapters`, { signal }),
   duplicateFiles: (mangaId: string, volume: string, signal?: AbortSignal) => request<{ manga_id: string; chapters: Chapter[]; count: number }>(`/api/manga/${encodeURIComponent(mangaId)}/duplicates?${new URLSearchParams({ volume })}`, { signal }),
   retireBookDuplicates: (mangaId: string, volume: string, expectedChapterIds: string[]) => {
     const parameters = new URLSearchParams({ volume, recycle: "true" });
@@ -990,3 +1004,16 @@ export const api = {
   readerAlignment: (mangaId: string) => request<ReaderAlignment>(`/api/system/reader/alignment?manga_id=${encodeURIComponent(mangaId)}`),
   verifyBackup: (name: string) => request<BackupVerification>(`/api/system/backups/${encodeURIComponent(name)}/verify`, { method: "POST" }),
 };
+
+const TORRENT_PAGE = 500;
+
+/** Every release in these states, however many newer ones exist. */
+export async function allTorrents(mangaId: string | undefined, statuses: string[], signal?: AbortSignal) {
+  const rows: TorrentDownload[] = [];
+  let page: TorrentDownload[];
+  do {
+    page = await api.torrents(mangaId, statuses, TORRENT_PAGE, signal, rows.at(-1)?.id);
+    rows.push(...page);
+  } while (page.length === TORRENT_PAGE);
+  return rows;
+}

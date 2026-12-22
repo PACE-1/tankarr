@@ -409,7 +409,10 @@ needs your confirmation (**Needs review**); no source and no indexer carries the
 release (**Not obtainable**); or no channel has been asked yet. **Not
 obtainable** needs both the sources and at least one indexer rung to have come
 back empty; a single channel is never enough. **Why still wanted?** on each
-item shows the recorded attempts, their answers and what you can do.
+item shows the recorded attempts, their answers and what you can do. An item
+that is not obtainable can be ignored. A chapter that no source lists has no
+release to ignore, so Wanted offers **Stop monitoring series** instead and asks
+for confirmation.
 
 An indexer result is grabbed automatically only when it is unambiguous: the
 work's title appears as a contiguous phrase, the release names the chapter
@@ -598,8 +601,10 @@ changed since they were listed, nothing is removed and the list is refreshed.
 ### Removing a series
 
 **Delete** on a series page removes the series and its chapter index from
-Tankarr immediately. The option **Permanently delete this series' managed
-library files in every language** is selected by default:
+Tankarr immediately. The dialog shows how many files are on disk and their
+size. The option **Permanently delete this series' managed library files in
+every language** is off until you select it, and stays unavailable while the
+files cannot be counted:
 
 - The database removal and a durable cleanup request are committed in one
   transaction. Removing the files and bringing a managed reader up to date then
@@ -627,6 +632,8 @@ refused if anything changed since the preview.
 - Download jobs survive restarts. A chapter interrupted by a restart goes back
   into the queue, and a torrent or Usenet import resumes.
 - A failed download can be retried from **History** with **Retry download**.
+  History is searched, filtered and paged on the server, so an old failure
+  stays reachable: filter by **Failed**.
   On the next automatic volume search, Tankarr skips torrent and Usenet
   releases whose hash is still in the series’ download history, including
   failed jobs. It can select another eligible release even if the failure is
@@ -639,7 +646,9 @@ refused if anything changed since the preview.
   covers the same post on another indexer (same normalized title and exact positive size). Torrents
   match by hash only. Interactive search still lists the release with its
   **Blocklisted** badge (hover for the reason). You can override the block with
-  an interactive grab. `GET /api/release-blocklist` lists the entries.
+  an interactive grab. **Release blocklist** at the bottom of **History** lists
+  the entries, removes one or clears them all (API: `GET` and `DELETE
+  /api/release-blocklist`).
   An accepted **Retry download** or `DELETE /api/release-blocklist/{info_hash}`
   clears the release, including matching Usenet posts on other indexers.
   A refused retry keeps the block in place.

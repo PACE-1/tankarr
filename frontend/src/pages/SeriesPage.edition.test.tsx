@@ -49,3 +49,19 @@ it("does not reuse a chapter override as a volume total or clear it on an unrela
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(update).toHaveBeenCalledWith("books", { expected_count_override: 3 }));
 });
+
+it("checks the book total before it renames the series", async () => {
+  const item = {
+    id: "rename", title: "Example", authors: [], preferred_language: "en", monitor_mode: "all",
+    available_languages: ["en"], downloaded_count: 1, chapter_count: 2, edition_book_count: 3,
+    library_count: { unit: "chapter", downloaded_count: 1, total_count: 2 },
+  } as unknown as Manga;
+  const rename = vi.spyOn(api, "renameManga").mockRejectedValue(new Error("Not expected"));
+  const notify = vi.fn();
+  render(<AppContext.Provider value={{ health: null, notify, refreshJobs: vi.fn(), refreshHealth: vi.fn() }}><EditModal manga={item} onClose={vi.fn()} onSaved={vi.fn()} onOpenCover={vi.fn()} onOpenMetadata={vi.fn()} /></AppContext.Provider>);
+  fireEvent.change(screen.getByDisplayValue("Example"), { target: { value: "Renamed" } });
+  fireEvent.change(screen.getByDisplayValue("3"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith("error", "Books in this edition must be a whole number between 1 and 100000."));
+  expect(rename).not.toHaveBeenCalled();
+});
