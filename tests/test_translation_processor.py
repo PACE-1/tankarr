@@ -739,9 +739,32 @@ def _fake_engine(
         def __init__(self, _params):
             pass
 
-        async def translate(self, image, _config):
+        async def translate(self, image, config):
             if on_translate is not None:
                 on_translate()
+            context = contexts[image.getpixel((0, 0))[0] - 1](image)
+            if provider is None or not requests:
+                await self._ask(image)
+                return context
+            # The hook gets every region sent and returns those the engine keeps.
+            page = image.getpixel((0, 0))[0]
+            self.kept = context.text_regions
+            texts = {region.text for region in self.kept}
+            sent = {text for batch in requests.get(page, []) for text in batch}
+            self.image = image
+            context.text_regions = self.kept + [
+                SimpleNamespace(text=text, translation="")
+                for text in sorted(sent - texts)
+            ]
+            context.text_regions = await self._run_text_translation(config, context)
+            drawn.append([region.translation for region in context.text_regions])
+            return context
+
+        async def _run_text_translation(self, _config, _context):
+            await self._ask(self.image)
+            return self.kept
+
+        async def _ask(self, image):
             if provider is not None:
                 # What the real engine does: number the regions of the page, ask the provider, swallow a failure.
                 page = image.getpixel((0, 0))[0]
@@ -764,8 +787,8 @@ def _fake_engine(
                             )
                     except httpx.HTTPError:
                         pass
-            return contexts[image.getpixel((0, 0))[0] - 1](image)
 
+    drawn = Engine.drawn = []  # the translations on the page, once for each drawing
     monkeypatch.setitem(
         sys.modules, "manga_translator", SimpleNamespace(MangaTranslator=Engine)
     )
@@ -5029,3 +5052,189 @@ async def test_printed_work_initials_require_agreeing_ocr_and_certain_name_verdi
     assert bool(result) == (certain and reading == text)
     if reading != text:
         assert not calls
+
+
+# Lines the engine lost are drawn on the page, in the language of the job, and other traffic is not a failure.
+
+
+def _drawings():
+    return sys.modules["manga_translator"].MangaTranslator.drawn
+
+
+def _lost_line_job(monkeypatch, tmp_path, runner, **options):
+    return _region_job(
+        monkeypatch,
+        tmp_path,
+        runner,
+        HELLO,
+        [["Hola amigo", "SOCORRO"], ["Hola amigo"]],
+        _answering({"Hola amigo": "Hello friend", "SOCORRO": "HELP"}, flaky=1),
+        **options,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_line_is_drawn_on_the_page(tmp_path, monkeypatch):
+    runner = load("translate_archive")
+    source, request, output, checkpoints = _lost_line_job(monkeypatch, tmp_path, runner)
+    await runner.translate(source, output, request, checkpoints=checkpoints)
+    assert _drawings() == [["Hello friend"], ["Hello friend", "HELP"]]
+    page = _page_json(checkpoints)
+    assert page["translated"] == 2 and page["redrawn"]
+    assert page["regions_sent"] == 2  # drawing again translates nothing
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_line_that_cannot_be_drawn_needs_review(
+    tmp_path, monkeypatch
+):
+    runner = load("translate_archive")
+    source, request, output, checkpoints = _lost_line_job(monkeypatch, tmp_path, runner)
+    engine = sys.modules["manga_translator"].MangaTranslator
+    original = engine._ask
+
+    async def split(self, image):
+        # The region on the page is not the text that was sent.
+        if self.sent_regions:
+            for region in self.sent_regions:
+                if region.text == "SOCORRO":
+                    region.text = "SOCORR"
+        await original(self, image)
+
+    monkeypatch.setattr(engine, "_ask", split)
+    with pytest.raises(runner.SuspectPage, match="could not be drawn"):
+        await runner.translate(source, output, request, checkpoints=checkpoints)
+    assert not output.exists() and not _saved_pages(checkpoints)
+
+
+def test_a_page_saved_before_recovered_lines_were_drawn_is_read_again(tmp_path):
+    runner = load("translate_archive")
+    image = io.BytesIO()
+    Image.new("RGB", (32, 48)).save(image, format="PNG")
+    page = {
+        "identity": "x",
+        "index": 1,
+        "translated": 1,
+        "untranslated": 0,
+        "source_text": ["SOCORRO"],
+        "target_text": ["HELP"],
+        "recovered_regions": [{"source": "SOCORRO", "english": "HELP"}],
+    }
+    for name, redrawn in (("old", {}), ("new", {"redrawn": True})):
+        runner.save_checkpoint(tmp_path / name, 1, image.getvalue(), page | redrawn)
+        found = runner.load_checkpoint(tmp_path / name, 1, "x", (32, 48))
+        assert (found is not None) is bool(redrawn)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "name"), [("it", "Italian"), ("pt-br", "Brazilian Portuguese")]
+)
+async def test_line_recovery_asks_for_the_language_of_the_job(target, name):
+    runner = load("translate_archive")
+    seen = []
+    runner.PROVIDER_TRANSPORT = httpx.MockTransport(
+        _answering({"SOCORRO": "AIUTO"}, seen=seen)
+    )
+    request = {
+        "source_language": "es",
+        "target_language": target,
+        "ai": {"base_url": "https://ai.example.test/v1", "model": "m", "api_key": "k"},
+    }
+    try:
+        assert await runner.translate_lost(request, ["SOCORRO"]) == ["AIUTO"]
+    finally:
+        runner.PROVIDER_TRANSPORT = None
+    instruction = seen[0]["messages"][0]["content"]
+    assert f"from Spanish into {name}" in instruction
+    assert "English" not in instruction
+
+
+@pytest.mark.asyncio
+async def test_a_glossary_correction_does_not_make_the_line_look_lost(
+    tmp_path, monkeypatch
+):
+    runner = load("translate_archive")
+    glossary = {
+        "terms": [
+            {"source": "Hiroto", "target": "Hiroto", "variants": ["Hirolo", "Hir0to"]}
+        ],
+        "_digest": "0" * 64,
+    }
+    monkeypatch.setattr(runner, "series_glossary", lambda _source: glossary)
+    # The prompt carries the corrected name; the page keeps what the OCR read.
+    kept = [
+        ("Hola amigo", "Hello friend"),
+        ("¿Dónde está, Hirolo?", "Where are you, Hiroto?"),
+    ]
+    source, request, output, checkpoints = _region_job(
+        monkeypatch,
+        tmp_path,
+        runner,
+        kept,
+        [["Hola amigo", "¿Dónde está, Hiroto?"]],
+        _answering(
+            {
+                "Hola amigo": "Hello friend",
+                "¿Dónde está, Hiroto?": "Where are you, Hiroto?",
+            }
+        ),
+    )
+    await runner.translate(source, output, request, checkpoints=checkpoints)
+    page = _page_json(checkpoints)
+    assert page["target_text"] == ["Hello friend", "Where are you, Hiroto?"]
+    assert "recovered_regions" not in page and "uncovered_lines" not in page
+
+
+@pytest.mark.asyncio
+async def test_a_vision_request_on_the_same_host_is_not_a_failed_translation(
+    tmp_path, monkeypatch
+):
+    runner = load("translate_archive")
+    source, request, output, checkpoints = _region_job(
+        monkeypatch,
+        tmp_path,
+        runner,
+        HELLO,
+        [["Hola amigo"]],
+        _answering({"Hola amigo": "Hello friend"}),
+    )
+    request["vision"] = {"base_url": "https://ai.example.test/v1", "model": "vision"}
+
+    async def analyze_page(ctx, vision, _language):
+        # The compact request is refused and the full one works, as on some servers.
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(400))
+        ) as client:
+            await client.post(vision["base_url"] + "/chat/completions", json={})
+
+    monkeypatch.setitem(
+        sys.modules,
+        "vision_balloon",
+        SimpleNamespace(analyze_page=analyze_page, InvalidBalloonGeometry=ValueError),
+    )
+    await runner.translate(source, output, request, checkpoints=checkpoints)
+    assert "provider_failures" not in _page_json(checkpoints)
+
+
+@pytest.mark.asyncio
+async def test_an_outage_after_a_refused_page_does_not_ask_for_that_page_again(
+    tmp_path, monkeypatch
+):
+    """Exit 75 would run the refused page once more, with its paid requests, at every retry."""
+
+    runner = load("translate_archive")
+    source, request, output, checkpoints = _spanish_job(
+        monkeypatch, tmp_path, runner, SENTENCES, _provider("blank")
+    )
+    engine = sys.modules["manga_translator"].MangaTranslator
+    original = engine.translate
+
+    async def translate(self, image, config):
+        if image.getpixel((0, 0))[0] == 2:
+            raise httpx.ConnectError("offline")
+        return await original(self, image, config)
+
+    monkeypatch.setattr(engine, "translate", translate)
+    with pytest.raises(runner.SuspectPage, match=r"1 page\(s\) need review \(1\)"):
+        await runner.translate(source, output, request, checkpoints=checkpoints)

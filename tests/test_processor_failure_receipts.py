@@ -5,6 +5,7 @@ import io
 import json
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,8 @@ def load(name):
 @pytest.mark.parametrize(
     ("error_type", "code", "retryable", "exit_code"),
     [
-        ("SuspectPage", "page_review_required", False, 75),
-        ("SuspectGeometry", "page_review_required", False, 75),
+        ("SuspectPage", "page_review_required", False, 76),
+        ("SuspectGeometry", "page_review_required", False, 76),
         ("ProviderUnavailable", "provider_unavailable", True, 75),
         ("TranslationFailed", "translation_failed", True, 75),
         ("ValueError", "validation_failed", False, 1),
@@ -175,6 +176,55 @@ def test_retry_exit_without_receipt_is_retryable(tmp_path):
         "stderr_summary": "Temporary provider interruption",
     }
     assert stat.S_IMODE(diagnostic.stat().st_mode) == 0o600
+
+
+def test_review_exit_without_receipt_is_never_retryable(tmp_path):
+    status, _ = run_failed_engine(tmp_path, 76, "Page review required")
+    assert status["failure"] == {"code": "page_review_required", "retryable": False}
+
+
+@pytest.mark.parametrize(
+    ("code", "retryable", "runs"),
+    [("provider_interrupted", True, 2), ("page_review_required", False, 1)],
+)
+def test_only_a_retryable_failure_can_be_submitted_again(
+    tmp_path, code, retryable, runs
+):
+    module = load("translation_processor")
+    calls = []
+
+    def execute(directory, request):
+        calls.append(directory.name)
+        (directory / "result.failure.json").write_text(
+            json.dumps({"code": code, "retryable": retryable})
+        )
+        raise module.EngineFailed(75)
+
+    processor = module.Processor(tmp_path, execute)
+    directory = processor.directory(JOB)
+    directory.mkdir()
+    (directory / "source.cbz").write_bytes(b"fixture")
+    try:
+        for _ in range(2):
+            processor.submit(
+                JOB,
+                {
+                    "source_sha256": module.digest(directory / "source.cbz"),
+                    "source_language": "ja",
+                    "target_language": "en",
+                    "ai": {
+                        "base_url": "https://ai.example.test/v1",
+                        "model": "m",
+                        "api_key": "fixture-secret",
+                    },
+                },
+            )
+            deadline = time.monotonic() + 5
+            while JOB in processor.active and time.monotonic() < deadline:
+                time.sleep(0.01)
+    finally:
+        processor.executor.shutdown(wait=True)
+    assert len(calls) == runs
 
 
 def test_permanent_exit_stays_failed_without_retry_hint(tmp_path):
