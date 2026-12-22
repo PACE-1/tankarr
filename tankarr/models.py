@@ -271,6 +271,7 @@ class MangaDeletionPreview(BaseModel):
     files: int
     existing_files: int
     missing_files: int
+    size_bytes: int
     languages: list[MangaDeletionLanguagePreview]
 
 

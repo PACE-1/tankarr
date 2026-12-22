@@ -499,7 +499,7 @@ def test_bulk_loader_uses_constant_queries_for_four_hundred_chapters(
     statements.clear()
     large = load_series_units(database, "large")
     large_queries = sum(sql.lstrip().upper().startswith("SELECT") for sql in statements)
-    assert small_queries == large_queries == 6  # + the content verdicts
+    assert small_queries == large_queries == 7  # + content and page quality
     assert len(small["books"]) == 1 and len(large["books"]) == 40
     assert sum(row["chapter_count"] for row in large["books"]) == 400
     assert builder.call_count == 2  # exactly one index build per request

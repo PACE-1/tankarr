@@ -75,6 +75,7 @@ Does NOT belong here: SQL (`database.py`), file and library rules (`service.py`)
 | Source mappings | delete 3822, add 3837, candidates 3933, clear preference 4029 |
 | Slot search, download | 4039, 4192; `/api/chapters/{id}/download` 4376 |
 | Torrents | search 4394, grab 4411, discovered 4431, list 4453, foreign 4467, adopt 4481, import 4495, retry 4544, contents 4561, discard 4574; blocklist 4527, 4533 |
+| History | `/api/history`: finished jobs and releases, filtered, sorted and paged |
 | Jobs, reviews | jobs 4587, 4597, 4645, 4651, 4673, 4680, 4694, 4707; reviews 4601, 4605, 4631; dismiss alert 4638 |
 | Wanted, quality, monitoring | wanted 4716, 4738; page quality 4746, 4791; alignment 4764, 4777; monitor 4808, 6397; monitored 6084, 6097 |
 | System | status 5038, Komga refresh 5129, logs 5143, 5151, 5162, backups 5176, 5189, 5197, providers 5212, tasks 6708, 6712 |
