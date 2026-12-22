@@ -17,6 +17,24 @@ class WorkerUnavailable(ValueError):
     """A worker can retry the same attempt."""
 
 
+class WorkerInterrupted(WorkerUnavailable):
+    """The worker ran, but its provider failed on a page. Each retry may cost money."""
+
+
+class WorkerReviewRequired(ValueError):
+    """Retrying cannot fix the refused pages: a person must look at them first."""
+
+    def __init__(self):
+        super().__init__(
+            "Some pages need review; this job is not retried automatically. "
+            "Correct the OCR or model settings before retrying"
+        )
+
+
+RETRY_EXIT = 75
+REVIEW_EXIT = 76
+
+
 def validate_hook_name(value: str) -> str:
     if not HOOK_NAME.fullmatch(value):
         raise ValueError(
@@ -57,8 +75,10 @@ async def run_worker(
     try:
         async with asyncio.timeout(timeout):
             await worker.communicate(json.dumps(request).encode())
-        if worker.returncode == 75:
+        if worker.returncode == RETRY_EXIT:
             raise WorkerUnavailable("Translation worker is temporarily unavailable")
+        if worker.returncode == REVIEW_EXIT:
+            raise WorkerReviewRequired
         if worker.returncode:
             raise ValueError("Translation worker failed")
     finally:

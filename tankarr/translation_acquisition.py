@@ -15,8 +15,12 @@ from tankarr.importer import ARCHIVE_SUFFIXES
 from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.release_kind import classify_release, title_matches_release
 from tankarr.translation_policy import matches_slot, slot_key, source_rank
+from tankarr.volume_hunt import automatic_candidates
 
 logger = logging.getLogger(__name__)
+
+# An unreachable download client fails every grab: do not use up all candidates.
+MAX_FAILED_GRABS = 3
 
 
 _BRACKETED = re.compile(r"[\[(]([^)\]]+)[\])]")
@@ -255,11 +259,20 @@ class TranslationAcquisition:
                                 str(release.get("provider") or "prowlarr"),
                                 str(release["id"]),
                             )
-                        ] = {**release, "language": claimed}
-        grabbed = 0
-        for release in sorted(
-            candidates.values(), key=lambda item: source_rank(item, manga)
-        ):
+                        ] = {"provider": "prowlarr", **release, "language": claimed}
+        # The same rules as every other automatic grab: the operator's terms, the
+        # blocklist, and no second download of a release that already has one.
+        allowed = list(
+            automatic_candidates(list(candidates.values()), self.manager.settings)
+        )
+        seen = self.database.torrent_search_history(
+            manga_id, [str(release["info_hash"]) for release in allowed]
+        )
+        seen |= self.database.failed_release_blocks(allowed)
+        grabbed = failed = 0
+        for release in sorted(allowed, key=lambda item: source_rank(item, manga)):
+            if str(release["info_hash"]).casefold() in seen:
+                continue
             language = release["language"]
             current = self.database.get_manga(manga_id)
             if (
@@ -296,9 +309,19 @@ class TranslationAcquisition:
                 asyncio.get_running_loop().time(),
                 dict(release),
             )
-            await self.torrents.grab(
-                manga_id, provider, str(release["id"]), translation=request
-            )
+            try:
+                await self.torrents.grab(
+                    manga_id, provider, str(release["id"]), translation=request
+                )
+            except Exception as error:  # noqa: BLE001 - the next candidate may work
+                logger.warning(
+                    "Translation source could not be grabbed (%s)",
+                    type(error).__name__,
+                )
+                failed += 1
+                if failed >= MAX_FAILED_GRABS:
+                    return grabbed
+                continue
             missing -= selected
             grabbed += 1
             if not missing or grabbed >= 2:

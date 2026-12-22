@@ -318,16 +318,61 @@ def draw_sound_effects(canvas, effects):
         )
 
 
-def fit_strip(text, length, thickness):
-    """Lines of text read along a strip `length` px long and `thickness` px wide."""
+# These scripts have no spaces to wrap at: the engine's own renderer letters them.
+NO_SPACES = re.compile(
+    r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff"
+    r"\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]"
+)
+# MIT ships the second font, including punctuation missing from Pillow's small
+# fallback font on some worker installations. None is that fallback.
+LETTERING_FONTS = ("DejaVuSans.ttf", "fonts/Arial-Unicode-Regular.ttf", None)
+
+
+def load_font(name, size):
     from PIL import ImageFont
 
+    if name is None:
+        return ImageFont.load_default(size=size)
+    return ImageFont.truetype(name, size)
+
+
+@lru_cache(maxsize=512)
+def has_glyphs(name, characters):
+    """Whether a font draws every character as something else than its empty box."""
+    font = load_font(name, 24)
+
+    def drawn(character):
+        mask = font.getmask(character)
+        return mask.size, bytes(mask)
+
+    try:
+        empty = drawn("\U0010ffff")
+        return all(drawn(character) != empty for character in characters)
+    except UnicodeError:
+        return False
+
+
+def lettering_font(text, size):
+    """The first font that can letter the text, or None to leave it to the engine."""
+    if NO_SPACES.search(text):
+        return None
+    characters = "".join(sorted(set("".join(text.split()))))
+    for name in LETTERING_FONTS:
+        try:
+            if has_glyphs(name, characters):
+                return load_font(name, size)
+        except OSError:
+            continue
+    return None
+
+
+def fit_strip(text, length, thickness):
+    """Lines of text read along a strip `length` px long and `thickness` px wide."""
     words = text.split()
     for size in range(min(26, thickness - 2), 9, -1):
-        try:
-            font = ImageFont.truetype("DejaVuSans.ttf", size)
-        except OSError:
-            font = ImageFont.load_default(size=size)
+        font = lettering_font(text, size)
+        if font is None:
+            return None
         rows, line = [], ""
         for word in words:
             candidate = (line + " " + word).strip()
@@ -350,7 +395,6 @@ def fit_strip(text, length, thickness):
 def fit_mask(text, mask):
     """Wrap each line against the safe interior of an irregular balloon."""
     import numpy as np
-    from PIL import ImageFont
 
     height, width = mask.shape
     words = re.sub(r"([—–])(?=\S)", r"\1 ", text).split()
@@ -365,15 +409,9 @@ def fit_mask(text, mask):
     excluded = np.zeros((height + 1, width), dtype=np.uint32)
     np.cumsum(mask == 0, axis=0, dtype=np.uint32, out=excluded[1:])
     for size in range(min(32, height), smallest - 1, -1):
-        try:
-            font = ImageFont.truetype("DejaVuSans.ttf", size)
-        except OSError:
-            try:
-                # MIT ships this font, including punctuation missing from
-                # Pillow's small fallback font on some worker installations.
-                font = ImageFont.truetype("fonts/Arial-Unicode-Regular.ttf", size)
-            except OSError:
-                font = ImageFont.load_default(size=size)
+        font = lettering_font(text, size)
+        if font is None:
+            return None
         length = lru_cache(maxsize=1024)(font.getlength)
 
         @lru_cache(maxsize=256)
@@ -708,7 +746,28 @@ def foreign_ink(source, bounds, mask, group, text_mask=None, color=None):
     return float((dark & inside & ~lettering).sum()) / total
 
 
-async def render_guided(fallback, config, ctx):
+def reading_order(group, right_to_left):
+    """The regions of one balloon in the order they are read."""
+    if right_to_left:  # vertical columns
+        return sorted(
+            group,
+            key=lambda region: (-float(region.center[0]), float(region.center[1])),
+        )
+    rows = []
+    for region in sorted(group, key=lambda region: float(region.center[1])):
+        # A region whose middle is beside the row's first region is on that row.
+        if rows and float(region.center[1]) < float(rows[-1][0].xyxy[3]):
+            rows[-1].append(region)
+        else:
+            rows.append([region])
+    return [
+        region
+        for row in rows
+        for region in sorted(row, key=lambda region: float(region.center[0]))
+    ]
+
+
+async def render_guided(fallback, config, ctx, *, right_to_left=True):
     import cv2
     import numpy as np
     from PIL import Image, ImageDraw
@@ -720,7 +779,11 @@ async def render_guided(fallback, config, ctx):
         ]
         try:
             canvas = Image.fromarray(
-                np.ascontiguousarray(await render_guided(fallback, config, ctx))
+                np.ascontiguousarray(
+                    await render_guided(
+                        fallback, config, ctx, right_to_left=right_to_left
+                    )
+                )
             )
         finally:
             ctx.text_regions = ctx.text_regions + effects
@@ -817,9 +880,7 @@ async def render_guided(fallback, config, ctx):
     placements = []
     for index, group in groups.items():
         (x, y, right, bottom), mask, color = shapes[index]
-        group.sort(
-            key=lambda region: (-float(region.center[0]), float(region.center[1]))
-        )
+        group = reading_order(group, right_to_left)
         text = " ".join(str(region.translation).strip() for region in group).strip()
         if not text:
             continue

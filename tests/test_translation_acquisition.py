@@ -509,3 +509,66 @@ async def test_source_cleanup_reaches_old_completed_translation_after_multiple_p
     await acquisition.finish_sources()
     acquisition.torrents._remove_from_client.assert_awaited_once()
     assert acquisition.torrents._remove_from_client.call_args.args[0]["id"] == old["id"]
+
+
+def foreign(name, number, **changes):
+    return {
+        **release(),
+        "id": name,
+        "provider": "prowlarr",
+        "info_hash": f"{number:040x}",
+        "title": f"Example v02 [JA] {name}",
+        **changes,
+    }
+
+
+@pytest.mark.asyncio
+async def test_hunt_honours_the_blocklist_and_the_operators_terms(
+    translation, monkeypatch
+):
+    manager, database, _service, _source = translation
+    acquisition = setup_acquisition(manager, monkeypatch)
+    manager.settings.prowlarr_blocked_terms = "webrip"
+    manager.settings.prowlarr_required_terms = "digital"
+    dead = foreign("dead digital", 1, protocol="usenet")
+    database.block_failed_release(
+        database.create_torrent_download("manga-1", dead), "missing articles"
+    )
+    tried = foreign("tried digital", 2)
+    database.update_torrent_download(
+        database.create_torrent_download("manga-1", tried)["id"], status="failed"
+    )
+    # The same post on another indexer has another hash.
+    repost = {**dead, "id": "repost", "info_hash": f"{3:040x}"}
+    acquisition.torrents.prowlarr.search.return_value = [
+        dead,
+        repost,
+        tried,
+        foreign("digital webrip", 4),
+        foreign("scan", 5),
+        foreign("good digital", 6),
+    ]
+    assert await acquisition.hunt("manga-1", ["ja"]) == 1
+    assert [c.args[2] for c in acquisition.torrents.grab.await_args_list] == [
+        "good digital"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_grab_leaves_the_book_to_the_next_candidate(
+    translation, monkeypatch
+):
+    manager, _database, _service, _source = translation
+    acquisition = setup_acquisition(manager, monkeypatch)
+    acquisition.torrents.prowlarr.search.return_value = [
+        foreign(f"release-{n}", n, seeders=100 - n) for n in range(1, 7)
+    ]
+    grab = acquisition.torrents.grab
+    grab.side_effect = [RuntimeError("fixture"), {}]
+    assert await acquisition.hunt("manga-1", ["ja"]) == 1
+    assert [c.args[2] for c in grab.await_args_list] == ["release-1", "release-2"]
+    # A client that refuses everything does not use up every candidate.
+    grab.reset_mock()
+    grab.side_effect = RuntimeError("fixture")
+    assert await acquisition.hunt("manga-1", ["ja"]) == 0
+    assert grab.await_count == 3

@@ -1113,7 +1113,7 @@ async def test_expired_hook_retries_are_fair_while_a_long_job_is_running(
     monkeypatch.setattr(
         "tankarr.translation.time", SimpleNamespace(monotonic=lambda: now[0])
     )
-    manager._hook_retry_after = {
+    manager._retry_after = {
         (job["id"], job["attempts"]): 90.0 + n for n, job in enumerate(jobs[1:])
     }
     three_attempts = asyncio.Event()

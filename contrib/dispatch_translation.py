@@ -26,6 +26,12 @@ from urllib.parse import urlsplit
 import httpx
 
 RETRY = 75
+# Pages need review: retrying the attempt cannot help.
+REVIEW = 76
+MAX_FAILED_RUNS = 5
+# Tankarr creates this file in the checkpoint directory when a job is cancelled,
+# not when it restarts or pauses.
+CANCEL_MARKER = "cancel-requested"
 JOB = re.compile(r"^[a-f0-9]{32}$")
 WORKER = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 MAX_ARCHIVE_BYTES = 16 * 1024**3
@@ -125,6 +131,12 @@ def registry(path):
         item["token_file"] = token if token.is_absolute() else path.parent / token
         result.append(item)
     return result
+
+
+def processor_failure(body):
+    """The failure category of a failed job; older processors send none."""
+    failure = body.get("failure") if body.get("status") == "failed" else None
+    return failure if isinstance(failure, dict) else {}
 
 
 def request_identity(request):
@@ -240,6 +252,16 @@ class Dispatcher:
         self.timeout = timeout
         self.max_result_bytes = max_result_bytes
         self.cancelled = threading.Event()
+        self.stopped = threading.Event()
+        self.cancel_marker = None
+
+    def stop(self):
+        """Handle a stop signal: cancel for good only when the caller asked for it.
+
+        Otherwise the remote job keeps running and the next invocation resumes it."""
+        if self.cancel_marker is not None and self.cancel_marker.exists():
+            self.cancelled.set()
+        self.stopped.set()
 
     def client(self, worker):
         token = worker["token_file"].read_text().strip()
@@ -284,6 +306,7 @@ class Dispatcher:
                 "Footer worker configuration belongs to the enrolled worker"
             )
         job = f"{request['job_id']}-{request['attempt']}"
+        self.cancel_marker = Path(request["checkpoint_directory"]) / CANCEL_MARKER
         source = Path(request["source_path"])
         if (
             source.is_symlink()
@@ -453,8 +476,16 @@ class Dispatcher:
             with self.client(worker) as client:
                 if pin.get("cancel_requested") or self.cancelled.is_set():
                     return self.cancel(client, url, pin_file, pin)
+                if self.stopped.is_set():
+                    return RETRY
                 response = client.get(url)
-                if response.status_code == 404:
+                missing = response.status_code == 404
+                # The same ID resumes from the pages the processor already saved.
+                resubmitted = (
+                    response.is_success
+                    and processor_failure(response.json()).get("retryable") is True
+                )
+                if missing:
                     if self.cancelled.is_set():
                         return self.cancel(client, url, pin_file, pin)
                     # Same pinned worker only, including after an ambiguous upload or POST.
@@ -468,6 +499,7 @@ class Dispatcher:
                             },
                         )
                     response.raise_for_status()
+                if missing or resubmitted:
                     payload = {
                         k: request[k]
                         for k in (
@@ -483,21 +515,34 @@ class Dispatcher:
                     }
                     if self.cancelled.is_set():
                         return self.cancel(client, url, pin_file, pin)
+                    if self.stopped.is_set():
+                        return RETRY
                     response = client.post(url, json=payload)
                 while True:
                     if self.cancelled.is_set():
                         return self.cancel(client, url, pin_file, pin)
                     response.raise_for_status()
-                    status = response.json()["status"]
+                    body = response.json()
+                    status = body["status"]
                     if status == "completed":
                         break
+                    failure = processor_failure(body)
+                    if failure.get("code") == "page_review_required":
+                        return REVIEW
+                    if failure.get("retryable") is True and not (
+                        # An older processor returns the old failure unchanged.
+                        resubmitted and response.request.method == "POST"
+                    ):
+                        return self.retry_run(failure, pin_file, pin)
                     if status in {"failed", "cancelled", "cancelling"}:
                         return 1
                     if status not in {"queued", "running"}:
                         raise ValueError("Invalid processor status")
                     if time.monotonic() - start >= self.timeout:
                         return RETRY
-                    self.cancelled.wait(self.poll_interval)
+                    self.stopped.wait(self.poll_interval)
+                    if self.stopped.is_set() and not self.cancelled.is_set():
+                        return RETRY
                     response = client.get(url)
                 partial = cached.with_suffix(".part")
                 try:
@@ -509,6 +554,8 @@ class Dispatcher:
                             for block in response.iter_bytes(1024 * 1024):
                                 if self.cancelled.is_set():
                                     return self.cancel(client, url, pin_file, pin)
+                                if self.stopped.is_set():
+                                    return RETRY
                                 total += len(block)
                                 if total > self.max_result_bytes:
                                     raise ValueError("Result archive exceeds limit")
@@ -542,6 +589,15 @@ class Dispatcher:
                 atomic_json(pin_file, pin)
             return RETRY
 
+    def retry_run(self, failure, pin_file, pin):
+        """Outages may last; a page that keeps failing must not cost money forever."""
+        if failure.get("code") == "translation_failed":
+            pin["failed_runs"] = pin.get("failed_runs", 0) + 1
+            atomic_json(pin_file, pin)
+            if pin["failed_runs"] >= MAX_FAILED_RUNS:
+                return 1
+        return RETRY
+
     def cancel(self, client, url, pin_file, pin):
         pin["cancel_requested"] = True
         atomic_json(pin_file, pin)
@@ -566,8 +622,8 @@ def main():
     )
     args = parser.parse_args()
     dispatcher = Dispatcher(args.registry, args.state, review=not args.no_review)
-    signal.signal(signal.SIGTERM, lambda *_: dispatcher.cancelled.set())
-    signal.signal(signal.SIGINT, lambda *_: dispatcher.cancelled.set())
+    signal.signal(signal.SIGTERM, lambda *_: dispatcher.stop())
+    signal.signal(signal.SIGINT, lambda *_: dispatcher.stop())
     try:
         request = json.loads(sys.stdin.buffer.read(64 * 1024 + 1))
         return dispatcher.dispatch(request)

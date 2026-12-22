@@ -51,8 +51,10 @@ JOB = re.compile(r"^[a-f0-9]{32}-\d{1,6}$")
 LANGUAGE_TAG = re.compile(r"[a-z]{2,3}(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?")
 MAX_ARCHIVE_BYTES = 16 * 1024**3
 # Exit status the reference runner uses for a temporary failure (provider
-# interruption, refused page that may be retried): the attempt can resume.
+# interruption): the attempt can resume.
 RETRY_EXIT = 75
+# Exit status for refused pages that a person must look at: never resumed.
+REVIEW_EXIT = 76
 SECRET_PATTERNS = (
     re.compile(r"(?i)bearer\s+\S+"),
     re.compile(
@@ -382,7 +384,8 @@ class Processor:
             ):
                 raise ValueError("Job ID already belongs to another request")
             previous = self.status(job_id)
-            if previous:
+            # A retryable failure may be submitted again: finished pages are kept.
+            if previous and not (previous.get("failure") or {}).get("retryable"):
                 return previous
             if not self.health()["accepting"]:
                 raise BusyError("Processor cannot admit new work")
@@ -483,6 +486,11 @@ class Processor:
                         status["failure"] = {
                             "code": "provider_interrupted",
                             "retryable": True,
+                        }
+                    if "failure" not in status and exit_code == REVIEW_EXIT:
+                        status["failure"] = {
+                            "code": "page_review_required",
+                            "retryable": False,
                         }
                     if exit_code is not None:
                         status["exit_code"] = exit_code
