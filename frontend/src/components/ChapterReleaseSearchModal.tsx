@@ -16,6 +16,7 @@ import {
   useApp,
 } from "../components";
 import { locale, t, tn } from "../i18n";
+import { DiscardedResults } from "./DiscardedResults";
 
 type SeriesTarget = {
   id: string;
@@ -264,7 +265,7 @@ export function ChapterReleaseSearchModal({
               <p className="muted small">{t("Torrent import currently requires English for OCR verification.")}</p>
             ) : torrentReleases.length ? (
               <div className="manual-release-list">
-                {torrentReleases.slice(0, 25).map((release) => {
+                {torrentReleases.map((release) => {
                   const match = torrentMatch(release, target);
                   const key = `${release.provider}:${release.id}`;
                   return (
@@ -300,6 +301,7 @@ export function ChapterReleaseSearchModal({
                 })}
               </div>
             ) : <p className="muted small">{t("No torrent result found for “{query}”.", { query: result.torrent.query })}</p>}
+            <DiscardedResults discarded={result.torrent.discarded} />
           </section>
         </div>
       ) : null}

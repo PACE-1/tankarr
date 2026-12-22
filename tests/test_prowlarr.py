@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import respx
@@ -105,6 +106,21 @@ async def test_probe_discovers_only_book_and_comic_capabilities():
         "indexer_ids": [10, 12],
         "selected": True,
     }
+
+
+def mock_indexers(*indexers: dict, status: list[dict] | None = None):
+    """What every search also reads: indexer priorities and outages."""
+
+    respx.get(f"{BASE_URL}/api/v1/indexer").mock(
+        return_value=Response(
+            200,
+            json=list(indexers)
+            or [{"id": 10, "name": "Nyaa.si", "enable": True, "priority": 15}],
+        )
+    )
+    respx.get(f"{BASE_URL}/api/v1/indexerstatus").mock(
+        return_value=Response(200, json=status or [])
+    )
 
 
 @pytest.mark.asyncio
@@ -249,6 +265,7 @@ def test_settings_endpoint_probes_unsaved_prowlarr_configuration(tmp_path):
 @pytest.mark.asyncio
 @respx.mock
 async def test_search_uses_selected_indexers_and_normalizes_torrent_results():
+    mock_indexers()
     route = respx.get(f"{BASE_URL}/api/v1/search").mock(
         return_value=Response(
             200,
@@ -259,7 +276,6 @@ async def test_search_uses_selected_indexers_and_normalizes_torrent_results():
                     "infoHash": INFO_HASH,
                     "indexerId": 10,
                     "indexer": "Nyaa.si",
-                    "indexerPriority": 15,
                     "title": "The Legend of Kamui v01-02",
                     "categories": [{"id": 7030, "name": "Books/Comics"}],
                     "size": 1024,
@@ -309,6 +325,7 @@ async def test_search_uses_selected_indexers_and_normalizes_torrent_results():
 @pytest.mark.asyncio
 @respx.mock
 async def test_search_strips_api_key_and_resolves_prowlarr_magnet_redirect():
+    mock_indexers()
     proxy_url = f"{BASE_URL}/10/download?apikey=secret-api-key&link=opaque&file=Example"
     respx.get(f"{BASE_URL}/api/v1/search").mock(
         return_value=Response(
@@ -349,3 +366,133 @@ async def test_search_strips_api_key_and_resolves_prowlarr_magnet_redirect():
     assert payload == MAGNET
     assert download.called
     assert download.calls[0].request.headers["x-api-key"] == "secret-api-key"
+
+
+def torrent(number: int, **extra) -> dict:
+    return {
+        "protocol": "torrent",
+        "infoHash": f"{number:040x}",
+        "magnetUrl": f"magnet:?xt=urn:btih:{number:040x}",
+        "indexerId": 10,
+        "indexer": "Nyaa.si",
+        "title": f"Example v{number:02d}",
+        "categories": [{"id": 7030, "name": "Books/Comics"}],
+        "seeders": 50,
+        **extra,
+    }
+
+
+def nzb(number: int, **extra) -> dict:
+    return {
+        "protocol": "usenet",
+        "guid": f"https://usenet.invalid/{number}",
+        "downloadUrl": f"{BASE_URL}/12/download?link={number}",
+        "indexerId": 12,
+        "indexer": "Usenet",
+        "title": f"Example v{number:02d}",
+        "categories": [{"id": 7030, "name": "Books/Comics"}],
+        **extra,
+    }
+
+
+def searching(results: list[dict]) -> ProwlarrClient:
+    respx.get(f"{BASE_URL}/api/v1/search").mock(
+        return_value=Response(200, json=results)
+    )
+    return ProwlarrClient(
+        Settings(
+            prowlarr_enabled=True,
+            prowlarr_url=BASE_URL,
+            prowlarr_api_key="secret-api-key",
+            prowlarr_categories="7030",
+        )
+    )
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_result_limit_does_not_cut_usenet_first():
+    mock_indexers()
+    client = searching(
+        [torrent(n) for n in range(1, 81)] + [nzb(n) for n in range(1, 35)]
+    )
+    result = await client.search("Example", limit=75)
+    protocols = [item["protocol"] for item in result]
+    assert protocols.count("usenet") == 34
+    assert protocols.count("torrent") == 75
+    assert result.discarded == {"over the result limit": 5}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_magnet_supplies_the_hash_and_every_refusal_is_counted():
+    mock_indexers()
+    link = {"magnetUrl": None, "downloadUrl": f"{BASE_URL}/10/download?link=x"}
+    client = searching(
+        [
+            torrent(1, infoHash=None),
+            torrent(2, infoHash=None, **link),
+            torrent(3, title="Example v03 [JP]"),
+            torrent(4, categories=[{"id": 7010, "name": "Magazines"}]),
+            torrent(1),
+            "not a release",
+        ]
+    )
+    result = await client.search("Example")
+    assert [item["info_hash"] for item in result] == [f"{1:040x}"]
+    assert result.received == 6
+    assert result.discarded == {
+        "torrent without an info hash or magnet link": 1,
+        "not in English": 1,
+        "outside the selected categories": 1,
+        "duplicate of another result": 1,
+        "unreadable result": 1,
+    }
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_indexer_priority_comes_from_the_indexer_list():
+    mock_indexers(
+        {"id": 10, "name": "Nyaa.si", "enable": True, "priority": 40},
+        {"id": 12, "name": "Usenet", "enable": True, "priority": 5},
+    )
+    # Prowlarr sends no priority with a result; a field of that name is ignored.
+    client = searching([torrent(1, indexerPriority=1), nzb(1)])
+    result = await client.search("Example")
+    assert [(item["protocol"], item["indexer_priority"]) for item in result] == [
+        ("usenet", 5),
+        ("torrent", 40),
+    ]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_indexer_outage_is_not_an_empty_answer():
+    now = datetime.now(UTC)
+    outage = {
+        "indexerId": 10,
+        "disabledTill": (now + timedelta(hours=1)).isoformat(),
+        "mostRecentFailure": (now - timedelta(minutes=5)).isoformat(),
+        "initialFailure": (now - timedelta(hours=2)).isoformat(),
+    }
+    both = (
+        {"id": 10, "name": "Nyaa.si", "enable": True, "priority": 25},
+        {"id": 12, "name": "Usenet", "enable": True, "priority": 25},
+    )
+    mock_indexers(*both, status=[outage])
+    result = await searching([]).search("Example")
+    assert result == [] and result.unavailable == ["Nyaa.si"]
+
+    # An indexer that has been dead for weeks does not keep the answer open.
+    old = {**outage, "initialFailure": (now - timedelta(days=30)).isoformat()}
+    mock_indexers(*both, status=[old])
+    assert (await searching([]).search("Example")).unavailable == []
+
+    # Recovered: Prowlarr keeps the row, without a suspension.
+    mock_indexers(*both, status=[{**outage, "disabledTill": None}])
+    assert (await searching([]).search("Example")).unavailable == []
+
+    mock_indexers(both[0], status=[old])
+    with pytest.raises(ProwlarrError, match="No indexer could answer.*Nyaa.si"):
+        await searching([]).search("Example")

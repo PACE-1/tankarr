@@ -903,6 +903,7 @@ async def test_every_series_is_hunted_by_book_for_the_chapters_no_source_offers(
         single_volume=False,
         volume_count=None,
         creators=(),
+        max_book_queries=0,
     ):
         asked.append(list(missing_volumes))
         return {"grabbed": [], "errors": []}
@@ -1032,6 +1033,7 @@ async def test_chapters_the_catalogue_counts_but_nobody_numbers_are_hunted_by_bo
         single_volume=False,
         volume_count=None,
         creators=(),
+        max_book_queries=0,
     ):
         asked.append(list(missing_volumes))
         return {"grabbed": [], "errors": []}
@@ -1566,7 +1568,12 @@ class _RecordingSources:
         self.calls: list[tuple[str, bool, bool]] = []
 
     async def refresh_mappings(
-        self, manga_id: str, *, monitor_new: bool, errors_only: bool = False
+        self,
+        manga_id: str,
+        *,
+        monitor_new: bool,
+        errors_only: bool = False,
+        stored_new: list[str] | None = None,
     ) -> dict:
         self.calls.append((manga_id, monitor_new, errors_only))
         return {"seen": 0, "new_chapter_ids": [], "sources": []}
