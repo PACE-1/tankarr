@@ -127,7 +127,7 @@ the built-in reader opens them immediately.
 ## 7. Bring your existing library
 
 To add files you already own, put them in the folder mounted at `/import` and
-open **Library Import**. Tankarr groups CBZ, CBR, ZIP and PDF files and image
+open **Library Import**. Tankarr groups CBZ, CBR, ZIP, PDF, fixed-layout image EPUB files and image
 folders into series, normalizes them to CBZ with `ComicInfo.xml` and files
 them in the library. The import folder is read-only for Tankarr: your
 originals are never modified or deleted.

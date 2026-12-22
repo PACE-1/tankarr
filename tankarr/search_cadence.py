@@ -5,8 +5,9 @@ series with something missing, the same way whether the work ended twenty
 years ago or is publishing this week. Sources for a finished work change
 rarely, so each empty pass pushes the next look further away: six hours,
 a day, three days, a week, a month. Anything that changes the odds resets
-the ladder: a release was queued, a new source was discovered, or a person
-asked. A running work is searched by the release monitor when a chapter is
+the ladder: a release was queued, a new source was discovered, a slot became
+missing that no pass has seen, or a person asked. A pass whose searches failed
+is not an empty pass: it does not climb, and is repeated within a day. A running work is searched by the release monitor when a chapter is
 due; its old gaps follow the same ladder as a finished work.
 
 A pass also has a budget: the most overdue series go first, the rest wait
@@ -15,6 +16,7 @@ for the next pass, so one pass can never saturate a small host.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -70,6 +72,10 @@ def _parse(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+#: The longest wait after a pass in which a search failed.
+UNANSWERED_WAIT = timedelta(days=1)
+
+
 def interval_after(attempts: int) -> timedelta:
     """The wait after ``attempts`` consecutive passes that found nothing."""
 
@@ -89,15 +95,24 @@ def after_pass(
     *,
     found: bool,
     discovered: bool,
+    unanswered: bool = False,
 ) -> SearchState:
     """The state after a pass: found or discovered resets the ladder."""
 
     current = state or SearchState(manga_id=manga_id)
-    attempts = 0 if (found or discovered) else current.attempts + 1
+    if found or discovered:
+        attempts = 0
+    elif unanswered:
+        attempts = current.attempts
+    else:
+        attempts = current.attempts + 1
+    wait = interval_after(attempts)
+    if unanswered:
+        wait = min(wait, UNANSWERED_WAIT)
     return SearchState(
         manga_id=manga_id,
         last_search_at=now,
-        next_search_at=now + interval_after(attempts),
+        next_search_at=now + wait,
         attempts=attempts,
         last_found_at=now if found else current.last_found_at,
     )
@@ -110,24 +125,32 @@ def plan_pass(
     *,
     budget: int,
     force: bool = False,
+    new_slots: Collection[str] = (),
 ) -> tuple[list[dict[str, Any]], int]:
     """The entries to search this pass, most overdue first, within budget.
 
     Returns ``(planned, skipped)`` where ``skipped`` counts the series that
     are not due yet or did not fit the budget. ``force`` (a person asked)
-    ignores the ladder but still honours the budget.
+    ignores the ladder but still honours the budget. ``new_slots`` names the
+    series with a missing slot no pass has seen: they are due now, first.
     """
 
     def overdue(entry: dict[str, Any]) -> float:
         state = states.get(str(entry["manga"]["id"]))
-        if state is None or state.next_search_at is None:
+        if (
+            state is None
+            or state.next_search_at is None
+            or str(entry["manga"]["id"]) in new_slots
+        ):
             return float("inf")
         return (now - state.next_search_at).total_seconds()
 
     candidates = [
         entry
         for entry in entries
-        if force or is_due(states.get(str(entry["manga"]["id"])), now)
+        if force
+        or str(entry["manga"]["id"]) in new_slots
+        or is_due(states.get(str(entry["manga"]["id"])), now)
     ]
     candidates.sort(key=overdue, reverse=True)
     limit = max(1, int(budget or 0)) if budget else len(candidates)

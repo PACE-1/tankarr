@@ -27,14 +27,20 @@ _heading = re.compile(
 )
 
 
-def persist(directory, row, proposal, *, manual=False):
+def persist(directory, row, proposal, *, manual=False, expected_review=None):
     """Replace one revision atomically. An automatic scan never wins over an edit."""
     with _writer:
         target = directory / "reader-scans.json"
         records = json.loads(target.read_bytes()) if target.exists() else {}
         digest = row["library_sha256"]
-        if not manual and digest in records:
-            return
+        if expected_review is not None:
+            if (
+                records.get(digest) != expected_review
+                or expected_review.get("source") != "review"
+            ):
+                return False
+        elif not manual and digest in records:
+            return False
         records[digest] = {**proposal, "release_id": row["id"], "pages": row["pages"]}
         raw = json.dumps(records, separators=(",", ":")).encode()
         if len(raw) > 16 * 1024 * 1024:
@@ -48,6 +54,7 @@ def persist(directory, row, proposal, *, manual=False):
                 os.replace(name, target)
             finally:
                 name.unlink(missing_ok=True)
+        return True
 
 
 def metadata_index_hook(directory, row):
@@ -86,7 +93,7 @@ def inventory(database):
         return [
             dict(row)
             for row in conn.execute(
-                """SELECT c.id,c.manga_id,c.volume,c.provider,c.library_sha256,c.pages,
+                """SELECT c.id,c.manga_id,c.volume,c.provider,c.language,c.library_sha256,c.pages,
             c.assembled_from,c.release_unit,c.downloaded,coalesce(m.title_override,m.title) series
             FROM chapter_release c JOIN manga m ON m.id=c.manga_id
             WHERE c.downloaded=1 AND c.release_unit='volume' AND c.library_path IS NOT NULL
@@ -212,7 +219,7 @@ def discover(count, read):
             continue
         offset = 0
         proposed = []
-        exact = True
+        missing = []
         for num, p in printed:
             found = None
             for delta in (0, 1, -1, 2, -2, 3, -3, 4, -4):
@@ -233,16 +240,31 @@ def discover(count, read):
                     offset = found - p
                     break
             if found is None:
-                exact = False
+                missing.append(len(proposed))
             proposed.append([num, found if found is not None else p + offset])
         if ordered(proposed) and all(0 <= p < count for _, p in proposed):
             continuous = all(
                 float(b) - float(a) == 1
                 for (a, _), (b, _) in zip(proposed, proposed[1:])
             )
-            if exact and continuous:
+            if not missing and continuous:
                 return {"sections": proposed, "source": "ocr"}
-            return {"suggested": proposed, "source": "review"}
+            review = {"suggested": proposed, "source": "review"}
+            # Only a single blank between two independently located headings
+            # can be confirmed by a full second pass. Never repair a conflict.
+            if (
+                continuous
+                and len(missing) == 1
+                and 0 < missing[0] < len(proposed) - 1
+                and proposed[0][1] > i
+                and len({a[1] - b[1] for a, b in zip(proposed, printed)}) == 1
+            ):
+                page = proposed[missing[0]][1]
+                if page in cache and not any(
+                    _heading.match(line) for line in cache[page].splitlines()
+                ):
+                    review["confirm_page"] = page
+            return review
     return {"source": "review"}
 
 

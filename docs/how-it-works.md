@@ -82,6 +82,18 @@ JPEG of at most 900 KB, scaled to fit without stretching or cropping, and
 published as `cover.jpg` in the series folder, as a poster next to each book
 (`Book name.cbz` gets `Book name.jpg`) and to a managed Komga or Stump.
 
+The series audit and `GET /api/metadata/audit` report missing Reader artwork
+and list owned book numbers without readable cover files. A catalogue link or
+a first-page preview alone cannot supply the Reader. The audit checks local
+files and image headers. It cannot judge the contents of an illustration.
+
+New numbered book imports must have both covers before the library records
+are committed. Tankarr keeps existing artwork and looks for a poster beside
+the archive, then tries the first image of an ordinary book. When assembling
+chapters, supply a book poster first because the first page may be a story
+page. If artwork preparation fails, correct the cover and retry the import.
+Individual chapters do not require a separate book cover.
+
 A single book can have its own cover. **Choose cover** on that book uploads
 one, and **Remove custom cover** returns to the automatic choice. The same
 poster can be supplied as a file beside the book, using the base name Tankarr
@@ -231,6 +243,13 @@ evenly between its known neighbours so the page stays readable, but that
 estimate is only a display: it never changes file metadata, never counts as
 coverage, and never authorizes assembling or removing anything.
 
+Tankarr also reads book lists from Wikipedia, VIZ and MangaDex. A list is used
+only when its page or section carries exactly this work's title, so a sequel
+never takes its parent's list. A list that skips chapters, or that contradicts
+VIZ or the catalogue's chapter total, stays a hint. The automatic cleanup never
+removes a chapter file on the word of such a list alone: the chapter's pages
+must also be found inside the book.
+
 Once an owned book provably contains a chapter, the chapter file is a
 duplicate. **Remove duplicate chapter files automatically** (on by default)
 deletes such files during the monitor's cycle, up to 10 series per cycle,
@@ -285,7 +304,11 @@ is counted, see
 ## Source-based watching
 
 Every unfinished monitored work follows the latest chapters actually available
-from its configured sources. There is no official-edition ceiling, publisher
+from its configured sources. When the publisher's page lists newer chapters in
+the series' language than any source or file has, those chapters are missing too:
+with **all** or **future** monitoring they appear in Wanted and the indexers are
+asked for them. A decimal number counts unless the whole chapter is numbered too. The original edition's newest
+chapter never counts for this. There is no official-edition ceiling, publisher
 release calendar or automatic removal of files beyond a publisher's latest
 chapter. Numbered titles and content evidence still reconcile different source
 indexes; extras, duplicate content, unavailable listings and blocked sources
@@ -364,7 +387,9 @@ tuned in **Settings → General**:
   at no more than 25 series (`TANKARR_WANTED_SEARCH_BUDGET`), the most overdue
   first. A series whose pass finds nothing is looked at again later and later:
   after 6 hours, 1 day, 3 days, 7 days, then 30 days. Queuing a release,
-  finding a new source or searching by hand resets that series to the start.
+  finding a new source, a chapter or book that has only now become missing, or
+  searching by hand resets that series to the start. A pass whose searches
+  failed is repeated within a day.
 
 
 ## Wanted recovery
@@ -397,9 +422,19 @@ release names exactly that volume, at most 10 grabs per cycle.
 
 The indexers are asked with care. A chapter costs at most three indexer
 searches per pass, a channel that answered "nobody has it" is not asked again
-for seven days, and a series gets at most 40 chapter searches per pass. Slots
+for seven days, and a series gets about 40 indexer searches per pass. The same
+question is never asked twice in one pass, and books are not asked for by number
+when the indexers have nothing at all under the title. Slots
 never asked come first and, within them, the newest chapters, so a long backlog
 moves forward a few chapters per pass instead of repeating the same searches.
+An indexer that Prowlarr has suspended, or that fails during the search, is
+reported and the slot is asked again; it does not count as "nobody has it"
+unless that indexer has been failing for more than a week. Prowlarr does not
+report an indexer that reached its query limit, so that case still looks empty.
+Interactive search shows how many results were left out and why: for example a
+torrent without an info hash or magnet link, or one over the result limit. The
+limit applies to torrents and Usenet separately.
+
 The indexer rungs apply only to series followed in English; for other
 languages they are recorded as unavailable.
 
@@ -556,8 +591,9 @@ moved into a quarantine with a manifest, so an interruption is recovered on the
 next start instead of leaving a half-finished deletion.
 
 **System → Untracked library files** lists files on disk that no series claims,
-usually left by a series removed without its files. Nothing is deleted there
-until you click **Delete**.
+usually left by a series removed without its files. **Move to recycle bin**
+asks for confirmation with the folders, file count and size. If the files
+changed since they were listed, nothing is removed and the list is refreshed.
 
 ### Removing a series
 
@@ -653,12 +689,14 @@ without ever touching reading progress. See [Readers](integrations.md#readers).
 **Library Import** adds files you already own. Choose files or a folder from
 your browser, or **Scan drop folder** to read the import folder mounted at
 `/import` (`TANKARR_IMPORT_DIR`), which Tankarr only reads. Tankarr groups CBZ,
-ZIP, CBR/RAR and PDF files and folders of images into series. For each group
-you pick the **Target series**, an existing one or **Create new local series**,
-whether to **Import as** chapters or volumes, and the language of a new series.
-RAR archives are recognised by their content even with a wrong extension and
-read with `bsdtar` (libarchive), `unar`, `unrar` or 7-Zip; PDFs are rendered with
-Poppler.
+ZIP, CBR/RAR, PDF, DRM-free fixed-layout image EPUB files and folders of images
+into series. For each group you pick the **Target series**, an existing one or
+**Create new local series**, whether to **Import as** chapters or volumes, and
+the language of a new series. RAR archives are recognised by their content even
+with a wrong extension and read with `bsdtar` (libarchive), `unar`, `unrar` or
+7-Zip; PDFs are rendered with Poppler; fixed-layout image EPUBs are extracted
+in OPF spine order without modifying the source file (reflowable text books,
+DRM-protected files and ambiguous multi-image pages are rejected).
 
 Every file is normalized to a CBZ with `ComicInfo.xml` and published through
 the same atomic, hash-checked import as a download. A new local series has no

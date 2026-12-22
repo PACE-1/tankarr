@@ -321,3 +321,88 @@ it("shows the selected volume file's acquisition date and marks reconstructed ti
   const time = screen.getByText(/Added .*\(estimated\)/);
   expect(time.getAttribute("datetime")).toBe(file.library_added_at);
 });
+
+
+it("uses issue headings for Western comic series", () => {
+  const actions = {
+    busy: false, readerLabel: "Komga", readerUrl: () => undefined,
+    onSetBookMonitoring: vi.fn(), onAutomaticSearchBook: vi.fn(), onSearchBook: vi.fn(),
+    onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
+    renderChapterRows: (chapters: SeriesUnitChapter[]) => chapters.map((item) => <tr key={item.key}><td>{`Issue #${item.chapter}`}</td></tr>),
+  };
+  render(<SeriesUnitGroups data={data([], { form: "chapters", uniform: "chapters", unassigned_chapters: [chapter("1", { downloaded: true, missing: false }), chapter("2")] })} isComic {...actions} />);
+  expect(screen.getByRole("region", { name: "Series issues" })).toBeTruthy();
+  expect(screen.getByText(/1 of 2 issues on disk/)).toBeTruthy();
+});
+
+it("surfaces catalogue-only unowned books with 1-click interactive search and quick target jump", () => {
+  const onSearchTarget = vi.fn();
+  const owned = book("1", [], { owned: true, status: "owned", plan_state: "book" });
+  const cat = book("21", [], { expected: false, catalogue_only: true, status: "catalogue", plan_state: "missing" });
+  const actions = {
+    busy: false, readerLabel: "Komga", readerUrl: () => undefined,
+    onSetBookMonitoring: vi.fn(), onAutomaticSearchBook: vi.fn(), onSearchBook: vi.fn(),
+    onSearchTarget, onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
+    renderChapterRows: (chapters: SeriesUnitChapter[]) => chapters.map((item) => <tr key={item.key}><td>{`Chapter ${item.chapter}`}</td></tr>),
+  };
+  render(<SeriesUnitGroups data={data([owned, cat], { catalogue_volume_count: 24, catalogue_chapter_count: 232 })} {...actions} />);
+  const row21 = screen.getByRole("region", { name: "Book 21" });
+  expect(within(row21).getByText("In catalogue")).toBeTruthy();
+  fireEvent.click(within(row21).getByRole("button", { name: "Interactive search for book 21" }));
+  expect(actions.onSearchBook).toHaveBeenCalledWith(cat);
+
+  fireEvent.change(screen.getByLabelText("Quick search unit type"), { target: { value: "chapter" } });
+  fireEvent.change(screen.getByLabelText("Quick search unit number"), { target: { value: "232" } });
+  fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  expect(onSearchTarget).toHaveBeenCalledWith({ key: "chapter:232", volume: null, chapter: "232" });
+});
+
+
+it("shows official English volume and latest chapter tracking and owned-book coverage in chapter form", () => {
+  const ownedBook = book("111", [chapter("1133", { downloaded: false, missing: false, covered_by_volume: "111" })], {
+    owned: true,
+    status: "owned",
+    open_release_id: "owned-book",
+  });
+  view(
+    data([ownedBook], {
+      form: "chapters",
+      uniform: "chapters",
+      english_volume_count: 113,
+      official_latest_chapter: "1202",
+      catalogue_volume_count: 116,
+      catalogue_chapter_count: 1202,
+      unassigned_chapters: [
+        chapter("1196", { downloaded: true, missing: false }),
+        chapter("1202", { downloaded: false, missing: false, catalogue_only: true }),
+      ],
+    }),
+    undefined,
+    true,
+  );
+  expect(screen.getByText(/1 in owned books/)).toBeTruthy();
+  expect(screen.getByText(/Official \(EN\): Vol\. 113 · Ch\. 1202/)).toBeTruthy();
+});
+
+it("hides tankobon book boundary prompts for comics", () => {
+  render(
+    <SeriesUnitGroups
+      data={data([book("1", [], { owned: true, status: "owned", exact: false, chapter_range: null })], {
+        form: "volumes",
+        map_confidence: { level: "none", estimated_books: 0, unknown_books: 1, sources: [], hint_sources: [] },
+      })}
+      isComic
+      busy={false}
+      readerLabel="Komga"
+      readerUrl={() => undefined}
+      onSetBookMonitoring={vi.fn()}
+      onAutomaticSearchBook={vi.fn()}
+      onSearchBook={vi.fn()}
+      onDeleteBookFiles={vi.fn()}
+      onRetireDuplicates={vi.fn()}
+      onSetBoundaries={vi.fn()}
+      renderChapterRows={() => null}
+    />,
+  );
+  expect(screen.queryByText(/Book boundaries:/)).toBeNull();
+});

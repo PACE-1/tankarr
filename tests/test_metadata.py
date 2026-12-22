@@ -3102,7 +3102,7 @@ async def test_import_covers_leave_manual_art_and_other_volumes_alone(tmp_path: 
         )
         series = database.get_series_metadata("manga-1")
         for volume in ("1", "2", "2"):
-            await metadata.fill_import_artwork("manga-1", volume)
+            metadata.require_import_artwork("manga-1", volume)
         assert database.get_series_metadata("manga-1") == series
         first, second = database.list_volume_metadata("manga-1")
         assert first["artwork_sha256"] == pinned["artwork_sha256"]
@@ -3117,7 +3117,7 @@ async def test_import_covers_leave_manual_art_and_other_volumes_alone(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_import_cover_respects_padded_catalogue_number_and_series_url(
+async def test_import_cover_respects_padded_number_and_supplies_reader_art_despite_url(
     tmp_path: Path,
 ):
     settings = _library_settings(tmp_path)
@@ -3135,10 +3135,127 @@ async def test_import_cover_respects_padded_catalogue_number_and_series_url(
     )
     metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
     try:
-        await metadata.fill_import_artwork("manga-1", "1")
+        metadata.require_import_artwork("manga-1", "1")
         (saved,) = database.list_volume_metadata("manga-1")
         assert saved["volume_key"] == "01" and saved["data"]["title"] == "First book"
         assert saved["artwork_sha256"]
-        assert database.get_series_metadata("manga-1") is None
+        assert database.get_series_metadata("manga-1")["artwork_sha256"]
     finally:
         await metadata.stop()
+
+
+@pytest.mark.asyncio
+async def test_audit_tracks_missing_rows_and_broken_reader_files(tmp_path: Path):
+    from tankarr.cover_audit import cover_findings
+
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database, cover_url="/api/covers/local/example/cover.jpg")
+    _add_volume_file(settings, database)
+    _add_volume_file(settings, database, volume="2", color="pink")
+    metadata = MetadataService(settings, database, None, {}, [])  # type: ignore[arg-type]
+    try:
+        problems = cover_findings(database)["manga-1"]
+        assert problems[0]["code"] == "missing_series_artwork"
+        assert problems[1]["book_numbers"] == ["1", "2"]
+        database.save_volume_metadata("manga-1", "01", {})
+        for v in ("1", "2"):
+            with database.write_snapshot():
+                metadata.require_import_artwork("manga-1", v)
+        assert not cover_findings(database)
+        record = database.list_volume_metadata("manga-1")[0]
+        (settings.data_dir / record["artwork_path"]).write_bytes(b"bad")
+        (
+            settings.data_dir / database.get_series_metadata("manga-1")["artwork_path"]
+        ).unlink()
+        problems = cover_findings(database, "manga-1")["manga-1"]
+        assert problems[0]["code"] == "missing_series_artwork"
+        assert problems[1]["book_numbers"] == ["1"]
+    finally:
+        await metadata.stop()
+
+
+def _book(identifier: str, volume: str | None, chapter: str | None) -> dict[str, Any]:
+    return {"id": identifier, "volume": volume, "chapter": chapter}
+
+
+def test_komga_reading_positions_order_volumes_before_trailing_chapters():
+    books = [
+        _book("c231", None, "231"),
+        _book("v02", "2", None),
+        _book("c230", None, "230"),
+        _book("v01", "1", None),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "v02", "c230", "c231"]
+
+
+def test_komga_reading_positions_keep_volume_chapters_between_volumes():
+    books = [
+        _book("v07", "7", None),
+        _book("v02c10", "2", "10"),
+        _book("v01", "1", None),
+        _book("v02c08", "2", "8"),
+        _book("v02c09", "2", "9"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "v02c08", "v02c09", "v02c10", "v07"]
+
+
+def test_komga_reading_positions_sort_a_volume_range_by_its_first_number():
+    books = [
+        _book("v06", "6", None),
+        _book("omnibus", "1-5", None),
+        _book("v07", "7", None),
+        _book("c80", None, "80"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["omnibus", "v06", "v07", "c80"]
+
+
+def test_komga_reading_positions_place_untagged_chapters_by_chapter_number():
+    books = [
+        _book("v01", "1", None),
+        _book("c225", "22", "225"),
+        _book("c201", None, "201"),
+        _book("c230", None, "230"),
+    ]
+
+    positions = MetadataService._komga_reading_positions(books)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "c201", "c225", "c230"]
+
+
+@pytest.mark.parametrize(
+    "books",
+    [
+        [_book("a", "1", None), _book("b", "2", None)],
+        [_book("a", None, "1"), _book("b", None, "2"), _book("c", "1", "3")],
+    ],
+)
+def test_komga_reading_positions_leave_single_kind_series_alone(books):
+    assert MetadataService._komga_reading_positions(books) == {}
+
+
+def test_komga_book_payload_uses_reading_position_for_number_sort():
+    chapter = _book("c231", None, "231")
+
+    plain = MetadataService._komga_book_payload(chapter, {}, None)
+    positioned = MetadataService._komga_book_payload(
+        chapter, {}, None, reading_position=21
+    )
+
+    assert plain["numberSort"] == 231.0
+    assert positioned["numberSort"] == 21.0
+    assert positioned["number"] == "231"

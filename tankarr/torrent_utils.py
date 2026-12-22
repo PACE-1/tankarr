@@ -23,6 +23,30 @@ CHAPTER_PATTERN = re.compile(
     r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(\d+(?:\.\d+)?))?"
     r"(?![a-z])"
 )
+ANNUAL_ISSUE_PATTERN = re.compile(r"(?i)\bannual\s*#?\s*0*(\d+(?:\.\d+)?)(?![a-z0-9])")
+ISSUE_PATTERN = re.compile(
+    r"(?i)(?:^|[\s._\-[(])(?:#|issue\s*#?)\s*0*(\d+(?:\.\d+)?)"
+    r"(?:\s*[-–]\s*#?0*(\d+(?:\.\d+)?))?"
+    r"(?![a-z0-9])"
+)
+# Standard digital/scene comic naming: "Series Title 003 (2006)" or "Title 012 (2016)"
+SCENE_COMIC_ISSUE_PATTERN = re.compile(
+    r"(?:^|[\s._\-])0*(\d{1,3}(?:\.\d+)?)\s*(?:\((?:19|20)\d{2}\))"
+)
+# A repack marker, not a book: "One Piece - 1045 (v2)", "c012 (v2)", "c012v2".
+# The number it revises must be a numbered release (a chapter marker, a dash,
+# three or more digits before a bracket, or glued to the marker). In
+# "Kaiju No. 8 v2" the 8 belongs to the title and v2 is the book.
+REVISION_PATTERN = re.compile(
+    r"(?i)("
+    r"(?:^|[\s._\-\[(])(?:ch(?:apter)?|c|\#)\.?\s*\d+(?:\.\d+)?[\s._]*[\[(]?"
+    r"|\s[-–]\s+\#?\d+(?:\.\d+)?(?:-\d+)?(?:\s*\((?:19|20)\d{2}\))?[\s._]*[\[(]?"
+    r"|(?:^|\s)(?!(?:19|20)\d{2}\b)\d{4}\s+"
+    r"|(?:^|\s)(?!(?:19|20)\d{2}\b)\d{3,4}(?:\.\d+)?\s*[\[(]"
+    r"|(?:^|\s)\d{2,4}(?:\.\d+)?"
+    r")v[2-9](?![\d.]*\d)(?![a-z])[\])]?"
+)
+TRAILING_YEAR_PATTERN = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 
 
 def _text(element: ET.Element | None) -> str:
@@ -58,8 +82,9 @@ def parse_size_bytes(value: str) -> int:
 
 
 def release_number_hints(title: str) -> tuple[str | None, str | None]:
-    """Return conservative volume/chapter hints from a release title."""
+    """Return conservative volume/chapter (or comic issue/annual) hints."""
 
+    title = REVISION_PATTERN.sub(r"\1", title)
     volume_match = VOLUME_PATTERN.search(title)
     chapter_match = CHAPTER_PATTERN.search(title)
 
@@ -73,22 +98,101 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
         if match is None:
             return None
         start = match.group(1).lstrip("0") or "0"
-        end = match.group(2)
+        end = match.group(2) if match.lastindex and match.lastindex >= 2 else None
         if end is None:
             return start
         normalized_end = end.lstrip("0") or "0"
         return f"{start}-{normalized_end}"
 
-    return value(volume_match), value(chapter_match)
+    volume_hint = value(volume_match)
+    chapter_hint = value(chapter_match)
+    if chapter_hint is None:
+        annual_match = ANNUAL_ISSUE_PATTERN.search(title)
+        if annual_match is not None:
+            num = annual_match.group(1).lstrip("0") or "0"
+            chapter_hint = f"Annual {num}"
+        else:
+            issue_match = ISSUE_PATTERN.search(title)
+            if issue_match is not None:
+                chapter_hint = value(issue_match)
+            elif volume_hint is None:
+                scene_match = SCENE_COMIC_ISSUE_PATTERN.search(title)
+                if scene_match is not None:
+                    chapter_hint = scene_match.group(1).lstrip("0") or "0"
+    return volume_hint, chapter_hint
+
+
+def _format_padded_issue(number: str) -> str:
+    raw = str(number or "").strip().lstrip("#").strip()
+    if raw.isdigit():
+        return f"{int(raw):03d}"
+    return raw
+
+
+def build_slot_search_queries(
+    title: str,
+    *,
+    chapter: str | None = None,
+    volume: str | None = None,
+    is_comic: bool = False,
+) -> tuple[str, list[str]]:
+    """Return ``(primary_query, fallback_queries)`` for interactive slot search."""
+
+    clean_title = " ".join(str(title or "").split()).strip()
+    if not is_comic:
+        primary = " ".join(
+            item
+            for item in (
+                clean_title,
+                f"chapter {chapter}" if chapter else None,
+                f"volume {volume}" if volume and chapter is None else None,
+            )
+            if item
+        )
+        fallbacks = [f"{clean_title} volume {volume}"] if chapter and volume else []
+        return primary, fallbacks
+
+    base_title = TRAILING_YEAR_PATTERN.sub("", clean_title).strip() or clean_title
+    fallbacks: list[str] = []
+    if chapter:
+        annual_match = re.match(r"(?i)^annual\s*#?\s*(.+)$", str(chapter).strip())
+        if annual_match:
+            num = annual_match.group(1).strip().lstrip("#").lstrip("0") or "1"
+            padded = _format_padded_issue(num)
+            primary = f"{base_title} Annual {padded}"
+            if padded != num:
+                fallbacks.append(f"{base_title} Annual #{num}")
+            return primary, fallbacks
+        num = str(chapter).strip().lstrip("#").lstrip("0") or str(chapter).strip()
+        padded = _format_padded_issue(num)
+        primary = f"{base_title} {padded}"
+        fallbacks.append(f"{base_title} #{num}")
+        if volume:
+            fallbacks.append(f"{base_title} Vol. {volume}")
+        return primary, fallbacks
+    if volume:
+        primary = f"{base_title} Vol. {volume}"
+        fallbacks.append(f"{base_title} TPB {volume}")
+        return primary, fallbacks
+    return base_title, []
 
 
 def _normalized_words(value: str) -> set[str]:
     normalized = unicodedata.normalize("NFKD", value).casefold()
-    return {
-        token
-        for token in re.findall(r"[a-z0-9]+", normalized)
-        if len(token) > 1 and token not in {"the", "and", "vol", "volume", "chapter"}
-    }
+    words: set[str] = set()
+    for token in re.findall(r"[a-z0-9]+", normalized):
+        if token.isdigit():
+            words.add(token.lstrip("0") or "0")
+        elif len(token) > 1 and token not in {
+            "the",
+            "and",
+            "vol",
+            "volume",
+            "chapter",
+            "issue",
+        }:
+            words.add(token)
+    return words
 
 
 def release_match_score(query: str, title: str) -> int:
@@ -97,6 +201,25 @@ def release_match_score(query: str, title: str) -> int:
         return 0
     found = _normalized_words(title)
     return round(100 * len(wanted & found) / len(wanted))
+
+
+def cap_per_protocol(
+    releases: list[dict[str, object]], limit: int
+) -> list[dict[str, object]]:
+    """Keep the first ``limit`` releases of each protocol, in order.
+
+    Usenet has no seeders, so one shared cut after a seeder sort drops every
+    NZB before anything has compared it with the torrents.
+    """
+
+    kept: list[dict[str, object]] = []
+    counts: dict[str, int] = {}
+    for release in releases:
+        protocol = str(release.get("protocol") or "torrent")
+        counts[protocol] = counts.get(protocol, 0) + 1
+        if counts[protocol] <= limit:
+            kept.append(release)
+    return kept
 
 
 def magnet_info_hash(value: str) -> str:

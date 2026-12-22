@@ -380,6 +380,18 @@ def register_native_reader_routes(
         path = _book_path(settings, release, database)
         return release, path, _page_names(path)
 
+    from tankarr.reader_workers import ReviewQueue
+
+    workers = ReviewQueue(settings, database)
+
+    @app.post("/api/reader/index/claim")
+    def claim_review(payload: dict):
+        return workers.claim(payload.get("engine"))
+
+    @app.post("/api/reader/index/proposal")
+    def submit_review(payload: dict):
+        return workers.update(payload)
+
     @app.get("/api/reader/index")
     def index_status():
         from tankarr.reader_scan import inventory
@@ -402,6 +414,7 @@ def register_native_reader_routes(
                         "series": row["series"],
                         "volume": row["volume"],
                         "suggested": bool(entry.get("suggested")),
+                        "worker": entry.get("worker"),
                     }
                 )
         return {

@@ -150,8 +150,10 @@ The Wanted pass does not refresh, rediscover and search every series with a gap
 on every run. Each series keeps a small state (`wanted_search_state`): after a
 pass that queued nothing and discovered no new source, the next look moves out
 along a ladder of 6 hours, 1 day, 3 days, 7 days and 30 days. A queued release,
-a newly discovered source or a person asking (`POST /api/manga/{id}/search`)
-resets the ladder.
+a newly discovered source, a missing slot no pass has seen or a person asking
+(`POST /api/manga/{id}/search`) resets the ladder. A pass in which a search
+failed, or which used up the query budget of the series, does not climb and is
+repeated within a day.
 
 Every pass takes at most `TANKARR_WANTED_SEARCH_BUDGET` series (default 25),
 the most overdue first, so a pass cannot saturate a small host; the rest wait

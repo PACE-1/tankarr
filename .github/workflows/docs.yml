@@ -69,15 +69,16 @@ jobs:
           (cd frontend && npx playwright install --with-deps chromium)
           ./build-demo.sh
           cp -r frontend/dist-demo site/demo
-      - if: github.event_name != 'pull_request' && !github.event.repository.private
+      - if: github.event_name != 'pull_request' && github.event.repository.has_pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
 
   deploy:
     name: Deploy to GitHub Pages
-    # GitHub Pages is free for public repositories only.
-    if: github.event_name != 'pull_request' && !github.event.repository.private
+    # Only where GitHub Pages is enabled: a fork without it builds the site as
+    # a check and has nowhere to publish it.
+    if: github.event_name != 'pull_request' && github.event.repository.has_pages
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

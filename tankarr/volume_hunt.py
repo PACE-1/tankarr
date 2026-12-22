@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterator
+from random import randrange
 from typing import Any
 
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
@@ -66,8 +67,9 @@ def book_queries(title: str, volume: int) -> list[str]:
     return [f"{base} v{number:02d}", f"{base} Vol {number}", f"{base} volume {number}"]
 
 
-#: Targeted book queries per pass: an indexer call is not free.
-MAX_VOLUME_QUERIES_PER_PASS = 6
+#: Targeted book queries per pass, over every title the work is asked by: an
+#: indexer call is not free.
+MAX_VOLUME_QUERIES_PER_PASS = 18
 
 
 def automatic_candidates(
@@ -603,6 +605,7 @@ async def hunt_volumes(
     single_volume: bool = False,
     volume_count: int | None = None,
     creators: tuple[str, ...] | list[str] = (),
+    max_book_queries: int = MAX_VOLUME_QUERIES_PER_PASS,
 ) -> dict[str, Any]:
     """Grab one release per missing volume when an unambiguous one exists."""
 
@@ -634,11 +637,9 @@ async def hunt_volumes(
         except Exception as exc:  # noqa: BLE001 - the indexers may still offer books
             errors.append(f"Internet Archive: {type(exc).__name__}: {exc}"[:200])
     search_sources = {"sources": ("prowlarr",)} if direct_available else {}
-    for query in (
-        series_queries(str(manga["title"]), publisher)
-        if not direct_available or indexer_available
-        else []
-    ):
+    numbered = not direct_available or indexer_available
+    queries = series_queries(str(manga["title"]), publisher) if numbered else []
+    for query in queries:
         try:
             # A release the rules send to review keeps its download_ref: a
             # human accepting it later must be able to grab the same result,
@@ -654,6 +655,10 @@ async def hunt_volumes(
             errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
             continue
         errors.extend(str(error)[:200] for error in result.get("errors") or [])
+        if query == queries[-1] and result.get("received") == 0:
+            # Not one result for the bare title: no numbered form of it can
+            # find more. ``received`` is absent when the source cannot say.
+            numbered = False
         for release in automatic_candidates(result.get("results") or [], settings):
             pooled.setdefault(str(release.get("id")), release)
         planned = plan_releases(
@@ -680,38 +685,52 @@ async def hunt_volumes(
         creators=creators,
     )
     covered_now = set().union(*(set(coverage) for _release, coverage in planned))
-    for number in (
-        [v for v in wanted if v not in covered_now][:MAX_VOLUME_QUERIES_PER_PASS]
-        if not direct_available or indexer_available
-        else []
-    ):
-        for query in book_queries(str(manga["title"]), number):
-            try:
-                result = await torrents.search(
-                    str(manga["id"]),
-                    query,
-                    limit=40,
-                    _include_download_ref=True,
-                    **search_sources,
-                )
-            except Exception as exc:  # noqa: BLE001 - next query / next cycle
-                errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
-                continue
-            found = False
-            for release in automatic_candidates(result.get("results") or [], settings):
-                pooled.setdefault(str(release.get("id")), release)
-                kind = classify_release(
-                    title=str(release.get("title") or ""),
-                    size_bytes=release.get("size_bytes"),
-                )
-                if (
-                    kind.kind == "volume"
-                    and str(kind.volume or "").isdigit()
-                    and int(kind.volume) == number
-                ):
-                    found = True
-            if found:
-                break
+    # One form for every book before a second form for any: a long backlog is
+    # asked broadly, a single book in every way it is named.
+    unasked = [v for v in wanted if v not in covered_now] if numbered else []
+    book_forms = [
+        (number, query)
+        for forms in zip(
+            *(
+                [(number, query) for query in book_queries(str(manga["title"]), number)]
+                for number in unasked
+            ),
+            strict=True,
+        )
+        for number, query in forms
+    ]
+    if len(book_forms) > max_book_queries:
+        # Start elsewhere each time, or the last books are never asked for.
+        start = randrange(len(book_forms))
+        book_forms = [*book_forms[start:], *book_forms[:start]]
+    found: set[int] = set()
+    asked = 0
+    for number, query in book_forms:
+        if asked >= max_book_queries:
+            break
+        if number in found:
+            continue
+        asked += 1
+        try:
+            result = await torrents.search(
+                str(manga["id"]),
+                query,
+                limit=40,
+                _include_download_ref=True,
+                **search_sources,
+            )
+        except Exception as exc:  # noqa: BLE001 - next query / next cycle
+            errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
+            continue
+        errors.extend(str(error)[:200] for error in result.get("errors") or [])
+        for release in automatic_candidates(result.get("results") or [], settings):
+            pooled.setdefault(str(release.get("id")), release)
+            kind = classify_release(
+                title=str(release.get("title") or ""),
+                size_bytes=release.get("size_bytes"),
+            )
+            if kind.kind == "volume" and str(kind.volume or "").isdigit():
+                found.add(int(str(kind.volume)))
     offers = offered_volumes(
         list(pooled.values()),
         title=str(manga["title"]),
