@@ -265,10 +265,14 @@ class TranslationAcquisition:
         allowed = list(
             automatic_candidates(list(candidates.values()), self.manager.settings)
         )
-        seen = self.database.torrent_search_history(
+        history = self.database.torrent_search_history(
             manga_id, [str(release["info_hash"]) for release in allowed]
         )
-        seen |= self.database.failed_release_blocks(allowed)
+        # A local fault or an outage says nothing about the release, so it may
+        # be taken again; a blocklisted one never is.
+        seen = {
+            info_hash for info_hash, job in history.items() if not job.get("retryable")
+        } | set(self.database.failed_release_blocks(allowed))
         grabbed = failed = 0
         for release in sorted(allowed, key=lambda item: source_rank(item, manga)):
             if str(release["info_hash"]).casefold() in seen:
