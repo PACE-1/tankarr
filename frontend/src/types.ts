@@ -1384,6 +1384,20 @@ export type ReaderLink = {
   reason?: string;
 };
 
+export type ReaderVisionStatus = {
+  configured: boolean;
+  reachable: boolean;
+  model: string;
+  installed: boolean;
+  models: { model: string; tested: boolean; installed: boolean }[];
+  download: {
+    model: string;
+    status: "downloading" | "done" | "failed";
+    completed: number;
+    total: number;
+  } | null;
+};
+
 export type ChapterNavigation = {
   index_revision?: string;
   index_suggestions?: [string,number][];

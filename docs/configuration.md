@@ -63,7 +63,8 @@ of them itself: installing the managed Suwayomi server switches Suwayomi on,
 the setup checklist records its completion, and choosing Komga on the Reader
 tab sets up the Komga link.
 
-Addresses saved on the Settings page for Suwayomi, Prowlarr and qBittorrent,
+Addresses saved on the Settings page for Suwayomi, Prowlarr, qBittorrent and
+the Reader vision model,
 and Komga addresses that use plain `http://`, must be a root address (no path)
 on your own network: a host name without dots (such as the Docker service name
 `prowlarr`), `localhost`, a name ending in `.local`, `.lan` or `.home.arpa`, or
@@ -448,6 +449,9 @@ scanned and up to date.
 | `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
 | `TANKARR_READER_INDEX_WORKERS` | `false` | Settings → Reader → External chapter review workers. Allow trusted workers to propose chapters for unresolved volumes. Requires automatic indexing. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_CONFIRM_OCR` | `false` | Settings → Reader → Publish confirmed OCR matches. Requires automatic indexing and external review workers. See [running workers](#running-chapter-review-workers). |
+| `TANKARR_READER_VISION_URL` | empty | Settings → Reader → Local vision model server. Root address of an Ollama server on the local network, for example `http://192.0.2.10:11434`. Requires automatic indexing. Pages of unresolved volumes are sent only to this address. See [local vision model](#local-vision-model). |
+| `TANKARR_READER_VISION_MODEL` | `qwen3-vl:4b-instruct` | Settings → Reader → Vision model. Name of a vision model installed on that server. Hosted (`cloud`) variants are rejected. |
+| `TANKARR_READER_CONFIRM_VISION` | `false` | Settings → Reader → Publish indexes confirmed by the vision model. See [local vision model](#local-vision-model) for the conditions. |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
 | `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
@@ -682,4 +686,39 @@ page offset across a consecutive contents list. A trusted Tesseract worker
 must then scan the whole volume and report exactly the same chapter numbers
 and reader pages. The server publishes the index only on full agreement.
 Existing reviews without this evidence, conflicts, gaps at either end and
-all vision proposals stay in review. This never edits pages or archives.
+all vision proposals from workers stay in review. This never edits pages or
+archives.
+
+### Local vision model
+
+Tankarr can read unresolved volumes itself with a vision model served by
+[Ollama](https://ollama.com) on another machine of the local network. No worker
+process is needed. The model needs about 4 GB of memory on that machine, so a
+small server such as a Raspberry Pi should only host Tankarr.
+
+1. Start Ollama on the machine with the model and allow connections from the
+   Tankarr host (`OLLAMA_HOST=0.0.0.0`). Ollama has no authentication: keep the
+   port inside the local network.
+2. Enable **Automatic chapter indexing** and enter the address under
+   **Local vision model server** in Settings → Reader.
+3. Tankarr lists suggested models and marks the tested one. **Download** asks
+   the Ollama server to fetch it. The other models are alternatives for larger
+   or smaller machines and have not been measured.
+
+Automatic indexing still tries assembly records, bookmarks and OCR first. The
+vision model then reads the volumes left in review, newest first, one page at a
+time. Expect a few seconds per page. If the server goes away, Tankarr waits and
+resumes from the page it had reached. Each volume is read once per model.
+
+Results appear in **Chapter index** as suggestions. With **Publish indexes
+confirmed by the vision model** on, Tankarr publishes a result by itself only
+when all of these hold:
+
+- every chapter has one opening and the numbers are consecutive
+- no other heading in the volume remains unexplained
+- chapter lengths are plausible
+- the chapter list from the catalogue or the printed contents matches in full,
+  or the index of a neighbouring volume continues the same numbering. A first
+  volume can also simply start from chapter 1.
+
+Everything else stays in review. Pages and archives are never edited.

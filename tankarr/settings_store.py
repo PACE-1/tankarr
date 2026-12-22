@@ -152,6 +152,9 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "reader_auto_index": SettingSpec("bool"),
     "reader_index_workers": SettingSpec("bool"),
     "reader_confirm_ocr": SettingSpec("bool"),
+    "reader_vision_url": SettingSpec("optional_str", max_length=300),
+    "reader_vision_model": SettingSpec("str", min_length=1, max_length=130),
+    "reader_confirm_vision": SettingSpec("bool"),
     "reader_kind": SettingSpec("str", min_length=3, max_length=8),
     "reader_display_mode": SettingSpec("str", min_length=4, max_length=7),
     "reader_url": SettingSpec("optional_str", max_length=300),
@@ -246,6 +249,10 @@ def coerce_setting(name: str, raw: str) -> Any:
             from tankarr.translation_policy import validate_translation_url
 
             return validate_translation_url(value)
+        if name == "reader_vision_model":
+            from tankarr.reader_vision import validate_model
+
+            return validate_model(value)
         if name == "provider_priority":
             return normalize_provider_priority(value)
         if name in {"source_priority_fresh", "source_priority_backfill"}:
@@ -273,6 +280,7 @@ def coerce_setting(name: str, raw: str) -> Any:
             in {
                 "prowlarr_url",
                 "qbittorrent_url",
+                "reader_vision_url",
                 "suwayomi_url",
             }
             and value

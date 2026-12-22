@@ -58,6 +58,7 @@ import type {
   ReaderLink,
   ReaderBookmark,
   ReaderBook,
+  ReaderVisionStatus,
   SearchResponse,
   SeriesRenameResult,
   SettingsPayload,
@@ -344,6 +345,12 @@ export const api = {
   replaceReaderIndex: (id:string, revision:string, sections:[string, number][], single:boolean) =>
     request<{ok:boolean}>(`/api/reader/books/${encodeURIComponent(id)}/index`,
       {method:"PUT", body:JSON.stringify({revision,sections,single})}),
+  readerVision: () => request<ReaderVisionStatus>("/api/reader/vision"),
+  downloadReaderVisionModel: (model: string) =>
+    request<ReaderVisionStatus>("/api/reader/vision/download", {
+      method: "POST",
+      body: JSON.stringify({ model }),
+    }),
   readerBook: (id: string) =>
     request<ReaderBook>(`/api/reader/books/${encodeURIComponent(id)}`),
   saveReaderBookmark: (mangaId: string, releaseId: string, pageIndex: number) =>

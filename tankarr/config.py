@@ -344,6 +344,10 @@ class Settings(BaseSettings):
     reader_auto_index: bool = False
     reader_index_workers: bool = False
     reader_confirm_ocr: bool = False
+    # Second pass by a vision model on the local network. Pages go nowhere else.
+    reader_vision_url: str | None = None
+    reader_vision_model: str = "qwen3-vl:4b-instruct"
+    reader_confirm_vision: bool = False
     reader_kind: str = "auto"
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
     # is a continuous vertical strip.
@@ -544,6 +548,24 @@ class Settings(BaseSettings):
                 "credentials, path, query, or fragment"
             )
         return normalized
+
+    @field_validator("reader_vision_url")
+    @classmethod
+    def validate_reader_vision_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        from tankarr.settings_store import _validate_internal_service_url
+
+        normalized = value.strip().rstrip("/")
+        _validate_internal_service_url("TANKARR_READER_VISION_URL", normalized)
+        return normalized
+
+    @field_validator("reader_vision_model")
+    @classmethod
+    def validate_reader_vision_model(cls, value: str) -> str:
+        from tankarr.reader_vision import validate_model
+
+        return validate_model(value)
 
     @field_validator("sabnzbd_public_url")
     @classmethod

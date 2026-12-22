@@ -155,6 +155,7 @@ from tankarr.read_model_cache import (
 )
 from tankarr.reader_discovery import discover_reader as discover_local_reader
 from tankarr.reader_scan import run_indexer
+from tankarr.reader_vision import ReaderVision, register_reader_vision_routes
 from tankarr.readers import READER_LABELS, effective_reader_kind, resolve_reader_link
 from tankarr.readonly_catalogue import match_catalogue
 from tankarr.readonly_libraries import (
@@ -544,6 +545,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     load_metadata_secret_overrides(settings)
     database = Database(settings.database_path)
+    reader_vision = ReaderVision(settings, database)
     database.initialize(before_migration=lambda: create_pre_migration_backup(settings))
     apply_setting_overrides(settings, database)
     ensure_login(settings)
@@ -2326,6 +2328,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         run_indexer(settings, database, initialization_task),
                         name="tankarr-chapter-index",
                     ),
+                    asyncio.create_task(
+                        reader_vision.run(initialization_task),
+                        name="tankarr-vision-index",
+                    ),
                     asyncio.create_task(library_maintenance_loop()),
                     asyncio.create_task(
                         translation_strip_loop(), name="tankarr-translation-strips"
@@ -2373,6 +2379,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for task in lifecycle_tasks:
             with suppress(asyncio.CancelledError):
                 await task
+        await reader_vision.stop()
         await monitor.stop()
         await translations.stop()
         await torrents.stop()
@@ -2420,6 +2427,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(UrlBaseMiddleware, url_base=settings.url_base)
     app.state.settings = settings
     app.state.database = database
+    app.state.reader_vision = reader_vision
     app.state.provider = provider
     app.state.providers = providers
     app.state.service = service
@@ -6425,6 +6433,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
     register_native_reader_routes(app, settings, database)
+    register_reader_vision_routes(app, reader_vision)
     assembler = register_assemble_routes(app, database, service)
     assembly_batch = BookAssemblyBatch(
         assembler, busy=lambda: bool(importer.state.get("running"))
