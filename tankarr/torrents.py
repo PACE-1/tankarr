@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import httpx
+
 from tankarr.database import Database, local_release_identity
 from tankarr.importer import (
     LanguageReviewRequired,
@@ -20,15 +22,16 @@ from tankarr.importer import (
 from tankarr.internet_archive import PROTOCOL as DIRECT_PROTOCOL
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.metadata.service import MetadataService
-from tankarr.prowlarr import ProwlarrClient
+from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.redaction import redact_secrets
 from tankarr.release_kind import classify_release
 from tankarr.sabnzbd import SABnzbdError
+from tankarr.search_memo import current_memo
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
 from tankarr.torrent_sources import ADOPTED_PROVIDER, TORRENT_IMPORT_PROVIDERS
-from tankarr.torrent_utils import release_number_hints
+from tankarr.torrent_utils import cap_per_protocol, release_number_hints
 
 POLLABLE_STATUSES = (
     "adding",
@@ -658,11 +661,29 @@ class TorrentManager:
             raise ValueError(
                 "Enable and configure Prowlarr, or Internet Archive, in Settings"
             )
+        memo = current_memo()
+        memo_key = (
+            manga_id,
+            search_query.casefold(),
+            limit,
+            _include_download_ref,
+            prowlarr_available,
+            direct_available,
+        )
+        if memo is not None:
+            remembered = memo.recall(memo_key)
+            if remembered is not None:
+                return remembered
+            memo.queries += int(prowlarr_available)
         errors: list[dict[str, str]] = []
         candidates: list[dict[str, Any]] = []
         source_counts: dict[str, int] = {}
+        discarded: dict[str, int] = {}
+        received = 0
+        failed_sources = 0
 
         async def search_source(source: str) -> list[dict[str, Any]]:
+            nonlocal received, failed_sources
             try:
                 if source == DIRECT_PROVIDER:
                     # The archive is asked by identity, not by the indexer
@@ -680,7 +701,19 @@ class TorrentManager:
                     }
                 )
                 source_counts[source] = 0
+                failed_sources += 1
                 return []
+            for reason, count in getattr(batch, "discarded", {}).items():
+                discarded[reason] = discarded.get(reason, 0) + count
+            received += getattr(batch, "received", len(batch))
+            for indexer in getattr(batch, "unavailable", []):
+                errors.append(
+                    {
+                        "provider": source,
+                        "error": f"{indexer} is unavailable in Prowlarr; its "
+                        "results are missing",
+                    }
+                )
             normalized: list[dict[str, Any]] = []
             for item in batch:
                 normalized.append(dict(item))
@@ -691,7 +724,9 @@ class TorrentManager:
             candidates.extend(await search_source("prowlarr"))
         if direct_available:
             candidates.extend(await search_source(DIRECT_PROVIDER))
-        if errors and not candidates and len(errors) == len(source_counts):
+        if memo is not None and errors:
+            memo.failed = True
+        if not candidates and failed_sources == len(source_counts):
             raise RuntimeError("; ".join(item["error"] for item in errors))
 
         by_hash: dict[str, dict[str, Any]] = {}
@@ -733,12 +768,19 @@ class TorrentManager:
             ),
             reverse=True,
         )
-        releases = releases[: max(1, min(limit, 75))]
-        return {
+        kept = cap_per_protocol(releases, max(1, min(limit, 75)))
+        if len(kept) < len(releases):
+            discarded[DISCARD_LIMIT] = (
+                discarded.get(DISCARD_LIMIT, 0) + len(releases) - len(kept)
+            )
+        releases = kept
+        answer = {
             "provider": "aggregate",
             "providers": source_counts,
             "errors": errors,
             "query": search_query,
+            "discarded": discarded,
+            "received": received,
             "results": (
                 list(releases)
                 if _include_download_ref
@@ -752,6 +794,9 @@ class TorrentManager:
                 ]
             ),
         }
+        if memo is not None and not errors:
+            memo.remember(memo_key, answer)
+        return answer
 
     async def discover(
         self, query: str, language: str, *, limit: int = 50
@@ -787,8 +832,16 @@ class TorrentManager:
         return {
             "provider": "aggregate",
             "providers": {"prowlarr": len(releases)},
-            "errors": [],
+            "errors": [
+                {
+                    "provider": "prowlarr",
+                    "error": f"{indexer} is unavailable in Prowlarr; its results "
+                    "are missing",
+                }
+                for indexer in getattr(releases, "unavailable", [])
+            ],
             "query": normalized_query,
+            "discarded": getattr(releases, "discarded", {}),
             "results": [
                 {key: value for key, value in release.items() if key != "download_ref"}
                 for release in releases
@@ -876,6 +929,8 @@ class TorrentManager:
         translation: dict | None = None,
     ) -> dict[str, Any]:
         self.service.assert_mutations_allowed()
+        if (memo := current_memo()) is not None:
+            memo.forget_answers()
         manga = self.database.get_manga(manga_id)
         if translation is None and manga["preferred_language"] != "en":
             raise ValueError("The series translation language must be English")
@@ -979,6 +1034,7 @@ class TorrentManager:
         async with self._operation_lock:
             checked = 0
             imported = 0
+            unreachable: httpx.HTTPError | None = None
             # Apply the current per-file rules to unfinished legacy decisions.
             # The recycle sweep retries every payload retirement that did not
             # finish, including refusals under the delete completed actions.
@@ -1029,7 +1085,13 @@ class TorrentManager:
                             )
                             imported += int(result["status"] == "imported")
                         continue
-                    current = await self.qbittorrent.torrent_info(job["info_hash"])
+                    if unreachable is not None:
+                        continue  # do not wait out a timeout for every torrent
+                    try:
+                        current = await self.qbittorrent.torrent_info(job["info_hash"])
+                    except httpx.HTTPError as exc:
+                        unreachable = exc
+                        continue
                     if current is None:
                         # Deleted by hand in qBittorrent: the job fails and is not
                         # re-grabbed automatically; Retry re-adds the same release.
@@ -1061,6 +1123,10 @@ class TorrentManager:
                     self.database.update_torrent_download(
                         job["id"], message=redact_secrets(str(exc))[:500]
                     )
+            if unreachable is not None:
+                # Usenet and direct jobs were served; the outage still counts
+                # as a failed poll, so the status page shows it.
+                raise unreachable
             seeded = await self._finish_seeded()
             self.last_poll_at = datetime.now(UTC).isoformat()
             result = {"checked": checked, "imported": imported}

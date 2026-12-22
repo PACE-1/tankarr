@@ -88,6 +88,29 @@ def test_release_numbering_does_not_treat_c2c_as_chapter_two():
     assert infer_numbered_name("Series v01-02 (c2c)") == ("Series", "1-2", None)
 
 
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Grp] One Piece - 1045 (v2)", (None, None)),
+        ("One Piece 1045 (v2)", (None, None)),
+        ("One Piece 1045v2 [Grp]", (None, None)),
+        ("One Piece c1045 (v2)", (None, "1045")),
+        ("One Piece c1045v2", (None, "1045")),
+        ("One Piece Chapter 1045 [v3]", (None, "1045")),
+        # A number in the title, or a year, does not make the book a revision.
+        ("Kaiju No. 8 v2 (Digital)", ("2", None)),
+        ("Mob Psycho 100 v2", ("2", None)),
+        ("Mob Psycho 100 v02", ("2", None)),
+        ("Mars 2019 (v2)", ("2", None)),
+        ("Example - v2", ("2", None)),
+        ("One Piece v02", ("2", None)),
+        ("One Piece - 05 (v21)", ("21", None)),
+    ],
+)
+def test_a_repack_marker_is_not_a_volume(name, expected):
+    assert release_number_hints(name) == expected
+
+
 def test_torrent_api_does_not_expose_server_side_download_reference(tmp_path: Path):
     settings = Settings(
         data_dir=tmp_path / "data",

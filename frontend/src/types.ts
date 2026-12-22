@@ -882,6 +882,7 @@ export type TorrentSearchResponse = {
   providers: Record<string, number>;
   errors: Array<{ provider: string; error: string }>;
   query: string;
+  discarded?: Record<string, number>;
   results: TorrentRelease[];
 };
 

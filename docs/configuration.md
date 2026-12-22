@@ -157,7 +157,7 @@ The release monitor checks monitored series for new chapters. The Wanted
 search looks again, on its own schedule, for monitored chapters and books that
 are still missing from the library. A series whose Wanted searches keep finding
 nothing is looked at less often: after 6 hours, then 1, 3, 7 and 30 days. A
-queued release or a newly found source resets that, and a search you start
+queued release, a newly found source or a newly missing book resets that, and a search you start
 yourself ignores it.
 
 | Variable | Default | Description |
