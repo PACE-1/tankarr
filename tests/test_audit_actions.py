@@ -373,3 +373,41 @@ def test_thumbnail_route_is_authenticated_private_and_revalidates_etag(
             headers={"If-None-Match": response.headers["etag"]},
         )
         assert stale.status_code == 409
+
+
+@pytest.mark.parametrize("ledger", [False, True])
+async def test_retirement_hashes_outside_the_write_transaction_and_rechecks_inside(
+    context, monkeypatch, ledger
+):
+    path = add(context, ledger=ledger)
+    database, service, _audit, actions, *_ = context
+    review = actions.preview("manga-1", ["one"])
+    original_hash = actions._hash_file
+    staged = []
+
+    def outside(target, *args, **kwargs):
+        # Other writers would time out while a large file is hashed.
+        assert getattr(database._read_snapshot, "connection", None) is None
+        if kwargs.get("renamed"):
+            staged.append(target)
+        return original_hash(target, *args, **kwargs)
+
+    monkeypatch.setattr(actions, "_hash_file", outside)
+    shared = service._assert_library_paths_not_shared
+
+    def changed_after_hashing(*args):
+        shared(*args)
+        for target in staged:
+            before = target.stat()
+            target.write_bytes(b"x" * before.st_size)
+            os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    monkeypatch.setattr(
+        service, "_assert_library_paths_not_shared", changed_after_hashing
+    )
+    with pytest.raises(StaleAudit, match="bytes changed"):
+        await actions.apply(
+            "manga-1", ["one"], confirmation_snapshot=review["confirmation_snapshot"]
+        )
+    assert staged and path.exists() and database.get_chapter("one")["downloaded"]
+    assert database.list_deletion_operations() == []

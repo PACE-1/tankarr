@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import os
 import re
 import stat as stat_module
+import time
 import zipfile
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -29,6 +32,9 @@ from tankarr.series_form import _is_webtoon
 
 IMAGE_SUFFIXES = {".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"}
 MAX_PAGE_BYTES = 64 * 1024 * 1024
+# A rename moves the file first and its database row an instant later. These
+# are the waits, in seconds, for a book caught between the two.
+MOVE_PAUSES = (0.0, 0.1, 0.4)
 
 
 class NativeReaderLibrary:
@@ -86,8 +92,11 @@ def _natural_key(value: str) -> tuple[object, ...]:
 
 @lru_cache(maxsize=256)
 def _cached_page_names(path: str, mtime_ns: int, size: int) -> tuple[str, ...]:
-    del mtime_ns, size
     with zipfile.ZipFile(path) as archive:
+        info = os.fstat(archive.fp.fileno())
+        if (info.st_mtime_ns, info.st_size) != (mtime_ns, size):
+            # Moved between the two calls: never file one book under another.
+            raise FileNotFoundError(path)
         return archive_page_names(archive)
 
 
@@ -372,6 +381,53 @@ def register_native_reader_routes(
             for item in database.list_reader_bookmarks()
         ]
 
+    def library_claim(release_id: str) -> tuple[Any, ...] | None:
+        """Which file the library says this book is, at this moment."""
+
+        try:
+            release = database.get_chapter(release_id)
+        except KeyError:
+            return None
+        return tuple(
+            release.get(key) for key in ("downloaded", "library_path", "library_sha256")
+        )
+
+    def read_settled(
+        release_id: str,
+        read: Callable[[], Any],
+        discard: Callable[[Any], None] = lambda _result: None,
+    ) -> Any:
+        """Read a book without waiting for the library lock.
+
+        A scan or a rename can hold that lock for minutes. A path belongs to a
+        book only while its row names it, and a row follows its file before
+        another book can take the old path. So what was opened is the right
+        book when the row reads the same before and after opening it; if not,
+        the result is thrown away and read again. Runs in a worker thread.
+        """
+
+        for pause in (*MOVE_PAUSES, None):
+            claim = library_claim(release_id)
+            try:
+                result = read()
+            except HTTPException as exc:
+                failure = exc
+            except (FileNotFoundError, KeyError):
+                failure = HTTPException(404, "The library file is unavailable")
+            else:
+                if library_claim(release_id) == claim:
+                    return result
+                discard(result)
+                failure = HTTPException(503, "The book is being moved. Try again")
+            moving = library_claim(release_id) != claim or (
+                # File gone, row unchanged: only a running change explains it.
+                failure.status_code in {404, 422}
+                and app.state.service._mutation_lock.locked()
+            )
+            if pause is None or not moving:
+                raise failure
+            time.sleep(pause)
+
     def release_and_pages(
         release_id: str,
     ) -> tuple[dict[str, Any], Path, tuple[str, ...]]:
@@ -489,11 +545,11 @@ def register_native_reader_routes(
             if bookmark and bookmark.get("chapter_id") == release_id
             else 0
         )
+        # Fails when the file left this path while it was being described.
+        modified = path.stat().st_mtime_ns
         return {
             "release_id": release_id,
-            "page_version": str(
-                release.get("library_sha256") or f"{path.stat().st_mtime_ns:x}"
-            )[:16],
+            "page_version": str(release.get("library_sha256") or f"{modified:x}")[:16],
             "manga_id": manga_id,
             "series_title": manga.get("title"),
             "book_title": label,
@@ -546,12 +602,13 @@ def register_native_reader_routes(
             info = archive.getinfo(name)
             if info.file_size > MAX_PAGE_BYTES:
                 raise HTTPException(status_code=413, detail="The page is too large")
-            etag = f'"{path.stat().st_mtime_ns:x}-{info.CRC:x}-{info.file_size:x}"'
+            modified = os.fstat(archive.fp.fileno()).st_mtime_ns
+            etag = f'"{modified:x}-{info.CRC:x}-{info.file_size:x}"'
             media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
             opened = True
             selected = archive
             return (lambda: selected.read(info)), archive.close, etag, media_type
-        except (OSError, zipfile.BadZipFile) as exc:
+        except (KeyError, OSError, zipfile.BadZipFile) as exc:
             raise HTTPException(
                 status_code=422, detail="The CBZ archive is invalid"
             ) from exc
@@ -567,31 +624,37 @@ def register_native_reader_routes(
                 status_code=400, detail="page_index must be a non-negative integer"
             )
         try:
-            release, _path, pages = release_and_pages(release_id)
+            release, _path, pages = read_settled(
+                release_id, lambda: release_and_pages(release_id)
+            )
             if str(release["manga_id"]) != manga_id or raw_page >= len(pages):
                 raise KeyError(release_id)
-            return database.save_reader_bookmark(
-                manga_id, release_id, page_index=raw_page
-            )
+            # One write transaction checks that the book is still there and
+            # saves: a book retired meanwhile has already moved its bookmark.
+            with database.write_snapshot():
+                return database.save_reader_bookmark(
+                    manga_id, release_id, page_index=raw_page
+                )
         except KeyError as exc:
             raise HTTPException(
                 status_code=404, detail="Book not found in this series"
             ) from exc
 
     @app.get("/api/reader/books/{release_id}")
-    async def read_book(release_id: str):
-        async with app.state.service._mutation_lock:
-            return await run_in_threadpool(reader_book, release_id)
+    def read_book(release_id: str):
+        return read_settled(release_id, lambda: reader_book(release_id))
 
     @app.get("/api/reader/books/{release_id}/pages/{page_index}")
     async def read_page(release_id: str, page_index: int, request: Request):
         async with page_reads:
-            # Pin the archive's open file descriptor while paths are stable.
-            # Decompression can then run concurrently without blocking imports.
-            async with app.state.service._mutation_lock:
-                read, close, etag, media_type = await run_in_threadpool(
-                    open_reader_page, release_id, page_index
-                )
+            # The open file descriptor pins the book: moving or deleting it
+            # while a page is decompressed does not disturb the page.
+            read, close, etag, media_type = await run_in_threadpool(
+                read_settled,
+                release_id,
+                lambda: open_reader_page(release_id, page_index),
+                lambda page: page[1](),
+            )
             headers = {"Cache-Control": "private, max-age=86400", "ETag": etag}
             try:
                 if request.headers.get("if-none-match") == etag:
@@ -607,9 +670,8 @@ def register_native_reader_routes(
                 close()
 
     @app.put("/api/reader/series/{manga_id}/bookmark")
-    async def save_bookmark(manga_id: str, payload: dict[str, object]):
-        async with app.state.service._mutation_lock:
-            return await run_in_threadpool(update_reader_bookmark, manga_id, payload)
+    def save_bookmark(manga_id: str, payload: dict[str, object]):
+        return update_reader_bookmark(manga_id, payload)
 
     @app.delete("/api/reader/series/{manga_id}/bookmark")
     def delete_reader_bookmark(manga_id: str):
