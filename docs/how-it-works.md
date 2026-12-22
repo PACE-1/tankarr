@@ -586,7 +586,10 @@ and free disk space (512 MiB kept in reserve), all adjustable in
 ### Recycle bin and deletions
 
 Files retired from the library, for example with **Audit files** or
-**Retire duplicate chapter files**, go to a recycle bin. They are kept for the
+**Retire duplicate chapter files**, go to a recycle bin. So does a file that a
+new download replaces, by hand or automatically, so a replacement that turns
+out worse can be undone. If the old file is not the one Tankarr imported (you
+edited it), the replacement is refused and your file stays. Retired files are kept for the
 **Recycle bin retention (days)** set in **Settings → Data** (seven by default,
 `TANKARR_RECYCLE_BIN_RETENTION_DAYS`) and then removed by the nightly
 maintenance. Every removal, recycled or not, is journalled: files are first
@@ -636,9 +639,25 @@ refused if anything changed since the preview.
   stays reachable: filter by **Failed**.
   On the next automatic volume search, Tankarr skips torrent and Usenet
   releases whose hash is still in the series’ download history, including
-  failed jobs. It can select another eligible release even if the failure is
+  jobs that failed because of the release itself, were refused or were removed
+  by you. It can select another eligible release even if the failure is
   older than the most recent 500 downloads. Removing the job clears that
   history entry.
+- Only a failure of the release itself blocks it. A full disk, an unavailable
+  library folder or a locked database pauses new downloads instead. They stay
+  queued, **System** shows the fault, and they start again by themselves once
+  it is fixed.
+- A file fault that concerns a single download is retried up to five times with
+  growing pauses, while other chapters continue. After that the job shows
+  **Needs review** in **History**; fix the cause and use **Retry download**.
+  A file Tankarr did not write at the planned name needs review at once.
+- An outage of a source, qBittorrent, SABnzbd or Prowlarr does not block a
+  release. Automatic searches may take the same torrent or Usenet release again
+  after one hour, then two, and after a third failure once a week. If SABnzbd
+  did not answer whether it took the NZB, use **Retry download** yourself.
+- When a source refuses a request without saying why, the block on that chapter
+  release ends after seven days. A file that was fetched and proved damaged
+  stays blocked.
 - An indexer release whose download failed in a way a retry would not fix is
   blocklisted: SABnzbd reporting the job failed (missing articles, a failed
   unpack), or a magnet whose metadata never arrived. Automatic searches skip a

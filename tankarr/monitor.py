@@ -1448,14 +1448,9 @@ class ReleaseMonitor:
         """Queue explicitly enabled replacements with preferred sources."""
 
         from tankarr.source_circuit import source_gate_key
-        from tankarr.source_ranking import (
-            beyond_chapter_limit,
-            completed_chapter_limit,
-            official_hosts,
-            release_source_keys,
-        )
         from tankarr.source_upgrade import (
-            preferred_source_upgrades,
+            MAX_UPGRADES_PER_SERIES,
+            series_upgrade_candidates,
         )
 
         def enabled():
@@ -1466,46 +1461,14 @@ class ReleaseMonitor:
             return 0
         queued = 0
         for manga in self.database.list_manga():
-            if automatic_updates_paused(manga):
-                continue
             if not enabled():
                 break
-            if not manga.get("monitored"):
-                continue
-            metadata_row = self.database.get_series_metadata(str(manga["id"]))
-            hosts = official_hosts(
-                ((metadata_row or {}).get("data") or {}).get("official_links"),
-                language=str(manga.get("preferred_language") or ""),
-            )
-            chapters = self.database.list_chapters(
-                str(manga["id"]), str(manga["preferred_language"])
-            )
-            # An official release that already failed here, or that comes from
-            # a source Tankarr no longer trusts, is not an upgrade: replacing
-            # a file that works with one that cannot be fetched only costs a
-            # failed download every cycle.
-            blocked = self.database.blocked_releases(str(manga["id"]))
-            demoted = self.database.demoted_sources(str(manga["id"]))
-            chapters = [
-                {
-                    **release,
-                    "blocked": str(release["id"]) in blocked
-                    or bool(set(release_source_keys(release)) & demoted),
-                }
-                for release in chapters
+            candidates = series_upgrade_candidates(self.database, settings, manga)[
+                :MAX_UPGRADES_PER_SERIES
             ]
-            candidates = preferred_source_upgrades(
-                chapters, settings.source_ranking, hosts
-            )
-            frontier = completed_chapter_limit(
-                status=str(manga.get("status") or ""),
-                metadata=(metadata_row or {}).get("data") or {},
-            )
             for release in candidates:
                 if not enabled():
                     return queued
-                if beyond_chapter_limit(release, frontier):
-                    continue
                 if (
                     self.database.source_retry_at(
                         source_gate_key(
@@ -1517,13 +1480,9 @@ class ReleaseMonitor:
                     > datetime.now(UTC).timestamp()
                 ):
                     continue
-                if str(release["id"]) in blocked:
-                    continue
-                if demoted and set(release_source_keys(release)) & demoted:
-                    continue
                 try:
                     job = await self.service.create_manual_download_job(
-                        str(release["id"]), replace=True
+                        str(release["id"]), replace=True, origin="upgrade"
                     )
                     if job["status"] == "queued":
                         await self.worker.enqueue(int(job["id"]))

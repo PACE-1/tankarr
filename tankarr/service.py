@@ -61,6 +61,19 @@ from tankarr.database import (
     local_release_identity,
     local_series_identity,
 )
+from tankarr.failures import (
+    LOCAL,
+    OUTAGE_BLOCK,
+    OUTAGE_BLOCK_CODES,
+    RELEASE,
+    REVIEW,
+    SERVICE,
+    LibraryUnavailable,
+    UnsafeLibraryPath,
+    failure_scope,
+    needs_person,
+    pauses_downloads,
+)
 from tankarr.komga import KomgaClient
 from tankarr.metadata.correlations import CORRELATION_LABELS, correlation_url
 from tankarr.metadata.publications import publication_metadata_key
@@ -82,7 +95,6 @@ from tankarr.naming import (
 )
 from tankarr.notify import Notifier
 from tankarr.providers.base import (
-    RETRYABLE_STATUS_CODES,
     Provider,
     ProviderRequestError,
     ProviderUnavailableError,
@@ -109,13 +121,12 @@ from tankarr.wanted_recovery import SERIES_SLOT
 
 logger = logging.getLogger(__name__)
 PRIMARY_SOURCE_FAILURE_NOTE = "tankarr:primary-source-request-failed"
+SUPERSEDED_FILE_CHANGED = (
+    "The file to replace changed after its import; it was left in the library"
+)
 
 
 class FutureMonitoringUnavailable(ValueError):
-    pass
-
-
-class UnsafeLibraryPath(ValueError):
     pass
 
 
@@ -193,10 +204,6 @@ class _FileReferenceSnapshot:
 
     def exists(self, path: Path) -> bool:
         return path.name in self.entries(path.parent)
-
-
-class LibraryUnavailable(RuntimeError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -444,6 +451,7 @@ class TankarrService:
             self.providers = {getattr(provider, "name", "suwayomi"): provider}
         self.komga = komga
         self.notifier = notifier or Notifier(settings)
+        self._local_fault: dict[str, Any] | None = None
         self._mutation_lock = MutationLock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
@@ -2207,14 +2215,17 @@ class TankarrService:
         replace: bool = False,
         supersedes: str | None = None,
         quality_override: bool = False,
+        origin: str = "manual",
     ) -> dict[str, Any]:
-        """Queue one release by hand.
+        """Queue one release by hand, or an automatic upgrade.
 
         ``replace`` (or an explicit ``supersedes``) names the file already in
-        the library for the same logical chapter; it is deleted only after
-        this download has itself passed every gate, never before. Measured
-        live: deleting first and refusing the replacement cost a chapter.
-        ``quality_override`` waives the length gate for this job.
+        the library for the same logical chapter; it moves to the recycle bin
+        only after this download has itself passed every gate, never before.
+        Measured live: deleting first and refusing the replacement cost a
+        chapter. ``quality_override`` waives the length gate for this job.
+        ``origin="upgrade"`` marks a job no person asked for: re-ranking may
+        change or cancel it, and it never clears a block.
         """
 
         async with self._mutation_lock:
@@ -2250,15 +2261,21 @@ class TankarrService:
                     if key == wanted:
                         supersedes = str(sibling["id"])
                         break
-            # An explicit retry is the operator's answer to a failed release:
-            # it clears the block that keeps automation away from it.
-            self.database.unblock_release(str(chapter["id"]))
+            manual = origin == "manual"
+            if not manual:
+                # An older upgrade of this slot follows the ranking first, so
+                # the slot never holds two jobs.
+                self._rerank_queued_jobs_locked(str(manga["id"]))
+            else:
+                # An explicit retry is the operator's answer to a failed release:
+                # it clears the block that keeps automation away from it.
+                self.database.unblock_release(str(chapter["id"]))
             job = self.database.create_job(
                 manga["id"],
                 chapter["id"],
                 manga["preferred_language"],
-                force=True,
-                origin="manual",
+                force=manual,
+                origin=origin,
             )
             if supersedes or quality_override:
                 job = self.database.annotate_job(
@@ -3023,6 +3040,7 @@ class TankarrService:
             self._rerank_queued_jobs_locked(manga_id)
             manga = self.database.get_manga(manga_id)
             covered = self._chapters_covered_by_books(manga)
+            self.database.expire_release_blocks()
             jobs: list[dict[str, Any]] = []
             candidates = self.database.preferred_download_candidates(
                 manga_id, chapter_ids
@@ -3183,6 +3201,11 @@ class TankarrService:
         replacements: dict[int, str] = {}
         manual_job_ids = self.database.manual_queued_job_ids(manga_id)
         eligible_job_ids: set[int] = set(manual_job_ids)
+        # An upgrade's slot already has a file, so it is never "missing".
+        for job_id, selected_id in self._queued_upgrade_targets(manga_id).items():
+            eligible_job_ids.add(job_id)
+            if queued.get(job_id) != selected_id:
+                replacements[job_id] = selected_id
         for candidate in self.database.preferred_missing_releases(manga_id):
             if not self.can_download_release(candidate):
                 continue
@@ -3204,6 +3227,48 @@ class TankarrService:
             changed += 1
         return changed
 
+    def _queued_upgrade_targets(self, manga_id: str) -> dict[int, str]:
+        """The release each queued automatic upgrade should fetch now.
+
+        A job that is missing from the result is no longer an upgrade: the
+        ranking changed, or the file it was to replace is gone.
+        """
+
+        jobs = [
+            self.database.get_job(job_id)
+            for job_id in self.database.queued_job_ids_with_origin(manga_id, "upgrade")
+        ]
+        if not jobs:
+            return {}
+        from tankarr.source_upgrade import series_upgrade_candidates
+
+        candidates = {
+            str(release["id"])
+            for release in series_upgrade_candidates(
+                self.database, self.settings, self.database.get_manga(manga_id)
+            )
+            if self.can_download_release(release)
+        }
+        targets: dict[int, str] = {}
+        for job in jobs:
+            chapter_id = str(job["chapter_id"])
+            try:
+                if self.database.get_chapter(chapter_id)["downloaded"]:
+                    # Already published: the job only has to finish.
+                    targets[int(job["id"])] = chapter_id
+                    continue
+                old = self.database.get_chapter(str(job["supersedes_chapter_id"]))
+            except KeyError:
+                continue
+            if not old["downloaded"]:
+                continue
+            selected = candidates.intersection(
+                self.database.slot_release_ids(manga_id, chapter_id)
+            )
+            if selected:
+                targets[int(job["id"])] = selected.pop()
+        return targets
+
     def _queued_job_is_acquisition_allowed(
         self,
         manga_id: str,
@@ -3214,6 +3279,8 @@ class TankarrService:
     ) -> bool:
         if str(origin or "automatic").casefold() == "manual":
             return True
+        if str(origin or "").casefold() == "upgrade":
+            return self._queued_upgrade_targets(manga_id).get(job_id) == chapter_id
         if any(
             self.can_download_release(candidate)
             and candidate.get("queue_status") == "queued"
@@ -3238,12 +3305,56 @@ class TankarrService:
     TRANSIENT_RETRIES = 3
     TRANSIENT_PAUSE_SECONDS = 30.0
 
-    def _transient_attempt(self, job_id: int) -> int:
-        """Read the durable retry ledger, independent of display messages."""
+    # A job that a local fault stops: first pause, longest pause, and how many
+    # attempts before a person is asked to look.
+    LOCAL_ATTEMPTS = 5
+    LOCAL_PAUSE_SECONDS = 60.0
+    LOCAL_PAUSE_LIMIT = 900.0
+
+    def _transient_attempt(self, job_id: int, *, local: bool = False) -> int:
+        """Read the durable retry ledger, independent of display messages.
+
+        The count belongs to one kind of failure: source outages before an
+        import must not use up the attempts to finish it.
+        """
         try:
-            return int(self.database.get_job(job_id).get("retry_count") or 0) + 1
+            job = self.database.get_job(job_id)
         except KeyError:
             return 1
+        if (job.get("failure_scope") == LOCAL) is not local:
+            return 1
+        return int(job.get("retry_count") or 0) + 1
+
+    def note_local_fault(self, exc: BaseException) -> None:
+        """Pause downloads for a fault of this host and report it in System."""
+
+        now = datetime.now(UTC).timestamp()
+        fault = self._local_fault or {"failures": 0, "since": now, "retry_at": 0.0}
+        if fault["retry_at"] <= now:
+            # Jobs that ran side by side and hit the same fault count once.
+            fault["failures"] += 1
+            fault["retry_at"] = now + min(
+                self.LOCAL_PAUSE_LIMIT,
+                self.LOCAL_PAUSE_SECONDS * 2 ** min(fault["failures"] - 1, 10),
+            )
+        fault["detail"] = redact_secrets(f"{type(exc).__name__}: {exc}")[:300]
+        self._local_fault = fault
+        logger.warning("Downloads paused by a local fault: %s", fault["detail"])
+
+    def clear_local_fault(self) -> None:
+        self._local_fault = None
+
+    def local_fault(self) -> dict[str, Any] | None:
+        """The fault that pauses downloads, until an import succeeds again."""
+
+        fault = self._local_fault
+        if fault is None:
+            return None
+        now = datetime.now(UTC).timestamp()
+        if now > fault["retry_at"] + self.LOCAL_PAUSE_LIMIT:
+            # Nothing met it again: the job that did was removed or finished.
+            return None
+        return {**fault, "paused": fault["retry_at"] > now}
 
     TRANSIENT_FAILURE_NAMES = frozenset(
         {
@@ -3500,6 +3611,10 @@ class TankarrService:
             if job["status"] != "failed":
                 return []
             failure_name = str(job.get("failure_code") or "")
+            if job.get("failure_scope") == REVIEW:
+                # A fault of this host says nothing about the release or its
+                # source, and another release would meet it too.
+                return []
             if (
                 job.get("failure_scope") == "service"
                 or failure_name in self.TRANSIENT_FAILURE_NAMES
@@ -3524,7 +3639,9 @@ class TankarrService:
             manga_id = str(job["manga_id"])
             chapter_id = str(job["chapter_id"])
             blocked = self.database.block_release(
-                chapter_id, reason=str(job.get("message") or "Download failed")
+                chapter_id,
+                reason=str(job.get("message") or "Download failed"),
+                expires_in=OUTAGE_BLOCK if failure_name in OUTAGE_BLOCK_CODES else None,
             )
             if blocked is None:
                 return []
@@ -8996,11 +9113,29 @@ class TankarrService:
         in the bounded blocking pool without yielding halfway through it.
         """
 
+        if supersedes_chapter_id:
+            self._assert_superseded_file_unchanged(supersedes_chapter_id)
         install_atomically(staged, destination, expected_sha256=archive_sha256)
         self._record_download(chapter_id, destination, archive_sha256)
         if supersedes_chapter_id:
             self._retire_superseded_download_locked(chapter_id, supersedes_chapter_id)
         return self._organize_imported_chapter_locked(chapter_id, archive_sha256)
+
+    def _assert_superseded_file_unchanged(self, supersedes_chapter_id: str) -> None:
+        """Refuse a replacement early when the old file is not the recorded one."""
+
+        try:
+            old = self.database.get_chapter(supersedes_chapter_id)
+        except KeyError:
+            return
+        if not old.get("downloaded") or not old.get("library_path"):
+            return
+        path = self._recorded_library_path(
+            str(old["library_path"]), self._library_root()
+        )
+        expected = self._expected_library_digest(old)
+        if expected and path.is_file() and sha256(path) != expected:
+            raise UnsafeLibraryPath(SUPERSEDED_FILE_CHANGED)
 
     def _retire_superseded_download_locked(
         self, chapter_id: str, supersedes_chapter_id: str
@@ -9063,16 +9198,17 @@ class TankarrService:
         self.database.assert_chapter_file_deletion_ready(
             manga_id, supersedes_chapter_id
         )
-        quarantine = self._stage_library_files(
-            paths, disposition="retain" if retiring_assembly else "delete"
-        )
+        expected = self._expected_library_digest(old)
+        # The old file waits in the recycle bin: a replacement that turns out
+        # worse can be undone until the retention period ends.
+        quarantine = self._stage_library_files(paths, disposition="retain")
         try:
+            if (expected or retiring_assembly) and any(
+                original.suffix.casefold() == ".cbz" and sha256(staged) != expected
+                for original, staged in quarantine.moved
+            ):
+                raise UnsafeLibraryPath(SUPERSEDED_FILE_CHANGED)
             if retiring_assembly:
-                if any(
-                    sha256(staged) != old.get("library_sha256")
-                    for _original, staged in quarantine.moved
-                ):
-                    raise UnsafeLibraryPath("Assembled book changed before retirement")
                 with self.database.write_snapshot():
                     current = self.database.get_chapter(supersedes_chapter_id)
                     if any(
@@ -9187,6 +9323,7 @@ class TankarrService:
         # Read the retry ledger while the job is still queued. Claiming the job
         # replaces its operator-facing message with "Preparing download".
         transient_attempt = self._transient_attempt(job_id)
+        local_attempt = self._transient_attempt(job_id, local=True)
         async with self._mutation_lock:
             self.assert_mutations_allowed()
             try:
@@ -9222,6 +9359,7 @@ class TankarrService:
                 # The volume is gone for the moment: the job stays queued and
                 # the worker backs off; it is downloaded when the library is
                 # back, instead of the worker dying with it.
+                self.note_local_fault(exc)
                 self.database.update_job(
                     job_id, message=f"Waiting for the library: {exc}"[:300]
                 )
@@ -9238,9 +9376,13 @@ class TankarrService:
                         planned_path,
                     )
                 except (OSError, UnsafeLibraryPath, ValueError) as exc:
+                    if pauses_downloads(exc):
+                        self.note_local_fault(exc)
+                        return
                     self.database.update_job(
                         job_id,
                         status="failed",
+                        failure_scope=REVIEW,
                         message=f"Unable to verify replacement path: {type(exc).__name__}: {exc}",
                     )
                     return
@@ -9260,6 +9402,7 @@ class TankarrService:
                     self.database.update_job(
                         job_id,
                         status="failed",
+                        failure_scope=REVIEW,
                         message=f"Unable to plan the library path: {type(exc).__name__}: {exc}"[
                             :300
                         ],
@@ -9423,6 +9566,7 @@ class TankarrService:
                     superseded or None,
                 )
 
+            self.clear_local_fault()
             komga_result = await self._sync_imported_path_with_komga(destination)
             evidence["komga"] = komga_result
             # One good import proves the source works on this series again,
@@ -9471,7 +9615,8 @@ class TankarrService:
                 )
         except Exception as exc:  # noqa: BLE001 - persist every worker failure
             failure_detail = redact_secrets(f"{type(exc).__name__}: {exc}")
-            if isinstance(
+            scope = failure_scope(exc)
+            if scope != LOCAL and isinstance(
                 exc, (ProviderUnavailableError, ProviderRequestError, httpx.HTTPError)
             ):
                 self.database.record_source_circuit(
@@ -9498,32 +9643,55 @@ class TankarrService:
                     # Once claimed, a job must always leave an active status.
                     # This operational terminal transition is allowed even when
                     # recovery became blocked while the provider was running.
-                    if published_state is not False:
+                    if scope == LOCAL and pauses_downloads(exc):
+                        # Disk full, library gone, database locked: every job
+                        # would fail the same way. Wait for this host instead.
+                        self.note_local_fault(exc)
                         self.database.update_job(
                             job_id,
                             status="queued",
                             progress=0.0,
-                            message=(
-                                f"Paused for imported-file recovery: {failure_detail}"
-                            ),
+                            failure_code=type(exc).__name__,
+                            message=f"Waiting for this host: {failure_detail}"[:500],
                         )
-                    elif (
-                        isinstance(exc, ProviderUnavailableError)
-                        or getattr(exc, "transient", False) is True
-                        or type(exc).__name__ in self.TRANSIENT_FAILURE_NAMES
-                        or (
-                            isinstance(exc, ProviderRequestError)
-                            and (
-                                exc.status_code in RETRYABLE_STATUS_CODES
-                                or (
-                                    exc.status_code is None
-                                    and isinstance(
-                                        exc.__cause__, ProviderUnavailableError
-                                    )
+                        retain_download_pages = True
+                    elif published_state is not False or (
+                        scope == LOCAL and not needs_person(exc)
+                    ):
+                        published = published_state is not False
+                        if local_attempt < self.LOCAL_ATTEMPTS:
+                            self.database.update_job(
+                                job_id,
+                                status="queued",
+                                progress=0.0,
+                                retry_count=local_attempt,
+                                next_retry_at=datetime.now(UTC).timestamp()
+                                + min(
+                                    self.LOCAL_PAUSE_LIMIT,
+                                    self.LOCAL_PAUSE_SECONDS * 2 ** (local_attempt - 1),
+                                ),
+                                failure_code=type(exc).__name__,
+                                failure_scope=LOCAL,
+                                message=(
+                                    "Paused for imported-file recovery: "
+                                    if published
+                                    else "Local fault, retrying: "
                                 )
+                                + failure_detail,
                             )
-                        )
-                    ) and transient_attempt <= self.TRANSIENT_RETRIES:
+                            retain_download_pages = not published
+                        else:
+                            failed_detail = (
+                                "Needs review: the new file is in the library, but "
+                                "its import cannot be finished: "
+                                if published
+                                else "Needs review: "
+                            ) + failure_detail
+                    elif scope == LOCAL:
+                        failed_detail = f"Needs review: {failure_detail}"
+                    elif scope == SERVICE and (
+                        transient_attempt <= self.TRANSIENT_RETRIES
+                    ):
                         # Retry a temporary engine or page-transfer failure
                         # within the existing bound, retaining verified pages.
                         self.database.update_job(
@@ -9538,7 +9706,7 @@ class TankarrService:
                                 * 2 ** (transient_attempt - 1),
                             ),
                             failure_code=type(exc).__name__,
-                            failure_scope="service",
+                            failure_scope=SERVICE,
                             message=(
                                 f"Source unreachable (attempt {transient_attempt}/{self.TRANSIENT_RETRIES}), "
                                 f"retrying: {failure_detail}"
@@ -9546,21 +9714,20 @@ class TankarrService:
                         )
                         retain_download_pages = True
                     else:
+                        failed_detail = failure_detail
+                    if failed_detail is not None:
                         self.database.update_job(
                             job_id,
                             status="failed",
                             failure_code=type(exc).__name__,
-                            failure_scope="service"
-                            if (
-                                isinstance(exc, ProviderUnavailableError)
-                                or getattr(exc, "transient", False) is True
-                                or type(exc).__name__ in self.TRANSIENT_FAILURE_NAMES
+                            failure_scope=(
+                                scope if scope in {SERVICE, RELEASE} else REVIEW
                             )
-                            else "release",
+                            if published_state is False
+                            else REVIEW,
                             next_retry_at=0,
-                            message=failure_detail,
+                            message=failed_detail,
                         )
-                        failed_detail = failure_detail
             except KeyError:
                 # Deletion is allowed to remove queued history. A defensive
                 # no-op keeps a stale worker ID from killing the worker task.
@@ -9624,6 +9791,7 @@ class TankarrService:
                 str(job.get("supersedes_chapter_id") or "") or None,
             )
 
+        self.clear_local_fault()
         komga_result = await self._sync_imported_path_with_komga(destination)
         evidence["komga"] = komga_result
         async with self._mutation_lock:

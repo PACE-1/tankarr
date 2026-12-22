@@ -349,7 +349,9 @@ long history of completed downloads does not hide older seeding jobs.
 
 A magnet link whose metadata no peer delivers within 30 minutes
 (`TANKARR_TORRENT_METADATA_TIMEOUT_MINUTES`) is removed from qBittorrent and its
-download fails, so the next candidate release gets its turn.
+download fails, so the next candidate release gets its turn. The time counts
+from the moment qBittorrent starts to fetch the metadata, not while the torrent
+waits in its queue, and starts again after **Retry**.
 
 In **Activity**, **Remove release and staging files** removes a release and its
 files from the download client; books already imported stay in the library.
