@@ -941,7 +941,7 @@ class ReleaseMonitor:
             # A failure the failover already repaired is history, not a
             # problem: it leaves the count so the alert shows what still
             # needs someone.
-            forgotten = self.database.prune_recovered_failures()
+            forgotten = await asyncio.to_thread(self.database.prune_recovered_failures)
             if forgotten:
                 logger.info("Forgot %s failed downloads recovered elsewhere", forgotten)
             result = {

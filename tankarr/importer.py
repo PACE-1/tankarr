@@ -1981,8 +1981,11 @@ class LibraryImporter:
         skip ambiguous slots while retaining useful books elsewhere in a pack.
         """
 
-        scan = self.scan_torrent_content(
-            content, release_title=str(job.get("title") or "")
+        # Listing a RAR or PDF starts a subprocess, for up to minutes per file.
+        scan = await asyncio.to_thread(
+            self.scan_torrent_content,
+            content,
+            release_title=str(job.get("title") or ""),
         )
         root = Path(scan["root"])
         items = list(scan["items"])

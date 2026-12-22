@@ -12,7 +12,7 @@ import uuid
 import zipfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -583,16 +583,19 @@ class TankarrService:
         *,
         series_unit: str = "automatic",
     ) -> dict[str, Any]:
+        self.assert_mutations_allowed()
+        mode = normalize_monitor_mode(monitor_mode)
+        provider = self.provider_for(provider_name)
+        # The source answers before the lock is taken: a slow one must not
+        # hold up imports, deletions and every other library change.
+        manga = await provider.get_manga(manga_id)
+        manga["preferred_language"] = language
+        chapters = await provider.list_chapters(manga_id, language)
+        allowed, reason = self._future_monitoring_capability(manga, chapters)
+        if mode in FUTURE_MONITOR_MODES and not allowed:
+            raise FutureMonitoringUnavailable(reason)
         async with self._mutation_lock:
             self.assert_mutations_allowed()
-            mode = normalize_monitor_mode(monitor_mode)
-            provider = self.provider_for(provider_name)
-            manga = await provider.get_manga(manga_id)
-            manga["preferred_language"] = language
-            chapters = await provider.list_chapters(manga_id, language)
-            allowed, reason = self._future_monitoring_capability(manga, chapters)
-            if mode in FUTURE_MONITOR_MODES and not allowed:
-                raise FutureMonitoringUnavailable(reason)
             saved = self.database.upsert_manga(manga, language, mode)
             # The operator's unit is saved with the series, before the first
             # search: the add-time backlog must not queue the other unit.
@@ -904,7 +907,7 @@ class TankarrService:
         """Publish a prepared local CBZ and its database ledger as one mutation."""
 
         async with self._mutation_lock:
-            result = await asyncio.to_thread(
+            result = await self._finish_import_thread(
                 self._publish_local_import_locked,
                 manga,
                 chapter,
@@ -1786,13 +1789,18 @@ class TankarrService:
         return f"volume {volume}, chapter {number}, language {language}"
 
     async def refresh_metadata(self, manga_id: str) -> dict[str, Any]:
+        self.assert_mutations_allowed()
+        requested = self.database.get_manga(manga_id)
+        if requested.get("provider") in NO_REMOTE_PROVIDERS:
+            return requested
+        provider = self.provider_for(requested.get("provider"))
+        manga = await provider.get_manga(manga_id)
         async with self._mutation_lock:
             self.assert_mutations_allowed()
+            # Removed meanwhile: KeyError, never a new row for a deleted series.
             current = self.database.get_manga(manga_id)
-            if current.get("provider") in NO_REMOTE_PROVIDERS:
+            if current.get("provider") != requested.get("provider"):
                 return current
-            provider = self.provider_for(current.get("provider"))
-            manga = await provider.get_manga(manga_id)
             manga["preferred_language"] = current["preferred_language"]
             self.database.upsert_manga(manga, current["preferred_language"])
             chapters = self.database.list_chapters(
@@ -1812,7 +1820,7 @@ class TankarrService:
         if len(normalized) > 200:
             raise ValueError("Series title cannot exceed 200 characters")
 
-        async with self._mutation_lock:
+        def rename() -> dict[str, Any]:
             self.assert_mutations_allowed()
             current = self.database.get_manga(manga_id)
             automatic_title = str(
@@ -1826,6 +1834,9 @@ class TankarrService:
                 publish_metadata=True,
             )
 
+        async with self._mutation_lock:
+            return await self._finish_import_thread(rename)
+
     async def apply_metadata_title(
         self, manga_id: str, title: str | None
     ) -> dict[str, Any]:
@@ -1834,7 +1845,8 @@ class TankarrService:
         normalized = " ".join(str(title or "").split()) or None
         if normalized is not None and len(normalized) > 200:
             raise ValueError("Series title cannot exceed 200 characters")
-        async with self._mutation_lock:
+
+        def apply() -> dict[str, Any]:
             self.assert_mutations_allowed()
             current = self.database.get_manga(manga_id)
             return self._apply_series_title_state_locked(
@@ -1843,6 +1855,9 @@ class TankarrService:
                 title_override=current.get("title_override"),
                 publish_metadata=False,
             )
+
+        async with self._mutation_lock:
+            return await self._finish_import_thread(apply)
 
     def _apply_series_title_state_locked(
         self,
@@ -2135,78 +2150,104 @@ class TankarrService:
             raise
 
     async def refresh_manga(self, manga_id: str, language: str | None = None) -> dict:
-        async with self._mutation_lock:
+        while True:
             self.assert_mutations_allowed()
-            current = self.database.get_manga(manga_id)
-            if current.get("provider") in NO_REMOTE_PROVIDERS:
-                # Local and catalogue series have no primary remote: their
-                # chapters come from mapped release sources only. Those rows
-                # still need their unit settled, and they are the ones that
-                # need it most: a source publishing whole tankobon through a
-                # chapter-shaped API (XCOMIC's "Volume 1", 299 pages) leaves a
-                # book filed as a chapter with no number, which the queue
-                # refuses for ever. Leaving early skipped that for every
-                # catalogue series - which is nearly all of them.
-                reclassified = await self._reconcile_release_units(manga_id)
-                return {
-                    "manga_id": manga_id,
-                    "language": current["preferred_language"],
-                    "monitor_mode_before": current["monitor_mode"],
-                    "monitor_mode": current["monitor_mode"],
-                    "future_monitoring_allowed": False,
-                    "future_monitoring_reason": "No download source linked yet",
-                    "seen": 0,
-                    "new_chapter_ids": [],
-                    "reclassified_providers": reclassified,
-                }
-            provider = self.provider_for(current.get("provider"))
-            selected_language = language or current["preferred_language"]
-            try:
-                remote = await provider.get_manga(manga_id)
-            except Exception as exc:
-                exc.add_note(PRIMARY_SOURCE_FAILURE_NOTE)
-                self.database.record_primary_source_result(
-                    manga_id, error=f"{type(exc).__name__}: {exc}"
-                )
-                raise
-            remote["preferred_language"] = selected_language
-            self.database.upsert_manga(remote, selected_language)
-            try:
-                chapters = await provider.list_chapters(manga_id, selected_language)
-            except Exception as exc:
-                exc.add_note(PRIMARY_SOURCE_FAILURE_NOTE)
-                self.database.record_primary_source_result(
-                    manga_id, error=f"{type(exc).__name__}: {exc}"
-                )
-                raise
-            self.database.record_primary_source_result(manga_id)
-            mode_before = current["monitor_mode"]
-            result = await asyncio.to_thread(
-                self.database.upsert_chapters,
+            requested = self.database.get_manga(manga_id)
+            source = requested.get("provider")
+            selected_language = language or requested["preferred_language"]
+            remote: dict[str, Any] = {}
+            chapters: list[dict[str, Any]] = []
+            if source not in NO_REMOTE_PROVIDERS:
+                # The source answers before the lock is taken: a slow one must
+                # not hold up imports, deletions and every other change.
+                provider = self.provider_for(source)
+                try:
+                    remote = await provider.get_manga(manga_id)
+                    chapters = await provider.list_chapters(manga_id, selected_language)
+                except Exception as exc:
+                    exc.add_note(PRIMARY_SOURCE_FAILURE_NOTE)
+                    with suppress(KeyError):  # the series was removed meanwhile
+                        self.database.record_primary_source_result(
+                            manga_id, error=f"{type(exc).__name__}: {exc}"
+                        )
+                    raise
+            async with self._mutation_lock:
+                self.assert_mutations_allowed()
+                # Removed meanwhile: KeyError, never a new row for a deleted series.
+                current = self.database.get_manga(manga_id)
+                if all(
+                    current.get(key) == requested.get(key)
+                    for key in ("provider", "preferred_language")
+                ):
+                    return await self._apply_refresh_locked(
+                        current, remote, chapters, selected_language
+                    )
+            # The operator chose another source or language while this one
+            # answered. That choice wins: ask again, for it.
+            language = None
+
+    async def _apply_refresh_locked(
+        self,
+        current: dict[str, Any],
+        remote: dict[str, Any],
+        chapters: list[dict[str, Any]],
+        selected_language: str,
+    ) -> dict:
+        """Record what the primary source answered; the caller holds the lock."""
+
+        manga_id = str(current["id"])
+        if current.get("provider") in NO_REMOTE_PROVIDERS:
+            # Local and catalogue series have no primary remote: their
+            # chapters come from mapped release sources only. Those rows
+            # still need their unit settled, and they are the ones that
+            # need it most: a source publishing whole tankobon through a
+            # chapter-shaped API (XCOMIC's "Volume 1", 299 pages) leaves a
+            # book filed as a chapter with no number, which the queue
+            # refuses for ever. Leaving early skipped that for every
+            # catalogue series - which is nearly all of them.
+            reclassified = await self._reconcile_release_units(manga_id)
+            return {
+                "manga_id": manga_id,
+                "language": current["preferred_language"],
+                "monitor_mode_before": current["monitor_mode"],
+                "monitor_mode": current["monitor_mode"],
+                "future_monitoring_allowed": False,
+                "future_monitoring_reason": "No download source linked yet",
+                "seen": 0,
+                "new_chapter_ids": [],
+                "reclassified_providers": reclassified,
+            }
+        remote["preferred_language"] = selected_language
+        self.database.upsert_manga(remote, selected_language)
+        self.database.record_primary_source_result(manga_id)
+        mode_before = current["monitor_mode"]
+        result = await self._finish_import_thread(
+            lambda: self.database.upsert_chapters(
                 manga_id,
                 chapters,
                 monitor_new=mode_before in FUTURE_MONITOR_MODES,
             )
-            reclassified = await self._reconcile_release_units(manga_id)
-            if reclassified:
-                result = {**result, "reclassified_providers": reclassified}
-            allowed, reason = self._future_monitoring_capability(remote, chapters)
-            mode_after = mode_before if allowed else terminal_monitor_mode(mode_before)
-            self.database.set_future_monitoring_capability(
-                manga_id,
-                allowed=allowed,
-                reason=reason,
-                monitor_mode=mode_after if mode_after != mode_before else None,
-            )
-            return {
-                "manga_id": manga_id,
-                "language": selected_language,
-                "monitor_mode_before": mode_before,
-                "monitor_mode": mode_after,
-                "future_monitoring_allowed": allowed,
-                "future_monitoring_reason": reason,
-                **result,
-            }
+        )
+        reclassified = await self._reconcile_release_units(manga_id)
+        if reclassified:
+            result = {**result, "reclassified_providers": reclassified}
+        allowed, reason = self._future_monitoring_capability(remote, chapters)
+        mode_after = mode_before if allowed else terminal_monitor_mode(mode_before)
+        self.database.set_future_monitoring_capability(
+            manga_id,
+            allowed=allowed,
+            reason=reason,
+            monitor_mode=mode_after if mode_after != mode_before else None,
+        )
+        return {
+            "manga_id": manga_id,
+            "language": selected_language,
+            "monitor_mode_before": mode_before,
+            "monitor_mode": mode_after,
+            "future_monitoring_allowed": allowed,
+            "future_monitoring_reason": reason,
+            **result,
+        }
 
     async def create_manual_download_job(
         self,
@@ -4069,34 +4110,36 @@ class TankarrService:
         competing for the series' slots at once.
         """
 
+        def mapped_source() -> dict[str, Any]:
+            for item in self.database.list_release_sources(manga_id):
+                if (
+                    str(item.get("provider")) == provider
+                    and str(item.get("provider_manga_id")) == provider_manga_id
+                ):
+                    return item
+            raise KeyError(provider_manga_id)
+
+        self.assert_mutations_allowed(db_only=True)
+        manga = self.database.get_manga(manga_id)
+        mapped_source()
+        release_ids: list[str] = []
+        source = self.providers.get(provider)
+        if source is not None:
+            try:
+                listed = await source.list_chapters(
+                    provider_manga_id, str(manga["preferred_language"])
+                )
+                release_ids = [str(item["id"]) for item in listed if item.get("id")]
+            except Exception as exc:  # noqa: BLE001 - the mapping still goes
+                logger.info(
+                    "Could not list %s before unmapping it: %s",
+                    provider_manga_id,
+                    exc,
+                )
         async with self._mutation_lock:
             self.assert_mutations_allowed(db_only=True)
-            manga = self.database.get_manga(manga_id)
-            mapping = next(
-                (
-                    item
-                    for item in self.database.list_release_sources(manga_id)
-                    if str(item.get("provider")) == provider
-                    and str(item.get("provider_manga_id")) == provider_manga_id
-                ),
-                None,
-            )
-            if mapping is None:
-                raise KeyError(provider_manga_id)
-            release_ids: list[str] = []
-            source = self.providers.get(provider)
-            if source is not None:
-                try:
-                    listed = await source.list_chapters(
-                        provider_manga_id, str(manga["preferred_language"])
-                    )
-                    release_ids = [str(item["id"]) for item in listed if item.get("id")]
-                except Exception as exc:  # noqa: BLE001 - the mapping still goes
-                    logger.info(
-                        "Could not list %s before unmapping it: %s",
-                        provider_manga_id,
-                        exc,
-                    )
+            # Another request may have unmapped it while the source answered.
+            mapping = mapped_source()
             forgotten = self.database.forget_source_releases(
                 manga_id,
                 provider=provider,
@@ -4126,48 +4169,54 @@ class TankarrService:
         confirmation_snapshot: str | None = None,
     ) -> dict[str, Any]:
         async with self._mutation_lock:
-            self.assert_mutations_allowed(db_only=not delete_files)
-            manga = self.database.get_manga(manga_id)
-            chapters = self.database.list_all_chapters(manga_id)
-            paths: list[Path] = []
-            if delete_files:
-                preview, paths = self._build_manga_deletion_preview(manga, chapters)
-                if not confirmation_snapshot:
-                    raise StaleMangaDeletionError(
-                        "Deleting series files requires a fresh server preview and "
-                        "its confirmation snapshot."
-                    )
-                if not hmac.compare_digest(
-                    confirmation_snapshot, str(preview["snapshot"])
-                ):
-                    raise StaleMangaDeletionError(
-                        "Series or library files changed since confirmation; "
-                        "review the deletion preview and confirm again."
-                    )
-            self.database.assert_manga_deletion_ready(manga_id)
-            quarantine = self._stage_library_files(paths)
-            try:
-                deleted = self.database.delete_manga_record(
-                    manga_id, quarantine.operation_id
-                )
-            except Exception as exc:
-                self._handle_deletion_database_exception(quarantine, exc)
-                raise
-            file_result = self._commit_file_quarantine(quarantine)
-            result: dict[str, Any] = {
-                "manga_id": manga_id,
-                "deleted": True,
-                "delete_files": delete_files,
-                **file_result,
-                "chapters_deleted": deleted["chapters_deleted"],
-                "jobs_deleted": deleted["jobs_deleted"],
-            }
+            result = await self._finish_import_thread(
+                self._delete_manga_locked, manga_id, delete_files, confirmation_snapshot
+            )
         result["komga_scan"] = await self._request_komga_reconciliation(
-            bool(paths)
+            result.pop("_has_paths")
             and not result["cleanup_errors"]
             and not result["quarantine_files_remaining"]
         )
         return result
+
+    def _delete_manga_locked(
+        self, manga_id: str, delete_files: bool, confirmation_snapshot: str | None
+    ) -> dict[str, Any]:
+        self.assert_mutations_allowed(db_only=not delete_files)
+        manga = self.database.get_manga(manga_id)
+        chapters = self.database.list_all_chapters(manga_id)
+        paths: list[Path] = []
+        if delete_files:
+            preview, paths = self._build_manga_deletion_preview(manga, chapters)
+            if not confirmation_snapshot:
+                raise StaleMangaDeletionError(
+                    "Deleting series files requires a fresh server preview and "
+                    "its confirmation snapshot."
+                )
+            if not hmac.compare_digest(confirmation_snapshot, str(preview["snapshot"])):
+                raise StaleMangaDeletionError(
+                    "Series or library files changed since confirmation; "
+                    "review the deletion preview and confirm again."
+                )
+        self.database.assert_manga_deletion_ready(manga_id)
+        quarantine = self._stage_library_files(paths)
+        try:
+            deleted = self.database.delete_manga_record(
+                manga_id, quarantine.operation_id
+            )
+        except Exception as exc:
+            self._handle_deletion_database_exception(quarantine, exc)
+            raise
+        file_result = self._commit_file_quarantine(quarantine)
+        return {
+            "manga_id": manga_id,
+            "deleted": True,
+            "delete_files": delete_files,
+            **file_result,
+            "chapters_deleted": deleted["chapters_deleted"],
+            "jobs_deleted": deleted["jobs_deleted"],
+            "_has_paths": bool(paths),
+        }
 
     async def enqueue_manga_deletion(
         self, manga_id: str, *, delete_files: bool = False
@@ -4840,52 +4889,58 @@ class TankarrService:
         """
 
         async with self._mutation_lock:
-            self.assert_mutations_allowed()
-            manga = self.database.get_manga(manga_id)
-            chapters = []
-            for chapter_id in chapter_ids:
-                chapter = self.database.get_chapter(chapter_id)
-                if chapter["manga_id"] != manga_id:
-                    raise KeyError(chapter_id)
-                chapters.append(chapter)
-            if not chapters:
-                return {"deleted": 0, "errors": [], "any_file_removed": False}
-            self._assert_library_paths_not_shared(
-                manga_id,
-                {str(chapter["id"]) for chapter in chapters},
-                self._library_paths_for_chapters(manga, chapters),
+            result = await self._finish_import_thread(
+                self._delete_chapter_files_locked, manga_id, chapter_ids, recycle
             )
-            deleted = 0
-            errors: list[str] = []
-            any_file_removed = False
-            for chapter in chapters:
-                chapter_id = str(chapter["id"])
-                try:
-                    paths = self._library_paths_for_chapters(manga, [chapter])
-                    self.database.assert_chapter_file_deletion_ready(
-                        manga_id, chapter_id
-                    )
-                    quarantine = self._stage_library_files(
-                        paths, disposition="retain" if recycle else "delete"
-                    )
-                    try:
-                        self.database.reset_chapter_file(
-                            manga_id, chapter_id, quarantine.operation_id
-                        )
-                    except Exception as exc:
-                        self._handle_deletion_database_exception(quarantine, exc)
-                        raise
-                    file_result = self._commit_file_quarantine(quarantine)
-                except Exception as exc:  # noqa: BLE001 - keep retiring the rest
-                    errors.append(f"{chapter_id}: {exc}")
-                    continue
-                deleted += 1
-                any_file_removed = any_file_removed or (
-                    bool(paths)
-                    and not file_result["cleanup_errors"]
-                    and not file_result["quarantine_files_remaining"]
+        await self._request_komga_reconciliation(result["any_file_removed"])
+        return result
+
+    def _delete_chapter_files_locked(
+        self, manga_id: str, chapter_ids: list[str], recycle: bool
+    ) -> dict[str, Any]:
+        self.assert_mutations_allowed()
+        manga = self.database.get_manga(manga_id)
+        chapters = []
+        for chapter_id in chapter_ids:
+            chapter = self.database.get_chapter(chapter_id)
+            if chapter["manga_id"] != manga_id:
+                raise KeyError(chapter_id)
+            chapters.append(chapter)
+        if not chapters:
+            return {"deleted": 0, "errors": [], "any_file_removed": False}
+        self._assert_library_paths_not_shared(
+            manga_id,
+            {str(chapter["id"]) for chapter in chapters},
+            self._library_paths_for_chapters(manga, chapters),
+        )
+        deleted = 0
+        errors: list[str] = []
+        any_file_removed = False
+        for chapter in chapters:
+            chapter_id = str(chapter["id"])
+            try:
+                paths = self._library_paths_for_chapters(manga, [chapter])
+                self.database.assert_chapter_file_deletion_ready(manga_id, chapter_id)
+                quarantine = self._stage_library_files(
+                    paths, disposition="retain" if recycle else "delete"
                 )
-        await self._request_komga_reconciliation(any_file_removed)
+                try:
+                    self.database.reset_chapter_file(
+                        manga_id, chapter_id, quarantine.operation_id
+                    )
+                except Exception as exc:
+                    self._handle_deletion_database_exception(quarantine, exc)
+                    raise
+                file_result = self._commit_file_quarantine(quarantine)
+            except Exception as exc:  # noqa: BLE001 - keep retiring the rest
+                errors.append(f"{chapter_id}: {exc}")
+                continue
+            deleted += 1
+            any_file_removed = any_file_removed or (
+                bool(paths)
+                and not file_result["cleanup_errors"]
+                and not file_result["quarantine_files_remaining"]
+            )
         return {
             "deleted": deleted,
             "errors": errors,
@@ -4901,74 +4956,91 @@ class TankarrService:
         expected_downloaded_chapter_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         async with self._mutation_lock:
-            self.assert_mutations_allowed()
-            manga = self.database.get_manga(manga_id)
-            selected_language = language or manga["preferred_language"]
-            chapters = self.database.list_volume_chapters(
-                manga_id, volume, selected_language
-            )
-            downloaded_count = sum(bool(chapter["downloaded"]) for chapter in chapters)
-            if (
-                expected_downloaded_count is not None
-                and downloaded_count != expected_downloaded_count
-            ):
-                raise StaleVolumeDeletionError(
-                    "Volume changed since confirmation: expected "
-                    f"{expected_downloaded_count} downloaded files, found "
-                    f"{downloaded_count}. Review and confirm again."
-                )
-            if expected_downloaded_count is not None and (
-                expected_downloaded_chapter_ids is None
-            ):
-                raise StaleVolumeDeletionError(
-                    "Volume confirmation snapshot is incomplete; review and "
-                    "confirm again."
-                )
-            if expected_downloaded_chapter_ids is not None:
-                expected_snapshot = sorted(expected_downloaded_chapter_ids)
-                current_snapshot = sorted(
-                    str(chapter["id"]) for chapter in chapters if chapter["downloaded"]
-                )
-                if expected_snapshot != current_snapshot:
-                    raise StaleVolumeDeletionError(
-                        "Volume changed since confirmation; review and confirm again."
-                    )
-            paths = self._library_paths_for_chapters(manga, chapters)
-            self._assert_library_paths_not_shared(
+            result = await self._finish_import_thread(
+                self._delete_volume_files_locked,
                 manga_id,
-                {chapter["id"] for chapter in chapters},
-                paths,
+                volume,
+                language,
+                expected_downloaded_count,
+                expected_downloaded_chapter_ids,
             )
-            self.database.assert_volume_file_deletion_ready(
-                manga_id, volume, selected_language
-            )
-            quarantine = self._stage_library_files(paths)
-            try:
-                reset = self.database.reset_volume_files(
-                    manga_id,
-                    volume,
-                    selected_language,
-                    quarantine.operation_id,
-                )
-            except Exception as exc:
-                self._handle_deletion_database_exception(quarantine, exc)
-                raise
-            file_result = self._commit_file_quarantine(quarantine)
-            result: dict[str, Any] = {
-                "manga_id": manga_id,
-                "volume": volume,
-                "language": selected_language,
-                "chapters_matched": len(chapters),
-                **file_result,
-                "chapters_reset": reset["chapters_reset"],
-                "jobs_deleted": reset["jobs_deleted"],
-            }
         result["komga_scan"] = await self._request_komga_reconciliation(
-            bool(paths)
+            result.pop("_has_paths")
             and not result["cleanup_errors"]
             and not result["quarantine_files_remaining"]
         )
         return result
+
+    def _delete_volume_files_locked(
+        self,
+        manga_id: str,
+        volume: str,
+        language: str | None,
+        expected_downloaded_count: int | None,
+        expected_downloaded_chapter_ids: list[str] | None,
+    ) -> dict[str, Any]:
+        self.assert_mutations_allowed()
+        manga = self.database.get_manga(manga_id)
+        selected_language = language or manga["preferred_language"]
+        chapters = self.database.list_volume_chapters(
+            manga_id, volume, selected_language
+        )
+        downloaded_count = sum(bool(chapter["downloaded"]) for chapter in chapters)
+        if (
+            expected_downloaded_count is not None
+            and downloaded_count != expected_downloaded_count
+        ):
+            raise StaleVolumeDeletionError(
+                "Volume changed since confirmation: expected "
+                f"{expected_downloaded_count} downloaded files, found "
+                f"{downloaded_count}. Review and confirm again."
+            )
+        if expected_downloaded_count is not None and (
+            expected_downloaded_chapter_ids is None
+        ):
+            raise StaleVolumeDeletionError(
+                "Volume confirmation snapshot is incomplete; review and confirm again."
+            )
+        if expected_downloaded_chapter_ids is not None:
+            expected_snapshot = sorted(expected_downloaded_chapter_ids)
+            current_snapshot = sorted(
+                str(chapter["id"]) for chapter in chapters if chapter["downloaded"]
+            )
+            if expected_snapshot != current_snapshot:
+                raise StaleVolumeDeletionError(
+                    "Volume changed since confirmation; review and confirm again."
+                )
+        paths = self._library_paths_for_chapters(manga, chapters)
+        self._assert_library_paths_not_shared(
+            manga_id,
+            {chapter["id"] for chapter in chapters},
+            paths,
+        )
+        self.database.assert_volume_file_deletion_ready(
+            manga_id, volume, selected_language
+        )
+        quarantine = self._stage_library_files(paths)
+        try:
+            reset = self.database.reset_volume_files(
+                manga_id,
+                volume,
+                selected_language,
+                quarantine.operation_id,
+            )
+        except Exception as exc:
+            self._handle_deletion_database_exception(quarantine, exc)
+            raise
+        file_result = self._commit_file_quarantine(quarantine)
+        return {
+            "manga_id": manga_id,
+            "volume": volume,
+            "language": selected_language,
+            "chapters_matched": len(chapters),
+            **file_result,
+            "chapters_reset": reset["chapters_reset"],
+            "jobs_deleted": reset["jobs_deleted"],
+            "_has_paths": bool(paths),
+        }
 
     def chapter_covered_books(self, manga_id: str) -> list[int]:
         """Book numbers held only as loose chapters: every chapter the exact,
@@ -5574,7 +5646,7 @@ class TankarrService:
 
         async with self._mutation_lock:
             self.assert_mutations_allowed()
-            return await asyncio.to_thread(
+            return await self._finish_import_thread(
                 self._publish_metadata_to_library_locked, manga_id
             )
 
@@ -5976,22 +6048,27 @@ class TankarrService:
     async def delete_empty_library_folders(self, folders: list[str]) -> dict[str, Any]:
         """Remove only named empty folders. rmdir is the final emptiness check."""
         async with self._mutation_lock:
-            self.assert_mutations_allowed()
-            root = self._library_root()
-            selected = list(dict.fromkeys(folders))
-            for name in selected:
-                if (
-                    not name
-                    or name.startswith(".")
-                    or "/" in name
-                    or chr(92) in name
-                    or chr(0) in name
-                    or Path(name).name != name
-                ):
-                    raise ValueError(
-                        "Select a visible folder directly under the library"
-                    )
-            return self._remove_empty_library_folders(root, selected)
+            return await self._finish_import_thread(
+                self._delete_empty_library_folders_locked, folders
+            )
+
+    def _delete_empty_library_folders_locked(
+        self, folders: list[str]
+    ) -> dict[str, Any]:
+        self.assert_mutations_allowed()
+        root = self._library_root()
+        selected = list(dict.fromkeys(folders))
+        for name in selected:
+            if (
+                not name
+                or name.startswith(".")
+                or "/" in name
+                or chr(92) in name
+                or chr(0) in name
+                or Path(name).name != name
+            ):
+                raise ValueError("Select a visible folder directly under the library")
+        return self._remove_empty_library_folders(root, selected)
 
     @staticmethod
     def _remove_empty_library_folders(
@@ -6187,7 +6264,7 @@ class TankarrService:
     async def automatic_library_cleanup(self, now: datetime) -> dict[str, int]:
         async with self._mutation_lock:
             self.assert_mutations_allowed()
-            counts = await asyncio.to_thread(
+            counts = await self._finish_import_thread(
                 self._automatic_library_cleanup_locked, now
             )
         # Draining receipts takes the same lock, so it runs after the release.
@@ -6433,6 +6510,25 @@ class TankarrService:
         self.last_komga_library_alignment = alignment
         return alignment
 
+    async def _confirm_library_repair_locked(self, confirmation: str) -> None:
+        """Refuse a repair whose reviewed preview no longer describes the library."""
+
+        preview = await asyncio.to_thread(
+            self._organize_library_files, self._library_root(), True
+        )
+        if not preview.get("snapshot") or preview["snapshot"] != confirmation:
+            raise ValueError(
+                "Library repair preview is stale; review a new preview before applying."
+            )
+        if (
+            preview.get("organization_blocked")
+            or preview.get("deferred")
+            or preview.get("planned_duplicate_removals")
+            or preview.get("replacement_files_deferred")
+            or any(not action["safe"] for action in preview.get("actions") or [])
+        ):
+            raise ValueError("Library repair needs manual review; no file was changed.")
+
     async def organize_library(
         self,
         *,
@@ -6448,39 +6544,22 @@ class TankarrService:
             self.assert_mutations_allowed()
         komga_prepare: dict[str, Any] | None = None
         komga_prepare_error: str | None = None
+        if (
+            reconcile_reader
+            and not dry_run
+            and bool(getattr(self.komga, "configured", False))
+        ):
+            if confirmation_snapshot is not None:
+                # A stale confirmation must not change the reader's settings.
+                async with self._mutation_lock:
+                    await self._confirm_library_repair_locked(confirmation_snapshot)
+            try:
+                komga_prepare = await self.komga.prepare_for_moves()
+            except Exception as exc:  # noqa: BLE001 - fail closed only for moves
+                komga_prepare_error = f"{type(exc).__name__}: {exc}"
         async with self._mutation_lock:
             if confirmation_snapshot is not None:
-                preview = await asyncio.to_thread(
-                    self._organize_library_files, self._library_root(), True
-                )
-                if (
-                    not preview.get("snapshot")
-                    or preview["snapshot"] != confirmation_snapshot
-                ):
-                    raise ValueError(
-                        "Library repair preview is stale; review a new preview before applying."
-                    )
-                if (
-                    preview.get("organization_blocked")
-                    or preview.get("deferred")
-                    or preview.get("planned_duplicate_removals")
-                    or preview.get("replacement_files_deferred")
-                    or any(
-                        not action["safe"] for action in preview.get("actions") or []
-                    )
-                ):
-                    raise ValueError(
-                        "Library repair needs manual review; no file was changed."
-                    )
-            if (
-                reconcile_reader
-                and not dry_run
-                and bool(getattr(self.komga, "configured", False))
-            ):
-                try:
-                    komga_prepare = await self.komga.prepare_for_moves()
-                except Exception as exc:  # noqa: BLE001 - fail closed only for moves
-                    komga_prepare_error = f"{type(exc).__name__}: {exc}"
+                await self._confirm_library_repair_locked(confirmation_snapshot)
             recovery = self.last_deletion_recovery
             if recovery is not None and recovery.get("recovery_blocked"):
                 result = self._organization_report(
@@ -6506,11 +6585,11 @@ class TankarrService:
                                 organization_blocked=True,
                             )
                         else:
-                            result = await asyncio.to_thread(
+                            result = await self._finish_import_thread(
                                 self._organize_library_files, root, dry_run
                             )
                     else:
-                        result = await asyncio.to_thread(
+                        result = await self._finish_import_thread(
                             self._organize_library_files, root, dry_run
                         )
                 except Exception as exc:  # noqa: BLE001 - expose a durable block
@@ -7252,10 +7331,12 @@ class TankarrService:
 
         if snapshot is not None:
             self.assert_mutations_allowed()
-        async with self._mutation_lock:
-            if snapshot is not None and bool(getattr(self.komga, "configured", False)):
+            if bool(getattr(self.komga, "configured", False)):
                 await self.komga.prepare_for_moves()
-            result = await asyncio.to_thread(self._rename_library_locked, snapshot)
+        async with self._mutation_lock:
+            result = await self._finish_import_thread(
+                self._rename_library_locked, snapshot
+            )
         if snapshot is not None:
             result["komga_scan"] = await self._request_komga_scan(
                 bool(result.get("scan_required"))
@@ -8306,188 +8387,11 @@ class TankarrService:
         """Finish or roll back crash-interrupted library deletions."""
 
         async with self._mutation_lock:
-            try:
-                root = self._library_root()
-            except LibraryUnavailable as exc:
-                result: dict[str, Any] = {
-                    "library_available": False,
-                    "rolled_back": 0,
-                    "purged": 0,
-                    "files_deleted": 0,
-                    "warnings": [str(exc)],
-                    "scan_required": False,
-                    "recovery_blocked": True,
-                }
-                self.last_deletion_recovery = result
-                return result
-
-            rolled_back = 0
-            purged = 0
-            files_deleted = 0
-            warnings: list[str] = []
-            scan_required = False
-            discovered_ids: set[str] = set()
-            for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
-                if directory.is_symlink() or not directory.is_dir():
-                    warnings.append(f"Unsafe deletion quarantine ignored: {directory}")
-                    continue
-                directory_operation_id = directory.name.removeprefix(".tankarr-delete-")
-                if len(directory_operation_id) != 32 or any(
-                    character not in "0123456789abcdef"
-                    for character in directory_operation_id
-                ):
-                    warnings.append(
-                        f"Malformed deletion quarantine ignored: {directory}"
-                    )
-                    continue
-                manifest_path = directory / "manifest.json"
-                if not manifest_path.exists():
-                    try:
-                        entries = list(directory.iterdir())
-                        if entries:
-                            warnings.append(
-                                "Deletion quarantine has no manifest and is not "
-                                f"empty: {directory}"
-                            )
-                        else:
-                            directory.rmdir()
-                            self._fsync_directories({root})
-                    except OSError as exc:
-                        warnings.append(
-                            f"Unable to reconcile manifestless quarantine "
-                            f"{directory}: {exc}"
-                        )
-                    continue
-                try:
-                    quarantine, manifest_state = self._load_quarantine_manifest(
-                        directory, root
-                    )
-                    assert quarantine.operation_id is not None
-                    discovered_ids.add(quarantine.operation_id)
-                    operation = self.database.get_deletion_operation(
-                        quarantine.operation_id
-                    )
-                    if (
-                        operation is not None
-                        and Path(str(operation["manifest_path"])) != manifest_path
-                    ):
-                        raise UnsafeLibraryPath(
-                            "Deletion operation manifest path does not match its journal"
-                        )
-                    operation_state = (
-                        str(operation["state"]) if operation is not None else None
-                    )
-                    if operation is not None and (
-                        operation.get("disposition", "delete") != quarantine.disposition
-                    ):
-                        raise RuntimeError(
-                            "Deletion disposition differs from its journal"
-                        )
-                    if operation_state not in {None, "prepared", "committed"}:
-                        raise RuntimeError(
-                            f"Unknown deletion operation state: {operation_state}"
-                        )
-
-                    ambiguity_marker = directory / "AMBIGUOUS"
-                    if ambiguity_marker.is_symlink() or ambiguity_marker.exists():
-                        if (
-                            ambiguity_marker.is_symlink()
-                            or not ambiguity_marker.is_file()
-                        ):
-                            raise UnsafeLibraryPath(
-                                f"Unsafe ambiguity marker: {ambiguity_marker}"
-                            )
-                        if operation_state is None:
-                            warnings.append(
-                                "Deletion quarantine has an unresolved ambiguous "
-                                f"database state: {directory}"
-                            )
-                            continue
-                        ambiguity_marker.unlink()
-                        self._fsync_directories({directory})
-
-                    committed = operation_state == "committed" or (
-                        operation_state is None and manifest_state == "committed"
-                    )
-                    if committed:
-                        if quarantine.disposition == "delete" or operation is not None:
-                            scan_required = scan_required or bool(quarantine.moved)
-                        if (
-                            quarantine.disposition == "retain"
-                            and manifest_state == "committed"
-                        ):
-                            continue
-                        cleanup = self._commit_file_quarantine(quarantine)
-                        files_deleted += int(cleanup["files_deleted"])
-                        if cleanup["cleanup_errors"]:
-                            warnings.extend(cleanup["cleanup_errors"])
-                        if (
-                            cleanup["quarantine_files_remaining"]
-                            or cleanup["cleanup_errors"]
-                        ):
-                            warnings.append(
-                                "Committed quarantine cleanup remains incomplete: "
-                                f"{directory}"
-                            )
-                        elif quarantine.disposition == "delete":
-                            purged += 1
-                    else:
-                        self._rollback_file_quarantine(quarantine)
-                        rolled_back += 1
-                except Exception as exc:  # noqa: BLE001 - leave invalid journal intact
-                    warnings.append(
-                        f"Unable to recover deletion quarantine {directory}: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-
-            # A journal is removed before its DB operation during normal cleanup.
-            # Clear rows left behind by a crash only when no staged artifact remains.
-            for operation in self.database.list_deletion_operations():
-                operation_id = str(operation["id"])
-                if operation_id in discovered_ids:
-                    continue
-                expected_directory = root / f".tankarr-delete-{operation_id}"
-                expected_manifest = expected_directory / "manifest.json"
-                if Path(str(operation["manifest_path"])) != expected_manifest:
-                    warnings.append(
-                        "Refusing deletion operation with an unexpected manifest path: "
-                        f"{operation_id}"
-                    )
-                    continue
-                if operation.get("state") == "committed":
-                    # The filesystem journal is complete. Keep this durable row
-                    # as the Komga deletion receipt until reconciliation succeeds.
-                    continue
-                try:
-                    if expected_directory.is_symlink():
-                        raise UnsafeLibraryPath(
-                            f"Refusing symlinked quarantine: {expected_directory}"
-                        )
-                    if expected_directory.exists():
-                        entries = list(expected_directory.iterdir())
-                        if entries:
-                            raise RuntimeError(
-                                "manifest is missing but quarantine is not empty"
-                            )
-                        expected_directory.rmdir()
-                        self._fsync_directories({root})
-                    self.database.delete_deletion_operation(operation_id)
-                except Exception as exc:  # noqa: BLE001 - retain ambiguous operation
-                    warnings.append(
-                        f"Unable to reconcile deletion operation {operation_id}: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-
-            result = {
-                "library_available": True,
-                "rolled_back": rolled_back,
-                "purged": purged,
-                "files_deleted": files_deleted,
-                "warnings": warnings,
-                "scan_required": scan_required,
-                "recovery_blocked": bool(warnings),
-            }
-            self.last_deletion_recovery = result
+            result = await self._finish_import_thread(
+                self._recover_file_quarantines_locked
+            )
+        if not result["library_available"]:
+            return result
 
         pending_reconciliation = any(
             operation.get("state") == "committed"
@@ -8496,7 +8400,187 @@ class TankarrService:
         if pending_reconciliation and not result["warnings"]:
             result["komga_scan"] = await self._request_komga_reconciliation(True)
         else:
-            result["komga_scan"] = await self._request_komga_scan(scan_required)
+            result["komga_scan"] = await self._request_komga_scan(
+                result["scan_required"]
+            )
+        self.last_deletion_recovery = result
+        return result
+
+    def _recover_file_quarantines_locked(self) -> dict[str, Any]:
+        try:
+            root = self._library_root()
+        except LibraryUnavailable as exc:
+            result: dict[str, Any] = {
+                "library_available": False,
+                "rolled_back": 0,
+                "purged": 0,
+                "files_deleted": 0,
+                "warnings": [str(exc)],
+                "scan_required": False,
+                "recovery_blocked": True,
+            }
+            self.last_deletion_recovery = result
+            return result
+
+        rolled_back = 0
+        purged = 0
+        files_deleted = 0
+        warnings: list[str] = []
+        scan_required = False
+        discovered_ids: set[str] = set()
+        for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
+            if directory.is_symlink() or not directory.is_dir():
+                warnings.append(f"Unsafe deletion quarantine ignored: {directory}")
+                continue
+            directory_operation_id = directory.name.removeprefix(".tankarr-delete-")
+            if len(directory_operation_id) != 32 or any(
+                character not in "0123456789abcdef"
+                for character in directory_operation_id
+            ):
+                warnings.append(f"Malformed deletion quarantine ignored: {directory}")
+                continue
+            manifest_path = directory / "manifest.json"
+            if not manifest_path.exists():
+                try:
+                    entries = list(directory.iterdir())
+                    if entries:
+                        warnings.append(
+                            "Deletion quarantine has no manifest and is not "
+                            f"empty: {directory}"
+                        )
+                    else:
+                        directory.rmdir()
+                        self._fsync_directories({root})
+                except OSError as exc:
+                    warnings.append(
+                        f"Unable to reconcile manifestless quarantine "
+                        f"{directory}: {exc}"
+                    )
+                continue
+            try:
+                quarantine, manifest_state = self._load_quarantine_manifest(
+                    directory, root
+                )
+                assert quarantine.operation_id is not None
+                discovered_ids.add(quarantine.operation_id)
+                operation = self.database.get_deletion_operation(
+                    quarantine.operation_id
+                )
+                if (
+                    operation is not None
+                    and Path(str(operation["manifest_path"])) != manifest_path
+                ):
+                    raise UnsafeLibraryPath(
+                        "Deletion operation manifest path does not match its journal"
+                    )
+                operation_state = (
+                    str(operation["state"]) if operation is not None else None
+                )
+                if operation is not None and (
+                    operation.get("disposition", "delete") != quarantine.disposition
+                ):
+                    raise RuntimeError("Deletion disposition differs from its journal")
+                if operation_state not in {None, "prepared", "committed"}:
+                    raise RuntimeError(
+                        f"Unknown deletion operation state: {operation_state}"
+                    )
+
+                ambiguity_marker = directory / "AMBIGUOUS"
+                if ambiguity_marker.is_symlink() or ambiguity_marker.exists():
+                    if ambiguity_marker.is_symlink() or not ambiguity_marker.is_file():
+                        raise UnsafeLibraryPath(
+                            f"Unsafe ambiguity marker: {ambiguity_marker}"
+                        )
+                    if operation_state is None:
+                        warnings.append(
+                            "Deletion quarantine has an unresolved ambiguous "
+                            f"database state: {directory}"
+                        )
+                        continue
+                    ambiguity_marker.unlink()
+                    self._fsync_directories({directory})
+
+                committed = operation_state == "committed" or (
+                    operation_state is None and manifest_state == "committed"
+                )
+                if committed:
+                    if quarantine.disposition == "delete" or operation is not None:
+                        scan_required = scan_required or bool(quarantine.moved)
+                    if (
+                        quarantine.disposition == "retain"
+                        and manifest_state == "committed"
+                    ):
+                        continue
+                    cleanup = self._commit_file_quarantine(quarantine)
+                    files_deleted += int(cleanup["files_deleted"])
+                    if cleanup["cleanup_errors"]:
+                        warnings.extend(cleanup["cleanup_errors"])
+                    if (
+                        cleanup["quarantine_files_remaining"]
+                        or cleanup["cleanup_errors"]
+                    ):
+                        warnings.append(
+                            "Committed quarantine cleanup remains incomplete: "
+                            f"{directory}"
+                        )
+                    elif quarantine.disposition == "delete":
+                        purged += 1
+                else:
+                    self._rollback_file_quarantine(quarantine)
+                    rolled_back += 1
+            except Exception as exc:  # noqa: BLE001 - leave invalid journal intact
+                warnings.append(
+                    f"Unable to recover deletion quarantine {directory}: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+
+        # A journal is removed before its DB operation during normal cleanup.
+        # Clear rows left behind by a crash only when no staged artifact remains.
+        for operation in self.database.list_deletion_operations():
+            operation_id = str(operation["id"])
+            if operation_id in discovered_ids:
+                continue
+            expected_directory = root / f".tankarr-delete-{operation_id}"
+            expected_manifest = expected_directory / "manifest.json"
+            if Path(str(operation["manifest_path"])) != expected_manifest:
+                warnings.append(
+                    "Refusing deletion operation with an unexpected manifest path: "
+                    f"{operation_id}"
+                )
+                continue
+            if operation.get("state") == "committed":
+                # The filesystem journal is complete. Keep this durable row
+                # as the Komga deletion receipt until reconciliation succeeds.
+                continue
+            try:
+                if expected_directory.is_symlink():
+                    raise UnsafeLibraryPath(
+                        f"Refusing symlinked quarantine: {expected_directory}"
+                    )
+                if expected_directory.exists():
+                    entries = list(expected_directory.iterdir())
+                    if entries:
+                        raise RuntimeError(
+                            "manifest is missing but quarantine is not empty"
+                        )
+                    expected_directory.rmdir()
+                    self._fsync_directories({root})
+                self.database.delete_deletion_operation(operation_id)
+            except Exception as exc:  # noqa: BLE001 - retain ambiguous operation
+                warnings.append(
+                    f"Unable to reconcile deletion operation {operation_id}: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+
+        result = {
+            "library_available": True,
+            "rolled_back": rolled_back,
+            "purged": purged,
+            "files_deleted": files_deleted,
+            "warnings": warnings,
+            "scan_required": scan_required,
+            "recovery_blocked": bool(warnings),
+        }
         self.last_deletion_recovery = result
         return result
 
@@ -8594,52 +8678,57 @@ class TankarrService:
         retention = timedelta(days=self.settings.recycle_bin_retention_days)
         result: dict[str, Any] = {"files_deleted": 0, "purged": 0, "errors": []}
         async with self._mutation_lock:
-            self.assert_mutations_allowed()
-            root = self._library_root()
-            for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
-                try:
-                    if (directory / "AMBIGUOUS").exists() or (
-                        directory / "AMBIGUOUS"
-                    ).is_symlink():
-                        continue
-                    quarantine, state = self._load_quarantine_manifest(directory, root)
-                    if quarantine.disposition != "retain" or state != "committed":
-                        continue
-                    operation = self.database.get_deletion_operation(
-                        str(quarantine.operation_id)
-                    )
-                    if operation is not None and (
-                        operation["state"] != "committed"
-                        or operation.get("disposition") != "retain"
-                        or Path(operation["manifest_path"]) != quarantine.manifest_path
-                    ):
-                        continue
-                    assert quarantine.retired_at is not None
-                    retired = datetime.fromisoformat(quarantine.retired_at)
-                    if current < retired + retention:
-                        continue
-                    permitted = {
-                        quarantine.manifest_path,
-                        directory / "manifest.json.tmp",
-                        *(staged for _, staged in quarantine.moved),
-                    }
-                    if any(entry not in permitted for entry in directory.iterdir()):
-                        raise UnsafeLibraryPath("Unexpected file in recycle bin entry")
-                    cleanup = self._commit_file_quarantine(
-                        quarantine, purge_retained=True
-                    )
-                    result["files_deleted"] += cleanup["files_deleted"]
-                    result["errors"].extend(cleanup["cleanup_errors"])
-                    if (
-                        not cleanup["cleanup_errors"]
-                        and not cleanup["quarantine_files_remaining"]
-                    ):
-                        result["purged"] += 1
-                except Exception as exc:  # noqa: BLE001 - preserve unproven artifacts
-                    result["errors"].append(
-                        f"Recycle bin entry could not be purged: {type(exc).__name__}: {exc}"
-                    )
+            await self._finish_import_thread(
+                self._purge_recycle_bin_locked, current, retention, result
+            )
         return result
+
+    def _purge_recycle_bin_locked(
+        self, current: datetime, retention: timedelta, result: dict[str, Any]
+    ) -> None:
+        self.assert_mutations_allowed()
+        root = self._library_root()
+        for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
+            try:
+                if (directory / "AMBIGUOUS").exists() or (
+                    directory / "AMBIGUOUS"
+                ).is_symlink():
+                    continue
+                quarantine, state = self._load_quarantine_manifest(directory, root)
+                if quarantine.disposition != "retain" or state != "committed":
+                    continue
+                operation = self.database.get_deletion_operation(
+                    str(quarantine.operation_id)
+                )
+                if operation is not None and (
+                    operation["state"] != "committed"
+                    or operation.get("disposition") != "retain"
+                    or Path(operation["manifest_path"]) != quarantine.manifest_path
+                ):
+                    continue
+                assert quarantine.retired_at is not None
+                retired = datetime.fromisoformat(quarantine.retired_at)
+                if current < retired + retention:
+                    continue
+                permitted = {
+                    quarantine.manifest_path,
+                    directory / "manifest.json.tmp",
+                    *(staged for _, staged in quarantine.moved),
+                }
+                if any(entry not in permitted for entry in directory.iterdir()):
+                    raise UnsafeLibraryPath("Unexpected file in recycle bin entry")
+                cleanup = self._commit_file_quarantine(quarantine, purge_retained=True)
+                result["files_deleted"] += cleanup["files_deleted"]
+                result["errors"].extend(cleanup["cleanup_errors"])
+                if (
+                    not cleanup["cleanup_errors"]
+                    and not cleanup["quarantine_files_remaining"]
+                ):
+                    result["purged"] += 1
+            except Exception as exc:  # noqa: BLE001 - preserve unproven artifacts
+                result["errors"].append(
+                    f"Recycle bin entry could not be purged: {type(exc).__name__}: {exc}"
+                )
 
     @staticmethod
     def _preflight_library_file_deletions(paths: list[Path], root: Path) -> None:
@@ -9369,7 +9458,7 @@ class TankarrService:
                     str(queued["planned_path"]), library_root
                 )
                 try:
-                    planned_path = await asyncio.to_thread(
+                    planned_path = await self._finish_import_thread(
                         self._replan_legacy_replacement_locked,
                         queued,
                         chapter,
