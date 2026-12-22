@@ -60,7 +60,7 @@ export default function AuthGate() {
   if (status.configured && status.method === "forms" && !status.authenticated) {
     return (
       <LoginPage
-        onAuthenticated={setStatus}
+        onAuthenticated={(next) => setStatus((current) => ({ ...current, ...next }))}
         oidcLoginUrl={status.oidc_login_url ?? null}
         localLoginEnabled={status.local_login_enabled !== false}
       />

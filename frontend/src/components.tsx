@@ -448,14 +448,6 @@ export function chapterLabel(volume: string | null, chapter: string | null) {
   return t("Book");
 }
 
-const chapterNumberCollator = new Intl.Collator(undefined, { numeric: true });
-
-export function compareChapterNumbers(a: string | null, b: string | null): number {
-  const left = Number(a);
-  const right = Number(b);
-  if (Number.isFinite(left) && Number.isFinite(right)) return left - right;
-  return chapterNumberCollator.compare(String(a ?? ""), String(b ?? ""));
-}
 
 /* ------------------------------- hash routing ------------------------------ */
 

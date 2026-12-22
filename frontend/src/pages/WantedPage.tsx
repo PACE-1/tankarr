@@ -104,6 +104,12 @@ function wantedState(row: WantedRow): Exclude<WantedStateFilter, "all"> {
   return "missing";
 }
 
+/** What "ignore" can narrow: a slot no source lists has no release to ignore. */
+function ignoreScope({ chapter }: WantedRow): "release" | "volume" | "series" {
+  if (chapter && !(chapter.provider ?? "").startsWith("expected")) return "release";
+  return chapter?.volume && !chapter.chapter ? "volume" : "series";
+}
+
 const RECOVERY_CHANNEL_LABELS: Record<string, string> = {
   sources: msg("Sources"),
   indexer_chapter: msg("Indexers (chapter)"),
@@ -337,10 +343,10 @@ export default function WantedPage() {
     setBusy(true);
     try {
       const result = await api.searchWanted();
-      notify(
-        result.errors.length ? "info" : "success",
-        t("Wanted recovery checked {missing} missing chapters, discovered {discovered} new direct releases and queued {queued}.", result),
-      );
+      const summary = t("Wanted recovery checked {missing} missing chapters, discovered {discovered} new direct releases and queued {queued}.", result);
+      if (result.errors.length) {
+        notify("info", `${summary} ${tn(result.errors.length, "{count} series failed: {reason}", "{count} series failed: {reason}", { reason: result.errors[0].error })}`);
+      } else notify("success", summary);
       await Promise.all([load(true), refreshJobs()]);
     } catch (caught) {
       notify("error", String(caught));
@@ -353,7 +359,12 @@ export default function WantedPage() {
     setBusy(true);
     try {
       const result = await api.searchMissing(id);
-      notify("success", t("{title}: queued {queued} chapters.", { title, queued: result.queued }));
+      const queued = t("{title}: queued {queued} chapters.", { title, queued: result.queued });
+      if (result.errors.length) {
+        const [first] = result.errors;
+        const reason = `${first.label ?? first.provider}: ${first.error}`;
+        notify(result.queued ? "info" : "error", `${queued} ${tn(result.errors.length, "{count} source failed: {reason}", "{count} sources failed: {reason}", { reason })}`);
+      } else notify("success", queued);
       await Promise.all([load(true), refreshJobs()]);
     } catch (caught) {
       notify("error", String(caught));
@@ -383,12 +394,17 @@ export default function WantedPage() {
   // series page behind its own confirmation.
   const ignoreRow = async (row: WantedRow) => {
     const { entry, chapter } = row;
+    const scope = ignoreScope(row);
+    if (
+      scope === "series" &&
+      !window.confirm(t("Stop monitoring the whole series {title}? Its other missing chapters and all future chapters will no longer be downloaded.", { title: entry.manga.title }))
+    ) return;
     setBusy(true);
     try {
-      if (chapter && !(chapter.provider ?? "").startsWith("expected")) {
+      if (chapter && scope === "release") {
         await api.setChapterMonitored(entry.manga.id, chapter.id, false);
         notify("success", t("{item} is no longer monitored.", { item: chapterLabel(chapter.volume, chapter.chapter) }));
-      } else if (chapter?.volume && !chapter.chapter) {
+      } else if (chapter?.volume && scope === "volume") {
         await api.setVolumeMonitoring(entry.manga.id, chapter.volume, "ignored");
         notify("success", t("Volume {volume} of {title} is now ignored.", { volume: chapter.volume, title: entry.manga.title }));
       } else {
@@ -798,21 +814,22 @@ export default function WantedPage() {
                           {exhausted ? (
                             <button
                               type="button"
-                              className="btn btn-ghost btn-icon"
+                              className={`btn btn-ghost ${ignoreScope(row) === "series" ? "btn-small" : "btn-icon"}`}
                               disabled={busy}
                               title={
-                                chapter && !chapter.provider?.startsWith("expected")
+                                ignoreScope(row) === "release"
                                   ? t("Ignore: stop monitoring this release (manual; never automatic)")
-                                  : chapter?.volume && !chapter.chapter
+                                  : ignoreScope(row) === "volume" && chapter
                                     ? t("Ignore: stop monitoring volume {volume} (manual; never automatic)", { volume: chapter.volume })
-                                    : t("Stop monitoring this series (manual; never automatic). Delete it from the series page if you want it gone.")
+                                    : t("Stop monitoring the whole series: no source lists this item, so it cannot be ignored alone.")
                               }
-                              aria-label={t("Ignore {item}", {
-                                item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : entry.manga.title,
-                              })}
+                              aria-label={ignoreScope(row) === "series"
+                                ? t("Stop monitoring series {title}", { title: entry.manga.title })
+                                : t("Ignore {item}", { item: chapterLabel(chapter?.volume ?? null, chapter?.chapter ?? null) })}
                               onClick={() => void ignoreRow(row)}
                             >
                               <Icon name="close" size={16} />
+                              {ignoreScope(row) === "series" ? t("Stop monitoring series") : null}
                             </button>
                           ) : null}
                           <button

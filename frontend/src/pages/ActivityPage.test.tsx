@@ -61,3 +61,12 @@ it("reports a rejected import as a failure and keeps staging removal explicit", 
   expect(window.confirm).toHaveBeenCalledTimes(1);
   expect(api.discardTorrent).not.toHaveBeenCalled();
 });
+
+it("asks only for open releases, on every page, so an old one stays listed", async () => {
+  const newer = Array.from({ length: 500 }, (_, index) => ({ ...release, id: 1000 - index, manga_id: "newer", manga_title: "Newer series" }));
+  const torrents = vi.mocked(api.torrents).mockImplementation(async (_manga, _statuses, _limit, _signal, beforeId) => beforeId ? [release] : newer);
+  activity();
+  expect(await screen.findByRole("link", { name: "Example series" })).toBeTruthy();
+  expect(torrents.mock.calls[0][1]).toEqual(["adding", "queued", "downloading", "checking", "completed", "importing"]);
+  expect(torrents.mock.calls[1][4]).toBe(501);
+});

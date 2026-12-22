@@ -81,6 +81,7 @@ def _file_rows(releases: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "library_path": release.get("library_path"),
                 "library_added_at": release.get("library_added_at"),
                 "library_added_estimated": bool(release.get("library_added_estimated")),
+                "page_quality": release.get("page_quality"),
             }
         )
     return files
@@ -911,7 +912,7 @@ def load_series_units(
     *,
     sync: bool = False,
 ) -> dict[str, Any]:
-    """Six bulk SELECTs, plus the application's fixed unit-context lookups.
+    """Seven bulk SELECTs, plus the application's fixed unit-context lookups.
 
     The grouped payload is then read as one form, books or chapters, with a
     completion plan per book (``series_form``)."""
@@ -921,6 +922,13 @@ def load_series_units(
         manga = database.get_manga(manga_id, include_logical_counts=False)
         manga["_unit_context"] = _context(manga)
         releases = database.list_chapters(manga_id, manga["preferred_language"])
+        quality = database.page_quality(manga_id)
+        for release in releases:
+            if measured := quality.get(str(release["id"])):
+                release["page_quality"] = {
+                    "verdict": measured["verdict"],
+                    "reason": measured.get("reason") or "",
+                }
         stored_entries = database.chapter_map(manga_id)
         # Old statistical maps have no evidential value. sync_books removes
         # the legacy rows; effective_entries excludes them for every reader.

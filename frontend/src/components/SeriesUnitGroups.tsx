@@ -89,6 +89,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
   );
   const coverUrl = actions.bookCoverUrl?.(book) ?? null;
   const file = book.files.find((item) => item.id === book.open_release_id) ?? book.files[0];
+  const degraded = file?.page_quality?.verdict === "degraded" ? file.page_quality : null;
   const bookDetails = book.pages ? tn(book.pages, "{count} page", "{count} pages") : t("On disk");
   const description = book.owned
     ? bookDetails
@@ -110,7 +111,8 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
         {t("Book")} {book.volume}{book.chapter_span && <span className="small"> · {t("Chapters")} {book.chapter_span}</span>}
       </h3>
       <div className="book-row-mid">
-        <StatusPill kind={book.ignored ? "muted" : book.catalogue_only && !book.owned ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>
+        {degraded ? <StatusPill kind="warn"><span title={degraded.reason}>{t("Degraded pages")}</span></StatusPill>
+          : <StatusPill kind={book.ignored ? "muted" : book.catalogue_only && !book.owned ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>}
         {containsBookmark ? <a className="bookmark-location" href={bookmark.url} target="_blank" rel="noreferrer">
           <Icon name="bookmark" size={14} /> {t("{label} · page {page} · Continue", { label: bookmark.label, page: bookmark.page_index + 1 })}
         </a> : null}

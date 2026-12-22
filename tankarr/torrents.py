@@ -1728,7 +1728,11 @@ class TorrentManager:
         return updated
 
     def release_blocklist(self) -> list[dict[str, Any]]:
-        return self.database.list_release_blocklist()
+        return self.database.list_release_blocklist(limit=5000)
+
+    def clear_release_blocklist(self) -> int:
+        self.service.assert_mutations_allowed()
+        return self.database.clear_release_blocklist()
 
     def unblock_release(self, info_hash: str) -> None:
         self.service.assert_mutations_allowed()
