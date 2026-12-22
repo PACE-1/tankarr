@@ -572,3 +572,41 @@ async def test_a_failing_grab_leaves_the_book_to_the_next_candidate(
     grab.side_effect = RuntimeError("fixture")
     assert await acquisition.hunt("manga-1", ["ja"]) == 0
     assert grab.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_hunt_retries_a_release_that_failed_for_another_reason(
+    translation, monkeypatch
+):
+    manager, database, _service, _source = translation
+    acquisition = setup_acquisition(manager, monkeypatch)
+    outage = foreign("outage", 1)
+    recent = foreign("recent outage", 2)
+    blocked = foreign("blocked", 3)
+    broken = foreign("broken", 4)
+    for item, scope in (
+        (outage, "service"),
+        (recent, "service"),
+        (blocked, "service"),
+        (broken, "release"),
+    ):
+        job = database.create_torrent_download("manga-1", item)
+        database.update_torrent_download(
+            job["id"], status="failed", failure_scope=scope
+        )
+        if item is blocked:
+            database.block_failed_release(job, "refused by the operator")
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE torrent_download SET updated_at='2026-01-01T00:00:00+00:00' "
+            "WHERE info_hash<>?",
+            (recent["info_hash"],),
+        )
+    acquisition.torrents.prowlarr.search.return_value = [
+        blocked,
+        recent,
+        broken,
+        outage,
+    ]
+    assert await acquisition.hunt("manga-1", ["ja"]) == 1
+    assert [c.args[2] for c in acquisition.torrents.grab.await_args_list] == ["outage"]
