@@ -36,14 +36,17 @@ def register_translation_routes(app: FastAPI, manager, monitor):
                 job = manager.store.get(job_id)
             except KeyError as exc:
                 raise HTTPException(404, "Translation job not found") from exc
-            if job["status"] not in {"failed", "cancelled"}:
-                raise HTTPException(409, "Only failed or cancelled jobs can be retried")
-            return manager.store.update(
-                job_id,
-                status="queued",
-                message="Retry requested",
-                attempts=job["attempts"] + 1,
-            )
+            if not manager.can_redo(job):
+                raise HTTPException(
+                    409,
+                    "Only failed or cancelled jobs, or translations that are no "
+                    "longer in the library, can be retried",
+                )
+            if not manager.has_source(job):
+                raise HTTPException(
+                    409, "Upload the source archive for this book or chapter again"
+                )
+            return manager.store.restart(job, "Retry requested")
 
     @app.post("/api/translations/{job_id}/cancel")
     async def cancel(job_id: str):
@@ -120,11 +123,17 @@ def register_translation_routes(app: FastAPI, manager, monitor):
                     raise HTTPException(
                         409, "Translation settings or destination changed during upload"
                     )
-                if key in manager.store.slots(manga_id, manga["preferred_language"]):
+                job = manager.store.for_slot(manga_id, key, manga["preferred_language"])
+                if job is None:
+                    job = manager.store.create(
+                        manga_id, source, manga["preferred_language"]
+                    )
+                elif manager.can_redo(job):
+                    job = manager.store.restart(
+                        job, "New source uploaded", source=source
+                    )
+                else:
                     raise HTTPException(409, "This slot already has a translation job")
-                job = manager.store.create(
-                    manga_id, source, manga["preferred_language"]
-                )
                 destination = manager.directory(job)
                 destination.mkdir(parents=True, exist_ok=True)
                 source_file.replace(destination / "source.cbz")

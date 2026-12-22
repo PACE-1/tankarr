@@ -615,3 +615,109 @@ def test_footer_forbidden_fields_refused_even_when_empty(lab, tmp_path, field, v
     with pytest.raises(ValueError, match="configuration"):
         d.dispatch(request)
     assert not calls
+
+
+def test_a_restart_leaves_the_remote_job_and_the_next_run_collects_it(lab, tmp_path):
+    module, registry, workers, request, health = lab
+    calls = []
+    inner = complete(health, calls)
+    running = True
+
+    def answer(r):
+        response = inner(r)
+        if running and r.method == "POST":
+            dispatcher.stop()  # what SIGTERM does
+            return httpx.Response(202, json={"status": "running"})
+        return response
+
+    options = {"client_factory": factory(answer), "review": False, "poll_interval": 0}
+    dispatcher = module.Dispatcher(registry, tmp_path / "state", **options)
+    assert dispatcher.dispatch(request) == 75
+    assert not [call for call in calls if call[0] == "DELETE"]
+    running = False
+    calls.clear()
+    dispatcher = module.Dispatcher(registry, tmp_path / "state", **options)
+    assert dispatcher.dispatch(request) == 0
+    assert not [call for call in calls if call[0] in {"DELETE", "POST"}]
+
+
+def test_a_cancelled_job_is_deleted_on_its_worker(lab, tmp_path):
+    module, registry, workers, request, health = lab
+    calls = []
+    inner = complete(health, calls)
+
+    def answer(r):
+        if r.method == "DELETE":
+            calls.append((r.method, r.url.host, r.url.path))
+            return httpx.Response(202, json={"status": "cancelling"})
+        response = inner(r)
+        if r.method == "POST":
+            (Path(request["checkpoint_directory"]) / "cancel-requested").touch()
+            dispatcher.stop()
+            return httpx.Response(202, json={"status": "running"})
+        return response
+
+    dispatcher = module.Dispatcher(
+        registry, tmp_path / "state", client_factory=factory(answer), review=False
+    )
+    assert dispatcher.dispatch(request) == 75
+    assert [call[0] for call in calls][-2:] == ["DELETE", "GET"]
+    pin = tmp_path / "state" / ("a" * 32 + "-1.json")
+    assert json.loads(pin.read_text())["cancel_requested"]
+
+
+@pytest.mark.parametrize(
+    ("code", "retryable", "first", "exits"),
+    [
+        ("page_review_required", False, 76, [76, 76]),
+        ("provider_unavailable", True, 75, [75] * 6),
+        ("translation_failed", True, 75, [75, 75, 75, 1]),
+    ],
+)
+def test_processor_failure_categories_choose_the_exit_code(
+    lab, tmp_path, code, retryable, first, exits
+):
+    module, registry, workers, request, health = lab
+    failed = {"status": "failed", "failure": {"code": code, "retryable": retryable}}
+    known = False
+
+    def answer(r):
+        nonlocal known
+        if r.url.path == "/health":
+            return httpx.Response(200, json=health)
+        if r.method == "POST":
+            known = True
+            return httpx.Response(202, json={"status": "running"})
+        if r.method == "PUT":
+            return httpx.Response(200)
+        return httpx.Response(200, json=failed) if known else httpx.Response(404)
+
+    def dispatch():
+        return module.Dispatcher(
+            registry,
+            tmp_path / "state",
+            client_factory=factory(answer),
+            review=False,
+            poll_interval=0,
+        ).dispatch(request)
+
+    assert dispatch() == first
+    assert [dispatch() for _ in exits] == exits
+
+
+def test_an_older_processor_that_keeps_its_failure_is_not_asked_for_ever(lab, tmp_path):
+    module, registry, workers, request, health = lab
+    failed = {
+        "status": "failed",
+        "failure": {"code": "provider_interrupted", "retryable": True},
+    }
+
+    def answer(r):
+        if r.url.path == "/health":
+            return httpx.Response(200, json=health)
+        return httpx.Response(200, json=failed)
+
+    dispatcher = module.Dispatcher(
+        registry, tmp_path / "state", client_factory=factory(answer), review=False
+    )
+    assert dispatcher.dispatch(request) == 1

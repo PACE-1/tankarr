@@ -109,8 +109,18 @@ files, fsynced and renamed atomically. Empty or oversized output is refused.
 Provider keys stay in memory; saved assignment identities exclude credentials.
 
 Exit `75` means retry the same attempt, including a temporarily busy or unreachable
-worker and pending review. Definitive processor failure exits `1`. Signals persist
-cancellation intent and request `DELETE` for the pinned remote job. An uncertain
+worker, a failure that the processor marks as retryable, and pending review. The
+next invocation submits a retryable failure again to the same worker, which keeps
+its finished pages; after 5 runs that failed on a page the exit is `1`. Exit `76`
+means that pages need review: do not retry the attempt automatically. Definitive
+processor failure exits `1`.
+
+SIGTERM or SIGINT alone detaches: the remote job keeps running, the exit is `75`
+and the next invocation of the attempt collects it. This is what happens when
+Tankarr restarts or translation is paused. To cancel, create the file
+`cancel-requested` in the attempt's checkpoint directory before the signal, as
+Tankarr does. The dispatcher then persists the
+cancellation intent and requests `DELETE` for the pinned remote job. An uncertain
 cancellation keeps the pin; another invocation of the same attempt retries the
 cancellation until confirmed. No automatic migration or replacement worker runs
 that attempt. If the caller never invokes a cancelled attempt again, an operator

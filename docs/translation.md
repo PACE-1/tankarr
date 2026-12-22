@@ -26,6 +26,29 @@ languages per pass; the cursor survives restarts so a language is not permanentl
 excluded. A local processor only selects languages its OCR supports. External
 processors remain responsible for validating their supported language pairs.
 
+## Failures and retries
+
+A problem in one job does not affect the others. Jobs that are waiting to retry
+let other jobs run first. The first retry is soon; after that the wait doubles
+from two minutes up to one hour (ten minutes for a busy or unavailable worker).
+
+- An outage never fails a job: an endpoint that is unreachable or overloaded, an
+  account that is refused or out of credit, or a source that is temporarily
+  unavailable. The job continues when the service is back.
+- A job fails after 24 requests in a row that the service accepted but did not
+  answer correctly, or after 5 runs that broke off on a page, reached the
+  six-hour limit or hit an unexpected error. A restart of Tankarr resets these
+  counts.
+- **Pages that need review stop the job at once and are never retried
+  automatically**, because each run would repeat the same paid requests. Correct
+  the OCR or model settings, then select **Retry**.
+
+Every failed or cancelled job can be done again with **Retry**. When its source
+archive is gone, or a book number may mean another book because the edition
+changed, Tankarr asks for the archive: upload it for the same book or chapter and
+it replaces the finished job. The same applies to a completed translation that is
+no longer in the library.
+
 ## Automatic processing (default)
 
 Enter the AI provider API base URL, model and API key. No translation processor
@@ -71,6 +94,10 @@ numbering checks apply to discovery; foreign releases are not marked for
 ordinary downloads. Up to ten translations
 are queued per series per Wanted pass, with at most two external processor jobs
 outstanding or one local job running.
+Foreign indexer releases follow the same rules as other automatic grabs: the
+release blocklist and the blocked and required terms in Settings apply, and a
+release that was already downloaded or failed is not grabbed again. If a grab
+fails, the next candidate is tried, up to three failures per pass.
 The original archive stays in staging. Only a validated translation enters the
 library, with its source hash, AI model and machine translation provenance in
 ComicInfo. A translated book does not retire human chapter files.
@@ -204,14 +231,28 @@ The hook keeps the source unchanged, routes the job, and writes the completed
 CBZ atomically to `result_path` before exiting with status 0. Its CBZ must
 contain the same receipt as the HTTP processor, with the configured `model`
 and, when supplied, `vision_model`. Tankarr checks the receipt and imports the
-result. Exit 75 to retry the same attempt on a later pass. Other nonzero exits
-fail the attempt. Two hook jobs may run concurrently.
+result. Two hook jobs run concurrently by default. Exit codes:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The result is ready. |
+| 75 | Temporary problem. The same attempt is retried later, with growing waits. |
+| 76 | Pages need review. The attempt fails with that message and is not retried automatically. Older Tankarr versions treat it as any other failure. |
+| Other | The attempt fails. |
+
+A hook that exits 75 may also write `worker-result.failure.json` next to
+`result_path` containing `{"code": "translation_failed", "retryable": true}`. It
+means that the run failed on a page and may cost money again: such an attempt
+stops after 5 runs.
 
 Treat the hook input as sensitive. Forward it only over authenticated, private
 transport to trusted workers. Use `job_id` and `attempt` for deduplication.
 On pause, cancellation, relevant settings changes or the six-hour limit,
-Tankarr terminates the local hook. The hook owns cancellation and cleanup on
-remote hosts. If replacing an HTTP processor, finish or cancel active HTTP jobs
+Tankarr terminates the local hook with SIGTERM; so does a Tankarr restart. When
+the attempt is cancelled, or its settings changed, Tankarr first creates the file
+`cancel-requested` in `checkpoint_directory`. Without that file the same attempt
+will be asked for again, so a hook should leave its remote work running. The hook
+owns cancellation and cleanup on remote hosts. If replacing an HTTP processor, finish or cancel active HTTP jobs
 before switching to the hook. To rerun OCR and lettering from the original,
 retry the failed or cancelled translation from Activity. An installed translation
 must be replaced through the normal library import workflow.
@@ -263,8 +304,10 @@ only a fixed `code` and a boolean `retryable`: `page_review_required`,
 `validation_failed`. The reference processor includes these validated fields as
 `failure` in a failed job's status response. Provider bodies, exception text,
 source dialogue, URLs and credentials are never copied into this receipt.
-`page_review_required` needs correction before retry; provider availability may
-also require operator action. The flag is diagnostic and does not schedule retries.
+`page_review_required` needs correction before retry; the runner then exits 76
+instead of 75. Provider availability may also require operator action. When
+`retryable` is true, Tankarr submits the same job ID again after a wait, and the
+reference processor resumes from its saved pages.
 A new execution clears any previous receipt; older workers may return only the
 failed status, without a category.
 
@@ -293,7 +336,9 @@ retry increments the number. Processors must treat source and request identity a
 immutable and return cached results when the same job is submitted again.
 
 1. `GET /jobs/{id}` returns `404` if submission is needed, or
-   `{"status":"queued|running|completed|failed"}`.
+   `{"status":"queued|running|completed|failed"}`. A failed status may add
+   `"failure": {"code": "...", "retryable": true}`; the job may then be submitted
+   again under the same ID.
 2. `PUT /jobs/{id}/source` uploads the CBZ as `application/zip` with Content-Length.
 3. `POST /jobs/{id}` submits JSON: `source_sha256`, `source_language`,
    `target_language`, and `ai: {base_url, model, api_key}`. Return a status immediately.
