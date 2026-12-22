@@ -135,8 +135,9 @@ retaining the old book in the recycle bin.
 
 The single-book and series assembly endpoints support dry runs. The series action
 reports individual outcomes and allows a fresh preview of remaining books. The
-series flag `assemble_books_automatically` is off by default. The monitor attempts
-at most four opted-in books per cycle and defers during active imports.
+series flag `assemble_books_automatically` is off by default. The monitor builds
+at most four opted-in books per cycle and defers during active imports. Books that
+fail back off and do not count towards those four.
 
 ## 6. Audit
 “Audit files” opens from the series actions. It lists every downloaded

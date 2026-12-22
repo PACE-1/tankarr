@@ -72,6 +72,8 @@ so removing a row still removes that book boundary. Both modes require their own
 preview and confirmation.
 The optional `last_chapter` sets an edition's precise ending within that limit;
 it does not change the catalogue. An unchanged saved ending survives later saves.
+A book reading (`PUT /api/manga/{id}/chapter-map/ocr`) expands each first-to-last
+range the same way: whole numbers plus the decimal chapters already known.
 
 Missing books can then be acquired as their mapped chapters while the series
 remains counted in books. Existing monitoring, language, edition and source
@@ -104,8 +106,10 @@ changes, it stops proving chapter duplicates. An external book has higher priori
 and can replace the assembly; the old assembled file moves to the recycle bin.
 
 In Edit, **Assemble books automatically** enables the same operation for future
-covered books in that series. It is off by default. Background assembly is bounded
-to four attempts per monitor cycle and waits while imports are active.
+covered books in that series. It is off by default. Background assembly builds up
+to four books per monitor cycle and waits while imports are active. A book that
+fails does not hold up the others: it is tried again after an hour, then after
+twice as long each time, up to a day. **Assemble book** works at any time.
 
 ### Package a book on a worker
 
