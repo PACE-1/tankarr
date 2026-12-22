@@ -131,7 +131,7 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 - `_clear_blocks_without_release_fault` runs once, when a database older than version 16 is opened.
 - `merge_authors` copies aliases and works; the merged author keeps its own rows.
 - `download_job` has no foreign keys, so deleting a release does not delete its jobs.
-- `record_monitor_result` changes `manga.updated_at`, which is part of the numbering fingerprint (`:2983`).
+- The numbering fingerprint hashes the values numbering reads, not `updated_at`. A column that `_reconcile_numbering_connection` starts to read must be added to `_numbering_fingerprint_connection`, or a start-up skips a real change.
 
 ## 7. Where to add roadmap features
 
@@ -167,7 +167,7 @@ Owner is the module that writes the table in normal use; "database" means this f
 | --- | --- | --- | --- | --- |
 | `manga` | database | Series, overrides, monitoring | `upsert_manga`, `update_manga`, `set_manga_*`, `set_manual_metadata`, `configure_monitor_mode`, `record_*_result`, `adopt_catalogue_identity`, `delete_manga_record`, `delete_unused_local_series` | Almost all; library snapshot, metrics, read-only libraries |
 | `chapter_release` | database, read-only libraries | Every known release and its library file | `upsert_chapters`, numbering, `publish_*`, `mark_chapter_downloaded`, `relocate_*`, `reset_*`, `reclassify_*`, `forget_*`, `retire_*`; `readonly_libraries`; cascade | Almost all; library snapshot, reader scan, audits, metrics |
-| `manga_release_source` | database | Source entries linked to a series | `upsert_release_source`, `record_release_source_result`, `note_release_source_attempt`, `delete_release_source`, `retire_*`; cascade | `list_release_sources`, monitor candidates, numbering fingerprint |
+| `manga_release_source` | database | Source entries linked to a series | `upsert_release_source`, `record_release_source_result`, `note_release_source_attempt`, `delete_release_source`, `retire_*`; cascade | `list_release_sources`, monitor candidates |
 | `release_source_rejection` | database | Source entries not to link again | `add_`/`clear_release_source_rejection`; cascade | `release_source_rejections` |
 | `series_chapter_map` | database | Chapter-to-volume claims by source | `replace_chapter_map`; cascade | `chapter_map`, `wanted_inputs`, numbering, library snapshot |
 | `release_numbering_override` | database | Reviewed number corrections | `replace_numbering_overrides` (no caller found in the application); cascade | Numbering |

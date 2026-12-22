@@ -200,20 +200,34 @@ class AuditActions:
         # then leaves a known journal state that ordinary recovery can restore.
         quarantine = self.service._stage_library_files(paths, disposition="retain")
         try:
+            moved = dict(quarantine.moved)
+            if set(moved) != set(paths) or quarantine.missing:
+                raise StaleAudit("A reviewed file disappeared during retirement")
+            # Hash before the write transaction: it can take minutes, and every
+            # other writer would give up on the locked database meanwhile.
+            staged = {}
+            for original, (fingerprint, digest) in expected.items():
+                before = os.lstat(moved[original])
+                actual = self._hash_file(moved[original], fingerprint, renamed=True)
+                if not hmac.compare_digest(actual, digest):
+                    raise StaleAudit(
+                        "File bytes changed during retirement; files restored"
+                    )
+                staged[original] = {**fingerprint, "ctime_ns": before.st_ctime_ns}
             with self.database.write_snapshot():
                 if self._database_state(manga_id) != plan["database"]:
                     raise StaleAudit("Series changed during retirement; preview again")
                 self._ready(manga_id)
                 self.service._assert_library_paths_not_shared(manga_id, selected, paths)
-                moved = dict(quarantine.moved)
-                if set(moved) != set(paths) or quarantine.missing:
-                    raise StaleAudit("A reviewed file disappeared during retirement")
-                for original, (fingerprint, digest) in expected.items():
-                    actual = self._hash_file(moved[original], fingerprint, renamed=True)
-                    if not hmac.compare_digest(actual, digest):
-                        raise StaleAudit(
-                            "File bytes changed during retirement; files restored"
-                        )
+                # Any write since the hash moves the change time, which no
+                # program can set back.
+                if not all(
+                    self._matches(os.lstat(moved[original]), fingerprint)
+                    for original, fingerprint in staged.items()
+                ):
+                    raise StaleAudit(
+                        "File bytes changed during retirement; files restored"
+                    )
                 reset = {"chapters_reset": 0, "jobs_deleted": 0}
                 if selected:
                     reset = self.database.reset_chapter_files(

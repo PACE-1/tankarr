@@ -2785,3 +2785,110 @@ def test_unqueueable_books_do_not_switch_a_series_followed_in_volumes_to_chapter
     # The slot search for a volume asks for the releases that carry that
     # volume number; a chapter release of the other source is not a book.
     assert database.preferred_missing_releases("manga-1", ["ch-1"]) == []
+
+
+def test_a_monitor_check_does_not_make_the_next_start_recompute_numbering(
+    tmp_path: Path,
+):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.upsert_manga(_numbered_manga("one"), "en", "all")
+    chapters = _numbered_chapters("one", [1, 2, 3])
+    database.upsert_chapters("one", chapters)
+    # A reviewed number: every refresh writes the source's number back, and
+    # numbering then corrects it again.
+    database.replace_numbering_overrides("one", {"one-3": "4"}, evidence="fixture")
+    database.upsert_release_source(
+        "one",
+        provider="suwayomi",
+        provider_manga_id="work",
+        title="Work one",
+        source_url=None,
+        source_name="Fixture",
+        language="en",
+        match_confidence=1,
+        match_reason="fixture",
+    )
+    with database.connect() as connection:
+        database._reconcile_all_numbering_connection(connection)
+
+    # What one monitor check writes when the source has nothing new.
+    database.upsert_manga(_numbered_manga("one"), "en")
+    database.upsert_chapters("one", chapters)
+    database.set_future_monitoring_capability("one", allowed=True, reason="")
+    database.record_release_source_result("one", "suwayomi", "work")
+    database.record_monitor_result("one", error="fixture")
+    assert database.get_chapter("one-3")["canonical_chapter"] == "4"
+    with database.connect() as connection:
+        connection.execute("UPDATE manga SET updated_at='2099-01-01'")
+        connection.execute("UPDATE manga_release_source SET updated_at='2099-01-01'")
+        assert database._reconcile_all_numbering_connection(connection) == {}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE chapter_release SET title='Chapter 2.5' WHERE id='one-3'",
+        "UPDATE chapter_release SET downloaded=1 WHERE id='one-1'",
+        "UPDATE chapter_release SET pages=1 WHERE id='one-1'",
+        "DELETE FROM chapter_release WHERE id='one-1'",
+        "UPDATE manga SET status='completed'",
+        "UPDATE manga SET status_override='ended'",
+        "UPDATE manga SET expected_count_override=3",
+        "UPDATE manga SET expected_count_unit_override='chapter'",
+        "INSERT INTO series_metadata (manga_id, data_json, source_status_json, "
+        "last_enriched_at) VALUES ('one', '{\"chapter_count\": 3}', '[]', '')",
+        "INSERT INTO series_chapter_map (manga_id, source, volumes, chapters, exact, "
+        "updated_at) VALUES ('one', 'operator', '1', '1,2', 1, '')",
+        "INSERT INTO release_numbering_override VALUES "
+        "('one', 'one-3', '3', '4', 'fixture', '')",
+    ],
+)
+def test_every_numbering_input_makes_the_next_start_recompute(
+    tmp_path: Path, change: str
+):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.upsert_manga(_numbered_manga("one"), "en", "all")
+    database.upsert_chapters("one", _numbered_chapters("one", [1, 2, 3]))
+    with database.connect() as connection:
+        database._reconcile_all_numbering_connection(connection)
+        assert database._reconcile_all_numbering_connection(connection) == {}
+        connection.execute(change)
+        assert sum(database._reconcile_all_numbering_connection(connection).values())
+        assert database._reconcile_all_numbering_connection(connection) == {}
+
+
+def test_pruning_reads_a_series_once_however_many_downloads_failed(
+    tmp_path: Path, monkeypatch
+):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    _seed_series(database)
+    releases = [_release(f"r{number}", str(number)) for number in range(1, 7)]
+    database.upsert_chapters("m", [*releases, _release("other", "1")])
+    failed = {}
+    for release in releases:
+        job = database.create_job("m", release["id"], "en")
+        database.update_job(int(job["id"]), status="failed", message="boom")
+        failed[release["id"]] = int(job["id"])
+    # The same chapter arrived from elsewhere, and one import needs review.
+    database.mark_chapter_downloaded("other", tmp_path / "one.cbz")
+    database.mark_chapter_downloaded("r2", tmp_path / "two.cbz")
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE download_job SET failure_scope='review' WHERE id=?",
+            (failed["r2"],),
+        )
+    reads = []
+    list_chapters = database.list_chapters
+
+    def counted(*args, **kwargs):
+        reads.append(args)
+        return list_chapters(*args, **kwargs)
+
+    monkeypatch.setattr(database, "list_chapters", counted)
+    assert database.prune_recovered_failures() == 1
+    assert len(reads) == 1
+    remaining = {int(j["id"]) for j in database.list_jobs(statuses=["failed"])}
+    assert remaining == set(failed.values()) - {failed["r1"]}

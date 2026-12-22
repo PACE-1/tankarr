@@ -154,7 +154,9 @@ async def test_recovery_block_and_cancellation_stop_before_alternative_sources(
 async def test_database_failure_is_not_treated_as_primary_source_failure(
     tmp_path: Path, monkeypatch
 ):
-    monitor, primary, alternate = make_monitor(tmp_path, failure_at="list_chapters")
+    monitor, primary, alternate = make_monitor(tmp_path)
+    monkeypatch.setattr(primary, "get_manga", AsyncMock(return_value=manga()))
+    monkeypatch.setattr(primary, "list_chapters", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         monitor.database,
         "upsert_manga",
@@ -163,7 +165,8 @@ async def test_database_failure_is_not_treated_as_primary_source_failure(
 
     with pytest.raises(sqlite3.OperationalError, match="read-only"):
         await monitor.refresh_one("manga-1")
-    assert primary.calls == alternate.calls == 0
+    assert alternate.calls == 0
+    assert monitor.database.get_manga("manga-1")["primary_source_error"] is None
 
 
 @pytest.mark.asyncio

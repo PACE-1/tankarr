@@ -121,7 +121,7 @@ Chapter map (not OCR), recovery, assembly and audit actions share one pattern: c
 6. It then starts worker, translations, monitor, metadata and torrents, resumes imports, syncs authors and builds the Library payload. A blocked step or an error repeats the whole sequence after 30 s.
 
 **Shutdown** (2371)
-1. Cancel lifecycle and tracked one-off tasks; await each.
+1. Cancel lifecycle and tracked one-off tasks; await each. A task that had already failed is logged. So is a failing step below, and the next step still runs.
 2. Stop monitor, translations, torrents, metadata, importer, read-only libraries, worker, in that order.
 3. Close the Suwayomi runtime, stop the status thread, close current and retired providers once each, then qBittorrent and SABnzbd.
 4. Shut down the API, revision and blocking pools; close the database last.

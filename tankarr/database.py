@@ -3160,38 +3160,61 @@ class Database:
     ) -> str:
         """Everything a numbering pass over one series reads, in one string.
 
-        The rules (their version, the release, the image) and the rows they
-        consult: the series, its releases, the catalogue metadata, the chapter
-        map, linked sources and the operator's overrides. Equal fingerprints mean an identical outcome.
+        The rules (their version, the release, the image) and a hash of the
+        rows they consult: the series' status and expected count, its releases,
+        the catalogue metadata, the chapter map and the operator's overrides.
+        Equal fingerprints mean an identical outcome.
+
+        The values count, not their clocks: every monitor check stamps the
+        series and its sources, and rewrites a corrected number before
+        correcting it again, without changing any input. A column that
+        ``_reconcile_numbering_connection`` starts to read must be added here.
         """
 
         from tankarr.numbering_reconciliation import NUMBERING_VERSION
 
-        row = connection.execute(
-            """
-            SELECT
-                (SELECT updated_at FROM manga WHERE id = ?),
-                (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '')
-                 FROM chapter_release WHERE manga_id = ?),
-                (SELECT COALESCE(last_enriched_at, '') || ':' ||
-                        COALESCE(last_synced_at, '') || ':' ||
-                        COALESCE(last_error, '')
-                 FROM series_metadata WHERE manga_id = ?),
-                (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '')
-                 FROM series_chapter_map WHERE manga_id = ?),
-                (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '')
-                 FROM manga_release_source WHERE manga_id = ?),
-                (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '')
-                 FROM release_numbering_override WHERE manga_id = ?)
-            """,
-            (manga_id,) * 6,
-        ).fetchone()
+        digest = hashlib.sha256()
+        for table, key, columns in (
+            (
+                "manga",
+                "id",
+                "status, status_override, expected_count_override, "
+                "expected_count_unit_override",
+            ),
+            (
+                "chapter_release",
+                "manga_id",
+                "id, provider, source_key, source_name, language, title, "
+                "release_unit, volume, chapter, source_chapter, edition_chapter, "
+                "canonical_chapter, primary_chapter, numbering_status, "
+                "numbering_method, numbering_confidence, numbering_evidence_json, "
+                "numbering_version, pages, downloaded, library_sha256",
+            ),
+            ("series_metadata", "manga_id", "data_json"),
+            (
+                "series_chapter_map",
+                "manga_id",
+                "source, volumes, chapters, exact, release_date",
+            ),
+            (
+                "release_numbering_override",
+                "manga_id",
+                "release_id, source_chapter, canonical_chapter, evidence",
+            ),
+        ):
+            for row in connection.execute(
+                f"SELECT json_array({columns}) FROM {table} "
+                f"WHERE {key}=? ORDER BY {columns}",
+                (manga_id,),
+            ):
+                digest.update(row[0].encode())
+            digest.update(b"\0")
         return "|".join(
             [
                 str(NUMBERING_VERSION),
                 __version__,
                 os.environ.get("TANKARR_BUILD_COMMIT", ""),
-                *(str(value or "") for value in row),
+                digest.hexdigest(),
             ]
         )
 
@@ -9920,31 +9943,34 @@ class Database:
                 """
             ).fetchall()
         recovered: list[int] = []
+        by_series: dict[str, list[sqlite3.Row]] = defaultdict(list)
         for row in rows:
+            by_series[str(row["manga_id"])].append(row)
+        # Each series is read once, however many of its downloads failed.
+        for manga_id, jobs in by_series.items():
             try:
-                slot = self.slot_release_ids(
-                    str(row["manga_id"]), str(row["chapter_id"])
-                )
+                manga = self.get_manga(manga_id, include_logical_counts=False)
             except KeyError:
-                recovered.append(int(row["id"]))  # the series itself is gone
+                recovered.extend(int(job["id"]) for job in jobs)  # series is gone
                 continue
-            if not slot:
-                # The release no longer exists (its source was retired, or
-                # the series re-indexed): measured live, 210 of 248 failures
-                # were such ghosts, still counted as work for the operator.
-                recovered.append(int(row["id"]))
-                continue
-            done = None
-            if row["failure_scope"] != "review":
-                placeholders = ",".join("?" for _ in slot)
-                with self.connect() as connection:
-                    done = connection.execute(
-                        "SELECT 1 FROM chapter_release WHERE downloaded = 1 "
-                        f"AND id IN ({placeholders}) LIMIT 1",
-                        tuple(slot),
-                    ).fetchone()
-            if done is not None:
-                recovered.append(int(row["id"]))
+            chapters = self.list_chapters(manga_id, str(manga["preferred_language"]))
+            volume_scoped = volume_scoped_numbering(chapters)
+            slots = {
+                str(item["id"]): self._logical_chapter_key(
+                    item, volume_scoped=volume_scoped
+                )
+                for item in chapters
+            }
+            owned = {slots[str(item["id"])] for item in chapters if item["downloaded"]}
+            for job in jobs:
+                chapter_id = str(job["chapter_id"])
+                # A release that no longer exists (its source was retired, or
+                # the series re-indexed) is a ghost: measured live, 210 of 248
+                # failures were, still counted as work for the operator.
+                if chapter_id not in slots or (
+                    job["failure_scope"] != "review" and slots[chapter_id] in owned
+                ):
+                    recovered.append(int(job["id"]))
         if recovered:
             with self.connect() as connection:
                 connection.executemany(

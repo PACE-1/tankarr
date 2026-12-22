@@ -501,7 +501,9 @@ def test_bookmark_survives_reading_and_moves_only_on_an_explicit_save(tmp_path: 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["manifest", "page", "bookmark"])
-async def test_reader_waits_for_atomic_library_relocation(tmp_path, operation):
+async def test_reader_follows_a_book_caught_in_the_middle_of_a_move(
+    tmp_path, operation
+):
     import asyncio
 
     import httpx
