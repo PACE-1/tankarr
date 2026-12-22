@@ -81,9 +81,25 @@ def test_whole_and_decimal_official_chapters_are_missing():
     ],
 )
 def test_the_monitor_mode_decides_new_and_old_official_chapters(mode, newer, older):
-    owned = [release(str(number)) for number in (1, 2, 3, 5)]
+    # Choosing "future" leaves the known releases unmonitored.
+    known = {"monitored": mode in {"all", "existing"}}
+    owned = [release(str(number), **known) for number in (1, 2, 3, 5)]
     found = missing(manga(monitor_mode=mode), metadata("4", "5", "6"), owned)
     assert found == {"4": older, "6": newer}
+
+
+@pytest.mark.parametrize("mode", ["future", "existing"])
+def test_a_late_chapter_out_of_order_does_not_move_where_future_begins(mode):
+    known = [release(str(n), monitored=mode == "existing") for n in range(1, 11)]
+    late = release("13", monitored=mode == "future")
+    found = missing(
+        manga(monitor_mode=mode), metadata("11", "12", "13"), [*known, late]
+    )
+    assert found == {"11": mode == "future", "12": mode == "future"}
+
+
+def test_an_official_part_of_a_chapter_already_numbered_is_not_missing():
+    assert missing(manga(), metadata("9.1", "9.2"), OWNED) == {}
 
 
 @pytest.mark.parametrize(
@@ -108,13 +124,14 @@ def test_a_series_without_any_chapter_is_not_filled_from_the_publisher():
     assert missing(manga(), metadata("11", "12"), []) == {}
 
 
-def test_official_chapters_reach_the_wanted_list(tmp_path):
+@pytest.mark.parametrize("mode", ["all", "future"])
+def test_official_chapters_reach_the_wanted_list(tmp_path, mode):
     database = Database(tmp_path / "tankarr.sqlite3")
     database.initialize()
     database.upsert_manga(
         {"id": "m", "title": "Example", "status": "ongoing", "provider": "mangadex"},
         "en",
-        "all",
+        mode,
     )
     database.upsert_chapters(
         "m",
@@ -132,6 +149,7 @@ def test_official_chapters_reach_the_wanted_list(tmp_path):
         connection.execute(
             "UPDATE chapter_release SET downloaded=1, library_path='/x/' || id"
         )
+    database.configure_monitor_mode("m", mode)
     database.save_series_metadata(
         "m",
         metadata("2", "3", "4"),

@@ -1040,17 +1040,31 @@ def build_chapter_index(
     observed_labels = {
         label for _scope, label in numeric_groups if _decimal(label) is not None
     }
-    newest_observed = max(map(Decimal, observed_labels), default=Decimal(0))
+    # Choosing a mode marks every release known at that moment; later ones are
+    # marked by the mode. The newest of the first group is where "future"
+    # begins, and it does not move when a later chapter arrives out of order.
+    known_at_choice = {
+        Decimal(label)
+        for (_scope, label), grouped in numeric_groups.items()
+        if label in observed_labels
+        and any(
+            bool(release.get("monitored")) == (monitor_mode == "existing")
+            for release in grouped
+        )
+    }
+    future_begins_after = max(
+        known_at_choice,
+        default=min(map(Decimal, observed_labels), default=Decimal(0)),
+    )
 
     def official_monitor_mode(label: str) -> str:
-        """An official chapter newer than every release is a future chapter.
+        """The mode an official chapter without a release follows.
 
-        Slots without a release follow ``all`` and ``existing``; for a new
-        chapter it is ``future`` that asks for it and ``existing`` that does
-        not. An older one is a gap like any other.
+        Such a slot is asked for by ``all`` and ``existing``. A new chapter is
+        the opposite case: ``future`` asks for it and ``existing`` does not.
         """
 
-        if Decimal(label) <= newest_observed:
+        if Decimal(label) <= future_begins_after:
             return monitor_mode
         return {"future": "all", "existing": "none"}.get(monitor_mode, monitor_mode)
 
@@ -1422,6 +1436,11 @@ def build_chapter_index(
             label
             for label in official_chapter_labels(manga, metadata)
             if label not in observed_labels
+            # "2.1" beside chapter 2 is a part of it, or an extra.
+            and (
+                Decimal(label) == int(Decimal(label))
+                or str(int(Decimal(label))) not in observed_labels
+            )
         }
         present = {slot["chapter"] for slot in canonical_slots}
         for label in sorted(official_missing - present, key=Decimal):
