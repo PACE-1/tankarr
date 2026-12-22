@@ -489,13 +489,18 @@ def canonical_decimal_labels(
     *,
     chapter_total: int | None = None,
     strict_cardinality: bool = False,
+    metadata: dict[str, Any] | None = None,
 ) -> frozenset[str]:
     """Decimal chapters that are chapters of the work: the ones the map
     places inside a volume, and the ones a source's complete list ends with
     (see count_aligned_tail_labels). Infix decimal releases are never promoted
     merely because catalogue cardinality includes them; that total may count
-    extras. One rule is used by the index, download candidate selection and
-    numbering reconciliation alike."""
+    extras. A decimal placed in a book by an automatic map counts when it fills
+    the work's total exactly, or when the work is officially numbered in
+    decimals: the publisher lists it, or that map has no whole chapters at all.
+    Otherwise "3.5" is one upload's split part. Callers use
+    ``series_decimal_labels`` so that one rule serves the index, download
+    candidate selection and numbering reconciliation alike."""
 
     releases = list(releases)
     entries = effective_entries(chapter_map or [])
@@ -509,16 +514,30 @@ def canonical_decimal_labels(
         and number != number.to_integral_value()
         and number > 0
     )
-    inferred = frozenset(
-        label
-        for entry in entries
-        if getattr(entry, "exact", False)
-        and getattr(entry, "source", "") not in {"ocr", "operator"}
-        for label in getattr(entry, "chapters", ())
-        if (number := _decimal(label)) is not None
-        and number != number.to_integral_value()
-        and number > 0
-    ) | count_aligned_tail_labels(releases, chapter_total)
+    aligned_tail = count_aligned_tail_labels(releases, chapter_total)
+    mapped_decimals: dict[str, set[str]] = defaultdict(set)
+    whole_numbered_sources: set[str] = set()
+    for entry in entries:
+        source = getattr(entry, "source", "")
+        if not getattr(entry, "exact", False) or source in {"ocr", "operator"}:
+            continue
+        for label in getattr(entry, "chapters", ()):
+            number = _decimal(label)
+            if number is None or number <= 0:
+                continue
+            if number == number.to_integral_value():
+                whole_numbered_sources.add(source)
+            else:
+                mapped_decimals[source].add(label)
+    inferred = aligned_tail.union(*mapped_decimals.values())
+    officially_decimal = aligned_tail.union(
+        *(
+            labels
+            for source, labels in mapped_decimals.items()
+            if source == "viz" or source not in whole_numbered_sources
+        )
+    )
+    fills_the_total = False
     observed_wholes = {
         int(number)
         for release in releases
@@ -589,7 +608,8 @@ def canonical_decimal_labels(
             # every such omake canonical.  Complete lists such as AND
             # (1..44 + 5.5 = 45) and SPRIGGAN (1..60 + two tails = 62) still
             # prove their decimal chapters.
-            if len(inferred) != room:
+            fills_the_total = len(inferred) == room
+            if not fills_the_total:
                 inferred = frozenset()
             if len(whole) + len(authoritative) > int(chapter_total) and len(
                 all_read_labels
@@ -600,6 +620,8 @@ def canonical_decimal_labels(
                 # 1..213 manual sequence and remains an extra.  A complete
                 # read map whose own cardinality matches the total still wins.
                 authoritative = frozenset()
+    if not fills_the_total:
+        inferred &= officially_decimal
     # A second season opener numbered 0 on the official platform is a
     # published episode even when its reconciled number is fractional.
     season_openers = frozenset(
@@ -612,7 +634,76 @@ def canonical_decimal_labels(
         and number > 0
         and number != number.to_integral_value()
     )
-    return authoritative | inferred | season_openers
+    official_decimals = frozenset(
+        label
+        for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+        if (label := canonical_number(raw)) is not None
+        and (number := _decimal(label)) is not None
+        and number > 0
+        and number != number.to_integral_value()
+    )
+    # Decimal-numbered manga (e.g. Mujina into the Deep: 0.1..9.1) have zero
+    # whole-integer story chapters. Never drop or collapse their downloaded
+    # decimal chapters into phantom split-parts.
+    mapped_wholes = {
+        label
+        for entry in entries
+        if getattr(entry, "exact", False)
+        for label in getattr(entry, "chapters", ())
+        if (number := _decimal(label)) is not None
+        and number > 0
+        and number == number.to_integral_value()
+    }
+    downloaded_decimals = (
+        {
+            label
+            for release in releases
+            if release.get("downloaded")
+            and not is_volume_release(release)
+            and (label := canonical_number(release.get("chapter"))) is not None
+            and (number := _decimal(label)) is not None
+            and number > 0
+            and number != number.to_integral_value()
+        }
+        if not observed_wholes and not mapped_wholes
+        else set()
+    )
+    decimal_only_downloads = (
+        frozenset(downloaded_decimals)
+        if len({int(Decimal(label)) for label in downloaded_decimals}) >= 2
+        else frozenset()
+    )
+    return (
+        authoritative
+        | inferred
+        | season_openers
+        | official_decimals
+        | decimal_only_downloads
+    )
+
+
+def series_decimal_labels(
+    manga: dict[str, Any],
+    metadata: dict[str, Any] | None,
+    releases: Iterable[dict[str, Any]],
+    chapter_map: Iterable[Any] | None,
+) -> frozenset[str]:
+    """The decimal chapters of one series, with all the evidence it has.
+
+    Display, Wanted, numbering and grabbing all ask here, so that a chapter
+    shown as missing is also one that can be queued.
+    """
+
+    return canonical_decimal_labels(
+        chapter_map,
+        releases,
+        chapter_total=counted_chapter_total(manga, metadata or {}),
+        strict_cardinality=(
+            str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
+            and _positive_integer(manga.get("expected_count_override")) is not None
+        ),
+        metadata=metadata,
+    )
 
 
 def _complete_parts_on_disk(
@@ -805,6 +896,29 @@ def _outside_edition_chapters(
     return {label: count for label, count in offered.items() if label not in protected}
 
 
+def official_chapter_labels(
+    manga: dict[str, Any], metadata: dict[str, Any] | None
+) -> frozenset[str]:
+    """Chapters the publisher has released in the series' own language.
+
+    This is the one catalogue list that may ask for a chapter no source has
+    listed yet: it names published chapters of this edition. A chapter count,
+    or the newest chapter of the original edition, never does.
+    """
+
+    tracker = (metadata or {}).get("official_tracker") or {}
+    language = str(tracker.get("language") or "en").strip().casefold()
+    if language != str(manga.get("preferred_language") or "").strip().casefold():
+        return frozenset()
+    return frozenset(
+        label
+        for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+        if (label := canonical_number(raw)) is not None
+        and (number := _decimal(label)) is not None
+        and number > 0
+    )
+
+
 def build_chapter_index(
     manga: dict[str, Any],
     metadata: dict[str, Any] | None,
@@ -862,14 +976,8 @@ def build_chapter_index(
     # "…60, 60.5, 60.6"). Those are chapters, and the numbering ends there.
     counted_total = counted_chapter_total(manga, metadata)
     count_aligned_tail = count_aligned_tail_labels(all_releases, counted_total)
-    canonical_decimals = canonical_decimal_labels(
-        map_entries,
-        all_releases,
-        chapter_total=counted_total,
-        strict_cardinality=(
-            str(manga.get("expected_count_unit_override") or "").casefold() == "chapter"
-            and _positive_integer(manga.get("expected_count_override")) is not None
-        ),
+    canonical_decimals = series_decimal_labels(
+        manga, metadata, all_releases, map_entries
     )
     unit_info, releases = select_releases(
         manga, metadata, all_releases, canonical_labels=canonical_decimals, copy=False
@@ -927,6 +1035,38 @@ def build_chapter_index(
             continue
         scope = canonical_number(release.get("volume")) if volume_scoped else ""
         numeric_groups[(scope or "", chapter)].append(release)
+
+    # Everything any source or file already numbers, readable or not.
+    observed_labels = {
+        label for _scope, label in numeric_groups if _decimal(label) is not None
+    }
+    # Choosing a mode marks every release known at that moment; later ones are
+    # marked by the mode. The newest of the first group is where "future"
+    # begins, and it does not move when a later chapter arrives out of order.
+    known_at_choice = {
+        Decimal(label)
+        for (_scope, label), grouped in numeric_groups.items()
+        if label in observed_labels
+        and any(
+            bool(release.get("monitored")) == (monitor_mode == "existing")
+            for release in grouped
+        )
+    }
+    future_begins_after = max(
+        known_at_choice,
+        default=min(map(Decimal, observed_labels), default=Decimal(0)),
+    )
+
+    def official_monitor_mode(label: str) -> str:
+        """The mode an official chapter without a release follows.
+
+        Such a slot is asked for by ``all`` and ``existing``. A new chapter is
+        the opposite case: ``future`` asks for it and ``existing`` does not.
+        """
+
+        if Decimal(label) <= future_begins_after:
+            return monitor_mode
+        return {"future": "all", "existing": "none"}.get(monitor_mode, monitor_mode)
 
     main_slots: dict[tuple[str, int], dict[str, Any]] = {}
     fractional_by_scope: dict[tuple[str, int], list[tuple[Decimal, str]]] = defaultdict(
@@ -1284,6 +1424,43 @@ def build_chapter_index(
                     if sequence_end is not None and int(number) > sequence_end:
                         continue
                     missing_numbers.add(int(number))
+    official_missing: set[str] = set()
+    if (
+        chapters_unit
+        and continuing
+        and not volume_scoped
+        and sequence_end is None
+        and observed_labels
+    ):
+        official_missing = {
+            label
+            for label in official_chapter_labels(manga, metadata)
+            if label not in observed_labels
+            # "2.1" beside chapter 2 is a part of it, or an extra.
+            and (
+                Decimal(label) == int(Decimal(label))
+                or str(int(Decimal(label))) not in observed_labels
+            )
+        }
+        present = {slot["chapter"] for slot in canonical_slots}
+        for label in sorted(official_missing - present, key=Decimal):
+            number = Decimal(label)
+            if number == number.to_integral_value():
+                if ("", int(number)) not in main_slots:
+                    missing_numbers.add(int(number))
+                continue
+            canonical_slots.append(
+                _slot(
+                    key=f"chapter:{label}",
+                    chapter=label,
+                    volume=None,
+                    releases=[],
+                    expected=True,
+                    special=False,
+                    evidence="official_tracker",
+                    monitor_mode=official_monitor_mode(label),
+                )
+            )
     known_volumes = {
         base: slot.get("volume")
         for (_scope, base), slot in main_slots.items()
@@ -1309,13 +1486,17 @@ def build_chapter_index(
             expected=True,
             special=False,
             evidence=(
-                "mapped_by_catalogue"
+                "official_tracker"
+                if str(number) in official_missing and number > observed_max
+                else "mapped_by_catalogue"
                 if mapped_volume
                 and number not in observed_global
                 and sequence_end is None
                 else (sequence_basis or "gap_between_observed_chapters")
             ),
-            monitor_mode=monitor_mode,
+            monitor_mode=official_monitor_mode(str(number))
+            if str(number) in official_missing
+            else monitor_mode,
             volume_inferred=mapped_volume is None and inferred_volume is not None,
         )
 
@@ -1754,7 +1935,8 @@ def build_chapter_index(
                     slot.get("available")
                     or slot.get("downloaded")
                     or slot.get("covered_by_volume")
-                    or slot.get("evidence") == "gap_between_observed_chapters"
+                    or slot.get("evidence")
+                    in {"gap_between_observed_chapters", "official_tracker"}
                 )
         expected_chapter_total = sum(
             1

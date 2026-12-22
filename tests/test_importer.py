@@ -30,9 +30,11 @@ from tankarr.service import (
     local_page_content_sha256,
 )
 
+# Imported books now require a decodable cover, including this fixture.
 PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
-    "0000000d49444154789c626001000000ffff03000006000557bfabd40000000049454e44ae426082"
+    "89504e470d0a1a0a0000000d49484452000000100000001808020000007cc2ea5b000000"
+    "2c49444154789c6394ec5ec5400a60224935c3a806e2001391eae0605403318089285548"
+    "6054033180f6a104006e55017ea17675440000000049454e44ae426082"
 )
 
 
@@ -516,7 +518,9 @@ def test_manual_language_confirmation_overrides_ocr_script_false_positive(
 
 def test_browser_upload_imports_a_volume_into_the_selected_series(tmp_path: Path):
     selected = tmp_path / "selected.cbz"
-    make_volume_zip(selected)
+    cover = io.BytesIO()
+    Image.new("RGB", (640, 960), "teal").save(cover, format="PNG")
+    make_volume_zip(selected, payload=cover.getvalue())
     settings = Settings(
         data_dir=tmp_path / "data",
         library_dir=tmp_path / "library",
@@ -582,6 +586,13 @@ def test_browser_upload_imports_a_volume_into_the_selected_series(tmp_path: Path
         assert wait_for_import(client)["errors"] == []
 
         detail = client.get("/api/manga/selected-series").json()
+        assert client.get(detail["artwork_url"]).status_code == 200
+        volume = next(
+            row for row in detail["volume_metadata"] if row["volume_key"] == "3"
+        )
+        assert client.get(volume["artwork_url"]).status_code == 200
+        assert volume["data"]["artwork_source"] == "local"
+        assert not app.state.database.get_series_artwork_preference("selected-series")
         imported = [item for item in detail["chapters"] if item["provider"] == "manual"]
         assert len(imported) == 1
         assert imported[0]["volume"] == "3"
@@ -1712,3 +1723,30 @@ def test_library_keeps_ambiguous_files_apart_from_known_books(tmp_path):
     assert {
         (group["items"][0]["volume"], group["items"][0]["chapter"]) for group in groups
     } == {("1", None), (None, None)}
+
+
+def test_scan_ignores_sidecar_images_next_to_archives_and_keeps_leaf_folders(tmp_path):
+    series_dir = tmp_path / "Sidecar Series"
+    for volume in range(1, 5):
+        make_volume_zip(series_dir / f"Sidecar Series v{volume:02d}.cbz")
+        (series_dir / f"Sidecar Series v{volume:02d}.jpg").write_bytes(PNG)
+    leaf_dir = tmp_path / "Leaf Series" / "Chapter 01"
+    leaf_dir.mkdir(parents=True)
+    for page in range(1, 5):
+        (leaf_dir / f"{page:03d}.png").write_bytes(PNG)
+    (leaf_dir / "credits").mkdir()
+    (leaf_dir / "credits" / "readme.txt").write_text("credits")
+
+    groups = LibraryImporter.__new__(LibraryImporter)._scan_root(tmp_path)["groups"]
+    by_title = {group["title"]: group["items"] for group in groups}
+    assert sorted(by_title) == ["Leaf Series", "Sidecar Series"]
+    assert [item["volume"] for item in by_title["Sidecar Series"]] == [
+        "1",
+        "2",
+        "3",
+        "4",
+    ]
+    assert [
+        (item["kind"], item["chapter"], item["images"])
+        for item in by_title["Leaf Series"]
+    ] == [("folder", "01", 4)]

@@ -882,6 +882,7 @@ export type TorrentSearchResponse = {
   providers: Record<string, number>;
   errors: Array<{ provider: string; error: string }>;
   query: string;
+  discarded?: Record<string, number>;
   results: TorrentRelease[];
 };
 
@@ -1144,6 +1145,9 @@ export type InternetArchiveProbe = {
   user_agent: string;
 };
 
+/** ``snapshot`` identifies the exact files listed, so nothing unseen is removed. */
+export type LibraryOrphanFolder = { folder: string; files: number; bytes: number; sample: string[]; snapshot: string };
+
 /** Library files on disk that no Tankarr release claims. */
 export type LibraryOrphans = {
   available: boolean;
@@ -1151,7 +1155,7 @@ export type LibraryOrphans = {
   count: number;
   bytes?: number;
   truncated?: boolean;
-  folders: { folder: string; files: number; bytes: number; sample: string[] }[];
+  folders: LibraryOrphanFolder[];
 };
 
 export type WantedRecoveryChannel = {
@@ -1733,10 +1737,10 @@ export type TorrentContents = {
 };
 
 export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provider: string; source_name: string | null; language: string; pages: number | null; library_path: string | null };
-export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
+export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; catalogue_only?: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
 export type SeriesBookGroup = ChapterNavigation & {
-  key: string; volume: string; expected: boolean; owned: boolean; monitored: boolean; ignored: boolean;
-  volume_monitor_state: VolumeMonitorState; status: "owned" | "covered_by_chapters" | "missing" | "unmapped";
+  key: string; volume: string; expected: boolean; catalogue_only?: boolean; owned: boolean; monitored: boolean; ignored: boolean;
+  volume_monitor_state: VolumeMonitorState; status: "owned" | "covered_by_chapters" | "missing" | "catalogue" | "unmapped";
   pages: number | null; files: SeriesUnitFile[]; open_release_id: string | null; suspect: boolean;
   retirement_note: string | null; exact: boolean; chapter_range: { first: string; last: string } | null;
   map_sources?: string[];
@@ -1756,7 +1760,7 @@ export type SeriesUnits = {
   // The form of the series: a list of books or a list of chapters, never both.
   form?: "volumes" | "chapters"; form_reason?: string; uniform?: "books" | "chapters" | "mixed";
   preference?: "volumes" | "chapters"; map_confidence?: SeriesMapConfidence;
-  expected_chapter_count?: number | null; exact_sources?: string[];
+  expected_chapter_count?: number | null; catalogue_volume_count?: number | null; catalogue_chapter_count?: number | null; english_volume_count?: number | null; official_latest_chapter?: string | null; official_tracker?: { source: string; url?: string | null; language?: string | null; volume_count?: number | null; latest_chapter?: string | null; uncollected_count?: number } | null; exact_sources?: string[];
   // What the pages said where they disagreed with the map, one line each.
   content_notes?: string[];
 };
@@ -1803,6 +1807,7 @@ export type SeriesAuditReport = {
   metadata_findings?: SeriesMetadataFinding[];
 };
 export type SeriesMetadataFinding = {
+  book_numbers?: string[];
   code: "no_external_metadata" | "authors_not_linked" | "title_language_mismatch" | string;
   label: string; detected_language?: string; series_language?: string;
   volumes?: { chapter_id: string; unit: "volume" | "chapter"; number: string | null; pages: number[] }[];

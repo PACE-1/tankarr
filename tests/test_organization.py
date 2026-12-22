@@ -663,3 +663,120 @@ async def test_organizer_removes_logical_duplicate_with_different_volume_metadat
     owned = database.list_downloaded_chapters([manga_data["id"]])
     assert len(owned) == 1
     assert sum(path.exists() for path in (volume_path, plain_path)) == 1
+
+
+def write_pages(path: Path, *pages: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for index, page in enumerate(pages, 1):
+            archive.writestr(f"{index:04d}.jpg", page)
+
+
+def add_chapter_one_of_two_books(
+    tmp_path: Path, second_page: bytes, *, untagged: int = 0
+) -> tuple[Database, TankarrService, list[dict], list[Path]]:
+    database, service, _ = make_service(tmp_path)
+    manga_data = manga()
+    releases = [
+        {**chapter(), "id": "book-1-chapter-1", "volume": "1"},
+        {**chapter(), "id": "book-2-chapter-1", "volume": "2"},
+        *(
+            {
+                **chapter(),
+                "id": f"untagged-{number}",
+                "volume": None,
+                "chapter": str(number),
+            }
+            for number in range(10, 10 + untagged)
+        ),
+    ]
+    database.upsert_manga(manga_data, "en", "none")
+    database.upsert_chapters(manga_data["id"], releases)
+    paths = []
+    for index, release in enumerate(releases):
+        path = final_library_path(service.settings.library_dir, manga_data, release)
+        write_pages(path, [b"first book", second_page][index] if index < 2 else b"x")
+        database.mark_chapter_downloaded(release["id"], path, sha256(path))
+        paths.append(path)
+    return database, service, releases, paths
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("untagged", [0, 5])
+async def test_organizer_keeps_the_same_number_from_two_different_books(
+    tmp_path: Path, untagged: int
+):
+    """A series may restart its numbering in every book. With mostly untagged
+    files the book number usually leaves the name, but not for these two."""
+
+    database, service, releases, paths = add_chapter_one_of_two_books(
+        tmp_path, b"second book", untagged=untagged
+    )
+
+    preview = await service.organize_library(dry_run=True)
+    assert preview["planned_duplicate_removals"] == 0
+    result = await service.organize_library()
+
+    assert result["organization_blocked"] is False, result["warnings"]
+    assert result["duplicates_removed"] == 0
+    assert all(path.exists() for path in paths)
+    assert all(database.get_chapter(item["id"])["downloaded"] for item in releases)
+
+
+@pytest.mark.asyncio
+async def test_organizer_recycles_identical_pages_filed_under_two_books(
+    tmp_path: Path,
+):
+    database, service, releases, paths = add_chapter_one_of_two_books(
+        tmp_path, b"first book"
+    )
+
+    result = await service.organize_library()
+
+    assert result["organization_blocked"] is False, result["warnings"]
+    assert result["duplicates_removed"] == 1
+    assert sum(path.exists() for path in paths[:2]) == 1
+    recycled = list(
+        service.settings.library_dir.glob(".tankarr-delete-*/*.quarantined")
+    )
+    assert len(recycled) == 1
+    [operation] = database.list_deletion_operations()
+    assert (operation["state"], operation["disposition"]) == ("committed", "retain")
+
+
+@pytest.mark.asyncio
+async def test_organizer_removes_no_duplicate_when_the_pass_is_blocked(tmp_path: Path):
+    database, service, releases, paths = add_chapter_one_of_two_books(
+        tmp_path, b"first book"
+    )
+    missing = {**chapter(), "id": "missing", "volume": "3", "chapter": "30"}
+    database.upsert_chapters(manga()["id"], [missing])
+    gone = final_library_path(service.settings.library_dir, manga(), missing)
+    database.mark_chapter_downloaded(missing["id"], gone, "a" * 64)
+
+    result = await service.organize_library()
+
+    assert result["organization_blocked"] is True
+    assert all(path.exists() for path in paths)
+    assert all(database.get_chapter(item["id"])["downloaded"] for item in releases)
+
+
+@pytest.mark.asyncio
+async def test_organizer_keeps_a_duplicate_it_cannot_recycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    database, service, releases, paths = add_chapter_one_of_two_books(
+        tmp_path, b"first book"
+    )
+
+    def fail(*args, **kwargs):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(service, "_stage_library_files", fail)
+
+    result = await service.organize_library()
+
+    assert result["organization_blocked"] is True
+    assert "read-only file system" in result["warnings"][0]
+    assert all(path.exists() for path in paths)
+    assert all(database.get_chapter(item["id"])["downloaded"] for item in releases)

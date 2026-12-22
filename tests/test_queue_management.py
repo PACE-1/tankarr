@@ -10,7 +10,7 @@ from tankarr.config import Settings
 from tankarr.database import Database
 from tankarr.komga import KomgaClient
 from tankarr.providers.base import ProviderRequestError, ProviderUnavailableError
-from tankarr.service import TankarrService
+from tankarr.service import OrphanReviewStale, TankarrService
 from tankarr.worker import DownloadWorker
 
 
@@ -1043,7 +1043,7 @@ def test_library_files_no_release_claims_are_named_as_orphans(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_deleting_orphans_keeps_tracked_files_and_rescans_the_reader(
+async def test_recycling_orphans_removes_only_reviewed_files_and_rescans_the_reader(
     tmp_path: Path,
 ):
     database = Database(tmp_path / "tankarr.sqlite3")
@@ -1064,18 +1064,33 @@ async def test_deleting_orphans_keeps_tracked_files_and_rescans_the_reader(
     )
     keep = _write_library_file(root, "Other Orphan (Someone)/Other - c001 [en].cbz")
 
-    result = await service.delete_library_orphans(["Orphan Work (Someone)"])
+    def listed(folder: str) -> dict[str, str]:
+        folders = service.library_orphans()["folders"]
+        return {
+            item["folder"]: item["snapshot"]
+            for item in folders
+            if item["folder"] == folder
+        }
 
-    assert result["deleted"] == 1
+    result = await service.recycle_library_orphans(listed("Orphan Work (Someone)"))
+
+    assert result["recycled"] == 1
     assert result["folders"] == ["Orphan Work (Someone)"]
     assert not orphan.exists()
     assert not orphan.parent.exists()  # the empty folder goes too
     assert keep.exists()  # a folder not named is left alone
     assert tracked.exists()
+    assert len(list(root.glob(".tankarr-delete-*/*.quarantined"))) == 1
     assert service.library_orphans()["count"] == 1
     mixed_orphan = _write_library_file(root, "Example (Author)/extra.cbz")
-    result = await service.delete_library_orphans(["Example (Author)"])
-    assert result["deleted"] == 1
+    reviewed = listed("Example (Author)")
+    unseen = _write_library_file(root, "Example (Author)/unseen.cbz")
+    with pytest.raises(OrphanReviewStale):
+        await service.recycle_library_orphans(reviewed)
+    assert mixed_orphan.exists() and unseen.exists()
+    unseen.unlink()
+    result = await service.recycle_library_orphans(reviewed)
+    assert result["recycled"] == 1
     assert tracked.exists()
     assert not mixed_orphan.exists()
 
