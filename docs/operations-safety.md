@@ -137,8 +137,16 @@ the update is confirmed. A failure restores the JAR and the data together. A
 persistent journal allows the rollback to complete even after a crash in either
 of the two windows in which the home is being renamed.
 
-Homes from failed updates remain in `.failed-update-*` directories for manual
-recovery; they are never deleted automatically. A home that contains symbolic
+Only one engine process runs at a time. While an update copies, replaces and
+checks the engine, searches and downloads wait for its outcome. Pressing
+**Stop** during the check restores the previous version and leaves it stopped.
+
+A release that fails its health check is remembered: automatic updates skip it
+and try again only with a newer release, while **Update** still retries it by
+hand. After the previous version is restored, the failed JAR, the
+`.failed-update-*` home and partial `.rollback-home-*` copies are deleted; the
+copy a pending update needs for its rollback is kept until that update is
+confirmed. A home that contains symbolic
 links is refused, because the snapshot could not guarantee data stored outside
 it. An engine installed without being started (`start=False`) is prepared but
 not reported healthy until its first verified start. An update needs free space

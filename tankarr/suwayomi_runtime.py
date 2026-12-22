@@ -471,6 +471,11 @@ class SuwayomiRuntime:
         self._process: asyncio.subprocess.Process | None = None
         self._supervisor: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        # Held while an update stops, copies, replaces and probes the engine.
+        # start() waits for it. Always taken before ``_lock``.
+        self._switch_lock = asyncio.Lock()
+        # Counts stop() calls, so an update knows one arrived while it ran.
+        self._stop_requests = 0
         self._installing = False
         self._stopping = False
         # Set while catalogue cleanup holds the database file. start() refuses
@@ -572,6 +577,16 @@ class SuwayomiRuntime:
         return self._process is not None and self._process.returncode is None
 
     @property
+    def updating(self) -> bool:
+        return self._installing or self._switch_lock.locked()
+
+    def update_failed_before(self, tag: str) -> bool:
+        """True when ``tag`` or a newer release failed its health check here."""
+
+        failed = (self.installed() or {}).get("failed_update")
+        return bool(failed) and release_order(tag) <= release_order(str(failed))
+
+    @property
     def last_update_check_at(self) -> str | None:
         return self._last_update_check_at
 
@@ -657,6 +672,17 @@ class SuwayomiRuntime:
         response.raise_for_status()
         return select_release_assets(response.json())
 
+    @contextlib.asynccontextmanager
+    async def _switching(self) -> AsyncIterator[None]:
+        """Keep every other start, update and rollback out of the engine's files."""
+
+        async with self._switch_lock:
+            if self._catalogue_cleanup:
+                raise SuwayomiRuntimeBusy(
+                    "Suwayomi catalogue cleanup is using the database"
+                )
+            yield
+
     async def install(
         self, *, start: bool = True, channel: str = "pinned"
     ) -> dict[str, Any]:
@@ -680,12 +706,12 @@ class SuwayomiRuntime:
             self.server_dir.mkdir(parents=True, exist_ok=True)
             pinned = self._pinned_assets() if channel == "pinned" else None
             assets = pinned or await self._latest_assets()
-            current = self.installed()
-            if current and current.get("pending_update", {}).get("attempted"):
-                if self.running:
-                    await self.stop()
-                await asyncio.to_thread(self._rollback_update, current)
+            async with self._switching():
                 current = self.installed()
+                if current and current.get("pending_update", {}).get("attempted"):
+                    await self._stop_process()
+                    await asyncio.to_thread(self._rollback_update, current)
+                    current = self.installed()
             keeps_newer = bool(
                 pinned
                 and current
@@ -749,51 +775,58 @@ class SuwayomiRuntime:
             fsync_directory(self.server_dir)
 
             self._install_progress = "Switching to the new server"
-            was_running = self.running
-            if was_running:
-                await self.stop()
-            # A new JAR can migrate the engine database before its health probe
-            # succeeds. Snapshot the stopped engine's entire home, not just its
-            # binary, so rollback never pairs an old JAR with a new schema.
-            rollback = self.root / f".rollback-home-{uuid.uuid4().hex}"
-            try:
-                await asyncio.to_thread(self._snapshot_home, rollback)
-            except BaseException:
-                if was_running:
-                    await self.start()
-                raise
-            state = {
-                "tag": assets.tag,
-                "jar": assets.jar_name,
-                "sha256": expected,
-                "size": received,
-                "published_at": assets.published_at,
-                "installed_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "previous": current.get("jar") if current else None,
-                "health_verified": False,
-                "pending_update": {
-                    "previous_state": {
-                        key: value for key, value in current.items() if key != "path"
-                    }
-                    if current
-                    else None,
-                    "backup": rollback.name,
-                    "failed_home": f".failed-update-{uuid.uuid4().hex}",
-                    "attempted": False,
-                    "was_running": was_running,
-                },
-            }
-            try:
-                self._write_state(state)
-            except Exception:
-                await asyncio.to_thread(self._rollback_update, state)
-                if was_running:
-                    await self._start_process()
-                raise
-            self._last_error = None
-            self._consecutive_crashes = 0
-            if start or was_running:
-                await self._activate_update(state)
+            async with self._switching():
+                stops = self._stop_requests
+                current = self.installed()
+                # A server waiting out a crash is meant to run too, and its
+                # supervisor must not bring it back during the copy.
+                was_running = self.running or self._supervised
+                await self._stop_process()
+                # A new JAR can migrate the engine database before its health probe
+                # succeeds. Snapshot the stopped engine's entire home, not just its
+                # binary, so rollback never pairs an old JAR with a new schema.
+                rollback = self.root / f".rollback-home-{uuid.uuid4().hex}"
+                try:
+                    await asyncio.to_thread(self._snapshot_home, rollback)
+                except BaseException:
+                    if was_running and self._stop_requests == stops:
+                        await self._start_process()
+                    raise
+                state = {
+                    "tag": assets.tag,
+                    "jar": assets.jar_name,
+                    "sha256": expected,
+                    "size": received,
+                    "published_at": assets.published_at,
+                    "installed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "previous": current.get("jar") if current else None,
+                    "health_verified": False,
+                    "pending_update": {
+                        "previous_state": {
+                            key: value
+                            for key, value in current.items()
+                            if key != "path"
+                        }
+                        if current
+                        else None,
+                        "backup": rollback.name,
+                        "failed_home": f".failed-update-{uuid.uuid4().hex}",
+                        "attempted": False,
+                        "was_running": was_running,
+                    },
+                }
+                try:
+                    self._write_state(state)
+                except Exception:
+                    await asyncio.to_thread(self._rollback_update, state)
+                    if was_running and self._stop_requests == stops:
+                        await self._start_process()
+                    raise
+                self._last_error = None
+                self._consecutive_crashes = 0
+                # Stopped meanwhile: the next start runs the health check.
+                if (start or was_running) and self._stop_requests == stops:
+                    await self._activate_update(state)
             return {**self.status(), "updated": True}
         except httpx.HTTPError as exc:
             self._last_error = f"Download failed: {type(exc).__name__}: {exc}"[:300]
@@ -839,6 +872,13 @@ class SuwayomiRuntime:
             raise SuwayomiRuntimeError(
                 "Insufficient space for engine rollback snapshot"
             )
+        try:
+            self._copy_home(destination)
+        except BaseException:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
+
+    def _copy_home(self, destination: Path) -> None:
         if self.home.exists():
             shutil.copytree(self.home, destination, symlinks=True)
         else:
@@ -892,13 +932,34 @@ class SuwayomiRuntime:
         else:
             self.state_path.unlink(missing_ok=True)
             fsync_directory(self.server_dir)
+        self._remove_leftovers(previous)
+
+    def _remove_leftovers(self, state: dict[str, Any] | None) -> None:
+        """Delete the JARs and engine homes that ``state`` cannot return to."""
+
+        jars = {str((state or {}).get(key) or "") for key in ("jar", "previous")}
+        self._prune_jars(keep=jars)
+        backups = set()
+        while state:
+            pending = state.get("pending_update") or {}
+            backups.add(pending.get("backup"))
+            state = pending.get("previous_state")
+        for pattern in (".rollback-home-*", ".failed-update-*"):
+            for path in self.root.glob(pattern):
+                if path.name not in backups and not path.is_symlink():
+                    shutil.rmtree(path, ignore_errors=True)
 
     async def _activate_update(self, state: dict[str, Any]) -> None:
-        state["pending_update"]["attempted"] = True
+        pending = state["pending_update"]
+        pending["attempted"] = True
+        stops = self._stop_requests
         try:
             self._write_state(state)
             await self._start_process()
             if not await self.wait_ready(timeout=180):
+                if self._stop_requests == stops and pending.get("previous_state"):
+                    # Automatic updates do not try this release again.
+                    pending["previous_state"]["failed_update"] = state["tag"]
                 raise SuwayomiRuntimeError(
                     "Updated Suwayomi failed its readiness check"
                 )
@@ -910,9 +971,13 @@ class SuwayomiRuntime:
             stable["health_verified"] = True
             self._write_state(stable)
         except (Exception, asyncio.CancelledError) as exc:
-            await self.stop()
+            await self._stop_process()
             await asyncio.to_thread(self._rollback_update, state)
-            if state["pending_update"].get("was_running") and self.installed():
+            if (
+                pending.get("was_running")
+                and self.installed()
+                and self._stop_requests == stops
+            ):
                 await self._start_process()
                 await self.wait_ready(timeout=180)
             self._last_error = (
@@ -921,12 +986,8 @@ class SuwayomiRuntime:
             if isinstance(exc, asyncio.CancelledError):
                 raise
             raise SuwayomiRuntimeError(self._last_error) from exc
-        # Retire only our private snapshot, after the healthy state is durable.
-        backup = self.root / state["pending_update"]["backup"]
-        if backup.is_dir() and not backup.is_symlink():
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(shutil.rmtree, backup)
-        self._prune_jars(keep={str(state["jar"]), str(state.get("previous") or "")})
+        # Retire our private snapshot only after the healthy state is durable.
+        await asyncio.to_thread(self._remove_leftovers, stable)
 
     def _prune_jars(self, *, keep: set[str]) -> None:
         for path in self.server_dir.glob("*.jar"):
@@ -956,30 +1017,33 @@ class SuwayomiRuntime:
     async def start(self) -> dict[str, Any]:
         self._operator_stopped = False
         self._last_used = time.monotonic()
-        state = self.installed()
-        if not self.running and state and state.get("pending_update"):
-            if state["pending_update"].get("attempted"):
-                await asyncio.to_thread(self._rollback_update, state)
-            else:
-                await self._activate_update(state)
-                return self.status()
-        return await self._start_process()
+        async with self._switching():
+            state = self.installed()
+            if not self.running and state and state.get("pending_update"):
+                if state["pending_update"].get("attempted"):
+                    await asyncio.to_thread(self._rollback_update, state)
+                else:
+                    await self._activate_update(state)
+                    return self.status()
+            return await self._start_process()
+
+    @property
+    def _supervised(self) -> bool:
+        return self._supervisor is not None and not self._supervisor.done()
 
     async def _start_process(self) -> dict[str, Any]:
         async with self._lock:
-            if self._catalogue_cleanup:
-                raise SuwayomiRuntimeBusy(
-                    "Suwayomi catalogue cleanup is using the database"
-                )
             if self.running:
                 return self.status()
             self._stopping = False
             self._consecutive_crashes = 0
             await self._spawn()
-            if self._supervisor is None or self._supervisor.done():
-                self._supervisor = asyncio.create_task(
-                    self._supervise(), name="tankarr-suwayomi-supervisor"
-                )
+            if self._supervised:
+                # It is waiting out a crash and would start a second process.
+                self._supervisor.cancel()
+            self._supervisor = asyncio.create_task(
+                self._supervise(), name="tankarr-suwayomi-supervisor"
+            )
         return self.status()
 
     @property
@@ -1116,20 +1180,29 @@ class SuwayomiRuntime:
             await self._sleep(
                 min(5.0 * 2 ** (attempt - 1), RESTART_BACKOFF_CAP_SECONDS)
             )
-            if self._stopping:
-                return False
-            try:
-                await self._spawn()
-                return True
-            except Exception as exc:  # noqa: BLE001 - keep supervising
-                self._consecutive_crashes += 1
-                self._last_error = f"Restart failed: {type(exc).__name__}: {exc}"
-                logger.error(self._last_error)
+            async with self._lock:
+                if self._stopping:
+                    return False
+                if self._catalogue_cleanup:
+                    continue
+                try:
+                    await self._spawn()
+                    return True
+                except Exception as exc:  # noqa: BLE001 - keep supervising
+                    self._consecutive_crashes += 1
+                    self._last_error = f"Restart failed: {type(exc).__name__}: {exc}"
+                    logger.error(self._last_error)
 
     async def stop(self, *, operator: bool = False) -> dict[str, Any]:
+        """Stop the server now; an update in progress does not start it again."""
+
+        self._stop_requests += 1
+        if operator:
+            self._operator_stopped = True
+        return await self._stop_process()
+
+    async def _stop_process(self) -> dict[str, Any]:
         async with self._lock:
-            if operator:
-                self._operator_stopped = True
             self._stopping = True
             process = self._process
             was_running = process is not None and process.returncode is None
@@ -1144,6 +1217,8 @@ class SuwayomiRuntime:
                     await process.wait()
             supervisor = self._supervisor
             if supervisor is not None and not supervisor.done():
+                if not was_running:
+                    supervisor.cancel()  # it is waiting out a crash
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(supervisor, 5.0)
             self._supervisor = None
@@ -1185,11 +1260,19 @@ class SuwayomiRuntime:
         Nested and overlapping calls share one process. The idle loop will
         not stop it while the count is above zero. Status reads do not call
         this, so a stopped server stays stopped until real work needs it.
+
+        While an update replaces the server, callers wait for its outcome;
+        ``start=False`` is deferred instead.
         """
 
         async with self._use_lock:
             self._users += 1
         try:
+            if start:
+                async with self._switch_lock:
+                    pass
+            elif self._switch_lock.locked():
+                raise SuwayomiDeferred("Suwayomi is being updated")
             if not self.running:
                 if not start or (automatic and self._within_minimum_off()):
                     raise SuwayomiDeferred(
@@ -1218,6 +1301,8 @@ class SuwayomiRuntime:
             return False
         async with self._use_lock:
             if self._users > 0 or not self.running or self._catalogue_cleanup:
+                return False
+            if self._switch_lock.locked():
                 return False
             limit = self.idle_shutdown_minutes * 60
             if time.monotonic() - self._last_used < limit:
@@ -1254,7 +1339,7 @@ class SuwayomiRuntime:
         while time.monotonic() < deadline:
             if not self.running:
                 return False
-            if await self._probe():
+            if await self._probe() and self.running:
                 self._ready = True
                 self._consecutive_crashes = 0
                 return True
