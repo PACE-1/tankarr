@@ -745,8 +745,11 @@ def test_mujina_decimal_chapters_and_catalogue_books_stay_exact():
     unassigned = {s["chapter"]: s for s in rendered["unassigned_chapters"]}
     assert "7.2" in unassigned and unassigned["7.2"]["downloaded"] is True
     assert "8.3" in unassigned and unassigned["8.3"]["downloaded"] is True
-    assert "8.4" in unassigned and unassigned["8.4"]["catalogue_only"] is True
-    assert "9.1" in unassigned and unassigned["9.1"]["catalogue_only"] is True
+    # Published by VIZ and in no file: missing chapters, not suggestions.
+    for label in ("8.4", "8.5", "8.6", "9.1"):
+        assert unassigned[label]["evidence"] == "official_tracker"
+        assert unassigned[label]["missing"] is True
+        assert not unassigned[label].get("catalogue_only")
     assert unassigned["9.1"]["searchable"] is True
 
 
@@ -800,5 +803,6 @@ def test_one_piece_ongoing_tracks_chapters_beyond_exact_map_up_to_1202():
     unassigned = {s["chapter"]: s for s in rendered["unassigned_chapters"]}
     for missing_ch in ("1197", "1198", "1199", "1200", "1201", "1202"):
         assert missing_ch in unassigned
-        assert unassigned[missing_ch]["catalogue_only"] is True
+        assert unassigned[missing_ch]["missing"] is True
+        assert not unassigned[missing_ch].get("catalogue_only")
         assert unassigned[missing_ch]["searchable"] is True

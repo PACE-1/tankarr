@@ -3982,6 +3982,17 @@ class Database:
                 WHERE wanted_volume.manga_id = m.id
                   AND wanted_volume.state = 'monitored'
             )
+            OR (
+                -- Chapters the publisher released and no source lists yet.
+                m.monitor_mode = 'future'
+                AND EXISTS (
+                    SELECT 1 FROM series_metadata official
+                    WHERE official.manga_id = m.id
+                      AND json_array_length(
+                          official.data_json, '$.official_uncollected_chapters'
+                      ) > 0
+                )
+            )
         """
 
         with self.connect() as connection:
