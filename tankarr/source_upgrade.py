@@ -54,4 +54,51 @@ def preferred_source_upgrades(chapters, ranking, hosts=frozenset()):
             ranking.upgrade_key(r, hosts) for r in owned
         ):
             result.append(candidate)
-    return result[:MAX_UPGRADES_PER_SERIES]
+    return result
+
+
+def series_upgrade_candidates(database, settings, manga):
+    """Every upgrade this series should get now, before the per-pass limit."""
+
+    from tankarr.series_summary import automatic_updates_paused
+    from tankarr.source_ranking import (
+        beyond_chapter_limit,
+        completed_chapter_limit,
+        official_hosts,
+        release_source_keys,
+    )
+
+    if (
+        not settings.source_upgrade_enabled
+        or automatic_updates_paused(manga)
+        or not manga.get("monitored")
+    ):
+        return []
+    manga_id = str(manga["id"])
+    language = str(manga.get("preferred_language") or "")
+    metadata = (database.get_series_metadata(manga_id) or {}).get("data") or {}
+    # An official release that already failed here, or that comes from
+    # a source Tankarr no longer trusts, is not an upgrade: replacing
+    # a file that works with one that cannot be fetched only costs a
+    # failed download every cycle.
+    blocked = database.blocked_releases(manga_id)
+    demoted = database.demoted_sources(manga_id)
+    frontier = completed_chapter_limit(
+        status=str(manga.get("status") or ""), metadata=metadata
+    )
+    return [
+        release
+        for release in preferred_source_upgrades(
+            [
+                {
+                    **release,
+                    "blocked": str(release["id"]) in blocked
+                    or bool(set(release_source_keys(release)) & demoted),
+                }
+                for release in database.list_chapters(manga_id, language)
+            ],
+            settings.source_ranking,
+            official_hosts(metadata.get("official_links"), language=language),
+        )
+        if not beyond_chapter_limit(release, frontier)
+    ]

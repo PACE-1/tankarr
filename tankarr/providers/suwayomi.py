@@ -27,7 +27,7 @@ from tankarr.providers.base import (
     ProviderUnavailableError,
     SearchDiagnostic,
 )
-from tankarr.source_circuit import circuit_delay_seconds, http_overload
+from tankarr.source_circuit import circuit_delay_seconds, http_overload, source_outage
 from tankarr.source_numbering import renumber_from_titles
 from tankarr.unit_strategy import whole_book_number
 
@@ -267,7 +267,9 @@ class SuwayomiProvider(Provider):
         """Create Suwayomi's simple-login cookie after an API 401."""
 
         if self._credentials is None:
-            raise ProviderRequestError("Suwayomi requires authentication")
+            raise ProviderRequestError(
+                "Suwayomi requires authentication", transient=True
+            )
         async with self._login_lock:
             # Another concurrent request already refreshed the shared cookie.
             if self._session_generation != failed_generation:
@@ -289,7 +291,8 @@ class SuwayomiProvider(Provider):
                 response = exc.response
             if response.status_code not in {302, 303}:
                 raise ProviderRequestError(
-                    "Suwayomi rejected the configured username or password"
+                    "Suwayomi rejected the configured username or password",
+                    transient=True,
                 )
             self._session_generation += 1
 
@@ -422,7 +425,8 @@ class SuwayomiProvider(Provider):
                     f"Suwayomi source is rate limited: {messages}"
                 )
             raise ProviderRequestError(
-                f"Suwayomi GraphQL request failed: {messages or 'missing data'}"
+                f"Suwayomi GraphQL request failed: {messages or 'missing data'}",
+                transient=source_outage(messages),
             )
         return data
 

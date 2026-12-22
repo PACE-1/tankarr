@@ -4883,6 +4883,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         alerts: list[dict[str, Any]] = []
         dismissed = database.dismissed_alerts()
+        fault = service.local_fault()
+        if fault:
+            alerts.append(
+                {
+                    "level": "danger",
+                    "key": "local_fault",
+                    "title": "Downloads wait for a fault on this host",
+                    "detail": (
+                        f"{fault['detail']}. Queued downloads are kept and start "
+                        "again by themselves once this is fixed."
+                    ),
+                    "href": "#/activity",
+                    # A new outage shows again after an earlier one was dismissed.
+                    "signature": f"{fault['since']}",
+                }
+            )
         # An individual source failure feeds ranking and retries. Only a
         # persistent outage of every source for work still Wanted is actionable.
         sources = (

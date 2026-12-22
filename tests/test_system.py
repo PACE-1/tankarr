@@ -129,3 +129,45 @@ def test_source_alert_requires_every_source_down_over_a_day_and_series_still_wan
         assert len(wait_for(1)) == 1
         database.record_release_source_result("origin-id", "alternate", "two")
         assert wait_for(0) == []  # Recovery clears the alert on the next snapshot.
+
+
+def test_a_local_fault_is_a_system_alert_until_it_clears(tmp_path: Path, monkeypatch):
+    from tankarr import app as app_module
+
+    monkeypatch.setattr(app_module, "STATUS_SNAPSHOT_SECONDS", 0.05)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+
+        def alert():
+            response = client.get("/api/system/status")
+            assert response.status_code == 200
+            return next(
+                (a for a in response.json()["alerts"] if a["key"] == "local_fault"),
+                None,
+            )
+
+        def eventually(check):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if check(alert()):
+                    return True
+                time.sleep(0.02)
+            return False
+
+        assert alert() is None
+        app.state.service.note_local_fault(OSError(28, "No space left on device"))
+        assert eventually(
+            lambda item: (
+                item
+                and item["level"] == "danger"
+                and "No space left on device" in item["detail"]
+            )
+        )
+        app.state.service.clear_local_fault()
+        assert eventually(lambda item: item is None)

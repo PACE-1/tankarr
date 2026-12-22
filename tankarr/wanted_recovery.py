@@ -329,7 +329,8 @@ def pick_chapter_release(
     candidates: list[tuple[tuple[int, ...], dict[str, Any]]] = []
     reviewed = 0
     for release in results:
-        if release.get("download"):
+        job = release.get("download")
+        if job and not job.get("retryable"):
             continue  # already grabbed or being grabbed
         if release.get("blocklisted"):
             continue  # failed before; only the operator grabs it again

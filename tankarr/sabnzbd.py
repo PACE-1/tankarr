@@ -23,6 +23,10 @@ class SABnzbdError(RuntimeError):
     pass
 
 
+class SABnzbdNoJobId(SABnzbdError):
+    """SABnzbd took the NZB but did not say under which id."""
+
+
 def nzb_pseudo_hash(guid: str) -> str:
     """A stable 40-hex id for an NZB release (the job table keys on it)."""
 
@@ -116,7 +120,7 @@ class SABnzbdClient:
         )
         ids = payload.get("nzo_ids") or []
         if not ids:
-            raise SABnzbdError("SABnzbd accepted the NZB but returned no job id")
+            raise SABnzbdNoJobId("SABnzbd accepted the NZB but returned no job id")
         return str(ids[0])
 
     async def job_state(self, nzo_id: str) -> dict[str, Any] | None:

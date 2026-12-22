@@ -162,9 +162,19 @@ class FakeService:
         self.download_dir = download_dir
         self.komga_refreshes: list[str] = []
         self.reranked_series: list[str] = []
+        self.fault = None
 
     def assert_mutations_allowed(self):
         return None
+
+    def local_fault(self):
+        return self.fault
+
+    def note_local_fault(self, exc):
+        self.fault = {"paused": True, "detail": str(exc)}
+
+    def clear_local_fault(self):
+        self.fault = None
 
     async def refresh_komga_library(self, *, reason: str):
         self.komga_refreshes.append(reason)
@@ -682,6 +692,7 @@ async def test_remove_when_seeded_waits_for_qbittorrent_to_pause_the_torrent(
 @pytest.mark.asyncio
 async def test_externally_removed_torrent_fails_the_job_without_regrab(tmp_path: Path):
     database, qbit, manager, job = _seeded_manager(tmp_path, "seed")
+    database.update_torrent_download(job["id"], qbit_state="downloading")
     qbit.current = None
     await manager.poll_once()
     stored = database.get_torrent_download(job["id"])
@@ -1880,11 +1891,9 @@ async def test_a_magnet_without_metadata_is_abandoned_after_the_timeout(tmp_path
     database.initialize()
     seed(database)
     job = database.create_torrent_download("kamui", release())
-    with database.connect() as connection:
-        connection.execute(
-            "UPDATE torrent_download SET created_at = ? WHERE id = ?",
-            ("2026-01-01T00:00:00+00:00", job["id"]),
-        )
+    database.update_torrent_download(
+        job["id"], metadata_since="2026-01-01T00:00:00+00:00"
+    )
     qbit = FakeQBitTorrent(tmp_path / "download")
     qbit.current = {
         "hash": job["info_hash"],

@@ -1768,6 +1768,8 @@ async def test_post_replace_fsync_failure_requeues_and_recovers_without_download
         retry_provider,  # type: ignore[arg-type]
         komga,  # type: ignore[arg-type]
     )
+    assert paused["next_retry_at"] > 0
+    database.update_job(job["id"], next_retry_at=0)
     await restarted.process_download_job(job["id"])
 
     completed = database.get_job(job["id"])
@@ -1823,6 +1825,8 @@ async def test_ambiguous_post_install_db_mark_requeues_hash_verified_job(
         provider,  # type: ignore[arg-type]
         RecordingKomga(),  # type: ignore[arg-type]
     )
+    assert paused["next_retry_at"] > 0
+    database.update_job(job["id"], next_retry_at=0)
     await restarted.process_download_job(job["id"])
 
     assert provider.calls == 0

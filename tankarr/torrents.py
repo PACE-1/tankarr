@@ -14,6 +14,13 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from tankarr.database import Database, local_release_identity
+from tankarr.failures import (
+    LOCAL,
+    SERVICE,
+    failure_scope,
+    pauses_downloads,
+    sabnzbd_local_fault,
+)
 from tankarr.importer import (
     LanguageReviewRequired,
     LibraryImporter,
@@ -26,10 +33,11 @@ from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.redaction import redact_secrets
 from tankarr.release_kind import classify_release
-from tankarr.sabnzbd import SABnzbdError
+from tankarr.sabnzbd import SABnzbdError, SABnzbdNoJobId
 from tankarr.search_memo import current_memo
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
+from tankarr.source_circuit import source_outage
 from tankarr.torrent_sources import ADOPTED_PROVIDER, TORRENT_IMPORT_PROVIDERS
 from tankarr.torrent_utils import cap_per_protocol, release_number_hints
 
@@ -66,6 +74,38 @@ DISCOVERY_SERIES_ID = "__add_new__"
 
 
 logger = logging.getLogger(__name__)
+
+
+class ForeignTorrentError(QBitTorrentError):
+    """The client holds this torrent for somebody else."""
+
+
+def _handover_scope(exc: Exception) -> str:
+    """Whose fault a release that never reached its client is.
+
+    An unreachable client or indexer is no verdict on the release. A reference
+    whose hash or address does not match, and a torrent the user keeps
+    elsewhere, are.
+    """
+
+    if isinstance(exc, (ValueError, ForeignTorrentError)):
+        return ""
+    return LOCAL if failure_scope(exc) == LOCAL else SERVICE
+
+
+def _handover_unknown(exc: Exception) -> bool:
+    """SABnzbd may have taken the NZB although its answer never arrived.
+
+    Another try could download it twice, so that is left to the operator.
+    """
+
+    cause = exc.__context__
+    return isinstance(exc, SABnzbdNoJobId) or (
+        isinstance(cause, httpx.TransportError)
+        and not isinstance(
+            cause, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+        )
+    )
 
 
 class TorrentManager:
@@ -333,13 +373,14 @@ class TorrentManager:
     def _metadata_timed_out(self, job: dict[str, Any], current: dict[str, Any]) -> bool:
         if str(current.get("state") or "").casefold() not in METADATA_QBIT_STATES:
             return False
-        raw = str(job.get("created_at") or "")
-        try:
-            started = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except ValueError:
+        if not job.get("metadata_since"):
+            # A magnet can wait in qBittorrent's queue for hours before it
+            # asks any peer: only the time spent asking counts.
+            self.database.update_torrent_download(
+                job["id"], metadata_since=datetime.now(UTC).isoformat()
+            )
             return False
-        if started.tzinfo is None:
-            started = started.replace(tzinfo=UTC)
+        started = datetime.fromisoformat(str(job["metadata_since"]))
         minutes = int(
             getattr(self.settings, "torrent_metadata_timeout_minutes", 30) or 30
         )
@@ -1006,6 +1047,9 @@ class TorrentManager:
                     job["id"],
                     status="failed",
                     message=redact_secrets(f"{type(exc).__name__}: {exc}"),
+                    failure_scope=""
+                    if _handover_unknown(exc)
+                    else _handover_scope(exc),
                 )
                 raise
         try:
@@ -1015,7 +1059,7 @@ class TorrentManager:
                 and str(current.get("category") or "")
                 != self.settings.qbittorrent_category
             ):
-                raise QBitTorrentError(
+                raise ForeignTorrentError(
                     "The same torrent already exists outside Tankarr's qBittorrent category"
                 )
             if current is None:
@@ -1027,14 +1071,20 @@ class TorrentManager:
                 job["id"],
                 status="failed",
                 message=redact_secrets(f"{type(exc).__name__}: {exc}"),
+                failure_scope=_handover_scope(exc),
             )
             raise
+
+    def _imports_held(self) -> bool:
+        return bool((self.service.local_fault() or {}).get("paused"))
 
     async def poll_once(self) -> dict[str, int]:
         async with self._operation_lock:
             checked = 0
             imported = 0
             unreachable: httpx.HTTPError | None = None
+            # A full disk or a missing library fails every import alike.
+            auto_import = self.settings.torrent_auto_import and not self._imports_held()
             # Apply the current per-file rules to unfinished legacy decisions.
             # The recycle sweep retries every payload retirement that did not
             # finish, including refusals under the delete completed actions.
@@ -1062,7 +1112,7 @@ class TorrentManager:
                         if (
                             updated is not None
                             and updated["status"] == "completed"
-                            and self.settings.torrent_auto_import
+                            and auto_import
                         ):
                             result = await self._import(
                                 updated, {}, confirm_language=False
@@ -1074,7 +1124,7 @@ class TorrentManager:
                         if (
                             updated is not None
                             and updated["status"] == "completed"
-                            and self.settings.torrent_auto_import
+                            and auto_import
                             and self.sabnzbd is not None
                             and self.sabnzbd.import_ready
                         ):
@@ -1095,6 +1145,14 @@ class TorrentManager:
                     if current is None:
                         # Deleted by hand in qBittorrent: the job fails and is not
                         # re-grabbed automatically; Retry re-adds the same release.
+                        if not job.get("qbit_state"):
+                            self.database.update_torrent_download(
+                                job["id"],
+                                status="failed",
+                                message="Interrupted before qBittorrent received it",
+                                failure_scope=LOCAL,
+                            )
+                            continue
                         self.database.update_torrent_download(
                             job["id"],
                             status="failed",
@@ -1110,7 +1168,7 @@ class TorrentManager:
                         continue
                     if (
                         updated["status"] == "completed"
-                        and self.settings.torrent_auto_import
+                        and auto_import
                         and self.qbittorrent.import_ready
                     ):
                         result = await self._import(
@@ -1205,7 +1263,16 @@ class TorrentManager:
                 job_id,
                 status="failed",
                 message=redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
+                failure_scope=self._transfer_scope(exc),
             )
+
+    def _transfer_scope(self, exc: Exception) -> str:
+        """``local`` or ``service`` when another try may work, else empty."""
+
+        if pauses_downloads(exc):
+            self.service.note_local_fault(exc)
+        scope = SERVICE if source_outage(str(exc)) else failure_scope(exc)
+        return scope if scope in {LOCAL, SERVICE} else ""
 
     async def _poll_direct(self, job: dict[str, Any]) -> dict[str, Any] | None:
         """Keep a direct job moving: restart what a restart interrupted."""
@@ -1220,6 +1287,7 @@ class TorrentManager:
                         job_id,
                         status="failed",
                         message="Internet Archive is disabled in Settings",
+                        failure_scope=LOCAL,
                     )
                 self._start_direct_download(self.database.get_torrent_download(job_id))
             return None
@@ -1230,6 +1298,7 @@ class TorrentManager:
                     job_id,
                     status="failed",
                     message="The downloaded file is gone; Retry fetches it again",
+                    failure_scope=LOCAL,
                 )
             return job
         return None
@@ -1249,7 +1318,10 @@ class TorrentManager:
     async def _poll_usenet(self, job: dict[str, Any]) -> dict[str, Any] | None:
         if self.sabnzbd is None or not self.sabnzbd.configured:
             return self.database.update_torrent_download(
-                job["id"], status="failed", message="SABnzbd is not configured"
+                job["id"],
+                status="failed",
+                message="SABnzbd is not configured",
+                failure_scope=LOCAL,
             )
         nzo_id = str(job.get("client_id") or "")
         state = await self.sabnzbd.job_state(nzo_id) if nzo_id else None
@@ -1292,6 +1364,7 @@ class TorrentManager:
         self._assert_managed_category(job, state, usenet=True)
         raw_status = str(state.get("status") or "").strip()
         normalized = raw_status.casefold()
+        local = False
         if state.get("where") == "queue":
             try:
                 progress = max(
@@ -1322,7 +1395,8 @@ class TorrentManager:
                     f"SABnzbd: {state.get('fail_message') or 'download failed'}"
                 )[:300],
             )
-            if job.get("status") != "failed":
+            local = sabnzbd_local_fault(message)
+            if job.get("status") != "failed" and not local:
                 # Missing articles or a failed unpack stay missing when the
                 # same NZB is fetched again, from this indexer or another.
                 self.database.block_failed_release(job, message)
@@ -1338,6 +1412,7 @@ class TorrentManager:
             progress=progress,
             qbit_state=raw_status[:100] or None,
             message=message,
+            failure_scope=LOCAL if local else "",
         )
         updated["_state"] = state
         return updated
@@ -1372,6 +1447,8 @@ class TorrentManager:
             progress=progress,
             qbit_state=qbit_state,
             message=message,
+            # qBittorrent stops with these states when its storage fails.
+            failure_scope=LOCAL,
         )
 
     async def contents(self, download_id: int) -> dict[str, Any]:
@@ -1556,6 +1633,7 @@ class TorrentManager:
                     job["id"],
                     status="failed",
                     message="The downloaded file is gone; Retry fetches it again",
+                    failure_scope=LOCAL,
                 )
         elif str(job.get("protocol") or "torrent") == "usenet":
             content = self.sabnzbd.local_content_path(current)
@@ -1636,12 +1714,19 @@ class TorrentManager:
                 job, content, f"No useful books could be imported: {exc}"
             )
         except Exception as exc:
+            held = pauses_downloads(exc)
             self.database.update_torrent_download(
                 job["id"],
-                status="failed",
-                message=redact_secrets(f"{type(exc).__name__}: {exc}"),
+                # The download itself is fine: import it once this host is.
+                status="completed" if held else "failed",
+                message=redact_secrets(
+                    f"{'Waiting for this host: ' if held else ''}"
+                    f"{type(exc).__name__}: {exc}"
+                ),
+                failure_scope=self._transfer_scope(exc),
             )
             raise
+        self.service.clear_local_fault()
         imported_books = int(result["books"])
         already_owned = int(result.get("already_owned") or 0)
         if imported_books:

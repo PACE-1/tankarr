@@ -83,17 +83,19 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 | none | `queued` | `create_job` DB:7663. An active job for the same release is returned instead. A blocked release needs `force` |
 | `queued` | `running` | `claim_queued_job` DB:7809, one transaction. Does nothing while a retry deadline or source cooldown is in the future |
 | `queued` | deleted | At claim: no longer allowed, volumes-only policy, unresolved numbering, or another release of the slot is active (DB:7859-7910). Also re-ranking (S:3142) and `mark_chapter_downloaded` for the same slot (DB:7159) |
-| `queued` | `failed` | Path cannot be verified or planned (S:9006, S:9025) |
+| `queued` | `failed` | Path cannot be verified or planned (S:9006, S:9025); `failure_scope` is `review` |
 | `running` | `downloading` | Page progress (S:9086) |
 | `downloading` | `packaging`, then `importing` | S:9156, S:9170 |
 | `running` | `importing` | Planned file already exists and matches its stored hash (S:8878) |
 | `importing` | `completed` | S:9214, or S:9395 after recovery |
-| active | `queued` | Changes blocked (S:9230); file already published (S:9267); temporary source error, at most 3 times after 30, 60 and 120 s, pages kept (S:9277); restart (DB:1523) |
-| active | `failed` | Everything else (S:9314). `failure_scope` is `service` or `release` |
+| active | `queued` | Changes blocked (S:9230); local fault (see below); temporary source error, at most 3 times after 30, 60 and 120 s, pages kept (S:9277); restart (DB:1523) |
+| active | `failed` | Everything else (S:9314). `failure_scope` is `service`, `release` or `review` |
 | `failed` | `queued` | `retry_job` DB:8062; also removes the release block |
 | `queued`, `running`, `downloading`, `packaging` | deleted | `DownloadWorker.remove`, then `cancel_job` DB:9361. Refused during `importing` |
 
-After `failed`, the worker calls `failover_failed_release` (S:3447). A `release` failure blocks that release and queues the next one. A `service` failure only counts against the source.
+After `failed`, the worker calls `failover_failed_release` (S:3447). A `release` failure blocks that release and queues the next one. A `service` failure only counts against the source. A `review` failure does neither: `create_job` refuses that release until an operator retries or forces it.
+
+`failures.py` decides whose fault an exception is. A local fault that every download would meet (`pauses_downloads`: full disk, missing library, unusable database) requeues the job, and `note_local_fault` holds the worker and the torrent imports for 60 s, doubling to 15 minutes. Any other local fault, and any error after publishing, backs off through `next_retry_at` and becomes `review` at the fifth failure. The pause is kept in memory, so a restart retries at once.
 
 ## 4. State and locks
 
@@ -139,6 +141,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 
 | Rule | Enforced at | Test |
 |---|---|---|
+| A replaced download is hash-checked and moved to the recycle bin | `_retire_superseded_download_locked` | `test_download_replacement.py` |
 | The new file is published before the old one is retired | S:8765-8769 | `test_download_replacement.py:37`, `:69` |
 | The manifest is durable before the first move | S:7614 | `test_deletion.py:958`, `:1003` |
 | After a database commit, files are never rolled back | S:7694 | `test_deletion.py:1136` |
@@ -157,7 +160,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 - `_locked` means "the caller holds the lock". `_reconcile_release_units` and `_relabel_reclassified_books` need it too, but have no suffix.
 - `_replacement_receipt_path(organize=True)` can move a file.
 - `_rerank_queued_jobs_locked` also cancels jobs. `mark_chapter_downloaded` also deletes queued jobs of the slot, even when only a hash changed.
-- `create_manual_download_job` is also used by the automatic source upgrade (`tankarr/monitor.py:1400`). Such jobs have origin `manual`, so re-ranking leaves them alone.
+- `create_manual_download_job` is also used by the automatic source upgrade (`tankarr/monitor.py:1400`). Such jobs have origin `upgrade`: re-ranking changes or cancels them (`_queued_upgrade_targets`), and leaves `manual` jobs alone.
 - `enqueue_manga_deletion` does not take the lock, on purpose.
 - `organize_library` returns a blocked report instead of raising. That report then blocks later changes.
 - `_library_root` may create or adopt the marker file on first use.
