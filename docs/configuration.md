@@ -622,6 +622,8 @@ changes Wanted or writes a bookmark.
 Settings → Reader → Chapter index shows progress and books awaiting review.
 Open a book and choose Edit index. Enter one chapter and its one-based reader
 page per line, separated by a space. Verify the page in the book before saving.
+Volume ranges use the first and last numbered chapters when available. Named
+sections such as a prologue or an afterword remain available in the index.
 The reader accepts OCR results automatically only when sequential entries from
 a contents page agree with the corresponding chapter headings. Unconfirmed
 proposals stay out of navigation until reviewed. Books with no chapters can
