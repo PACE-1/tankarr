@@ -51,6 +51,10 @@ Queueing uses this result with the numbering and candidate queries in `database.
 ## Traps
 - Pass `metadata` to `canonical_decimal_labels`, or official decimals are lost.
 - `catalogue_only` rows are searchable but never Wanted.
+- `official_chapter_labels` is the only catalogue list that opens Wanted slots
+  past the newest release: chapters the publisher released in the series'
+  language, for running or paused works followed by chapter. Counts and
+  `latest_release_chapter` never do.
 - `volume_scoped_numbering` always returns False.
 - `series_unit.py` (acquisition) and `series_form.py` (page) can disagree.
 
