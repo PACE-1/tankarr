@@ -383,7 +383,9 @@ tuned in **Settings → General**:
   at no more than 25 series (`TANKARR_WANTED_SEARCH_BUDGET`), the most overdue
   first. A series whose pass finds nothing is looked at again later and later:
   after 6 hours, 1 day, 3 days, 7 days, then 30 days. Queuing a release,
-  finding a new source or searching by hand resets that series to the start.
+  finding a new source, a chapter or book that has only now become missing, or
+  searching by hand resets that series to the start. A pass whose searches
+  failed is repeated within a day.
 
 
 ## Wanted recovery
@@ -416,9 +418,19 @@ release names exactly that volume, at most 10 grabs per cycle.
 
 The indexers are asked with care. A chapter costs at most three indexer
 searches per pass, a channel that answered "nobody has it" is not asked again
-for seven days, and a series gets at most 40 chapter searches per pass. Slots
+for seven days, and a series gets about 40 indexer searches per pass. The same
+question is never asked twice in one pass, and books are not asked for by number
+when the indexers have nothing at all under the title. Slots
 never asked come first and, within them, the newest chapters, so a long backlog
 moves forward a few chapters per pass instead of repeating the same searches.
+An indexer that Prowlarr has suspended, or that fails during the search, is
+reported and the slot is asked again; it does not count as "nobody has it"
+unless that indexer has been failing for more than a week. Prowlarr does not
+report an indexer that reached its query limit, so that case still looks empty.
+Interactive search shows how many results were left out and why: for example a
+torrent without an info hash or magnet link, or one over the result limit. The
+limit applies to torrents and Usenet separately.
+
 The indexer rungs apply only to series followed in English; for other
 languages they are recorded as unavailable.
 

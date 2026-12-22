@@ -27,6 +27,7 @@ from tankarr.monitoring import (
     FUTURE_MONITOR_MODES,
     normalize_monitor_mode,
 )
+from tankarr.search_memo import SearchMemo, current_memo, remembers_searches
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.service import (
     PRIMARY_SOURCE_FAILURE_NOTE,
@@ -141,6 +142,7 @@ class ReleaseMonitor:
         self._wanted_scheduler_task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._wanted_search_lock = asyncio.Lock()
+        self._unqueued_new: dict[str, list[str]] = {}
         self._wanted_search_task: asyncio.Task[dict[str, Any]] | None = None
         self.last_cycle_at: str | None = None
         self.last_cycle_error: str | None = None
@@ -423,12 +425,14 @@ class ReleaseMonitor:
                 checked += 1
                 message = f"TimeoutError: series refresh exceeded {timeout:g}s"
                 self._record_refresh_failure(item, message)
+                queued += await self._queue_stranded(manga_id)
                 errors.append({"manga_id": manga_id, "error": message})
                 logger.warning("Unable to refresh manga %s: %s", manga_id, message)
             except Exception as exc:  # noqa: BLE001 - one title must not stop the cycle
                 checked += 1
                 message = f"{type(exc).__name__}: {exc}"
                 self._record_refresh_failure(item, message)
+                queued += await self._queue_stranded(manga_id)
                 errors.append({"manga_id": manga_id, "error": message})
                 logger.warning("Unable to refresh manga %s: %s", manga_id, message)
         if deferred:
@@ -641,6 +645,7 @@ class ReleaseMonitor:
             return None
         return await asyncio.to_thread(apply, manga_id)
 
+    @remembers_searches
     async def search_wanted_series(
         self, manga_id: str, *, trigger: str = "add"
     ) -> dict[str, Any]:
@@ -711,12 +716,14 @@ class ReleaseMonitor:
         async with self._suwayomi_hold():
             return await self._search_wanted_holding(trigger=trigger)
 
+    @remembers_searches
     async def _search_wanted_holding(self, *, trigger: str) -> dict[str, Any]:
         from datetime import UTC, datetime
 
         from tankarr.database import utc_now
         from tankarr.search_cadence import after_pass, plan_pass
 
+        memo = current_memo() or SearchMemo()
         async with self._wanted_search_lock:
             self._last_book_hunt.clear()
             entries = await asyncio.to_thread(self.service.list_wanted)
@@ -738,12 +745,14 @@ class ReleaseMonitor:
                 states = await asyncio.to_thread(self.database.wanted_search_states)
             except Exception:  # noqa: BLE001 - cadence is an optimisation
                 states = {}
+            new_slots = await asyncio.to_thread(self._new_wanted_slots, entries, states)
             planned, skipped_not_due = plan_pass(
                 entries,
                 states,
                 now,
                 budget=int(getattr(self.settings, "wanted_search_budget", 0) or 0),
                 force=trigger != "scheduled",
+                new_slots=new_slots.keys(),
             )
             self.wanted_progress = {"processed": 0, "total": len(planned)}
             queued = 0
@@ -754,6 +763,7 @@ class ReleaseMonitor:
                 manga_id = str(entry["manga"]["id"])
                 self.wanted_current_manga_id = manga_id
                 queued_before, discovered_before = queued, discovered
+                memo.next_series()
                 try:
                     if self.release_sources is not None:
                         if entry["manga"].get("provider") not in NO_REMOTE_PROVIDERS:
@@ -806,17 +816,29 @@ class ReleaseMonitor:
                         manga_id,
                         message,
                     )
+                    if manga_id in new_slots:
+                        # Answered once, by a failure: these slots are no
+                        # longer new, so a series that always fails backs off.
+                        for slot_key in new_slots[manga_id]:
+                            self.database.record_wanted_attempt(
+                                manga_id,
+                                slot_key,
+                                channel="sources",
+                                outcome="error",
+                                detail=message[:200],
+                            )
                 finally:
                     self.wanted_progress["processed"] += 1
                     try:
                         await asyncio.to_thread(
                             self.database.save_wanted_search_state,
                             after_pass(
-                                states.get(manga_id),
+                                None if manga_id in new_slots else states.get(manga_id),
                                 manga_id,
                                 datetime.now(UTC),
                                 found=queued > queued_before,
                                 discovered=discovered > discovered_before,
+                                unanswered=memo.failed or memo.spent,
                             ),
                         )
                     except Exception:  # noqa: BLE001 - cadence is an optimisation
@@ -942,6 +964,31 @@ class ReleaseMonitor:
             except Exception:  # noqa: BLE001 - a notification never fails the pass
                 logger.debug("Decision notification failed", exc_info=True)
             return result
+
+    def _new_wanted_slots(
+        self, entries: list[dict[str, Any]], states: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """Missing slots no pass has looked at yet, of series that are waiting.
+
+        Every pass records an answer for each slot it saw, so a slot without
+        one appeared since: a new book must not wait out the month its series
+        earned by finding nothing for the old gaps.
+        """
+
+        from tankarr.wanted_recovery import slot_key_for
+
+        found: dict[str, list[str]] = {}
+        for entry in entries:
+            manga_id = str(entry["manga"]["id"])
+            if manga_id not in states:
+                continue  # never searched: already first in line
+            slots = [slot_key_for(row) for row in entry.get("chapters") or []]
+            if not slots:
+                continue
+            known = self.database.wanted_attempts(manga_id)
+            if new := [slot for slot in slots if slot not in known]:
+                found[manga_id] = new
+        return found
 
     async def audit_page_quality(self) -> dict[str, Any]:
         """Measure imported chapters, then replace the unreadable ones."""
@@ -1677,9 +1724,12 @@ class ReleaseMonitor:
                 recency = 0.0
             return (1 if asked else 0, recency)
 
+        memo = current_memo()
         for row in sorted(chapter_slots, key=sort_key)[
             : self.CHAPTER_RECOVERY_PER_SERIES
         ]:
+            if memo is not None and memo.spent:
+                break  # the rest go first in the next pass
             outcome = await self._recover_one_chapter(manga, row)
             searched += 1
             grabbed += int(outcome.get("grabbed") or 0)
@@ -2199,7 +2249,7 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Search the indexers for these books, by every title the work has."""
 
-        from tankarr.volume_hunt import hunt_volumes
+        from tankarr.volume_hunt import MAX_VOLUME_QUERIES_PER_PASS, hunt_volumes
 
         torrents = self.torrents
         # English edition publishers first (that is how the releases are
@@ -2226,22 +2276,21 @@ class ReleaseMonitor:
         hunted: dict[str, Any] = {"grabbed": [], "errors": [], "searched_volumes": []}
         # By every name the indexers use: the catalogue title, then the
         # Latin alternates, until the books are grabbed.
-        for title in self._hunt_titles(manga):
+        titles = self._hunt_titles(manga)
+        remaining = sorted(set(missing))
+        for title in titles:
             attempt = await hunt_volumes(
                 torrents,
                 manga={**manga, "title": title},
-                missing_volumes=[
-                    v
-                    for v in missing
-                    if v not in {b.get("volume") for b in hunted["grabbed"]}
-                    and str(v) not in {str(b.get("volume")) for b in hunted["grabbed"]}
-                ],
+                missing_volumes=remaining,
                 publisher=publishers,
                 single_volume=volume_count == 1,
                 volume_count=volume_count,
                 creators=creators,
+                max_book_queries=MAX_VOLUME_QUERIES_PER_PASS // len(titles),
             )
             hunted = {
+                **attempt,
                 "grabbed": [*hunted["grabbed"], *(attempt.get("grabbed") or [])],
                 "errors": [*hunted["errors"], *(attempt.get("errors") or [])],
                 "searched_volumes": sorted(
@@ -2250,14 +2299,16 @@ class ReleaseMonitor:
                         *(attempt.get("searched_volumes") or []),
                     }
                 ),
-                **{
-                    k: v
-                    for k, v in attempt.items()
-                    if k not in ("grabbed", "errors", "searched_volumes")
-                },
             }
-            grabbed_now = {str(b.get("volume")) for b in hunted["grabbed"]}
-            if all(str(v) in grabbed_now for v in missing):
+            # A pack has no single ``volume``: every book it covers is taken,
+            # or the next title grabs the same books again one by one.
+            taken = {
+                str(number)
+                for book in hunted["grabbed"]
+                for number in (book.get("volumes") or [book.get("volume")])
+            }
+            remaining = [v for v in remaining if str(v) not in taken]
+            if not remaining:
                 break
         return hunted
 
@@ -2337,6 +2388,21 @@ class ReleaseMonitor:
         result = await self._refresh_primary_source(
             manga_id, manga["preferred_language"]
         )
+        watched = (
+            was_initialized and result["monitor_mode_before"] in FUTURE_MONITOR_MODES
+        )
+        if watched:
+            # These releases are stored now, so the next refresh no longer
+            # sees them as new. Remember them until they are queued: a slow
+            # mapped source may cancel this refresh before that.
+            result["new_chapter_ids"] = self._unqueued_new[manga_id] = list(
+                dict.fromkeys(
+                    [
+                        *self._unqueued_new.get(manga_id, []),
+                        *(result.get("new_chapter_ids") or []),
+                    ]
+                )
+            )
         if self.release_sources is not None:
             mapped = await self.release_sources.refresh_mappings(
                 manga_id,
@@ -2361,8 +2427,9 @@ class ReleaseMonitor:
                 logger.info("Could not retire chapters after a range repair: %s", exc)
         result["unit_strategy"] = await self._apply_unit_strategy(manga_id)
         queued = 0
-        if was_initialized and result["monitor_mode_before"] in FUTURE_MONITOR_MODES:
+        if watched:
             queued = await self.queue_missing(manga_id, result["new_chapter_ids"])
+            self._unqueued_new.pop(manga_id, None)
         pages_counted = await self.service.backfill_page_counts(manga_id)
         self.database.record_monitor_result(manga_id)
         return {
@@ -2374,6 +2441,20 @@ class ReleaseMonitor:
             "pages_counted": pages_counted,
             "baseline": not was_initialized,
         }
+
+    async def _queue_stranded(self, manga_id: str) -> int:
+        """Queue what a failed refresh had already found new."""
+
+        found = self._unqueued_new.get(manga_id)
+        if not found:
+            return 0
+        try:
+            queued = await self.queue_missing(manga_id, found)
+        except Exception as exc:  # noqa: BLE001 - the next refresh retries
+            logger.info("Could not queue new chapters of %s: %s", manga_id, exc)
+            return 0
+        self._unqueued_new.pop(manga_id, None)
+        return queued
 
     async def configure_monitor_mode(self, manga_id: str, mode: str) -> dict[str, Any]:
         selected = normalize_monitor_mode(mode)

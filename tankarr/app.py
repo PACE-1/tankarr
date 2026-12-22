@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import threading
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext, suppress
@@ -146,7 +146,7 @@ from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
 from tankarr.providers import build_providers, replace_configurable_providers
 from tankarr.providers.suwayomi import SuwayomiProvider, suwayomi_id_is_current
-from tankarr.prowlarr import ProwlarrClient
+from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.read_model_cache import (
     SnapshotValidators,
@@ -4085,7 +4085,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
-            from tankarr.torrent_utils import build_slot_search_queries
+            from tankarr.torrent_utils import (
+                build_slot_search_queries,
+                cap_per_protocol,
+            )
 
             series_metadata = database.get_series_metadata(manga_id) or {}
             is_comic = (
@@ -4106,6 +4109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "providers": {},
                 "errors": [],
                 "query": query,
+                "discarded": {},
                 "results": [],
             }
             if manga["preferred_language"] == "en" and (
@@ -4144,7 +4148,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     *extra["results"],
                                 ]
                             }
-                            torrent_result["results"] = list(combined.values())[:50]
+                            merged = list(combined.values())
+                            torrent_result["results"] = cap_per_protocol(merged, 50)
+                            discarded = Counter(torrent_result["discarded"])
+                            discarded.update(extra["discarded"])
+                            if cut := len(merged) - len(torrent_result["results"]):
+                                discarded[DISCARD_LIMIT] += cut
+                            torrent_result["discarded"] = dict(discarded)
                             torrent_result["errors"] = [
                                 *torrent_result["errors"],
                                 *extra["errors"],

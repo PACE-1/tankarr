@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -14,6 +16,7 @@ from tankarr.sabnzbd import nzb_pseudo_hash
 from tankarr.torrent_utils import (
     INFO_HASH_PATTERN,
     MAX_TORRENT_BYTES,
+    cap_per_protocol,
     magnet_info_hash,
     release_match_score,
     release_number_hints,
@@ -47,8 +50,60 @@ RAW_RELEASE_MARKER_PATTERN = re.compile(
 )
 
 
+DEFAULT_INDEXER_PRIORITY = 50
+INDEXER_CACHE_SECONDS = 600
+# An indexer that has been failing for longer than this no longer keeps an
+# empty answer open: a dead indexer must not make every slot retry forever.
+OUTAGE_HOLDS_VERDICT = timedelta(days=7)
+
+# Why a result never reached the list, as shown in interactive search.
+DISCARD_UNREADABLE = "unreadable result"
+DISCARD_NO_HASH = "torrent without an info hash or magnet link"
+DISCARD_NO_LINK = "no usable download link"
+DISCARD_LANGUAGE = "not in English"
+DISCARD_CATEGORY = "outside the selected categories"
+DISCARD_INDEXER = "outside the selected indexers"
+DISCARD_DUPLICATE = "duplicate of another result"
+DISCARD_LIMIT = "over the result limit"
+
+
 class ProwlarrError(RuntimeError):
     pass
+
+
+class _Discarded(Exception):
+    """One search result was refused; the message is the reason."""
+
+
+class SearchResults(list[dict[str, Any]]):
+    """The accepted releases, with what the answer left out.
+
+    ``discarded`` counts refused results by reason. ``unavailable`` names the
+    indexers that could not answer: Prowlarr returns 200 and an empty list for
+    those, which is not evidence that nobody has the release. ``received`` is
+    the size of Prowlarr's own answer.
+    """
+
+    def __init__(
+        self,
+        releases: list[dict[str, Any]],
+        *,
+        discarded: dict[str, int],
+        unavailable: list[str],
+        received: int,
+    ) -> None:
+        super().__init__(releases)
+        self.discarded = discarded
+        self.unavailable = unavailable
+        self.received = received
+
+
+def _timestamp(value: object) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _positive_integer(value: object) -> int | None:
@@ -72,6 +127,9 @@ class ProwlarrClient:
 
     def __init__(self, settings: Settings):
         self.settings = settings
+        self._indexer_cache: tuple[float, tuple[object, object], list[Any]] | None = (
+            None
+        )
 
     @property
     def configured(self) -> bool:
@@ -125,7 +183,7 @@ class ProwlarrClient:
         query: str,
         language: str = "en",
         limit: int = 50,
-    ) -> list[dict[str, Any]]:
+    ) -> SearchResults:
         normalized = " ".join(str(query or "").split()).strip()
         if len(normalized) < 2 or len(normalized) > 200:
             raise ValueError("Prowlarr search query must contain 2 to 200 characters")
@@ -143,18 +201,40 @@ class ProwlarrClient:
             ("indexerIds", indexer_id)
             for indexer_id in sorted(self.settings.prowlarr_indexer_id_set)
         )
+        started = datetime.now(UTC)
         async with self._client() as client:
             payload = await self._get_json(client, "/api/v1/search", params=parameters)
-        if not isinstance(payload, list):
-            raise ProwlarrError("Prowlarr returned an invalid search result")
+            if not isinstance(payload, list):
+                raise ProwlarrError("Prowlarr returned an invalid search result")
+            indexers = await self._indexers(client)
+            unavailable, every_one = await self._unavailable_indexers(
+                client, indexers, started
+            )
+        if every_one and not payload:
+            raise ProwlarrError(
+                f"No indexer could answer the search: {', '.join(unavailable)}"
+            )
 
+        priorities = {
+            int(item["id"]): _positive_integer(item.get("priority"))
+            for item in indexers
+        }
         output: list[dict[str, Any]] = []
         seen_hashes: set[str] = set()
+        discarded: Counter[str] = Counter()
         for raw in payload:
-            release = self._normalize_release(raw, normalized, language)
-            if release is None or release["info_hash"] in seen_hashes:
+            try:
+                release = self._read_release(raw, normalized, language)
+            except _Discarded as reason:
+                discarded[str(reason)] += 1
+                continue
+            if release["info_hash"] in seen_hashes:
+                discarded[DISCARD_DUPLICATE] += 1
                 continue
             seen_hashes.add(release["info_hash"])
+            release["indexer_priority"] = (
+                priorities.get(release["indexer_id"]) or DEFAULT_INDEXER_PRIORITY
+            )
             output.append(release)
         output.sort(
             key=lambda item: (
@@ -165,7 +245,84 @@ class ProwlarrClient:
             ),
             reverse=True,
         )
-        return output[:bounded_limit]
+        kept = cap_per_protocol(output, bounded_limit)
+        if len(kept) < len(output):
+            discarded[DISCARD_LIMIT] += len(output) - len(kept)
+        return SearchResults(
+            kept,
+            discarded=dict(discarded),
+            unavailable=unavailable,
+            received=len(payload),
+        )
+
+    async def _indexers(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        """Prowlarr's indexer list: search results carry no priority."""
+
+        key = (self.settings.prowlarr_url, self.settings.prowlarr_api_key)
+        cached = self._indexer_cache
+        if (
+            cached is not None
+            and cached[1] == key
+            and monotonic() - cached[0] < INDEXER_CACHE_SECONDS
+        ):
+            return cached[2]
+        try:
+            raw = await self._get_json(client, "/api/v1/indexer")
+        except ProwlarrError:
+            return []  # the search itself worked; rank without priorities
+        indexers = [
+            item
+            for item in (raw if isinstance(raw, list) else [])
+            if isinstance(item, dict) and _positive_integer(item.get("id")) is not None
+        ]
+        self._indexer_cache = (monotonic(), key, indexers)
+        return indexers
+
+    async def _unavailable_indexers(
+        self,
+        client: httpx.AsyncClient,
+        indexers: list[dict[str, Any]],
+        started: datetime,
+    ) -> tuple[list[str], bool]:
+        """The searched indexers that did not answer, and whether that is all.
+
+        Prowlarr skips an indexer it has suspended and hides a failing one
+        behind an empty result; only ``indexerstatus`` tells. The names cover
+        recent outages; the flag covers every outage, however old.
+        """
+
+        try:
+            raw = await self._get_json(client, "/api/v1/indexerstatus")
+        except ProwlarrError:
+            return [], False
+        now = datetime.now(UTC)
+        failing: dict[int, bool] = {}
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict):
+                continue
+            indexer_id = _positive_integer(item.get("indexerId"))
+            disabled_till = _timestamp(item.get("disabledTill"))
+            failed_at = _timestamp(item.get("mostRecentFailure"))
+            if indexer_id is None or not (
+                (disabled_till is not None and disabled_till > now)
+                or (failed_at is not None and failed_at >= started)
+            ):
+                continue
+            since = _timestamp(item.get("initialFailure"))
+            failing[indexer_id] = since is None or now - since < OUTAGE_HOLDS_VERDICT
+        selected = self.settings.prowlarr_indexer_id_set
+        searched = {
+            int(item["id"]): " ".join(str(item.get("name") or item["id"]).split())[:200]
+            for item in indexers
+            if item.get("enable") and (not selected or int(item["id"]) in selected)
+        }
+        down = [identifier for identifier in searched if identifier in failing]
+        every_one = bool(searched) and len(down) == len(searched)
+        return [
+            searched[identifier]
+            for identifier in down
+            if every_one or failing[identifier]
+        ], every_one
 
     async def resolve_download(
         self, download_ref: str, expected_hash: str
@@ -252,33 +409,46 @@ class ProwlarrClient:
         query: str,
         language: str,
     ) -> dict[str, Any] | None:
-        if not isinstance(raw, dict):
+        try:
+            return self._read_release(raw, query, language)
+        except _Discarded:
             return None
+
+    def _read_release(
+        self,
+        raw: object,
+        query: str,
+        language: str,
+    ) -> dict[str, Any]:
+        """One Prowlarr result as a release; raises with the reason to skip it."""
+
+        if not isinstance(raw, dict):
+            raise _Discarded(DISCARD_UNREADABLE)
         protocol = str(raw.get("protocol") or "").casefold()
         if protocol not in {"torrent", "usenet"}:
-            return None
+            raise _Discarded(DISCARD_UNREADABLE)
         title = " ".join(str(raw.get("title") or "").split()).strip()
         indexer_id = _positive_integer(raw.get("indexerId"))
         indexer = " ".join(str(raw.get("indexer") or "").split()).strip()
         if not title or indexer_id is None or not indexer:
-            return None
+            raise _Discarded(DISCARD_UNREADABLE)
         if protocol == "usenet":
             # NZBs have no info hash: a stable digest of the release guid
             # plays that role so the job table and the UI treat both alike.
             guid = str(raw.get("guid") or raw.get("downloadUrl") or "").strip()
             if not guid:
-                return None
+                raise _Discarded(DISCARD_UNREADABLE)
             info_hash = nzb_pseudo_hash(guid)
             download_ref = str(raw.get("downloadUrl") or "").strip()
             if not download_ref.startswith(("http://", "https://")):
-                return None
+                raise _Discarded(DISCARD_NO_LINK)
         else:
             info_hash = str(raw.get("infoHash") or "").strip().casefold()
             if INFO_HASH_PATTERN.fullmatch(info_hash) is None:
-                return None
+                info_hash = self._magnet_hash(raw)
             download_ref = self._release_download_ref(raw, info_hash)
             if download_ref is None:
-                return None
+                raise _Discarded(DISCARD_NO_LINK)
         category_ids, category_names = self._release_categories(raw.get("categories"))
         # Some indexers supply language markers as tags or flags rather than
         # putting them in the title/category. Preserve that refusal evidence.
@@ -293,13 +463,13 @@ class ProwlarrClient:
         if language.casefold() == "en" and self._clearly_non_english_release(
             title, [*category_names, *tags]
         ):
-            return None
+            raise _Discarded(DISCARD_LANGUAGE)
         selected = self.settings.prowlarr_category_id_set
         if selected and not category_ids.intersection(selected):
-            return None
+            raise _Discarded(DISCARD_CATEGORY)
         configured_indexers = self.settings.prowlarr_indexer_id_set
         if configured_indexers and indexer_id not in configured_indexers:
-            return None
+            raise _Discarded(DISCARD_INDEXER)
         volume, chapter = release_number_hints(title)
         size_bytes = _nonnegative_integer(raw.get("size"))
         flags = {
@@ -308,9 +478,6 @@ class ProwlarrClient:
             if isinstance(item, str)
         }
         source_url = self._public_http_url(raw.get("infoUrl"))
-        indexer_priority = (
-            _positive_integer(raw.get("indexerPriority") or raw.get("priority")) or 50
-        )
         return {
             "id": f"{indexer_id}-{info_hash}",
             "provider": "prowlarr",
@@ -318,7 +485,7 @@ class ProwlarrClient:
             "provider_label": f"Prowlarr · {indexer}",
             "indexer": indexer[:200],
             "indexer_id": indexer_id,
-            "indexer_priority": indexer_priority,
+            "indexer_priority": DEFAULT_INDEXER_PRIORITY,
             "title": title[:500],
             "language": language,
             "category_id": str(min(category_ids)) if category_ids else "",
@@ -341,6 +508,27 @@ class ProwlarrClient:
             "chapter": chapter,
             "match_score": release_match_score(query, title),
         }
+
+    @staticmethod
+    def _magnet_hash(raw: dict[str, Any]) -> str:
+        """The hash of a torrent whose indexer only gives a magnet link.
+
+        A bare .torrent link stays refused: jobs, the blocklist and duplicate
+        checks are all keyed on the hash, which is unknown until download.
+        """
+
+        for candidate in (
+            raw.get("magnetUrl"),
+            raw.get("guid"),
+            raw.get("downloadUrl"),
+        ):
+            value = str(candidate or "").strip()
+            if value.startswith("magnet:"):
+                try:
+                    return magnet_info_hash(value)
+                except ValueError:
+                    continue
+        raise _Discarded(DISCARD_NO_HASH)
 
     @staticmethod
     def _clearly_non_english_release(title: str, categories: list[str]) -> bool:

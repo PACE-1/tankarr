@@ -33,6 +33,18 @@ ISSUE_PATTERN = re.compile(
 SCENE_COMIC_ISSUE_PATTERN = re.compile(
     r"(?:^|[\s._\-])0*(\d{1,3}(?:\.\d+)?)\s*(?:\((?:19|20)\d{2}\))"
 )
+# A repack marker, not a book: "One Piece - 1045 (v2)", "c012 (v2)", "c012v2".
+# The number it revises must be a numbered release (a chapter marker, a dash,
+# three or more digits before a bracket, or glued to the marker). In
+# "Kaiju No. 8 v2" the 8 belongs to the title and v2 is the book.
+REVISION_PATTERN = re.compile(
+    r"(?i)("
+    r"(?:^|[\s._\-\[(])(?:ch(?:apter)?|c|\#)\.?\s*\d+(?:\.\d+)?[\s._]*[\[(]?"
+    r"|\s[-–]\s+\#?\d+(?:\.\d+)?[\s._]*[\[(]?"
+    r"|(?:^|\s)(?!(?:19|20)\d{2}\b)\d{3,4}(?:\.\d+)?\s*[\[(]"
+    r"|(?:^|\s)\d{2,4}(?:\.\d+)?"
+    r")v[2-9](?![\d.]*\d)(?![a-z])[\])]?"
+)
 TRAILING_YEAR_PATTERN = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 
 
@@ -71,6 +83,7 @@ def parse_size_bytes(value: str) -> int:
 def release_number_hints(title: str) -> tuple[str | None, str | None]:
     """Return conservative volume/chapter (or comic issue/annual) hints."""
 
+    title = REVISION_PATTERN.sub(r"\1", title)
     volume_match = VOLUME_PATTERN.search(title)
     chapter_match = CHAPTER_PATTERN.search(title)
 
@@ -187,6 +200,25 @@ def release_match_score(query: str, title: str) -> int:
         return 0
     found = _normalized_words(title)
     return round(100 * len(wanted & found) / len(wanted))
+
+
+def cap_per_protocol(
+    releases: list[dict[str, object]], limit: int
+) -> list[dict[str, object]]:
+    """Keep the first ``limit`` releases of each protocol, in order.
+
+    Usenet has no seeders, so one shared cut after a seeder sort drops every
+    NZB before anything has compared it with the torrents.
+    """
+
+    kept: list[dict[str, object]] = []
+    counts: dict[str, int] = {}
+    for release in releases:
+        protocol = str(release.get("protocol") or "torrent")
+        counts[protocol] = counts.get(protocol, 0) + 1
+        if counts[protocol] <= limit:
+            kept.append(release)
+    return kept
 
 
 def magnet_info_hash(value: str) -> str:
