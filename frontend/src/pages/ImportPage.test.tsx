@@ -50,3 +50,19 @@ it("preserves both units when the groups target the same series followed as volu
     ["volumes", "1", null], ["chapters", null, "148"],
   ]);
 });
+
+it("uploads an EPUB chosen in the file picker and lists what was left out", async () => {
+  vi.spyOn(api, "importCreateUpload").mockResolvedValue({ upload_id: "upload" });
+  const upload = vi.spyOn(api, "importUploadFile").mockResolvedValue({ path: "Series v01.epub", size: 4 });
+  vi.spyOn(api, "importScanUpload").mockResolvedValue({
+    root: "Selected files", groups: [], rar_supported: false, upload_id: "upload",
+    skipped: [{ path: "Series v01.epub", reason: "EPUB is DRM-protected" }],
+  });
+  const { container } = render(<AppContext.Provider value={{ health: null, notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}><ImportPage /></AppContext.Provider>);
+  const epub = new File(["book"], "Series v01.epub");
+  const input = container.querySelector<HTMLInputElement>('input[type="file"][accept]')!;
+  fireEvent.change(input, { target: { files: [epub, new File(["x"], "notes.docx")] } });
+  await waitFor(() => expect(upload).toHaveBeenCalledWith("upload", "Series v01.epub", epub));
+  expect(await screen.findByText("Series v01.epub · EPUB is DRM-protected")).toBeTruthy();
+  expect(screen.getByText("notes.docx · Unsupported file type")).toBeTruthy();
+});

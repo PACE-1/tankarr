@@ -40,7 +40,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from tankarr.archive import IMAGE_SUFFIXES
+from tankarr.archive import IMAGE_SUFFIXES, is_junk_name
 from tankarr.chapter_mapping import canonical_number
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
@@ -49,25 +49,21 @@ from tankarr.importer import (
     ARCHIVE_SUFFIXES,
     PDF_SUFFIXES,
     RAR_SUFFIXES,
+    SIDECAR_SUFFIXES,
     LibraryImporter,
     _pdf_page_count,
     _rar_image_count,
     _zip_image_count,
     direct_folder_book_images,
+    ignored_subfolders,
     is_rar_file,
+    looks_like_page_run,
     natural_key,
 )
 from tankarr.service import LocalImportConflict
 
-# Files a collection keeps next to its books. They are neither books nor
-# something to report as unsupported.
 # EPUBs require conversion to CBZ and are excluded from read-only libraries.
 READONLY_ARCHIVE_SUFFIXES = frozenset(ARCHIVE_SUFFIXES - EPUB_SUFFIXES)
-
-SIDECAR_SUFFIXES = frozenset(
-    {*IMAGE_SUFFIXES, ".xml", ".nfo", ".json", ".txt", ".md", ".opf", ".db"}
-)
-
 
 # Book formats the built-in reader streams from a read-only library.
 READER_FORMATS = frozenset({"zip", "folder"})
@@ -289,11 +285,13 @@ class ReadOnlyLibraries:
                 }
             )
             return
+        loose_images: list[Path] = []
+        holds_archives = False
         for child in children:
             if progress is not None:
                 progress.check()
                 progress.done += 1
-            if child.name.startswith("."):
+            if is_junk_name(child.name):
                 continue
             relative = child.relative_to(root).as_posix()
             if child.is_symlink():
@@ -309,6 +307,13 @@ class ReadOnlyLibraries:
                     )
                     item["format"] = "folder"
                     items.append(item)
+                    unsupported.extend(
+                        {
+                            "path": folder.relative_to(root).as_posix(),
+                            "reason": "Folder inside a book; its files are not adopted",
+                        }
+                        for folder in ignored_subfolders(child)
+                    )
                 else:
                     self._walk(child, root, items, unsupported, progress)
                 continue
@@ -316,6 +321,10 @@ class ReadOnlyLibraries:
                 unsupported.append({"path": relative, "reason": "Not a regular file"})
                 continue
             suffix = child.suffix.lower()
+            if suffix in IMAGE_SUFFIXES:
+                loose_images.append(child)
+                continue
+            holds_archives = holds_archives or suffix in ARCHIVE_SUFFIXES
             if suffix not in READONLY_ARCHIVE_SUFFIXES:
                 if suffix not in SIDECAR_SUFFIXES:
                     unsupported.append(
@@ -358,6 +367,17 @@ class ReadOnlyLibraries:
             item = LibraryImporter._archive_item(child, relative, images)
             item["format"] = file_format
             items.append(item)
+        # Covers and artwork are expected here; a run of pages is not.
+        if not holds_archives and looks_like_page_run(loose_images):
+            unsupported.append(
+                {
+                    "path": directory.relative_to(root).as_posix(),
+                    "reason": (
+                        f"Loose pages not adopted: {len(loose_images)}. Pages need "
+                        "a folder of their own with no other books"
+                    ),
+                }
+            )
 
     def _adopted_rows(self, root_id: str) -> dict[str, dict[str, Any]]:
         with self.database.connect() as connection:
@@ -506,6 +526,7 @@ class ReadOnlyLibraries:
             if book["path"] in adopted
         }
         owned = self._owned_units(target_id, exclude_ids=own_ids) if target_id else {}
+        paths = {row["chapter_id"]: path for path, row in adopted.items()}
         duplicates: list[dict[str, Any]] = []
         for (unit, number), members in by_unit.items():
             if len(members) > 1:
@@ -535,8 +556,16 @@ class ReadOnlyLibraries:
             elif _unit_key(book) in duplicate_units:
                 book["status"] = "duplicate"
             elif _unit_key(book) in owned:
-                book["status"] = "owned"
-                book["reason"] = f"The series already owns this {book['unit']}"
+                previous = paths.get(owned[_unit_key(book)])
+                if previous is not None and _file_missing(root / previous):
+                    # The adopted file was renamed or replaced: follow it.
+                    book["status"] = "changed"
+                    book["reason"] = f"Moved from {previous}"
+                    book["moved_from"] = previous
+                    book["manga_id"] = str(adopted[previous]["manga_id"])
+                else:
+                    book["status"] = "owned"
+                    book["reason"] = f"The series already owns this {book['unit']}"
             else:
                 book["status"] = "new"
         books.sort(
@@ -601,6 +630,12 @@ class ReadOnlyLibraries:
                     **classified,
                 }
             )
+        seen.update(
+            book["moved_from"]
+            for group in preview_groups
+            for book in group["books"]
+            if "moved_from" in book
+        )
         missing = [
             {
                 "path": path,
@@ -850,16 +885,22 @@ class ReadOnlyLibraries:
                 "mtime_ns": current.st_mtime_ns,
                 "inode": current.st_ino or None,
             }
-            chapter_id = adopted_chapter_id(root_id, book["path"])
             with self.database.connect() as connection:
                 if status == "changed":
+                    # The record keeps its ID, and so its bookmarks, on a move.
+                    record = adopted[book.get("moved_from") or book["path"]]
+                    chapter_id = str(record["chapter_id"])
                     connection.execute(
                         """
                         UPDATE adopted_file
-                        SET size=?, mtime_ns=?, inode=?, checked_at=?
+                        SET relative_path=?, kind=?, format=?, size=?, mtime_ns=?,
+                            inode=?, checked_at=?
                         WHERE chapter_id=?
                         """,
                         (
+                            book["path"],
+                            book["kind"],
+                            book["format"],
                             entry["size"],
                             entry["mtime_ns"],
                             entry["inode"],
@@ -873,6 +914,12 @@ class ReadOnlyLibraries:
                     )
                     outcome["updated"] += 1
                     continue
+                chapter_id = adopted_chapter_id(root_id, book["path"])
+                if connection.execute(
+                    "SELECT 1 FROM chapter_release WHERE id=?", (chapter_id,)
+                ).fetchone():
+                    # A book adopted at this path has moved and kept its ID.
+                    chapter_id = adopted_chapter_id(root_id, f"{book['path']}\0{now}")
                 chapter = number if unit == "chapter" else None
                 connection.execute(
                     """
@@ -1147,6 +1194,17 @@ def _number_key(value: object) -> tuple[int, float, str]:
         return (0, float(str(value)), "")
     except (TypeError, ValueError):
         return (1, 0.0, str(value or ""))
+
+
+def _file_missing(path: Path) -> bool:
+    """Whether nothing Tankarr would read is left at this path."""
+
+    try:
+        return stat.S_ISLNK(path.lstat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
 
 
 def _entry_size(current: os.stat_result) -> int:

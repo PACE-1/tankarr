@@ -10,17 +10,34 @@ import uuid
 import zipfile
 from collections.abc import Callable
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from tankarr.comicinfo import build_comic_info
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif")
 MAX_COMIC_INFO_BYTES = 2 * 1024**2
+# Folders macOS and NAS systems fill with metadata named like the real files.
+JUNK_FOLDERS = frozenset({"__macosx", ".appledouble", "@eadir"})
 
 
 class ImportDurabilityError(RuntimeError):
     pass
+
+
+def is_junk_name(name: str) -> bool:
+    """Whether a path is hidden or system metadata, such as macOS ``._001.jpg``."""
+
+    path = PurePosixPath(name.replace("\\", "/"))
+    return path.name.startswith(".") or not JUNK_FOLDERS.isdisjoint(
+        part.casefold() for part in path.parts
+    )
+
+
+def is_page_name(name: str) -> bool:
+    """Whether a file or archive member is a page image."""
+
+    return Path(name).suffix.lower() in IMAGE_SUFFIXES and not is_junk_name(name)
 
 
 def package_cbz(
