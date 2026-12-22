@@ -1568,7 +1568,12 @@ class _RecordingSources:
         self.calls: list[tuple[str, bool, bool]] = []
 
     async def refresh_mappings(
-        self, manga_id: str, *, monitor_new: bool, errors_only: bool = False
+        self,
+        manga_id: str,
+        *,
+        monitor_new: bool,
+        errors_only: bool = False,
+        stored_new: list[str] | None = None,
     ) -> dict:
         self.calls.append((manga_id, monitor_new, errors_only))
         return {"seen": 0, "new_chapter_ids": [], "sources": []}
