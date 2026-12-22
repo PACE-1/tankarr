@@ -360,8 +360,9 @@ folder) is read from `/usenet/tankarr/Series.v06`.
 ## Backups and recycle bin
 
 Nightly maintenance runs between 03:00 and 06:00 local time (set `TZ` for the
-container) while no download or import is active. It writes a backup and
-removes recycle bin entries older than the retention period.
+container). It writes a backup, also while downloads or imports are active, and
+removes recycle bin entries older than the retention period once nothing is
+downloading or importing.
 
 | Variable | Default | Description |
 | --- | --- | --- |

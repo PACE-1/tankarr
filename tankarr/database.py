@@ -1018,6 +1018,18 @@ def clean_release_title(value: object) -> str:
 SCHEMA_VERSION = 15
 
 
+class DatabaseTooNew(RuntimeError):
+    """The database was upgraded by a later Tankarr than this one."""
+
+    def __init__(self, found: int):
+        super().__init__(
+            f"This database uses schema version {found}, but Tankarr {__version__} "
+            f"only supports up to version {SCHEMA_VERSION}. Nothing was changed. "
+            "Start the newer Tankarr version again, or restore the backup taken "
+            "before the upgrade and start this version with it."
+        )
+
+
 class Database:
     # Idle connections kept open between operations. Opening one costs about
     # a millisecond (the file, four pragmas, the custom function) against a
@@ -1149,7 +1161,24 @@ class Database:
             finally:
                 del self._read_snapshot.connection
 
+    def refuse_newer_schema(self) -> None:
+        """Raise before anything is written if a later version owns the file."""
+
+        if not self.path.exists():
+            return
+        # A read-only connection does not even checkpoint the write-ahead log.
+        connection = sqlite3.connect(
+            f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=30
+        )
+        try:
+            found = connection.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            connection.close()
+        if found > SCHEMA_VERSION:
+            raise DatabaseTooNew(found)
+
     def initialize(self, *, before_migration: Callable[[], Any] | None = None) -> None:
+        self.refuse_newer_schema()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             previous_version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -1172,6 +1201,8 @@ class Database:
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "
                 "SELECT info_hash, created_at FROM torrent_download"
             )
+            # Rebuilds the table, so it runs before any column is added to it.
+            self._migrate_download_job_table(connection)
             # Translation is the global Settings switch only. Older databases
             # stored a per-series opt-in and language list that nothing reads.
             self._drop_column(connection, "manga", "translation_enabled")
@@ -1475,7 +1506,6 @@ class Database:
                   AND cover_url NOT LIKE '/api/covers/local/%'
                 """
             )
-            self._migrate_download_job_table(connection)
             for name, kind in (
                 ("retry_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("next_retry_at", "REAL NOT NULL DEFAULT 0"),
@@ -10859,11 +10889,20 @@ class Database:
         connection.execute(
             """
             INSERT INTO download_job_migrated
-            SELECT * FROM download_job
+                (id, manga_id, chapter_id, requested_language, status, progress,
+                 message, result_path, language_evidence_json, created_at, updated_at)
+            SELECT id, manga_id, chapter_id, requested_language, status, progress,
+                   message, result_path, language_evidence_json, created_at, updated_at
+            FROM download_job
             """
         )
         connection.execute("DROP TABLE download_job")
         connection.execute("ALTER TABLE download_job_migrated RENAME TO download_job")
+        # Dropping the table took the index SCHEMA had just created with it.
+        connection.execute(
+            "CREATE INDEX idx_download_job_status_manga "
+            "ON download_job(status, manga_id)"
+        )
 
     @staticmethod
     def _decode_chapter(row: sqlite3.Row) -> dict[str, Any]:

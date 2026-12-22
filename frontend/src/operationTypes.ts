@@ -54,6 +54,8 @@ export type MaintenanceStatus = {
     last_success_at: string | null;
     retry_after: string | null;
     error: string | null;
+    /** Backup only: the last nightly window ended without a completed one. */
+    overdue?: boolean;
   }>;
   cleanup?: {
     archives_recycled: number;
