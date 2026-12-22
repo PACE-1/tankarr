@@ -30,6 +30,7 @@ BUNDLE_FILES = frozenset(
         "metadata.env",
         ".tankarr-library-id",
         "import-operation.json",
+        "reader-scans.json",
     }
 )
 MAX_BUNDLE_BYTES = 4 * 1024**3
@@ -86,6 +87,10 @@ class DatabaseBackups:
         # replaced with an empty database and reported as a successful backup.
         source = sqlite3.connect(f"{self.source.resolve().as_uri()}?mode=ro", uri=True)
         try:
+            # Without a pinned snapshot every commit elsewhere restarts the copy
+            # from the first page, and a busy application never lets it finish.
+            source.execute("BEGIN")
+            source.execute("SELECT 1 FROM sqlite_master").fetchone()
             destination = sqlite3.connect(target)
             try:
                 source.backup(destination, pages=1024, progress=progress, sleep=0.05)
@@ -494,7 +499,7 @@ def restore_bundle(bundle: Path, destination: Path) -> dict[str, Any]:
                 )
             if "torrent_download" in tables:
                 connection.execute(
-                    "UPDATE torrent_download SET status='review', message=? WHERE status NOT IN ('completed','failed','review')",
+                    "UPDATE torrent_download SET status='review', message=? WHERE status NOT IN ('completed','failed','review','imported')",
                     (diagnostic,),
                 )
         effective = json.loads((work / "effective-settings.json").read_bytes())

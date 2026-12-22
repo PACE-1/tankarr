@@ -32,3 +32,12 @@ it("still reports unrelated backup failures", () => {
   expect(screen.getByRole("alert").textContent).toContain("Backup failed");
   expect(screen.queryByText("Library repair")).toBeNull();
 });
+
+it("reports a skipped or missed backup, but not a skipped purge", () => {
+  const skipped = { ...job, status: "skipped" as const, error: "Restored safe mode is active" };
+  render(<MaintenanceNotice status={{ ...status, jobs: { ...status.jobs, backup: skipped, recycle: skipped } }} />);
+  expect(screen.getByRole("alert").textContent).toContain("Restored safe mode is active");
+  cleanup();
+  render(<MaintenanceNotice status={{ ...status, jobs: { ...status.jobs, backup: { ...job, overdue: true } } }} />);
+  expect(screen.getByRole("alert").textContent).toContain("No automatic backup was made last night.");
+});

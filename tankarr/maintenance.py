@@ -95,6 +95,7 @@ class MaintenanceWorker:
             "cleanup": None,
             "repair_automatic": True,
             "repair_pending": False,
+            "since": datetime.now().astimezone().isoformat(),
         }
         with database.connect() as connection:
             row = connection.execute(
@@ -115,6 +116,7 @@ class MaintenanceWorker:
                 if isinstance(saved.get("cleanup"), dict):
                     self._state["cleanup"] = saved["cleanup"]
                 self._state["repair_pending"] = bool(saved.get("repair_pending"))
+                self._state["since"] = saved.get("since") or self._state["since"]
                 if not saved.get("repair_automatic") and (
                     self._state["repair"]["total_actions"]
                     or self._state["repair"]["warnings"]
@@ -135,6 +137,10 @@ class MaintenanceWorker:
     def status(self) -> dict[str, Any]:
         result = copy.deepcopy(self._state)
         result["repair"].pop("snapshot", None)
+        result.pop("since")
+        result["jobs"]["backup"]["overdue"] = self._backup_overdue(
+            datetime.now().astimezone()
+        )
         if not self.settings.automatic_library_cleanup_enabled:
             result["jobs"].pop("cleanup")
             result["cleanup"] = None
@@ -142,14 +148,28 @@ class MaintenanceWorker:
             result["repair"]["can_apply"] = False
         return result
 
+    def _backup_overdue(self, now: datetime) -> bool:
+        """Whether the last nightly window ended without a completed backup."""
+
+        night = now.date() - timedelta(days=now.hour < 6)
+        last = self._state["jobs"]["backup"]["last_success_at"] or self._state["since"]
+        try:
+            return datetime.fromisoformat(last).date() < night
+        except (TypeError, ValueError):
+            return True
+
     async def _save(self) -> None:
         await asyncio.to_thread(
             self.database.save_setting, STATE_SETTING, json.dumps(self._state)
         )
 
-    def _blocked(self) -> str | None:
+    def _blocked(self, name: str = "") -> str | None:
         if self.settings.restored_safe_mode:
             return "Restored safe mode is active"
+        # The online copy is consistent while other work goes on, so a constant
+        # backlog must not cost the nightly backup.
+        if name == "backup":
+            return None
         if not self.ready():
             return "Waiting for application readiness"
         if self.import_running():
@@ -179,6 +199,12 @@ class MaintenanceWorker:
         return True
 
     async def run(self) -> None:
+        # Remember the first start: an application that is off every night has
+        # no attempt to show, only the time that passed without a backup.
+        try:
+            await self._save()
+        except Exception:  # noqa: BLE001 - persistence failures must not kill the worker
+            logger.exception("Nightly maintenance could not persist its status")
         while True:
             try:
                 await self.run_once()
@@ -207,7 +233,7 @@ class MaintenanceWorker:
                 job = self._state["jobs"][name]
                 if not force and not self._due(job, now):
                     continue
-                blocked = await asyncio.to_thread(self._blocked)
+                blocked = await asyncio.to_thread(self._blocked, name)
                 if name == "cleanup":
                     backup = self._state["jobs"]["backup"]["last_success_at"]
                     if (

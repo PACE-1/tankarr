@@ -15,7 +15,8 @@ the restore workflow in the interface, see
 A `tankarr-application-v1` ZIP backup contains a consistent SQLite snapshot
 (taken with the SQLite backup API and checked with `quick_check`), the
 effective configuration as JSON, `metadata.env`, the library identity and, when
-present, the import journal. Every member is verified by size and SHA-256. The
+present, the import journal and the chapter index of the reader
+(`reader-scans.json`, with your manual corrections). Every member is verified by size and SHA-256. The
 bundle is published atomically without overwriting anything, and retention runs
 only after verification. Files are created with mode 0600 and new directories
 with mode 0700.
@@ -29,7 +30,8 @@ with mode 0700.
 process or container; the default is `<data_dir>/backups`. It is not a remote
 replication service. The expanded bundle is limited to 4 GiB. Verifying the
 SQLite snapshot uses scratch space in `/var/tmp` when it is available. Copying
-the SQLite database has a 180-second deadline.
+the SQLite database has a 180-second deadline. The copy is one consistent
+snapshot: Tankarr can keep downloading and importing meanwhile.
 
 The bundle explicitly excludes:
 
@@ -67,7 +69,7 @@ restored JSON.
 
 In safe mode no worker, monitor, recovery or write operation starts. Pending
 jobs keep their references but are moved to failed or review, with a
-diagnostic. The import journal is kept as `restored-import-operation.json` and
+diagnostic; finished ones keep their state. The import journal is kept as `restored-import-operation.json` and
 is never replayed automatically without its payload.
 
 Check mounts, library identity, the source engine, jobs and paths. Only after

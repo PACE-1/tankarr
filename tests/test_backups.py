@@ -153,6 +153,31 @@ def test_corrupt_source_does_not_publish_or_prune(backups):
     assert list(backups.directory.glob("*.partial")) == []
 
 
+def test_frequent_writes_do_not_restart_the_copy(backups, monkeypatch):
+    with sqlite3.connect(backups.source) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE filler (value BLOB)")
+        connection.execute("INSERT INTO filler VALUES (zeroblob(12000000))")
+        connection.execute("CREATE TABLE activity (value INTEGER)")
+    writer = sqlite3.connect(backups.source)
+    steps = []
+
+    def clock():
+        # Read once per copied step: another connection commits in between.
+        steps.append(None)
+        with writer:
+            writer.execute("INSERT INTO activity VALUES (1)")
+        return 0 if len(steps) < 50 else 1000
+
+    monkeypatch.setattr("tankarr.backups.monotonic", clock)
+    try:
+        result = backups.create()
+    finally:
+        writer.close()
+    assert result["verified"]
+    assert len(steps) > 2
+
+
 def test_backup_timeout_does_not_publish_or_prune(backups, monkeypatch):
     original = backups.create()
     readings = iter([0, 181])

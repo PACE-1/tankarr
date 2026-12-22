@@ -75,8 +75,8 @@ keep automatic backups enabled.
 Tankarr writes an application backup bundle automatically, keeps the last
 seven (**Settings → Data**, `TANKARR_BACKUP_RETENTION_COUNT`) and can create
 one on demand from **System**. A bundle is a ZIP with a consistent SQLite
-snapshot, the effective configuration and the library identity, each member
-verified by size and SHA-256. Bundles are stored in `/config/backups` unless
+snapshot, the effective configuration, the library identity and the reader's
+chapter index, each member verified by size and SHA-256. Bundles are stored in `/config/backups` unless
 `TANKARR_BACKUP_DIRECTORY` points elsewhere.
 
 A bundle contains your integration secrets **unencrypted**: keep it on trusted
@@ -103,12 +103,14 @@ restart with `TANKARR_RESTORED_SAFE_MODE=false`. See
 ## Rolling back
 
 The database schema only moves forward: a newer version may upgrade it on
-its first start, and an older image cannot read an upgraded database. To roll
-back:
+its first start. An older image refuses to start with an upgraded database: it
+changes nothing and logs both schema versions. To roll back:
 
 1. Stop the container.
 2. If the release notes of the version you are leaving mention a database
-   change, restore the backup taken before the upgrade (see above).
+   change, restore the backup taken before the upgrade (see above). Use the
+   image that wrote the backup to restore it: an older one may not know every
+   file in the bundle.
 3. Start the previous image by its version or `sha-` tag, for example
    `ghcr.io/renzodef/tankarr:1.2.3`.
 

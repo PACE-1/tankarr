@@ -208,8 +208,10 @@ unverified. Neither this workflow nor Tankarr changes reader-owned progress.
 Tankarr creates an application backup during nightly maintenance, between 03:00
 and 06:00 in the application's local timezone. The default rotation keeps seven
 verified bundles; `backup_retention_count` controls that limit. A failed backup
-does not prune previous copies. Busy imports defer maintenance, and failed jobs
-retry automatically with their status available in System.
+does not prune previous copies. The backup runs even while downloads or imports
+are active; the other maintenance jobs wait for them to finish. Failed jobs retry
+automatically. System shows a failed or skipped backup under Needs attention, and
+also a night that passed without one, for example because Tankarr was not running.
 
 An existing database is also backed up before a schema upgrade, before any schema
 change is applied. Backup failure prevents that upgrade. Schema changes increment
@@ -218,7 +220,8 @@ succeeds, so an ordinary restart does not create another migration backup.
 
 **Application backups contain credentials.** They are private, checksummed ZIP
 bundles containing a consistent SQLite snapshot, effective configuration,
-managed secrets, library identity and the import-operation journal when present.
+managed secrets, library identity and, when present, the import-operation journal
+and the reader's chapter index.
 Use Verify before copying a bundle. Download requires the normal authenticated
 API and uses `Cache-Control: no-store`.
 
