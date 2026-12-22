@@ -304,7 +304,11 @@ is counted, see
 ## Source-based watching
 
 Every unfinished monitored work follows the latest chapters actually available
-from its configured sources. There is no official-edition ceiling, publisher
+from its configured sources. When the publisher's page lists newer chapters in
+the series' language than any source or file has, those chapters are missing too:
+with **all** or **future** monitoring they appear in Wanted and the indexers are
+asked for them, whole and decimal numbers alike. The original edition's newest
+chapter never counts for this. There is no official-edition ceiling, publisher
 release calendar or automatic removal of files beyond a publisher's latest
 chapter. Numbered titles and content evidence still reconcile different source
 indexes; extras, duplicate content, unavailable listings and blocked sources

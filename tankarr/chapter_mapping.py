@@ -896,6 +896,29 @@ def _outside_edition_chapters(
     return {label: count for label, count in offered.items() if label not in protected}
 
 
+def official_chapter_labels(
+    manga: dict[str, Any], metadata: dict[str, Any] | None
+) -> frozenset[str]:
+    """Chapters the publisher has released in the series' own language.
+
+    This is the one catalogue list that may ask for a chapter no source has
+    listed yet: it names published chapters of this edition. A chapter count,
+    or the newest chapter of the original edition, never does.
+    """
+
+    tracker = (metadata or {}).get("official_tracker") or {}
+    language = str(tracker.get("language") or "en").strip().casefold()
+    if language != str(manga.get("preferred_language") or "").strip().casefold():
+        return frozenset()
+    return frozenset(
+        label
+        for raw in (metadata or {}).get("official_uncollected_chapters") or ()
+        if (label := canonical_number(raw)) is not None
+        and (number := _decimal(label)) is not None
+        and number > 0
+    )
+
+
 def build_chapter_index(
     manga: dict[str, Any],
     metadata: dict[str, Any] | None,
@@ -1012,6 +1035,24 @@ def build_chapter_index(
             continue
         scope = canonical_number(release.get("volume")) if volume_scoped else ""
         numeric_groups[(scope or "", chapter)].append(release)
+
+    # Everything any source or file already numbers, readable or not.
+    observed_labels = {
+        label for _scope, label in numeric_groups if _decimal(label) is not None
+    }
+    newest_observed = max(map(Decimal, observed_labels), default=Decimal(0))
+
+    def official_monitor_mode(label: str) -> str:
+        """An official chapter newer than every release is a future chapter.
+
+        Slots without a release follow ``all`` and ``existing``; for a new
+        chapter it is ``future`` that asks for it and ``existing`` that does
+        not. An older one is a gap like any other.
+        """
+
+        if Decimal(label) <= newest_observed:
+            return monitor_mode
+        return {"future": "all", "existing": "none"}.get(monitor_mode, monitor_mode)
 
     main_slots: dict[tuple[str, int], dict[str, Any]] = {}
     fractional_by_scope: dict[tuple[str, int], list[tuple[Decimal, str]]] = defaultdict(
@@ -1369,6 +1410,38 @@ def build_chapter_index(
                     if sequence_end is not None and int(number) > sequence_end:
                         continue
                     missing_numbers.add(int(number))
+    official_missing: set[str] = set()
+    if (
+        chapters_unit
+        and continuing
+        and not volume_scoped
+        and sequence_end is None
+        and observed_labels
+    ):
+        official_missing = {
+            label
+            for label in official_chapter_labels(manga, metadata)
+            if label not in observed_labels
+        }
+        present = {slot["chapter"] for slot in canonical_slots}
+        for label in sorted(official_missing - present, key=Decimal):
+            number = Decimal(label)
+            if number == number.to_integral_value():
+                if ("", int(number)) not in main_slots:
+                    missing_numbers.add(int(number))
+                continue
+            canonical_slots.append(
+                _slot(
+                    key=f"chapter:{label}",
+                    chapter=label,
+                    volume=None,
+                    releases=[],
+                    expected=True,
+                    special=False,
+                    evidence="official_tracker",
+                    monitor_mode=official_monitor_mode(label),
+                )
+            )
     known_volumes = {
         base: slot.get("volume")
         for (_scope, base), slot in main_slots.items()
@@ -1394,13 +1467,17 @@ def build_chapter_index(
             expected=True,
             special=False,
             evidence=(
-                "mapped_by_catalogue"
+                "official_tracker"
+                if str(number) in official_missing and number > observed_max
+                else "mapped_by_catalogue"
                 if mapped_volume
                 and number not in observed_global
                 and sequence_end is None
                 else (sequence_basis or "gap_between_observed_chapters")
             ),
-            monitor_mode=monitor_mode,
+            monitor_mode=official_monitor_mode(str(number))
+            if str(number) in official_missing
+            else monitor_mode,
             volume_inferred=mapped_volume is None and inferred_volume is not None,
         )
 
@@ -1839,7 +1916,8 @@ def build_chapter_index(
                     slot.get("available")
                     or slot.get("downloaded")
                     or slot.get("covered_by_volume")
-                    or slot.get("evidence") == "gap_between_observed_chapters"
+                    or slot.get("evidence")
+                    in {"gap_between_observed_chapters", "official_tracker"}
                 )
         expected_chapter_total = sum(
             1
