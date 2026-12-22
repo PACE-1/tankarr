@@ -12,16 +12,21 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
+from time import monotonic
 from typing import Any
 
 #: Searches one series may cost the indexers in one pass. Slots that do not
 #: fit stay unasked and go first in the next pass.
 MAX_QUERIES_PER_SERIES = 40
+#: Shorter than the 15 minutes a found release stays grabbable.
+ANSWER_LIFETIME_SECONDS = 600
 
 
 @dataclass
 class SearchMemo:
-    answers: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    answers: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = field(
+        default_factory=dict
+    )
     queries: int = 0
     #: A search of this series raised, or an indexer could not answer it.
     failed: bool = False
@@ -31,11 +36,13 @@ class SearchMemo:
         return self.queries >= MAX_QUERIES_PER_SERIES
 
     def recall(self, key: tuple[Any, ...]) -> dict[str, Any] | None:
-        answer = self.answers.get(key)
-        return _copy(answer) if answer is not None else None
+        seen, answer = self.answers.get(key, (0.0, None))
+        if answer is None or monotonic() - seen > ANSWER_LIFETIME_SECONDS:
+            return None
+        return _copy(answer)
 
     def remember(self, key: tuple[Any, ...], answer: dict[str, Any]) -> None:
-        self.answers[key] = _copy(answer)
+        self.answers[key] = (monotonic(), _copy(answer))
 
     def forget_answers(self) -> None:
         """A grab changed what is taken: ask again rather than grab twice."""

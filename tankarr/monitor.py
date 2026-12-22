@@ -2391,33 +2391,22 @@ class ReleaseMonitor:
         watched = (
             was_initialized and result["monitor_mode_before"] in FUTURE_MONITOR_MODES
         )
+        found_new = self._unqueued_new.get(manga_id, []) if watched else []
+        found_new.extend(result.get("new_chapter_ids") or [])
         if watched:
             # These releases are stored now, so the next refresh no longer
             # sees them as new. Remember them until they are queued: a slow
             # mapped source may cancel this refresh before that.
-            result["new_chapter_ids"] = self._unqueued_new[manga_id] = list(
-                dict.fromkeys(
-                    [
-                        *self._unqueued_new.get(manga_id, []),
-                        *(result.get("new_chapter_ids") or []),
-                    ]
-                )
-            )
+            self._unqueued_new[manga_id] = found_new
         if self.release_sources is not None:
             mapped = await self.release_sources.refresh_mappings(
                 manga_id,
                 monitor_new=result["monitor_mode_before"] in FUTURE_MONITOR_MODES,
+                stored_new=found_new,
             )
             result["seen"] = int(result.get("seen") or 0) + int(mapped["seen"])
-            result["new_chapter_ids"] = list(
-                dict.fromkeys(
-                    [
-                        *(result.get("new_chapter_ids") or []),
-                        *(mapped.get("new_chapter_ids") or []),
-                    ]
-                )
-            )
             result["release_sources"] = mapped["sources"]
+        result["new_chapter_ids"] = list(dict.fromkeys(found_new))
         if "mapped-ranges" in (result.get("reclassified_providers") or []):
             # Files just recognised as the books: the loose chapters they
             # replace go now, not at the next six-hourly pass.

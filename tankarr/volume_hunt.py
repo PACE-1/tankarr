@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterator
+from random import randrange
 from typing import Any
 
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
@@ -698,6 +699,10 @@ async def hunt_volumes(
         )
         for number, query in forms
     ]
+    if len(book_forms) > max_book_queries:
+        # Start elsewhere each time, or the last books are never asked for.
+        start = randrange(len(book_forms))
+        book_forms = [*book_forms[start:], *book_forms[:start]]
     found: set[int] = set()
     asked = 0
     for number, query in book_forms:
@@ -717,6 +722,7 @@ async def hunt_volumes(
         except Exception as exc:  # noqa: BLE001 - next query / next cycle
             errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
             continue
+        errors.extend(str(error)[:200] for error in result.get("errors") or [])
         for release in automatic_candidates(result.get("results") or [], settings):
             pooled.setdefault(str(release.get("id")), release)
             kind = classify_release(

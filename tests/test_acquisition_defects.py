@@ -133,13 +133,18 @@ async def test_an_empty_hunt_asks_each_title_once_not_every_book(monitor):
 
 
 @pytest.mark.asyncio
-async def test_a_buried_hunt_spreads_a_bounded_number_of_book_queries(monitor):
+async def test_a_buried_hunt_spreads_a_bounded_number_of_book_queries(
+    monitor, monkeypatch
+):
+    monkeypatch.setattr("tankarr.volume_hunt.randrange", lambda _count: 6)
     # The indexers answer the title, but nothing usable is in the answer.
     monitor.torrents = Indexers(received=75)
     await monitor._hunt_books({"id": "m", "title": "Dominion"}, {}, list(range(1, 11)))
     queries = monitor.torrents.queries
     assert len(queries) == 2 + MAX_VOLUME_QUERIES_PER_PASS
-    assert "Dominion v09" in queries and "Dominion Tank Police v09" in queries
+    # It starts at a different book each time, so the last ones get a turn.
+    assert "Dominion v07" in queries and "Dominion Tank Police v10" in queries
+    assert "Dominion Vol 1" in queries and "Dominion v01" not in queries
 
 
 class Prowlarr:
@@ -290,7 +295,12 @@ async def test_a_chapter_found_before_a_refresh_timeout_is_queued(tmp_path):
     assert worker.enqueued == []  # the baseline is not downloaded
 
     class SlowSources:
-        async def refresh_mappings(self, *_args, **_kwargs):
+        async def refresh_mappings(self, manga_id, *, stored_new, **_kwargs):
+            stored = database.upsert_chapters(
+                manga_id,
+                [chapter("c1", "1"), chapter("c2", "2"), chapter("c3", "3")],
+            )
+            stored_new.extend(stored["new_chapter_ids"])
             await asyncio.sleep(5)
 
     monitor.release_sources = SlowSources()  # type: ignore[assignment]
@@ -302,8 +312,8 @@ async def test_a_chapter_found_before_a_refresh_timeout_is_queued(tmp_path):
     }
     result = await monitor._refresh_budget([item])
     assert "TimeoutError" in result["errors"][0]["error"]
-    assert result["queued"] == 1
-    assert [job["chapter_id"] for job in database.list_jobs()] == ["c2"]
+    assert result["queued"] == 2
+    assert {job["chapter_id"] for job in database.list_jobs()} == {"c2", "c3"}
     assert monitor._unqueued_new == {}
 
 
