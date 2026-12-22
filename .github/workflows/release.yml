@@ -40,9 +40,16 @@ jobs:
             *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
+  checks:
+    name: Checks
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   image:
     name: Image
-    needs: verify
+    needs: [verify, checks]
     uses: ./.github/workflows/docker.yml
     with:
       version: ${{ needs.verify.outputs.version }}
