@@ -229,7 +229,8 @@ Suwayomi server, a Java process that runs the source extensions.
   and image decoding runs off the asynchronous request loop.
 - **Schema changes.** Increment `SCHEMA_VERSION` in `tankarr/database.py`.
   Before migrating, Tankarr backs up the existing database, and a failed backup
-  stops the upgrade.
+  stops the upgrade. A version refuses to start with a database whose schema
+  version is higher than its own.
 
 ## Code map
 

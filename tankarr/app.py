@@ -544,8 +544,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return Response(content=payload, media_type="application/json", headers=headers)
 
-    load_metadata_secret_overrides(settings)
     database = Database(settings.database_path)
+    # Loading the secrets can already finish an interrupted settings change.
+    database.refuse_newer_schema()
+    load_metadata_secret_overrides(settings)
     database.initialize(before_migration=lambda: create_pre_migration_backup(settings))
     apply_setting_overrides(settings, database)
     ensure_login(settings)
@@ -6698,7 +6700,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ScheduledTask(
             "nightly_maintenance",
             "Nightly maintenance",
-            "Backup, recycle-bin purge and the library repair check, while nothing is downloading.",
+            "Backup, then the recycle-bin purge and the library repair check while nothing is downloading.",
             status=_maintenance_status,
             run=lambda: maintenance.run_once(force=True),
             schedule="Every night between 03:00 and 06:00",
