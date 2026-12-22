@@ -455,3 +455,182 @@ async def test_profile_upgrade_reaches_import_and_does_not_repeat(
         assert await monitor.upgrade_to_preferred_source() == 0
     finally:
         await worker.stop()
+
+
+def recycled_files(library: Path) -> list[bytes]:
+    return [
+        path.read_bytes() for path in library.glob(".tankarr-delete-*/*.quarantined")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_worse_replacement_leaves_the_old_file_in_the_recycle_bin(
+    tmp_path: Path,
+):
+    database, service, current_path, job = await replacement_fixture(tmp_path)
+
+    await service.process_download_job(job["id"])
+
+    assert database.get_job(job["id"])["status"] == "completed"
+    assert validate_cbz(current_path)["page_count"] == 1
+    assert recycled_files(service.settings.library_dir) == [b"cbz"]
+    # A restart and the nightly purge both respect the retention period.
+    assert (await service.recover_file_quarantines())["recovery_blocked"] is False
+    await service.purge_recycle_bin()
+    assert recycled_files(service.settings.library_dir) == [b"cbz"]
+
+
+@pytest.mark.asyncio
+async def test_replacement_refuses_an_old_file_that_changed_after_its_import(
+    tmp_path: Path,
+):
+    database, service, current_path, job = await replacement_fixture(tmp_path)
+    current_path.write_bytes(b"edited by the owner")
+
+    await service.process_download_job(job["id"])
+
+    refused = database.get_job(job["id"])
+    assert refused["status"] == "failed"
+    assert "changed after its import" in refused["message"]
+    assert current_path.read_bytes() == b"edited by the owner"
+    assert database.get_chapter("old-release")["downloaded"] is True
+    assert database.get_chapter("new-release")["downloaded"] is False
+    assert not Path(refused["planned_path"]).exists()
+
+
+@pytest.mark.asyncio
+async def test_old_file_that_changes_during_publication_is_put_back(
+    tmp_path: Path, monkeypatch
+):
+    database, service, current_path, job = await replacement_fixture(tmp_path)
+    monkeypatch.setattr(
+        service,
+        "_assert_superseded_file_unchanged",
+        lambda _chapter_id: current_path.write_bytes(b"late edit"),
+    )
+
+    await service.process_download_job(job["id"])
+
+    paused = database.get_job(job["id"])
+    assert paused["status"] == "queued"
+    assert current_path.read_bytes() == b"late edit"
+    assert recycled_files(service.settings.library_dir) == []
+    assert database.get_chapter("old-release")["downloaded"] is True
+
+
+@pytest.mark.asyncio
+async def test_failed_retirement_restores_the_old_file(tmp_path: Path, monkeypatch):
+    database, service, current_path, job = await replacement_fixture(tmp_path)
+
+    def fail_reset(*_args, **_kwargs):
+        raise RuntimeError("simulated ledger failure")
+
+    monkeypatch.setattr(database, "reset_chapter_file", fail_reset)
+    await service.process_download_job(job["id"])
+
+    assert current_path.read_bytes() == b"cbz"
+    assert recycled_files(service.settings.library_dir) == []
+    assert database.get_chapter("old-release")["downloaded"] is True
+
+
+@pytest.mark.asyncio
+async def test_metadata_update_keeps_a_queued_replacement(tmp_path: Path):
+    from tankarr.archive import package_cbz
+
+    database, service, current_path, job = await replacement_fixture(tmp_path)
+    page = tmp_path / "0001.jpg"
+    page.write_bytes(b"old page")
+    package_cbz(current_path, [page], manga(), chapter("old-release", "1"))
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE chapter_release SET library_sha256=? WHERE id='old-release'",
+            (sha256(current_path),),
+        )
+    database.set_manga_title_override("manga-1", "A better title")
+
+    report = await service.publish_metadata_to_library("manga-1")
+
+    assert report["updated"] == 1, report
+    assert database.get_job(job["id"])["status"] == "queued"
+    await service.process_download_job(job["id"])
+    assert database.get_job(job["id"])["status"] == "completed"
+
+
+async def upgrade_fixture(tmp_path: Path):
+    """An owned chapter with a queued automatic upgrade from another source."""
+
+    from tankarr.monitor import ReleaseMonitor
+    from tankarr.worker import DownloadWorker
+
+    database, service, _old_path, manual = await replacement_fixture(tmp_path)
+    database.cancel_job(manual["id"])
+    database.upsert_chapters(
+        "manga-1", [{**chapter("best-release", "1"), "provider": "suwayomi"}]
+    )
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE chapter_release SET source_key='suwayomi:' || "
+            "substr(id, 1, instr(id, '-') - 1)"
+        )
+        connection.execute("UPDATE manga SET monitored=1, status_override=NULL")
+    service.settings.source_upgrade_enabled = True
+    service.settings.source_priority_backfill = "suwayomi:new,suwayomi:old"
+    monitor = ReleaseMonitor(
+        service.settings, database, service, DownloadWorker(database, service)
+    )
+    assert await monitor.upgrade_to_preferred_source() == 1
+    (job_id,) = database.list_queued_job_ids()
+    return database, service, database.get_job(job_id)
+
+
+@pytest.mark.asyncio
+async def test_reranking_changes_or_cancels_a_queued_automatic_upgrade(tmp_path: Path):
+    database, service, job = await upgrade_fixture(tmp_path)
+    assert job["chapter_id"] == "new-release"
+
+    assert await service.rerank_queued_jobs("manga-1") == 0
+    service.settings.source_priority_backfill = (
+        "suwayomi:best,suwayomi:new,suwayomi:old"
+    )
+    assert await service.rerank_queued_jobs("manga-1") == 1
+    changed = database.get_job(job["id"])
+    assert changed["chapter_id"] == "best-release"
+    assert changed["supersedes_chapter_id"] == "old-release"
+
+    service.settings.source_priority_backfill = "suwayomi:old"
+    assert await service.rerank_queued_jobs("manga-1") == 1
+    with pytest.raises(KeyError):
+        database.get_job(job["id"])
+
+
+@pytest.mark.asyncio
+async def test_an_upgrade_the_ranking_no_longer_wants_never_starts(tmp_path: Path):
+    database, service, job = await upgrade_fixture(tmp_path)
+    service.settings.source_upgrade_enabled = False
+
+    await service.process_download_job(job["id"])
+
+    with pytest.raises(KeyError):
+        database.get_job(job["id"])
+    assert database.get_chapter("old-release")["downloaded"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_upgrade_never_clears_a_block_and_a_person_can_adopt_it(
+    tmp_path: Path,
+):
+    from tankarr.database import ReleaseBlocked
+
+    database, service, job = await upgrade_fixture(tmp_path)
+    adopted = await service.create_manual_download_job("new-release", replace=True)
+    assert job["origin"] == "upgrade"
+    assert (adopted["id"], adopted["origin"]) == (job["id"], "manual")
+    service.settings.source_upgrade_enabled = False
+    assert await service.rerank_queued_jobs("manga-1") == 0
+
+    database.block_release("best-release", reason="Corrupt archive")
+    with pytest.raises(ReleaseBlocked):
+        await service.create_manual_download_job(
+            "best-release", replace=True, origin="upgrade"
+        )
+    assert "best-release" in database.blocked_releases("manga-1")

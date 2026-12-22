@@ -9575,11 +9575,14 @@ class Database:
     def manual_queued_job_ids(self, manga_id: str) -> set[int]:
         """Queued downloads the operator selected explicitly."""
 
+        return self.queued_job_ids_with_origin(manga_id, "manual")
+
+    def queued_job_ids_with_origin(self, manga_id: str, origin: str) -> set[int]:
         with self.connect() as connection:
             rows = connection.execute(
                 "SELECT id FROM download_job "
-                "WHERE manga_id=? AND status='queued' AND origin='manual'",
-                (manga_id,),
+                "WHERE manga_id=? AND status='queued' AND origin=?",
+                (manga_id, origin),
             ).fetchall()
         return {int(row["id"]) for row in rows}
 
