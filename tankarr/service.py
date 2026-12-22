@@ -88,6 +88,7 @@ from tankarr.providers.base import (
     ProviderUnavailableError,
 )
 from tankarr.read_model_cache import cache_now, next_publication
+from tankarr.reader_scan import metadata_index_hook
 from tankarr.redaction import redact_secrets
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import normalize_series_unit, resolve_series_unit
@@ -5490,7 +5491,11 @@ class TankarrService:
                 comic_info = build_comic_info(
                     manga, enriched_chapter, int(snapshot["page_count"])
                 )
-                result = replace_comic_info(path, comic_info)
+                result = replace_comic_info(
+                    path,
+                    comic_info,
+                    before_replace=metadata_index_hook(self.settings.data_dir, chapter),
+                )
                 if result["changed"]:
                     self.database.mark_chapter_downloaded(
                         str(chapter["id"]), path, str(result["sha256"])

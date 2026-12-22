@@ -446,7 +446,7 @@ scanned and up to date.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. |
+| `TANKARR_READER_AUTO_INDEX` | `false` | Settings → Reader → Automatic chapter indexing. Process existing and new CBZ volumes locally, one at a time. Use assembly records and embedded chapter bookmarks before local English or Italian OCR. Turning this off stops the queue and keeps saved indexes. When Tankarr rewrites only ComicInfo.xml, it preserves confirmed navigation and single-volume decisions if the original archive digest and page count match. External file changes still need verification. |
 | `TANKARR_READER_INDEX_WORKERS` | `false` | Settings → Reader → External chapter review workers. Allow trusted workers to propose chapters for unresolved volumes. Requires automatic indexing. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_CONFIRM_OCR` | `false` | Settings → Reader → Publish confirmed OCR matches. Requires automatic indexing and external review workers. See [running workers](#running-chapter-review-workers). |
 | `TANKARR_READER_VISION_URL` | empty | Settings → Reader → Local vision model server. Root address of an Ollama server on the local network, for example `http://192.0.2.10:11434`. Requires automatic indexing. Pages of unresolved volumes are sent only to this address. See [local vision model](#local-vision-model). |

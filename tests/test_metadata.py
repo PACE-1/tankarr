@@ -1547,6 +1547,7 @@ async def test_enrichment_publishes_portable_comicinfo_without_reader_api(
     chapter = {
         "id": "chapter-1",
         "volume": "1",
+        "release_unit": "volume",
         "chapter": "1",
         "title": "Provider title",
         "language": "en",
@@ -1561,6 +1562,18 @@ async def test_enrichment_publishes_portable_comicinfo_without_reader_api(
     package_cbz(book, [page], database.get_manga("manga-1"), chapter)
     original_digest = sha256(book)
     database.mark_chapter_downloaded("chapter-1", book, original_digest)
+
+    from tankarr.reader_index import indexes
+    from tankarr.reader_scan import persist
+
+    assert database.get_chapter("chapter-1")["release_unit"] == "volume"
+    assert database.get_chapter("chapter-1")["pages"] is None
+    saved_index = {"source": "manual", "sections": [["1", 0]]}
+    persist(
+        settings.data_dir,
+        {**chapter, "pages": 1, "library_sha256": original_digest},
+        saved_index,
+    )
 
     library_service = TankarrService(
         settings,
@@ -1598,6 +1611,9 @@ async def test_enrichment_publishes_portable_comicinfo_without_reader_api(
     assert "Jane Doe" in comic_info
     assert sha256(book) != original_digest
     assert database.get_chapter("chapter-1")["library_sha256"] == sha256(book)
+
+    entries = indexes(settings.data_dir)
+    assert entries[sha256(book)] == entries[original_digest]
 
     artwork = settings.data_dir / "metadata" / "artwork" / "series.jpg"
     artwork.parent.mkdir(parents=True, exist_ok=True)
