@@ -1,5 +1,13 @@
 {
+  "duplicate of another result": "duplicato di un altro risultato",
+  "no usable download link": "nessun link di download utilizzabile",
+  "not in English": "non in inglese",
+  "outside the selected categories": "fuori dalle categorie selezionate",
+  "outside the selected indexers": "fuori dagli indexer selezionati",
+  "over the result limit": "oltre il limite di risultati",
   "Publish confirmed OCR matches": "Pubblica le conferme OCR",
+  "torrent without an info hash or magnet link": "torrent senza info hash o link magnet",
+  "unreadable result": "risultato illeggibile",
   "With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review.": "Con indicizzazione automatica e worker autorizzati attivi, pubblica un solo titolo mancante se la scansione OCR completa conferma tutti i capitoli e le pagine. Le proposte AI richiedono sempre la revisione.",
   "External chapter review workers": "Worker esterni per la revisione dei capitoli",
   "Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader.": "Consenti ai worker autorizzati di controllare i volumi incerti. Richiede indicizzazione automatica e un worker in esecuzione. Conferma le proposte nel Reader.",
@@ -29,6 +37,10 @@
   "{count} adopted books": {
     "one": "{count} libro adottato",
     "other": "{count} libri adottati"
+  },
+  "{count} results left out": {
+    "one": "{count} risultato escluso",
+    "other": "{count} risultati esclusi"
   },
   "{series} series · {volumes} volumes · {chapters} chapters · {fresh} new · {duplicates} duplicates · {unresolved} unresolved · {unsupported} unsupported": "{series} serie · {volumes} volumi · {chapters} capitoli · {fresh} nuovi · {duplicates} duplicati · {unresolved} non risolti · {unsupported} non supportati",
   "{title} is monitored.": "{title} è monitorata.",

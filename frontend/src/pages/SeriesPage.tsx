@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api";
+import { DiscardedResults } from "../components/DiscardedResults";
 import { LibraryDate } from "../components/LibraryDate";
 import { LoadError } from "../components/LoadError";
 import ChapterRecoveryDialog from "../components/ChapterRecoveryDialog";
@@ -1614,6 +1615,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
   const { notify } = useApp();
   const [query, setQuery] = useState(manga.title);
   const [results, setResults] = useState<TorrentRelease[] | null>(null);
+  const [discarded, setDiscarded] = useState<Record<string, number>>();
   const [downloads, setDownloads] = useState<TorrentDownload[]>([]);
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -1656,6 +1658,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
       const response = await api.searchTorrents(manga.id, searchQuery, controller.signal);
       if (controller.signal.aborted) return;
       setResults(response.results);
+      setDiscarded(response.discarded);
       response.errors.forEach((item) =>
         notify("info", `${item.provider}: ${item.error}`),
       );
@@ -1912,6 +1915,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
               <div className="muted small">{t("No matching torrent release was found by the configured indexers.")}</div>
             )
           ) : null}
+          {results !== null ? <DiscardedResults discarded={discarded} /> : null}
         </>
       ) : null}
     </section>
