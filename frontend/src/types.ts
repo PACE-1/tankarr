@@ -761,6 +761,7 @@ export type MangaDeletionPreview = {
   files: number;
   existing_files: number;
   missing_files: number;
+  size_bytes: number;
   languages: MangaDeletionLanguagePreview[];
 };
 
@@ -960,6 +961,36 @@ export type TorrentDownload = {
   review_reason: "language" | "content" | null;
   created_at: string;
   updated_at: string;
+};
+
+/** One finished chapter job or release. A release left in "review" counts as failed. */
+export type HistoryRecord = { kind: "job"; job: Job } | { kind: "torrent"; torrent: TorrentDownload };
+export type HistoryQuery = {
+  state?: "completed" | "failed";
+  q: string;
+  sort: "updated" | "series" | "item" | "state";
+  descending: boolean;
+  limit: number;
+  offset: number;
+};
+export type HistoryPayload = {
+  /** Records that match the filters; ``counts`` and ``series`` ignore them. */
+  total: number;
+  counts: { completed: number; failed: number };
+  series: string[];
+  records: HistoryRecord[];
+};
+
+export type ReleaseBlock = {
+  info_hash: string;
+  protocol: string;
+  title: string;
+  size_bytes: number;
+  indexer: string | null;
+  manga_id: string | null;
+  manga_title: string | null;
+  reason: string;
+  created_at: string;
 };
 
 export type TorrentStatus = {
@@ -1736,7 +1767,7 @@ export type TorrentContents = {
   skipped: { path?: string; reason?: string }[];
 };
 
-export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provider: string; source_name: string | null; language: string; pages: number | null; library_path: string | null };
+export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provider: string; source_name: string | null; language: string; pages: number | null; library_path: string | null; page_quality?: Chapter["page_quality"] };
 export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; catalogue_only?: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
 export type SeriesBookGroup = ChapterNavigation & {
   key: string; volume: string; expected: boolean; catalogue_only?: boolean; owned: boolean; monitored: boolean; ignored: boolean;
