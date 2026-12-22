@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 # Raise this when the rules that accept an automatic map change: every stored
 # automatic map is then rebuilt once, including those of completed works.
-BOUNDARY_POLICY_VERSION = 1
+BOUNDARY_POLICY_VERSION = 2
 
 FOUND = "found"  # an exact map
 HINT = "hint"  # a map with gaps or a conflict: kept, never exact
@@ -463,23 +463,46 @@ def _is_exact(entries: list[MapEntry]) -> bool:
     return bool(entries) and all(entry.exact for entry in entries)
 
 
+def _settled_publisher_books(volumes: dict[int, list[str]]) -> dict[int, list[str]]:
+    """The publisher's books without a newest one that is still a catch-all.
+
+    VIZ lists the chapters of a finished work that no English book collects yet
+    under the newest book: Chainsaw Man's volume 22 held 34 chapters instead of
+    12. A newest book much longer than every other one says where the published
+    books end, not what that book contains.
+    """
+    if len(volumes) < 2:
+        return volumes
+    newest = max(volumes)
+    settled = {volume: rows for volume, rows in volumes.items() if volume != newest}
+    longest = max(len(rows) for rows in settled.values())
+    # Short books vary by a few chapters, so a small excess proves nothing.
+    limit = max(longest * 3 // 2, longest + 4)
+    return settled if len(volumes[newest]) > limit else volumes
+
+
 def _contradicts_publisher(
     entries: Iterable[MapEntry], publisher: dict[int, list[str]]
 ) -> bool:
     """Whether the publisher puts a chapter in another book, or a book holds
-    none of the chapters the publisher lists for it."""
+    none of the chapters the publisher lists for it.
+
+    The publisher's newest book may also list chapters of books it has not
+    released, so a later book may claim those.
+    """
+    newest = max(publisher, default=0)
     volume_of = {
-        label: str(volume) for volume, labels in publisher.items() for label in labels
+        label: volume for volume, labels in publisher.items() for label in labels
     }
     for entry in entries:
-        listed = publisher.get(int(entry.volumes[0]))
+        volume = int(entry.volumes[0])
+        listed = publisher.get(volume)
         if listed and not set(listed) & set(entry.chapters):
             return True
-        if any(
-            volume_of.get(label, entry.volumes[0]) != entry.volumes[0]
-            for label in entry.chapters
-        ):
-            return True
+        for label in entry.chapters:
+            placed = volume_of.get(label, volume)
+            if placed != volume and not (placed == newest and volume > newest):
+                return True
     return False
 
 
@@ -859,7 +882,9 @@ class BookBoundaryFetcher:
 
         if viz_chapters_url(canonical):
             report.tracker = await ask("viz", self.fetch_viz_snapshot(canonical))
-            publisher = (report.tracker or {}).get("volumes") or {}
+            publisher = _settled_publisher_books(
+                (report.tracker or {}).get("volumes") or {}
+            )
             if report.outcomes["viz"] != ERROR:
                 report.outcomes["viz"] = NONE
         if volumes == 1:
