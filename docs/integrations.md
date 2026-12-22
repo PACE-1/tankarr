@@ -74,7 +74,9 @@ compromised upstream release cannot reach every installation within a day. The
 same daily pass updates the installed extensions that come from the configured
 repository and installs new extensions for your languages as described below;
 **Check updates** does the same immediately. If an updated server does not
-become ready, Tankarr restores the previous server and its data.
+become ready, Tankarr restores the previous server and its data, and automatic
+updates skip that release until a newer one is out; the **Update to …** button
+still retries it. Searches and downloads wait while an update runs.
 
 **Java heap (MiB)** (advanced; `TANKARR_SUWAYOMI_MANAGED_HEAP_MB`, default
 256, from 128 to 1024) bounds the server's memory. With many extensions
