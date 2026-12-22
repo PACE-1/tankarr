@@ -13,7 +13,7 @@ import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -2385,17 +2385,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifecycle_tasks.extend(discovery_tasks)
         for task in lifecycle_tasks:
             task.cancel()
-        for task in lifecycle_tasks:
-            with suppress(asyncio.CancelledError):
-                await task
-        await monitor.stop()
-        await translations.stop()
-        await torrents.stop()
-        await metadata.stop()
-        await importer.stop()
-        await readonly_libraries.stop()
-        await worker.stop()
-        await suwayomi_runtime.aclose()
+        for outcome in await asyncio.gather(*lifecycle_tasks, return_exceptions=True):
+            if isinstance(outcome, Exception):
+                logger.error(
+                    "A background task had already failed before shutdown",
+                    exc_info=outcome,
+                )
+
+        async def finish(close: Callable[[], Awaitable[Any]]) -> None:
+            """Run one shutdown step; its failure must not skip the next ones."""
+
+            try:
+                await close()
+            except (Exception, asyncio.CancelledError):  # noqa: BLE001 - reported
+                logger.exception("A shutdown step failed; continuing the cleanup")
+
+        await finish(monitor.stop)
+        await finish(translations.stop)
+        await finish(torrents.stop)
+        await finish(metadata.stop)
+        await finish(importer.stop)
+        await finish(readonly_libraries.stop)
+        await finish(worker.stop)
+        await finish(suwayomi_runtime.aclose)
         status_snapshot_stop.set()
         for thread in status_snapshot_threads:
             thread.join(timeout=1)
@@ -2404,9 +2416,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if id(registered) in closed:
                 continue
             closed.add(id(registered))
-            await registered.aclose()
-        await qbittorrent.aclose()
-        await sabnzbd.aclose()
+            await finish(registered.aclose)
+        await finish(qbittorrent.aclose)
+        await finish(sabnzbd.aclose)
         api_executor.shutdown(wait=True, cancel_futures=True)
         revision_executor.shutdown(wait=True, cancel_futures=True)
         blocking_executor.shutdown(wait=True, cancel_futures=True)
@@ -4704,7 +4716,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def prune_recovered_jobs():
         """Forget failed downloads whose chapter arrived from another source."""
 
-        return {"forgotten": database.prune_recovered_failures()}
+        return {"forgotten": await run_api_blocking(database.prune_recovered_failures)}
 
     @app.get("/api/jobs/summary")
     async def jobs_summary():

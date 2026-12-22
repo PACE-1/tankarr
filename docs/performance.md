@@ -101,6 +101,11 @@ other project.
   keeps the existing data. A superseded response cannot replace newer results.
   A route whose code fails to load keeps the navigation shell and offers
   recovery.
+- **Long library work stays in the background.** Scans, renames, deletions and
+  hashing run in worker threads, and a source is asked before the library is
+  locked. The built-in reader does not wait for that lock: it opens a book,
+  checks that the library still records that file for it, and reads again if
+  the book moved in between.
 - **Covers.** Replacing a cover that is still loading does not cancel the new
   image request. Only the first Library cover is loaded eagerly with high
   priority; the others are lazy, with reserved dimensions and asynchronous
@@ -136,10 +141,11 @@ recompute, and rewrite, every release of every series: on the synthetic
 catalogue a second of CPU and 30,000 row updates that changed nothing, and
 minutes on a Raspberry Pi with a large library. Each pass now records, per
 series, a fingerprint of what it read (the rule version, the release and image
-it ran as, the series row, its releases, catalogue metadata, chapter map,
-source roles, overrides and official evidence) and the next start skips the
-series whose fingerprint is unchanged; rows are rewritten only when a value
-differs. The operator's explicit recompute still trusts nothing. On the
+it ran as, the series' status and expected count, its releases, catalogue
+metadata, chapter map and overrides) and the next start skips the series whose
+fingerprint is unchanged. Only the values count: a monitor check that found
+nothing new does not make the next start recompute the series. Rows are
+rewritten only when a value differs. The operator's explicit recompute still trusts nothing. On the
 synthetic catalogue a settled start takes 0.27 s, the same as an empty
 database, against 1.5 s before; the first start after an upgrade still
 reconciles everything once.

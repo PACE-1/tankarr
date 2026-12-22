@@ -869,7 +869,9 @@ class BlockingProvider:
 
 
 @pytest.mark.asyncio
-async def test_delete_waits_for_refresh_and_manga_is_not_resurrected(tmp_path: Path):
+async def test_delete_does_not_wait_for_a_source_and_manga_is_not_resurrected(
+    tmp_path: Path,
+):
     database, _, komga = make_service(tmp_path)
     manga_data = manga()
     chapter_data = chapter("chapter-1", "1")
@@ -884,13 +886,12 @@ async def test_delete_waits_for_refresh_and_manga_is_not_resurrected(tmp_path: P
 
     refresh = asyncio.create_task(service.refresh_manga("manga-1", "en"))
     await asyncio.wait_for(provider.started.wait(), timeout=1)
-    deletion = asyncio.create_task(service.delete_manga("manga-1"))
-    await asyncio.sleep(0)
-    assert not deletion.done()
+    # The source has not answered yet, and the deletion does not wait for it.
+    await asyncio.wait_for(service.delete_manga("manga-1"), timeout=5)
 
     provider.release.set()
-    await refresh
-    await deletion
+    with pytest.raises(KeyError):
+        await refresh
 
     with pytest.raises(KeyError):
         database.get_manga("manga-1")

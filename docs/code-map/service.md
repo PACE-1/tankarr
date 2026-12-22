@@ -108,19 +108,19 @@ After `failed`, the worker calls `failover_failed_release` (S:3447). A `release`
 | `_komga_refresh_lock` (S:420) | Full reader refresh | Only holder: `refresh_komga_library` (S:5612) |
 | `_wanted_series_cache_lock` (S:434) | Wanted cache | Thread lock; S:3607, S:3849, S:3861 |
 
-**All `_mutation_lock` holders.** "Remote" means a source or reader call is awaited while the lock is held.
+**All `_mutation_lock` holders.** None awaits a source or the reader server while it holds the lock: fetch first, then lock, then read the row again and drop an answer that no longer fits it.
 
 | Group | Holder (line of the `async with`) |
 |---|---|
-| Add series | `add_manga` 549 (remote), `add_catalogue_series` 588, `add_manual_series` 623, `register_local_import_series` 759 |
+| Add series | `add_manga` 549, `add_catalogue_series` 588, `add_manual_series` 623, `register_local_import_series` 759 |
 | Import | `publish_local_import` 869, `managed_local_import_probe` 935, `reuse_managed_local_import` 961, `publish_external_import` 1017 |
-| Refresh and title | `refresh_metadata` 1752 (remote), `rename_manga` 1778, `apply_metadata_title` 1800, `refresh_manga` 2101 (remote) |
+| Refresh and title | `refresh_metadata` 1752, `rename_manga` 1778, `apply_metadata_title` 1800, `refresh_manga` 2101 |
 | Queue | `create_manual_download_job` 2191, `create_missing_download_jobs` 2989, `rerank_queued_jobs` 3194, `reconcile_persisted_explicit_chapters` 3399, `failover_failed_release` 3457 |
-| Delete | `remove_release_source` 3918 (remote), `delete_manga` 3974, `process_series_deletions` 4054, `delete_chapter_file` 4253, `delete_chapter_files` 4659, `delete_volume_files` 4720, `delete_duplicate_chapter_files` 4966 |
-| Library care | `publish_metadata_to_library` 5392, `delete_empty_library_folders` 5791, `recycle_library_orphans`, `automatic_library_cleanup`, `organize_library` 6136 (remote), `rename_library` 6961 (remote) |
+| Delete | `remove_release_source` 3918, `delete_manga` 3974, `process_series_deletions` 4054, `delete_chapter_file` 4253, `delete_chapter_files` 4659, `delete_volume_files` 4720, `delete_duplicate_chapter_files` 4966 |
+| Library care | `publish_metadata_to_library` 5392, `delete_empty_library_folders` 5791, `recycle_library_orphans`, `automatic_library_cleanup`, `organize_library` 6136, `rename_library` 6961 |
 | Recovery | `recover_file_quarantines` 8021, `purge_recycle_bin` 8309, `_reconcile_replacement_receipt` 8506 and 8524 |
 | Download | `process_download_job` 8956 (claim), 9181 (publish), 9214 (complete), 9231 (pause), 9263 (fail or retry); `_complete_recovered_import` 9381 and 9395 |
-| Other modules | `worker.py:209` `remove`; `audit_actions.py:261` `apply`; `operator_map.py:468` `change`; `translation.py:198` `_queue_sources`, `:964` `_publish`; `translation_routes.py:33` `retry`, `:50` `cancel`, `:113` `upload`; `translation_acquisition.py:366` `stage_torrent`; `verified_books.py:200` `change`; `chapter_recovery.py:95` `queue`; `assemble.py:697` `assemble`; `native_reader.py:581` `read_book`, `:589` `read_page`, `:609` `save_bookmark`; `readonly_libraries.py:709` `adopt` |
+| Other modules | `worker.py:209` `remove`; `audit_actions.py:261` `apply`; `operator_map.py:468` `change`; `translation.py:198` `_queue_sources`, `:964` `_publish`; `translation_routes.py:33` `retry`, `:50` `cancel`, `:113` `upload`; `translation_acquisition.py:366` `stage_torrent`; `verified_books.py:200` `change`; `chapter_recovery.py:95` `queue`; `assemble.py:697` `assemble`; `readonly_libraries.py:709` `adopt` |
 
 **Memory state**
 
@@ -148,7 +148,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 | A path owned by another release or job is never deleted | S:5265 | `test_deletion.py:780`, `:802`, `:827` |
 | A move never overwrites a file | S:7116 | `test_organization.py:393` |
 | A failed database update moves the file back | S:7141-7154 | `test_organization.py:449` |
-| The lock is kept until file work ends, even if the request is cancelled | `_finish_import_thread` S:994 | `test_deletion.py:175`, `test_series_unit_actions.py:116` |
+| The lock is kept until file work ends, even if the request is cancelled | `_finish_import_thread` S:994 | `test_deletion.py:175`, `test_series_unit_actions.py:116`, `test_responsiveness.py` |
 | An existing planned file is adopted only if its hash matches | S:9340 | `test_deletion.py:1616`, `:1679` |
 | After first-time setup, a library with a missing or foreign marker is refused | S:7406 | `test_library_identity.py:75`, `:90`, `:142` |
 | Series file deletion and template renames need a fresh snapshot | S:3967, S:6971 | `test_deletion_confirmation.py:177`, `test_naming_templates.py:200` |
@@ -165,8 +165,8 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 - `organize_library` returns a blocked report instead of raising. That report then blocks later changes.
 - `_library_root` may create or adopt the marker file on first use.
 - Quality data is recorded after publication, outside the publication transaction.
-- `delete_manga`, `delete_chapter_files` and `delete_volume_files` do their file work on the event loop; `delete_chapter_file` uses a thread.
-- The built-in reader takes `_mutation_lock` for each page, so long holders also delay reading.
+- File work under the lock runs through `_finish_import_thread`, never on the event loop and never through a bare `asyncio.to_thread`: a cancelled request would release the lock while its thread still moves files.
+- The built-in reader does not take `_mutation_lock` (`read_settled` in `native_reader.py`). It opens a book and then checks that the release row still names the same file. So the row must follow its file before another book may take the old path, as `_commit_library_relocation` does.
 - Startup order matters: recover deletions, repair units, organize, apply titles, align the reader, prune and re-rank jobs, warm Wanted, start the worker (`tankarr/app.py:2204-2256`).
 
 ## 7. Where to add
