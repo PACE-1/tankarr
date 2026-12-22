@@ -61,7 +61,7 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 ## 3. Main flows
 
 **Start-up**
-1. The app calls `initialize` (`tankarr/app.py:548`). An older existing database is backed up first (`:1155`).
+1. `refuse_newer_schema` stops the start before any write if the schema version is higher than `SCHEMA_VERSION`. The app then calls `initialize` (`tankarr/app.py:548`). An older existing database is backed up first (`:1155`).
 2. `SCHEMA` runs (`:1165`), then missing columns and repairs.
 3. Interrupted jobs return to `queued` (`:1522`); interrupted torrent imports too (`:1526`).
 4. Numbering runs for changed series (`:1533`).

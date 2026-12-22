@@ -6,7 +6,7 @@ import pytest
 
 from tankarr.backups import ApplicationBackups, restore_bundle, verify_bundle
 from tankarr.config import Settings, get_settings
-from tankarr.database import Database
+from tankarr.database import Database, TorrentDownloadsExistError
 
 
 def fixture(tmp_path):
@@ -191,3 +191,40 @@ def test_pre_migration_backup_propagates_failure_without_changing_database(
     with pytest.raises(OSError, match="No backup space"):
         create_pre_migration_backup(settings)
     assert settings.database_path.read_bytes() == before
+
+
+def test_round_trip_keeps_torrent_states_and_reader_edits(tmp_path):
+    from tankarr.reader_index import indexes
+    from tankarr.reader_scan import persist
+
+    settings, backups = fixture(tmp_path)
+    database = Database(settings.database_path)
+    states = ("imported", "completed", "failed", "review", "downloading")
+    for state in states:
+        database.upsert_manga(
+            {"id": state, "title": state.title(), "authors": []}, "en", "all"
+        )
+        with database.connect() as connection:
+            connection.execute(
+                "INSERT INTO torrent_download (manga_id,source,source_id,info_hash,title,language,category,source_url,torrent_url,status,created_at,updated_at) "
+                "VALUES (?,'fixture',?,?,'Pack','en','manga','https://nas.local/pack','https://nas.local/pack',?,'now','now')",
+                (state, state, state, state),
+            )
+    edit = {"source": "manual", "sections": [["1", 0], ["2", 20]]}
+    row = {"library_sha256": "a" * 64, "id": "book", "pages": 40}
+    assert persist(settings.data_dir, row, edit, manual=True)
+
+    destination = tmp_path / "restored"
+    restore_bundle(backups.export_path(backups.create()["name"]), destination)
+
+    assert indexes(destination)["a" * 64]["sections"] == edit["sections"]
+    assert indexes(destination) == indexes(settings.data_dir)
+    restored = Database(destination / "tankarr.sqlite3")
+    restored.initialize()
+    with restored.connect() as connection:
+        after = dict(connection.execute("SELECT manga_id,status FROM torrent_download"))
+    # Only unfinished work needs a person: nothing may resume on its own.
+    assert after == {**{state: state for state in states}, "downloading": "review"}
+    restored.delete_manga_record("imported")
+    with pytest.raises(TorrentDownloadsExistError):
+        restored.delete_manga_record("review")

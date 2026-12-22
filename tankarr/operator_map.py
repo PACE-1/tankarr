@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 from typing import Any
 
@@ -61,10 +61,14 @@ class OperatorChapterMap:
         self.service = service
         self._confirmation_key = secrets.token_bytes(32)
 
-    def _inputs(self, manga_id: str) -> dict[str, Any]:
+    def _inputs(
+        self, manga_id: str, replaced: tuple[str, ...] = ("operator",)
+    ) -> dict[str, Any]:
+        # A map being replaced is no evidence for its own chapter numbers.
         manga = self.database.get_manga(manga_id)
         releases = self.database.list_chapters(manga_id, manga["preferred_language"])
         entries = self.database.chapter_map(manga_id, raw=True)
+        others = [entry for entry in entries if entry.source not in replaced]
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
         # Replacing a map reconciles every language, using edition roles and
         # publisher evidence. Read the same inputs in this snapshot so preview
@@ -94,8 +98,7 @@ class OperatorChapterMap:
         }
         known.update(
             label
-            for entry in entries
-            if entry.source != "operator"
+            for entry in others
             for value in entry.chapters
             if (label := canonical_label(value)) is not None
         )
@@ -103,9 +106,7 @@ class OperatorChapterMap:
             manga,
             metadata,
             releases,
-            chapter_map=effective_entries(
-                entry for entry in entries if entry.source != "operator"
-            ),
+            chapter_map=effective_entries(others),
         )
         # One stray release numbered many times past the end of the numbering
         # must not stretch the map: every integer up to it is laid into the
@@ -163,6 +164,28 @@ class OperatorChapterMap:
             "suspects": sorted(self.service.suspect_covering_volumes(manga_id)),
             "suspect_page_limit": self.service.SUSPECT_BOOK_PAGES,
         }
+
+    def replace_reading(
+        self, manga_id: str, books: list[tuple[str, Decimal, Decimal]]
+    ) -> int:
+        """Store (volume, first, last chapter) as read in the books."""
+
+        with self.database.write_snapshot():
+            known = self._inputs(manga_id, ("operator", "ocr"))["known"]
+            entries = []
+            for volume, first, last in books:
+                try:
+                    # Same expansion as an operator boundary. The volume is put
+                    # back afterwards: a reading may also name a book 0.
+                    (span,) = entries_from_boundaries(
+                        [{"volume": 1, "first_chapter": first}],
+                        last_chapter=last,
+                        known_chapters=known,
+                    )
+                except ValueError as exc:
+                    raise ValueError(f"Book {volume}: {exc}") from exc
+                entries.append(replace(span, volumes=(volume,), source="ocr"))
+            return self.database.replace_chapter_map(manga_id, "ocr", entries)
 
     @staticmethod
     def _project_releases(
@@ -509,10 +532,8 @@ def register_chapter_map_routes(
         still overrides it, and the page marks those books as read, not
         estimated."""
 
-        from tankarr.chapter_map import MapEntry
-
         books = sorted(request.books, key=lambda book: Decimal(book.volume))
-        entries: list[MapEntry] = []
+        readings: list[tuple[str, Decimal, Decimal]] = []
         previous_last: Decimal | None = None
         for book in books:
             first, last = Decimal(book.first_chapter), Decimal(book.last_chapter)
@@ -525,33 +546,18 @@ def register_chapter_map_routes(
                     status_code=422,
                     detail=f"Book {book.volume} overlaps the book before it",
                 )
-            labels = []
-            number = first
-            while number <= last:
-                labels.append(
-                    str(number.normalize())
-                    if number != number.to_integral_value()
-                    else str(int(number))
-                )
-                number += 1
-            entries.append(
-                MapEntry(
-                    volumes=(book.volume,),
-                    chapters=tuple(labels),
-                    exact=True,
-                    source="ocr",
-                )
-            )
+            readings.append((book.volume, first, last))
             previous_last = last
 
-        def write() -> int:
-            manga = database.get_manga(manga_id)
-            if manga is None:
-                raise HTTPException(status_code=404, detail="Unknown series")
-            return database.replace_chapter_map(manga_id, "ocr", entries)
-
-        written = await asyncio.to_thread(write)
-        return {"manga_id": manga_id, "books": len(entries), "entries": written}
+        try:
+            written = await asyncio.to_thread(
+                editor.replace_reading, manga_id, readings
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "Series not found") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"manga_id": manga_id, "books": len(readings), "entries": written}
 
     @app.delete("/api/manga/{manga_id}/chapter-map")
     async def delete_chapter_map(

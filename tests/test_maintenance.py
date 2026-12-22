@@ -66,7 +66,7 @@ async def test_nightly_jobs_run_serially_once_per_day_and_survive_restart(contex
 @pytest.mark.parametrize(
     "blocked", ["safe_mode", "import", "startup", "torrent", "download"]
 )
-async def test_busy_or_safe_mode_skips_every_job_without_consuming_the_day(
+async def test_busy_defers_every_job_but_the_backup_and_safe_mode_all_of_them(
     context, blocked
 ):
     settings, database, service, backups = context
@@ -94,13 +94,36 @@ async def test_busy_or_safe_mode_skips_every_job_without_consuming_the_day(
         ready=lambda: blocked != "startup",
     )
     await worker.run_once(NIGHT)
-    backups.create.assert_not_called()
     service.organize_library.assert_not_awaited()
     service.purge_recycle_bin.assert_not_awaited()
-    assert all(job["status"] == "skipped" for job in worker.status()["jobs"].values())
-    assert all(
-        job["last_success_at"] is None for job in worker.status()["jobs"].values()
-    )
+    jobs = worker.status()["jobs"]
+    if blocked == "safe_mode":
+        backups.create.assert_not_called()
+        assert jobs["backup"]["status"] == "skipped"
+        assert "safe mode" in jobs["backup"]["error"]
+    else:
+        backups.create.assert_called_once()
+        assert jobs["backup"]["status"] == "ok"
+        del jobs["backup"]
+    assert all(job["status"] == "skipped" for job in jobs.values())
+    assert all(job["last_success_at"] is None for job in jobs.values())
+
+
+async def test_a_night_without_a_backup_is_reported_until_one_succeeds(context):
+    worker = MaintenanceWorker(*context)
+    worker._state["since"] = NIGHT.isoformat()
+    afternoon = NIGHT.replace(hour=15)
+    # Installed today: no night has passed yet, nor has tomorrow's window.
+    assert not worker._backup_overdue(afternoon)
+    assert not worker._backup_overdue(NIGHT + timedelta(days=1, hours=2))
+    assert worker._backup_overdue(NIGHT + timedelta(days=1, hours=3))
+    await worker._save()
+    # Off every night: no attempt was ever recorded, yet it is reported.
+    restarted = MaintenanceWorker(*context)
+    assert restarted._backup_overdue(afternoon + timedelta(days=1))
+    assert restarted.status()["jobs"]["backup"]["overdue"]
+    await restarted.run_once(datetime.now().astimezone(), force=True)
+    assert restarted.status()["jobs"]["backup"]["overdue"] is False
 
 
 async def test_failed_backup_retries_after_an_hour_without_repeating_other_jobs(
@@ -129,9 +152,9 @@ async def test_skip_retries_within_same_night(context):
     await worker.run_once(NIGHT)
     busy = False
     await worker.run_once(NIGHT + timedelta(minutes=4))
-    context[3].create.assert_not_called()
+    context[2].purge_recycle_bin.assert_not_awaited()
     await worker.run_once(NIGHT + timedelta(minutes=5))
-    context[3].create.assert_called_once()
+    context[2].purge_recycle_bin.assert_awaited_once()
 
 
 async def test_cached_legacy_repair_is_bounded_and_cannot_apply_an_unreviewed_overflow(
