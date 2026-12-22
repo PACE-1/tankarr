@@ -852,7 +852,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Daily: report a newer server release, install it only when
         automatic updates are on (or the operator asked, ``force``), then
         update the installed extensions. The JVM restart waits for an idle
-        queue."""
+        queue. A release that failed its health check is only retried by
+        the operator."""
 
         if not settings.suwayomi_managed or not suwayomi_runtime.installed():
             return {"skipped": "not managed"}
@@ -868,12 +869,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             )
             wanted = force or settings.suwayomi_auto_update
-            if check.get("update_available") and wanted and (force or not busy):
+            failed = suwayomi_runtime.update_failed_before(check["latest"])
+            if (
+                check.get("update_available")
+                and wanted
+                and (force or not (busy or failed))
+            ):
                 await suwayomi_runtime.install(channel="latest")
                 await suwayomi_runtime.wait_ready()
                 result["server"]["updated_to"] = check["latest"]
             elif check.get("update_available") and not wanted:
                 result["server"]["held"] = "automatic server updates are off"
+            elif check.get("update_available") and failed:
+                result["server"]["held"] = "this release failed its health check"
             elif check.get("update_available"):
                 result["server"]["deferred"] = "downloads in progress"
             try:
@@ -899,8 +907,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     def suwayomi_work_busy() -> str | None:
-        """Why the managed server must stay up, or None when it is idle."""
+        """Why the managed server must be left alone, or None when it is idle."""
 
+        if suwayomi_runtime.updating:
+            return "update"
         if any(
             job["status"] in {"running", "downloading", "packaging", "importing"}
             for job in database.list_jobs(

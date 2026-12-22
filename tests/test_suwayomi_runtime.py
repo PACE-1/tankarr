@@ -570,3 +570,84 @@ def test_the_shipped_pin_is_a_real_release_digest():
     assert PINNED_RELEASE.tag.startswith("v")
     assert len(PINNED_RELEASE.sha256) == 64
     assert PINNED_RELEASE.jar_name == f"Suwayomi-Server-{PINNED_RELEASE.tag}.jar"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_first", [True, False])
+async def test_a_request_during_crash_backoff_never_starts_a_second_process(
+    tmp_path: Path, monkeypatch, request_first: bool
+):
+    root = tmp_path / "suwayomi"
+    fake_installed(root)
+    backoff = asyncio.Event()
+
+    async def sleep(_seconds: float) -> None:
+        await backoff.wait()
+
+    runtime = SuwayomiRuntime(
+        root,
+        java_executable=sys.executable,
+        command_builder=python_command("import time; time.sleep(30)"),
+        ready_probe=lambda: True,
+        sleep=sleep,
+    )
+    processes = []
+    spawn = runtime._spawn
+
+    async def recorded() -> None:
+        await spawn()
+        processes.append(runtime._process)
+
+    monkeypatch.setattr(runtime, "_spawn", recorded)
+    try:
+        await runtime.start()
+        processes[0].kill()
+        async with asyncio.timeout(10):
+            while runtime.status()["consecutive_crashes"] == 0:
+                await asyncio.sleep(0.01)
+        if not request_first:
+            backoff.set()  # the supervisor and the request wake together
+        async with runtime.retain():
+            backoff.set()
+            await asyncio.sleep(0.2)
+            assert len(processes) == 2
+        await runtime.stop()
+        assert all(process.returncode is not None for process in processes)
+    finally:
+        for process in processes:
+            if process.returncode is None:
+                process.kill()
+        await runtime.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_supervisor_leaves_the_database_to_catalogue_cleanup(tmp_path: Path):
+    root = tmp_path / "suwayomi"
+    fake_installed(root)
+    backoff = asyncio.Event()
+
+    async def sleep(_seconds: float) -> None:
+        await backoff.wait()
+        await asyncio.sleep(0.01)
+
+    runtime = SuwayomiRuntime(
+        root,
+        java_executable=sys.executable,
+        command_builder=python_command("import time; time.sleep(30)"),
+        ready_probe=lambda: True,
+        sleep=sleep,
+    )
+    try:
+        await runtime.start()
+        runtime._process.kill()
+        await runtime._process.wait()
+        runtime._catalogue_cleanup = True
+        backoff.set()
+        await asyncio.sleep(0.1)
+        assert not runtime.running
+        runtime._catalogue_cleanup = False
+        async with asyncio.timeout(10):
+            while not runtime.running:
+                await asyncio.sleep(0.01)
+    finally:
+        await runtime.aclose()

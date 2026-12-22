@@ -49,6 +49,37 @@ async def test_monitor_batch_does_not_launch_a_standalone_compaction_jvm(
         app.state.database.close()
 
 
+@pytest.mark.asyncio
+async def test_catalogue_cleanup_waits_for_a_running_update(tmp_path, monkeypatch):
+    from tankarr import app as app_module
+    from tests.test_performance import provision_library_identity
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        suwayomi_enabled=True,
+        suwayomi_mode="managed",
+        suwayomi_catalogue_cleanup_enabled=True,
+    )
+    provision_library_identity(settings)
+    app = app_module.create_app(settings)
+    runtime = app.state.suwayomi_runtime
+    fake_installed(runtime.root)
+    runtime.database_path.parent.mkdir(parents=True)
+    runtime.database_path.touch()
+    cleanup = Mock(return_value={"deleted": 0})
+    monkeypatch.setattr(app_module, "apply_catalogue_pass", cleanup)
+    monkeypatch.setattr(runtime, "_installing", True)
+    try:
+        await app.state.monitor.after_suwayomi_batch()
+        cleanup.assert_not_called()
+        status = app.state.monitor.suwayomi_catalogue_status["cleanup"]
+        assert status["result"] == {"deferred": "update"}
+    finally:
+        await runtime.aclose()
+        app.state.database.close()
+
+
 def _runtime(tmp_path, *, minutes: int = 10) -> SuwayomiRuntime:
     root = tmp_path / "suwayomi"
     fake_installed(root)
