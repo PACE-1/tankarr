@@ -16,6 +16,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
+from tankarr.chapter_map import AUTHORITATIVE_BOUNDARY_SOURCES
 from tankarr.series_summary import PAUSED_STATUSES
 
 # The two sides of a pause are deliberately different, and the difference is
@@ -205,9 +206,40 @@ def plan_text(book: dict[str, Any], preference: str, kind: str) -> str:
         if preference == "chapters":
             return f"{downloaded} of {count} chapters · search chapters, the book only if they fall short"
         return f"{downloaded} of {count} chapters · search the book, then the missing chapters"
+    if book.get("catalogue_only"):
+        return "Listed in catalogue · interactive search available"
     if preference == "chapters":
         return "Search chapters, then the book"
     return "Search the book, then chapters"
+
+
+def _is_bridged_special_book(expected: list[dict[str, Any]], index: int) -> bool:
+    """True for a flashback/side-story volume cleanly bridged by exact neighbors.
+
+    For example, Bleach Vol 36 collects only negative-numbered flashback
+    chapters (-108..-100) between Vol 35 (ending at 315) and Vol 37 (starting
+    at 316). Every positive numbered chapter is accounted for with zero gap.
+    """
+    book = expected[index]
+    if book.get("chapter_range") or book.get("estimated"):
+        return False
+    if index == 0 or index + 1 >= len(expected):
+        return False
+    prev_book, next_book = expected[index - 1], expected[index + 1]
+    if not (
+        prev_book.get("exact")
+        and prev_book.get("chapter_range")
+        and not prev_book.get("estimated")
+        and next_book.get("exact")
+        and next_book.get("chapter_range")
+        and not next_book.get("estimated")
+    ):
+        return False
+    prev_last = _number((prev_book.get("chapter_range") or {}).get("last"))
+    next_first = _number((next_book.get("chapter_range") or {}).get("first"))
+    return (
+        prev_last is not None and next_first is not None and prev_last + 1 == next_first
+    )
 
 
 def map_confidence(
@@ -224,11 +256,21 @@ def map_confidence(
     # volume 21).
     expected = [book for book in books if book.get("expected", True)]
     estimated = sum(1 for book in expected if book.get("estimated"))
+    bridged = {
+        index
+        for index in range(len(expected))
+        if _is_bridged_special_book(expected, index)
+    }
     if not expected:
         level = "none"
     elif not unassigned_chapters and all(
-        book.get("exact") and book.get("chapter_range") and not book.get("estimated")
-        for book in expected
+        index in bridged
+        or (
+            book.get("exact")
+            and book.get("chapter_range")
+            and not book.get("estimated")
+        )
+        for index, book in enumerate(expected)
     ):
         level = "exact"
     elif not any(book.get("chapter_range") for book in expected):
@@ -240,7 +282,10 @@ def map_confidence(
     return {
         "level": level,
         "estimated_books": estimated,
-        "unknown_books": sum(not book.get("chapter_range") for book in expected),
+        "unknown_books": sum(
+            index not in bridged and not book.get("chapter_range")
+            for index, book in enumerate(expected)
+        ),
         "sources": sorted(set(exact_sources)),
         "hint_sources": sorted(set(hint_sources)),
     }
@@ -269,7 +314,7 @@ def reset_estimated_layout(
     seen = {id(slot) for slot in unassigned}
     for book in books:
         sources = set(book.get("map_sources") or ())
-        if "estimate" not in sources or sources & {"operator", "ocr"}:
+        if "estimate" not in sources or sources & AUTHORITATIVE_BOUNDARY_SOURCES:
             continue
         for slot in book.get("chapters") or []:
             if id(slot) not in seen:
@@ -324,7 +369,12 @@ def estimate_ranges_from_count(
         return not item.get("chapters") and not (item.get("chapter_range") or {})
 
     numbered = sorted(
-        (item for item in books if ordinal(item) is not None), key=ordinal
+        (
+            item
+            for item in books
+            if ordinal(item) is not None and not item.get("catalogue_only")
+        ),
+        key=ordinal,
     )
     # A total no larger than the number of books is a placeholder, not a
     # chapter count - unless there is a single book, where "1 chapter" is
@@ -434,7 +484,12 @@ def spread_unmapped_chapters(
     span = _book_span
 
     numbered = sorted(
-        (item for item in books if ordinal(item) is not None), key=ordinal
+        (
+            item
+            for item in books
+            if ordinal(item) is not None and not item.get("catalogue_only")
+        ),
+        key=ordinal,
     )
     candidates = sorted(
         (
@@ -923,7 +978,7 @@ def apply_series_form(
         and book.get("chapter_range")
         and book.get("chapters")
         and not book.get("estimated")
-        and set(book.get("map_sources") or ()) & {"operator", "ocr"}
+        and set(book.get("map_sources") or ()) & AUTHORITATIVE_BOUNDARY_SOURCES
     }
     if (
         _status(manga) not in RUNNING_STATUSES
@@ -1002,6 +1057,8 @@ def apply_series_form(
             for book in books
             if book.get("expected")
             or book.get("owned")
+            or book.get("exact")
+            or book.get("catalogue_only")
             or int(book.get("downloaded_chapter_count") or 0) > 0
         ]
         # Reject legacy catalogue shapes that repeat book numbers as
@@ -1020,7 +1077,7 @@ def apply_series_form(
             span = book.get("chapter_range") or {}
             number = _whole(book.get("volume"))
             first, last = _whole(span.get("first")), _whole(span.get("last"))
-            if set(book.get("map_sources") or []) & {"operator", "ocr"}:
+            if set(book.get("map_sources") or []) & AUTHORITATIVE_BOUNDARY_SOURCES:
                 continue
             if (
                 number
@@ -1063,7 +1120,8 @@ def apply_series_form(
         # had a range yet to fall inside (Captain Harlock: 55 chapters, 3
         # omnibus books, and book 1 read "ch. 1-55").
         if not rejected_legacy and not any(
-            set(book.get("map_sources") or ()) & {"operator", "ocr"} for book in books
+            set(book.get("map_sources") or ()) & AUTHORITATIVE_BOUNDARY_SOURCES
+            for book in books
         ):
             absorb_loose_on_complete_shelf(books, unassigned, manga)
         # A count that was itself the rejected shape (book numbers standing
@@ -1089,7 +1147,8 @@ def apply_series_form(
         if no_chapters or (
             not any(
                 not (book.get("chapter_range") or {})
-                for book in books
+                and not _is_bridged_special_book(books, index)
+                for index, book in enumerate(books)
                 if book.get("expected", True)
             )
             and not any(slot.get("expected") for slot in unassigned)
@@ -1138,12 +1197,32 @@ def apply_series_form(
     units["form_reason"] = reason
     units["uniform"] = kind
     units["preference"] = preference
+    highest_mapped = max(
+        (
+            last_num
+            for book in books
+            if book.get("exact")
+            and not book.get("estimated")
+            and (last_num := _number((book.get("chapter_range") or {}).get("last")))
+            is not None
+        ),
+        default=None,
+    )
+    unfinished = _status(manga) in RUNNING_STATUSES | PAUSED_STATUSES
     units["map_confidence"] = map_confidence(
         books if form == "volumes" else [],
         [str(hint.get("source")) for hint in units.get("hints") or []],
         exact_sources or [],
         unassigned_chapters=any(
-            slot.get("downloaded") and not slot.get("special") for slot in unassigned
+            slot.get("downloaded")
+            and not slot.get("special")
+            and not (
+                unfinished
+                and highest_mapped is not None
+                and (slot_num := _number(slot.get("chapter"))) is not None
+                and slot_num > highest_mapped
+            )
+            for slot in unassigned
         ),
     )
     # Keep file ownership, known chapter coverage and layout estimates separate.

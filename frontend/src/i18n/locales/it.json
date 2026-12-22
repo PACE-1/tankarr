@@ -1,4 +1,17 @@
 {
+  "duplicate of another result": "duplicato di un altro risultato",
+  "no usable download link": "nessun link di download utilizzabile",
+  "not in English": "non in inglese",
+  "outside the selected categories": "fuori dalle categorie selezionate",
+  "outside the selected indexers": "fuori dagli indexer selezionati",
+  "over the result limit": "oltre il limite di risultati",
+  "Publish confirmed OCR matches": "Pubblica le conferme OCR",
+  "torrent without an info hash or magnet link": "torrent senza info hash o link magnet",
+  "unreadable result": "risultato illeggibile",
+  "With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review.": "Con indicizzazione automatica e worker autorizzati attivi, pubblica un solo titolo mancante se la scansione OCR completa conferma tutti i capitoli e le pagine. Le proposte AI richiedono sempre la revisione.",
+  "External chapter review workers": "Worker esterni per la revisione dei capitoli",
+  "Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader.": "Consenti ai worker autorizzati di controllare i volumi incerti. Richiede indicizzazione automatica e un worker in esecuzione. Conferma le proposte nel Reader.",
+  "No proposal": "Nessuna proposta",
   "Automatic chapter indexing": "Indicizzazione automatica dei capitoli",
   "Scan existing and new volumes locally. Check uncertain OCR results before publishing chapter jumps. Turning this off keeps saved indexes.": "Analizza in locale i volumi presenti e futuri. Verifica le proposte OCR incerte prima di attivare i salti. Disattivando la funzione conservi gli indici salvati.",
   "Chapter index": "Indice dei capitoli",
@@ -24,6 +37,10 @@
   "{count} adopted books": {
     "one": "{count} libro adottato",
     "other": "{count} libri adottati"
+  },
+  "{count} results left out": {
+    "one": "{count} risultato escluso",
+    "other": "{count} risultati esclusi"
   },
   "{series} series · {volumes} volumes · {chapters} chapters · {fresh} new · {duplicates} duplicates · {unresolved} unresolved · {unsupported} unsupported": "{series} serie · {volumes} volumi · {chapters} capitoli · {fresh} nuovi · {duplicates} duplicati · {unresolved} non risolti · {unsupported} non supportati",
   "{title} is monitored.": "{title} è monitorata.",
@@ -322,7 +339,6 @@
   "Default reading mode": "Modalità di lettura predefinita",
   "Degraded pages": "Pagine degradate",
   "Delete": "Elimina",
-  "Delete all {count} untracked files": "Elimina tutti i {count} file non tracciati",
   "Delete chapter {chapter} file": "Elimina il file del capitolo {chapter}",
   "Delete downloaded file": "Elimina il file scaricato",
   "Delete file": "Elimina il file",
@@ -332,10 +348,6 @@
   "Delete the current file for this chapter and download this release instead": "Elimina il file attuale di questo capitolo e scarica questa release al suo posto",
   "Delete volume {volume} files": "Elimina i file del volume {volume}",
   "Delete {title}": "Elimina {title}",
-  "Deleted {count} untracked files.": {
-    "one": "Eliminato {count} file non tracciato.",
-    "other": "Eliminati {count} file non tracciati."
-  },
   "Deletion recovery": "Recupero dopo eliminazione",
   "Demo": "Demo",
   "Descending": "Decrescente",
@@ -728,7 +740,17 @@
     "one": "Sposta questo {count} file nel cestino.",
     "other": "Sposta questi {count} file nel cestino."
   },
+  "Move all listed files to the recycle bin": "Sposta nel cestino tutti i file elencati",
   "Move to recycle bin": "Sposta nel cestino",
+  "Move {count} untracked files ({size}) to the recycle bin?": {
+    "one": "Spostare {count} file non tracciato ({size}) nel cestino?",
+    "other": "Spostare {count} file non tracciati ({size}) nel cestino?"
+  },
+  "Moved {count} untracked files to the recycle bin.": {
+    "one": "{count} file non tracciato spostato nel cestino.",
+    "other": "{count} file non tracciati spostati nel cestino."
+  },
+  "and {count} more folders": "e altre {count} cartelle",
   "Multi-language": "Multilingua",
   "Multiple editions for the same book": "Più edizioni per lo stesso libro",
   "New": "Nuovo",
@@ -1974,6 +1996,8 @@
   "Check these folders for loose files, nested books or storage errors.": "Controlla se queste cartelle contengono file sfusi, libri in sottocartelle o errori di accesso.",
   "Empty folders removed: {removed}. Skipped: {skipped}.": "Cartelle vuote rimosse: {removed}. Saltate: {skipped}.",
   "Series metadata to fix": "Metadati della serie da sistemare",
+  "The Reader cannot load the series cover. Choose a cover for this series.": "Il Reader non trova la copertina della serie. Scegli una copertina per questa serie.",
+  "Choose a cover for each of these books: {numbers}.": "Scegli una copertina per i volumi {numbers}.",
   "No metadata source is linked: add a MangaBaka or MangaUpdates entry in Metadata sources.": "Nessuna fonte di metadati collegata: aggiungi una scheda MangaBaka o MangaUpdates in Fonti dei metadati.",
   "Creator names do not open an author page yet.": "I nomi degli autori non aprono ancora una pagina autore.",
   "The title looks like {detected}, but the series is kept in {language}: rename it.": "Il titolo sembra in {detected}, ma la serie è in {language}: rinominala.",
@@ -2003,5 +2027,22 @@
   "Preview": "Anteprima",
   "Retry skipped": "Riprova le saltate",
   "Uses the saved settings. Preview lists what a sync would add without adding it. Retry skipped matches the skipped entries again, for example after a MangaBaka correction; removed series stay removed. History is kept per AniList user name.": "Usa le impostazioni salvate. Anteprima elenca cosa aggiungerebbe una sincronizzazione senza aggiungerlo. Riprova le saltate abbina di nuovo le voci saltate, per esempio dopo una correzione su MangaBaka; le serie rimosse restano rimosse. La cronologia è tenuta per nome utente AniList.",
-  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}"
+  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}",
+  "Series issues": "Albi della serie",
+  "Issues": "Albi",
+  "{onDisk} of {total} issues on disk{reason}.": "{onDisk} di {total} albi su disco{reason}.",
+  "Annual #{number}": "Annual #{number}",
+  "Issue #{number}": "Albo #{number}",
+  "In catalogue": "Nel catalogo",
+  "Quick search unit type": "Tipo di unità per ricerca rapida",
+  "Vol #": "Vol. #",
+  "Ch #": "Cap. #",
+  "Quick search unit number": "Numero di unità per ricerca rapida",
+  "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
+  "Find": "Trova",
+  "Catalogue:": "Catalogo:",
+  "{count} in owned books": "{count} nei volumi posseduti",
+  "Official (EN):": "Ufficiale (EN):",
+  "Vol. {volume}": "Vol. {volume}",
+  "Ch. {chapter}": "Cap. {chapter}"
 }

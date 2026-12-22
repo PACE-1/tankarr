@@ -260,3 +260,34 @@ def test_a_number_past_the_editions_last_book_is_not_a_book_number():
     assert service_class._within_book_count("235", 10) is False
     assert service_class._within_book_count("0", 10) is False
     assert service_class._within_book_count("2", None) is True
+
+
+def test_book_artwork_failure_rolls_back_publication(tmp_path: Path):
+    service = TankarrService(
+        Settings(data_dir=tmp_path / "data", library_dir=tmp_path / "library"),
+        Database(tmp_path / "tankarr.sqlite3"),
+        {"local": object()},  # type: ignore[dict-item]
+        object(),  # type: ignore[arg-type]
+    )
+    db = service.database
+    db.initialize()
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE publication (id INTEGER)")
+    calls = []
+
+    def unavailable(manga_id, volume, source):
+        calls.append(volume)
+        raise ValueError("Cover missing")
+
+    service.import_artwork = unavailable
+    for provider in ("assembled", "local", "external"):
+        with pytest.raises(ValueError, match="Cover missing"):
+            with service._book_publication(
+                "test-series", {"volume": "2", "provider": provider}
+            ):
+                with db.connect() as conn:
+                    conn.execute("INSERT INTO publication VALUES (1)")
+    with service._book_publication("test-series", {"volume": "1", "chapter": "3"}):
+        with db.connect() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM publication").fetchone()[0] == 0
+    assert calls == ["2"] * 3

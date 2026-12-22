@@ -4,6 +4,7 @@ import type {
   SystemLogs,
   SystemTask,
   InternetArchiveProbe,
+  LibraryOrphanFolder,
   LibraryOrphans,
   ArtworkSelection,
   ArtworkSelectionUpdate,
@@ -340,7 +341,7 @@ export const api = {
   readerLink: (id: string) =>
     request<ReaderLink>(`/api/manga/${encodeURIComponent(id)}/reader-link`),
   readerBookmarks: () => request<ReaderBookmark[]>("/api/reader/bookmarks"),
-  readerIndex: () => request<{total:number; indexed:number; single:number; pending:number; review:{id:string; series:string; volume:string; suggested:boolean}[]}>("/api/reader/index"),
+  readerIndex: () => request<{total:number; indexed:number; single:number; pending:number; review:{id:string; series:string; volume:string; suggested:boolean; worker?: "ocr" | "vision" | null}[]}>("/api/reader/index"),
   replaceReaderIndex: (id:string, revision:string, sections:[string, number][], single:boolean) =>
     request<{ok:boolean}>(`/api/reader/books/${encodeURIComponent(id)}/index`,
       {method:"PUT", body:JSON.stringify({revision,sections,single})}),
@@ -707,10 +708,10 @@ export const api = {
       method: "POST", body: JSON.stringify({ folders }),
     }),
   libraryOrphans: () => request<LibraryOrphans>("/api/library/orphans"),
-  deleteLibraryOrphans: (folders?: string[]) =>
-    request<{ deleted: number; folders: string[]; errors: string[] }>(
-      "/api/library/orphans/delete",
-      { method: "POST", body: JSON.stringify({ folders: folders ?? null }) },
+  recycleLibraryOrphans: (folders: LibraryOrphanFolder[]) =>
+    request<{ recycled: number; folders: string[]; errors: string[] }>(
+      "/api/library/orphans/recycle",
+      { method: "POST", body: JSON.stringify({ folders: folders.map(({ folder, snapshot }) => ({ folder, snapshot })) }) },
     ),
   getSettings: () => request<SettingsPayload>("/api/settings"),
   seriesAudit: (mangaId: string, signal?: AbortSignal) => request<SeriesAuditReport>(`/api/manga/${encodeURIComponent(mangaId)}/audit`, { signal }),

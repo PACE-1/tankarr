@@ -904,3 +904,56 @@ def test_printed_edition_with_platform_link_agrees_with_wanted_and_acquisition(
     assert database.preferred_download_candidates("series") == []
     assert service.list_wanted() == []
     database.close()
+
+
+def test_ongoing_series_materializes_catalogue_volumes_and_chapters_for_search():
+    # Ongoing series where user owns volumes 1-2, catalogue lists 4 volumes
+    # and latest_release_chapter=25. Operational expected_book_count stays 2
+    # while catalogue volumes 3-4 are surfaced as searchable catalogue slots.
+    result = build_series_units(
+        manga(status="ongoing"),
+        {
+            "status": "ongoing",
+            "volume_count": 4,
+            "latest_release_chapter": 25,
+        },
+        [book(1), book(2)],
+        [],
+    )
+    assert result["expected_book_count"] == 2
+    assert result["catalogue_volume_count"] == 4
+    assert result["catalogue_chapter_count"] == 25
+    assert [row["volume"] for row in result["books"]] == ["1", "2", "3", "4"]
+    assert result["books"][0]["owned"] and result["books"][0]["expected"]
+    assert not result["books"][2]["expected"]
+    assert result["books"][2]["catalogue_only"] is True
+    assert result["books"][2]["status"] == "catalogue"
+    assert not result["books"][2]["monitored"]
+
+
+def test_ongoing_chapter_mode_series_materializes_searchable_catalogue_chapters():
+    # Ongoing series in chapter mode with 0 indexed chapters yet (e.g. fresh
+    # metadata-only add or adopted volumes without chapter map): catalogue
+    # chapter count materializes 1..N searchable slots.
+    result = build_series_units(
+        manga(status="ongoing", series_unit_override="chapters"),
+        {
+            "status": "ongoing",
+            "volume_count": 3,
+            "latest_release_chapter": 5,
+        },
+        [],
+        [],
+    )
+    assert result["catalogue_chapter_count"] == 5
+    assert [row["chapter"] for row in result["unassigned_chapters"]] == [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+    ]
+    assert all(
+        row["catalogue_only"] and row["searchable"] and not row["expected"]
+        for row in result["unassigned_chapters"]
+    )

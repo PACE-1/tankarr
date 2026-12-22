@@ -44,15 +44,16 @@ from tankarr.archive import IMAGE_SUFFIXES
 from tankarr.chapter_mapping import canonical_number
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
+from tankarr.epub import EPUB_SUFFIXES
 from tankarr.importer import (
     ARCHIVE_SUFFIXES,
-    MIN_FOLDER_IMAGES,
     PDF_SUFFIXES,
     RAR_SUFFIXES,
     LibraryImporter,
     _pdf_page_count,
     _rar_image_count,
     _zip_image_count,
+    direct_folder_book_images,
     is_rar_file,
     natural_key,
 )
@@ -60,6 +61,9 @@ from tankarr.service import LocalImportConflict
 
 # Files a collection keeps next to its books. They are neither books nor
 # something to report as unsupported.
+# EPUBs require conversion to CBZ and are excluded from read-only libraries.
+READONLY_ARCHIVE_SUFFIXES = frozenset(ARCHIVE_SUFFIXES - EPUB_SUFFIXES)
+
 SIDECAR_SUFFIXES = frozenset(
     {*IMAGE_SUFFIXES, ".xml", ".nfo", ".json", ".txt", ".md", ".opf", ".db"}
 )
@@ -298,17 +302,8 @@ class ReadOnlyLibraries:
                 )
                 continue
             if child.is_dir():
-                try:
-                    direct_images = [
-                        entry
-                        for entry in child.iterdir()
-                        if entry.is_file()
-                        and not entry.is_symlink()
-                        and entry.suffix.lower() in IMAGE_SUFFIXES
-                    ]
-                except OSError:
-                    direct_images = []
-                if len(direct_images) >= MIN_FOLDER_IMAGES:
+                direct_images = direct_folder_book_images(child)
+                if direct_images:
                     item = LibraryImporter._folder_item(
                         child, relative, len(direct_images)
                     )
@@ -321,7 +316,7 @@ class ReadOnlyLibraries:
                 unsupported.append({"path": relative, "reason": "Not a regular file"})
                 continue
             suffix = child.suffix.lower()
-            if suffix not in ARCHIVE_SUFFIXES:
+            if suffix not in READONLY_ARCHIVE_SUFFIXES:
                 if suffix not in SIDECAR_SUFFIXES:
                     unsupported.append(
                         {
@@ -1160,12 +1155,14 @@ def _entry_size(current: os.stat_result) -> int:
     return 0 if stat.S_ISDIR(current.st_mode) else int(current.st_size)
 
 
-def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, str]:
-    """Where an adopted book can be read now, or why it cannot.
+def adopted_book_location_with_root(
+    database: Database, chapter_id: str
+) -> tuple[Path, Path, str]:
+    """Resolve an adopted book to ``(path, root, format)`` strictly read-only.
 
-    The book is opened read-only from its original path, confined to its root
-    with no symbolic link on the way. A root that is not mounted, a missing
-    file and a format the reader does not stream are reported as such.
+    The book is opened from its original path, confined to its root with no
+    symbolic link on the way. A root that is not mounted, a missing file and a
+    format the reader does not stream are reported as ``AdoptedBookUnavailable``.
     """
 
     with database.connect() as connection:
@@ -1195,8 +1192,9 @@ def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, st
             f"this book is a {file_format.upper()} file",
         )
     try:
-        path = ReadOnlyLibraries._confined(root, str(row["relative_path"]))
-    except ReadOnlyLibraryError as exc:
+        resolved_root = root.resolve(strict=True)
+        path = ReadOnlyLibraries._confined(resolved_root, str(row["relative_path"]))
+    except (OSError, ReadOnlyLibraryError) as exc:
         raise AdoptedBookUnavailable(403, str(exc)) from exc
     try:
         info = path.lstat()
@@ -1207,6 +1205,13 @@ def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, st
         raise AdoptedBookUnavailable(
             404, "The adopted file is missing from its read-only library"
         )
+    return path, resolved_root, file_format
+
+
+def adopted_book_location(database: Database, chapter_id: str) -> tuple[Path, str]:
+    """Where an adopted book can be read now, or why it cannot."""
+
+    path, _root, file_format = adopted_book_location_with_root(database, chapter_id)
     return path, file_format
 
 

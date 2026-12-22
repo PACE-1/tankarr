@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import threading
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext, suppress
@@ -100,6 +100,7 @@ from tankarr.logs import (
 from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
+from tankarr.metadata.book_boundaries import BookBoundaryFetcher
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -120,7 +121,7 @@ from tankarr.models import (
     ImportListRetryRequest,
     ImportRequest,
     LibraryNamingApplyRequest,
-    LibraryOrphanDeleteRequest,
+    LibraryOrphanRecycleRequest,
     LoginRequest,
     MangaDeletionPreview,
     ManualImportRequest,
@@ -145,7 +146,7 @@ from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
 from tankarr.providers import build_providers, replace_configurable_providers
 from tankarr.providers.suwayomi import SuwayomiProvider, suwayomi_id_is_current
-from tankarr.prowlarr import ProwlarrClient
+from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.read_model_cache import (
     SnapshotValidators,
@@ -172,6 +173,7 @@ from tankarr.service import (
     FutureMonitoringUnavailable,
     LibraryRenameError,
     LibraryUnavailable,
+    OrphanReviewStale,
     RecoveryBlocked,
     SeriesRenameError,
     StaleMangaDeletionError,
@@ -633,6 +635,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library_publisher=service.publish_metadata_to_library,
         origin_refresher=service.refresh_metadata,
         canonical_title_publisher=service.apply_metadata_title,
+        boundary_fetcher=BookBoundaryFetcher(settings),
     )
     catalogue_metadata = next(
         source
@@ -643,6 +646,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     artwork_thumbnails = ArtworkThumbnailCache(
         settings.data_dir / "metadata" / "thumbnails"
     )
+    service.import_artwork = metadata.require_import_artwork
     service.set_komga_refresh_post_scan(lambda: metadata.sync_all_to_komga(force=False))
     worker = DownloadWorker(database, service)
     release_sources = ReleaseSourceManager(
@@ -3536,6 +3540,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Series not found") from exc
 
+    @app.get("/api/manga/{manga_id}/comic-editions")
+    async def comic_editions_preview(manga_id: str):
+        from tankarr.comic_editions import build_comic_edition_map
+        from tankarr.metadata.metron import metron_issues_to_edition_inputs
+
+        def _load() -> dict[str, Any]:
+            manga = database.get_manga(manga_id)
+            records = database.list_metadata_source_records(manga_id)
+            issue_records = [
+                item["data"]
+                for item in records
+                if item.get("source") == "metron"
+                and item.get("entity_type") in {"issue", "volume"}
+                and isinstance(item.get("data"), dict)
+            ]
+            issue_refs, editions = metron_issues_to_edition_inputs(
+                str(manga.get("title") or ""),
+                issue_records,
+                language=str(manga.get("preferred_language") or "en"),
+            )
+            return {
+                "manga_id": manga_id,
+                **build_comic_edition_map(
+                    str(manga.get("title") or ""),
+                    issue_refs,
+                    editions,
+                ),
+            }
+
+        try:
+            return await run_api_blocking(_load)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Series not found") from exc
+
     @app.get("/api/manga/{manga_id}/duplicates")
     async def list_duplicate_files(
         manga_id: str, volume: str | None = Query(default=None, max_length=64)
@@ -4047,22 +4085,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
-            query = " ".join(
-                item
-                for item in (
-                    str(manga["title"]),
-                    f"chapter {request.chapter}" if request.chapter else None,
-                    f"volume {request.volume}"
-                    if request.volume and request.chapter is None
-                    else None,
-                )
-                if item
+            from tankarr.torrent_utils import (
+                build_slot_search_queries,
+                cap_per_protocol,
+            )
+
+            series_metadata = database.get_series_metadata(manga_id) or {}
+            is_comic = (
+                str(manga.get("category_override") or "").casefold() == "comic"
+                or str(
+                    (series_metadata.get("data") or {}).get("content_kind") or ""
+                ).casefold()
+                == "comic"
+            )
+            query, fallback_queries = build_slot_search_queries(
+                str(manga["title"]),
+                chapter=request.chapter,
+                volume=request.volume,
+                is_comic=is_comic,
             )
             torrent_result: dict = {
                 "provider": "aggregate",
                 "providers": {},
                 "errors": [],
                 "query": query,
+                "discarded": {},
                 "results": [],
             }
             if manga["preferred_language"] == "en" and (
@@ -4070,37 +4117,62 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 try:
                     torrent_result = await torrents.search(manga_id, query, limit=50)
-                    has_chapter_match = request.chapter is not None and any(
-                        canonical_number(item.get("chapter"))
-                        == canonical_number(request.chapter)
+                    target_slot = (
+                        str(request.chapter).strip().casefold()
+                        if request.chapter is not None
+                        else None
+                    )
+                    has_slot_match = target_slot is not None and any(
+                        str(item.get("chapter") or "").strip().casefold() == target_slot
+                        or (
+                            canonical_number(item.get("chapter"))
+                            and canonical_number(item.get("chapter"))
+                            == canonical_number(request.chapter)
+                        )
                         for item in torrent_result["results"]
                     )
-                    if request.chapter and request.volume and not has_chapter_match:
-                        volume_query = f"{manga['title']} volume {request.volume}"
-                        volume_result = await torrents.search(
-                            manga_id, volume_query, limit=50
-                        )
-                        combined = {
-                            (item["provider"], item["id"]): item
-                            for item in [
-                                *torrent_result["results"],
-                                *volume_result["results"],
-                            ]
-                        }
-                        torrent_result["results"] = list(combined.values())[:50]
-                        torrent_result["errors"] = [
-                            *torrent_result["errors"],
-                            *volume_result["errors"],
-                        ]
-                        torrent_result["providers"] = {
-                            name: int(torrent_result["providers"].get(name, 0))
-                            + int(volume_result["providers"].get(name, 0))
-                            for name in {
-                                *torrent_result["providers"],
-                                *volume_result["providers"],
+                    if fallback_queries and (
+                        (request.chapter and not has_slot_match)
+                        or (not request.chapter and not torrent_result["results"])
+                    ):
+                        used_fallbacks: list[str] = []
+                        for fallback_query in fallback_queries:
+                            extra = await torrents.search(
+                                manga_id, fallback_query, limit=50
+                            )
+                            used_fallbacks.append(fallback_query)
+                            combined = {
+                                (item["provider"], item["id"]): item
+                                for item in [
+                                    *torrent_result["results"],
+                                    *extra["results"],
+                                ]
                             }
-                        }
-                        torrent_result["query"] = f"{query} · fallback {volume_query}"
+                            merged = list(combined.values())
+                            torrent_result["results"] = cap_per_protocol(merged, 50)
+                            discarded = Counter(torrent_result["discarded"])
+                            discarded.update(extra["discarded"])
+                            if cut := len(merged) - len(torrent_result["results"]):
+                                discarded[DISCARD_LIMIT] += cut
+                            torrent_result["discarded"] = dict(discarded)
+                            torrent_result["errors"] = [
+                                *torrent_result["errors"],
+                                *extra["errors"],
+                            ]
+                            torrent_result["providers"] = {
+                                name: int(torrent_result["providers"].get(name, 0))
+                                + int(extra["providers"].get(name, 0))
+                                for name in {
+                                    *torrent_result["providers"],
+                                    *extra["providers"],
+                                }
+                            }
+                            if extra["results"]:
+                                break
+                        if used_fallbacks:
+                            torrent_result["query"] = (
+                                f"{query} · fallback {', '.join(used_fallbacks)}"
+                            )
                 except Exception as exc:  # noqa: BLE001 - direct results remain usable
                     torrent_result["errors"].append(
                         {
@@ -6359,13 +6431,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/library/orphans")
     async def list_library_orphans():
-        return service.library_orphans()
+        return await asyncio.to_thread(service.library_orphans)
 
-    @app.post("/api/library/orphans/delete")
-    async def delete_library_orphans(request: LibraryOrphanDeleteRequest):
+    @app.post("/api/library/orphans/recycle")
+    async def recycle_library_orphans(request: LibraryOrphanRecycleRequest):
         try:
-            return await service.delete_library_orphans(request.folders)
-        except LibraryUnavailable as exc:
+            return await service.recycle_library_orphans(
+                {item.folder: item.snapshot for item in request.folders}
+            )
+        except OrphanReviewStale as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (LibraryUnavailable, RecoveryBlocked) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.get("/api/library/naming/preview")

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api";
+import { DiscardedResults } from "../components/DiscardedResults";
 import { LibraryDate } from "../components/LibraryDate";
 import { LoadError } from "../components/LoadError";
 import ChapterRecoveryDialog from "../components/ChapterRecoveryDialog";
@@ -914,7 +915,15 @@ export default function SeriesPage({ id }: { id: string }) {
         <Icon name="info" />
         {t("Complete volumes only: chapter releases and releases in another language are never queued for this series. A missing volume stays Wanted until a whole volume is offered.")}
       </div> : null}
-      {units?.manga_id === manga.id && units.form === "volumes" ? <section className="banner banner-info">
+      {units?.manga_id === manga.id &&
+      units.form === "volumes" &&
+      !(manga.category === "comic" || manga.metadata?.content_kind === "comic") &&
+      !(
+        units.expected_book_count === 1 &&
+        (units.expected_chapter_count ?? 1) <= 1 &&
+        units.books.length === 1 &&
+        units.unassigned_chapters.length === 0
+      ) ? <section className="banner banner-info">
         {units.map_confidence?.level !== "exact" ? <p>{t("Book boundaries are missing or incomplete. Whole volumes can still be downloaded. Confirm a map before assembling chapters.")}</p> : null}
         <div className="toolbar-group">
           <button className="btn" onClick={() => setShowChapterMap(true)}>{t("Compile or import map")}</button>
@@ -925,6 +934,7 @@ export default function SeriesPage({ id }: { id: string }) {
         key={`series-units:${manga.id}`}
         data={units}
         ongoing={publication.key === "continuing" || publication.key === "hiatus"}
+        isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
         busy={busy}
         monitoringLocked={manga.library_status_override === "up_to_date"}
         readerLabel={readerLink?.label ?? "reader"}
@@ -939,6 +949,7 @@ export default function SeriesPage({ id }: { id: string }) {
         )}
         onAutomaticSearchBook={(book) => void searchOneMissing({ key: book.key, chapter: null, volume: book.volume })}
         onSearchBook={(book) => setChapterSearch({ key: book.key, chapter: null, volume: book.volume })}
+        onSearchTarget={(target) => setChapterSearch(target)}
         onDeleteBookFiles={(book) => {
           const chapters = (manga.chapters ?? []).filter((release) => release.downloaded && release.volume === book.volume && release.language === manga.preferred_language);
           if (!chapters.length) { notify("info", t("The file list changed. Refresh the series and try again.")); void load(true); return; }
@@ -955,6 +966,7 @@ export default function SeriesPage({ id }: { id: string }) {
           return <ChapterRows
             key={chapter.key}
             chapter={chapter}
+            isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
             best={best}
             downloaded={downloaded}
             readerBook={chapter.open_release_id ? readerBooks.get(chapter.open_release_id) : undefined}
@@ -1603,6 +1615,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
   const { notify } = useApp();
   const [query, setQuery] = useState(manga.title);
   const [results, setResults] = useState<TorrentRelease[] | null>(null);
+  const [discarded, setDiscarded] = useState<Record<string, number>>();
   const [downloads, setDownloads] = useState<TorrentDownload[]>([]);
   const [busy, setBusy] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -1645,6 +1658,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
       const response = await api.searchTorrents(manga.id, searchQuery, controller.signal);
       if (controller.signal.aborted) return;
       setResults(response.results);
+      setDiscarded(response.discarded);
       response.errors.forEach((item) =>
         notify("info", `${item.provider}: ${item.error}`),
       );
@@ -1901,6 +1915,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
               <div className="muted small">{t("No matching torrent release was found by the configured indexers.")}</div>
             )
           ) : null}
+          {results !== null ? <DiscardedResults discarded={discarded} /> : null}
         </>
       ) : null}
     </section>
@@ -1909,6 +1924,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
 
 function ChapterRows({
   chapter,
+  isComic = false,
   best,
   downloaded,
   readerBook,
@@ -1926,6 +1942,7 @@ function ChapterRows({
   onInteractiveSearch,
 }: {
   chapter: SeriesUnitChapter;
+  isComic?: boolean;
   best: Chapter | undefined;
   downloaded: Chapter | undefined;
   readerBook: ReaderBookLink | undefined;
@@ -1998,6 +2015,8 @@ function ChapterRows({
     <StatusPill kind="danger">
       <span title={t("Every known release failed; retry one from History to unblock it.")}>{t("Blocked")}</span>
     </StatusPill>
+  ) : chapter.catalogue_only ? (
+    <StatusPill kind="info">{t("In catalogue")}</StatusPill>
   ) : (
     <StatusPill kind="muted">{chapter.missing ? t("Missing") : t("Not wanted")}</StatusPill>
   );
@@ -2025,7 +2044,15 @@ function ChapterRows({
         </td>
         <td className="col-chapter">
           <span className="chapter-label">
-            {chapter.chapter ? t("Chapter {number}", { number: chapter.chapter }) : chapter.volume ? t("Volume {number}", { number: chapter.volume }) : t("Book")}
+            {chapter.chapter
+              ? isComic
+                ? /^annual\s+/i.test(chapter.chapter)
+                  ? t("Annual #{number}", { number: chapter.chapter.replace(/^annual\s+#?/i, "") })
+                  : t("Issue #{number}", { number: chapter.chapter })
+                : t("Chapter {number}", { number: chapter.chapter })
+              : chapter.volume
+                ? t("Volume {number}", { number: chapter.volume })
+                : t("Book")}
           </span>
           {downloaded?.pages && downloaded.pages > 0 ? (
             <span className="muted small chapter-subtitle"> · {tn(downloaded.pages, "{count} page", "{count} pages")}</span>

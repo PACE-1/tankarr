@@ -12,7 +12,7 @@ import uuid
 import zipfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -20,7 +20,7 @@ from itertools import chain
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -213,6 +213,34 @@ class StaleVolumeDeletionError(RuntimeError):
 
 class StaleMangaDeletionError(RuntimeError):
     pass
+
+
+class MutationLock(asyncio.Lock):
+    """An asyncio lock that refuses to wait for the task already holding it.
+
+    The library lock is not re-entrant. Taking it twice in one task would hang
+    that task, and with it every import and deletion, until a restart.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._holder: asyncio.Task[Any] | None = None
+
+    async def acquire(self) -> Literal[True]:
+        task = asyncio.current_task()
+        if task is not None and self.locked() and self._holder is task:
+            raise RuntimeError("The library lock is already held by this task")
+        await super().acquire()
+        self._holder = task
+        return True
+
+    def release(self) -> None:
+        self._holder = None
+        super().release()
+
+
+class OrphanReviewStale(ValueError):
+    """The untracked files are no longer the ones the operator reviewed."""
 
 
 class RecoveryBlocked(RuntimeError):
@@ -415,9 +443,10 @@ class TankarrService:
             self.providers = {getattr(provider, "name", "suwayomi"): provider}
         self.komga = komga
         self.notifier = notifier or Notifier(settings)
-        self._mutation_lock = asyncio.Lock()
+        self._mutation_lock = MutationLock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
+        self.import_artwork: Callable[[str, str, Path | None], None] | None = None
         self._komga_refresh_post_scan: (
             Callable[[], Awaitable[dict[str, Any]]] | None
         ) = None
@@ -826,6 +855,34 @@ class TankarrService:
             )
             return self.database.get_manga(saved["id"])
 
+    @contextmanager
+    def _book_publication(
+        self, manga_id: str, chapter: dict, cover_source: Path | None = None
+    ):
+        """Keep the book ledger and its required cover records in one commit."""
+        from tankarr.series_unit import is_volume_release
+
+        volume = chapter.get("volume")
+        if (
+            not self.import_artwork
+            or volume in (None, "")
+            or not is_volume_release(chapter)
+        ):
+            yield
+            return
+        # Assembly and replacement already own a write snapshot.
+        nested = getattr(self.database._read_snapshot, "connection", None) is not None
+        with nullcontext() if nested else self.database.write_snapshot():
+            yield
+            self.import_artwork(manga_id, str(volume), cover_source)
+
+    def _record_download(self, chapter_id: str, destination: Path, archive_sha256: str):
+        chapter = self.database.get_chapter(chapter_id)
+        with self._book_publication(chapter["manga_id"], chapter):
+            self.database.mark_chapter_downloaded(
+                chapter_id, destination, archive_sha256
+            )
+
     async def publish_local_import(
         self,
         manga: dict[str, Any],
@@ -1189,13 +1246,14 @@ class TankarrService:
                     stored_archive_sha256=existing.get("library_sha256"),
                     stored_content_sha256=stored_content_sha256 or None,
                 )
-                self.database.publish_external_chapter(
-                    manga_id,
-                    imported_chapter,
-                    recorded,
-                    archive_info["sha256"],
-                    content_sha256,
-                )
+                with self._book_publication(manga_id, imported_chapter):
+                    self.database.publish_external_chapter(
+                        manga_id,
+                        imported_chapter,
+                        recorded,
+                        archive_info["sha256"],
+                        content_sha256,
+                    )
                 destination = self._organize_imported_chapter_locked(
                     str(imported_chapter["id"]), archive_info["sha256"]
                 )
@@ -1228,13 +1286,14 @@ class TankarrService:
             install_atomically(staged_cbz, destination, expected_sha256=archive_sha256)
             published_info = staged_info
         try:
-            self.database.publish_external_chapter(
-                manga_id,
-                imported_chapter,
-                destination,
-                published_info["sha256"],
-                content_sha256,
-            )
+            with self._book_publication(manga_id, imported_chapter):
+                self.database.publish_external_chapter(
+                    manga_id,
+                    imported_chapter,
+                    destination,
+                    published_info["sha256"],
+                    content_sha256,
+                )
         except Exception as exc:
             if not destination_preexisted:
                 try:
@@ -1357,9 +1416,10 @@ class TankarrService:
                     raise ExternalImportConflict(
                         "The assembled book changed before publication"
                     )
-                self.database.publish_external_chapter(
-                    manga_id, chapter, replacement, archive_sha256, content_sha256
-                )
+                with self._book_publication(manga_id, chapter):
+                    self.database.publish_external_chapter(
+                        manga_id, chapter, replacement, archive_sha256, content_sha256
+                    )
                 self.database.mark_deletion_replacement(
                     quarantine.operation_id, chapter_id, archive_sha256
                 )
@@ -1540,14 +1600,17 @@ class TankarrService:
                     stored_archive_sha256=existing.get("library_sha256"),
                     stored_content_sha256=stored_content_sha256 or None,
                 )
-                self.database.publish_local_chapter(
-                    current_manga["id"],
-                    imported_chapter,
-                    recorded,
-                    archive_info["sha256"],
-                    content_sha256,
-                    allow_catalogue_series=catalogue_local_target,
-                )
+                with self._book_publication(
+                    current_manga["id"], imported_chapter, cover_source
+                ):
+                    self.database.publish_local_chapter(
+                        current_manga["id"],
+                        imported_chapter,
+                        recorded,
+                        archive_info["sha256"],
+                        content_sha256,
+                        allow_catalogue_series=catalogue_local_target,
+                    )
                 destination = self._organize_imported_chapter_locked(
                     str(imported_chapter["id"]), archive_info["sha256"]
                 )
@@ -1579,14 +1642,17 @@ class TankarrService:
             published_info = staged_info
 
         try:
-            self.database.publish_local_chapter(
-                current_manga["id"],
-                imported_chapter,
-                destination,
-                published_info["sha256"],
-                content_sha256,
-                allow_catalogue_series=catalogue_local_target,
-            )
+            with self._book_publication(
+                current_manga["id"], imported_chapter, cover_source
+            ):
+                self.database.publish_local_chapter(
+                    current_manga["id"],
+                    imported_chapter,
+                    destination,
+                    published_info["sha256"],
+                    content_sha256,
+                    allow_catalogue_series=catalogue_local_target,
+                )
         except Exception as exc:
             if not destination_preexisted:
                 try:
@@ -2999,12 +3065,20 @@ class TankarrService:
         self, manga_id: str, candidates: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Only recover mapped chapters after the whole-book path is exhausted."""
+        from tankarr.chapter_mapping import series_decimal_labels
         from tankarr.series_unit import is_volume_release, select_releases
 
         manga = self.database.get_manga(manga_id)
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
         releases = self.database.list_all_chapters(manga_id)
-        unit = select_releases(manga, metadata, releases)[0]["unit"]
+        unit = select_releases(
+            manga,
+            metadata,
+            releases,
+            canonical_labels=series_decimal_labels(
+                manga, metadata, releases, self.database.chapter_map(manga_id)
+            ),
+        )[0]["unit"]
         if unit != "volumes":
             return candidates
         books = {
@@ -4411,18 +4485,46 @@ class TankarrService:
         A verdict of ``outside`` or ``ambiguous`` vetoes the automatic
         retirement of that file whatever the map says; ``inside`` allows it;
         an unreadable archive, or a chapter never checked, leaves the map's
-        word as it was.
+        word as it was. That word counts only when a person or a reading of the
+        book gave it: a chapter placed by a map Tankarr read from a website is
+        kept until its pages are found inside the book the map names.
         """
 
         from tankarr import content_alignment as content
+        from tankarr.assembly_provenance import proven_assembly
+        from tankarr.chapter_map import AUTOMATIC_BOUNDARY_SOURCES, canonical_label
 
         rows = self.database.content_alignment(manga_id)
-        return {
-            str(chapter_id)
-            for chapter_id in chapter_ids
-            if (row := rows.get(str(chapter_id)))
-            and row.get("verdict") in {content.OUTSIDE, content.AMBIGUOUS}
-        }
+        unconfirmed: dict[str, set[str]] = {}
+        for entry in self.database.chapter_map(manga_id):
+            if entry.exact and entry.source in AUTOMATIC_BOUNDARY_SOURCES:
+                for label in entry.chapters:
+                    unconfirmed.setdefault(label, set()).update(entry.volumes)
+        assembled: set[str] = set()
+        if unconfirmed:
+            manga = self.database.get_manga(manga_id)
+            for release in self.database.list_chapters(
+                manga_id, manga["preferred_language"]
+            ):
+                proof = release.get("downloaded") and proven_assembly(release)
+                if proof:
+                    assembled.update(map(str, proof["chapter_ids"]))
+        blocked: set[str] = set()
+        for chapter_id in map(str, chapter_ids):
+            row = rows.get(chapter_id) or {}
+            verdict = row.get("verdict")
+            if verdict in {content.OUTSIDE, content.AMBIGUOUS}:
+                blocked.add(chapter_id)
+            elif unconfirmed and chapter_id not in assembled:
+                label = canonical_label(
+                    self.database.get_chapter(chapter_id)["chapter"]
+                )
+                volumes = unconfirmed.get(label or "")
+                if volumes and (
+                    verdict != content.INSIDE or str(row.get("volume")) not in volumes
+                ):
+                    blocked.add(chapter_id)
+        return blocked
 
     async def retire_redundant_chapter_files(self, manga_id: str) -> dict[str, Any]:
         """Once every book of a series is on disk, its loose chapter files are
@@ -5454,7 +5556,7 @@ class TankarrService:
                 )
                 result = replace_comic_info(path, comic_info)
                 if result["changed"]:
-                    self.database.mark_chapter_downloaded(
+                    self.database.record_metadata_rewrite(
                         str(chapter["id"]), path, str(result["sha256"])
                     )
                     updated += 1
@@ -5799,6 +5901,7 @@ class TankarrService:
             self._orphan_summary = None
             return {"available": False, "reason": str(exc), "count": 0, "folders": []}
         by_folder: dict[str, dict[str, Any]] = {}
+        contents: dict[str, dict[Path, tuple[int, int, int, int]]] = {}
         total = 0
         total_bytes = 0
         for path, identity in self._untracked_cbz_files(
@@ -5809,6 +5912,7 @@ class TankarrService:
             entry = by_folder.setdefault(
                 folder, {"folder": folder, "files": 0, "bytes": 0, "sample": []}
             )
+            contents.setdefault(folder, {})[path] = identity
             entry["files"] += 1
             entry["bytes"] += size
             if len(entry["sample"]) < 3:
@@ -5816,6 +5920,8 @@ class TankarrService:
             total += 1
             total_bytes += size
         folders = sorted(by_folder.values(), key=lambda item: -item["files"])
+        for entry in folders:
+            entry["snapshot"] = self._orphan_snapshot(contents[entry["folder"]])
         report = {
             "available": True,
             "count": total,
@@ -5829,6 +5935,13 @@ class TankarrService:
             {**report, "folders": folders[:5], "truncated": len(folders) > 5},
         )
         return report
+
+    @staticmethod
+    def _orphan_snapshot(files: dict[Path, tuple[int, int, int, int]]) -> str:
+        """Fingerprint of the exact files one folder was listed with."""
+
+        listing = sorted((str(path), *identity) for path, identity in files.items())
+        return hashlib.sha256(json.dumps(listing).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _archive_identity(path: Path) -> tuple[int, int, int, int] | None:
@@ -5892,39 +6005,61 @@ class TankarrService:
         self.invalidate_orphan_summary()
         return {**result, "moved": [original for original, _ in quarantine.moved]}
 
-    async def delete_library_orphans(
-        self, folders: list[str] | None = None
-    ) -> dict[str, Any]:
-        """Remove only untracked files from the selected folders."""
+    async def recycle_library_orphans(self, reviewed: dict[str, str]) -> dict[str, Any]:
+        """Recycle the untracked files of folders the operator reviewed.
+
+        ``reviewed`` maps each folder to the snapshot it was listed with. If
+        any of them changed since, nothing is touched.
+        """
+
         async with self._mutation_lock:
             self.assert_mutations_allowed()
-            root = self._library_root()
-            claims = set(self.database.list_tracked_library_paths())
-            targets = {
-                path: identity
-                for path, identity in self._untracked_cbz_files(root, claims).items()
-                if not folders or path.parent.relative_to(root).as_posix() in folders
-            }
-            if not targets:
-                return {"deleted": 0, "folders": [], "bytes": 0, "errors": []}
-            result = self._remove_untracked_cbz_files(
-                targets, claims, disposition="delete"
+            result = await self._finish_import_thread(
+                lambda: self._recycle_library_orphans_locked(reviewed)
             )
-            parents = {path.parent for path in result["moved"]}
-            self._remove_empty_directories(parents, root)
-            scan = await self._request_komga_reconciliation(
-                not result["cleanup_errors"]
-                and not result["quarantine_files_remaining"]
+        # The reader is told after the lock is released: draining receipts
+        # takes the same lock.
+        result["reader_scan"] = await self._request_komga_reconciliation(
+            bool(result["recycled"]) and not result["errors"]
+        )
+        return result
+
+    def _recycle_library_orphans_locked(
+        self, reviewed: dict[str, str]
+    ) -> dict[str, Any]:
+        root = self._library_root()
+        claims = set(self.database.list_tracked_library_paths())
+        by_folder: dict[str, dict[Path, tuple[int, int, int, int]]] = {
+            folder: {} for folder in reviewed
+        }
+        for path, identity in self._untracked_cbz_files(root, claims).items():
+            folder = path.parent.relative_to(root).as_posix() or "."
+            if folder in by_folder:
+                by_folder[folder][path] = identity
+        if any(
+            self._orphan_snapshot(files) != reviewed[folder]
+            for folder, files in by_folder.items()
+        ):
+            raise OrphanReviewStale(
+                "The untracked files changed since they were listed. Review the "
+                "new list and try again; nothing was removed."
             )
-            return {
-                "deleted": result["files_deleted"],
-                "folders": sorted(
-                    parent.relative_to(root).as_posix() for parent in parents
-                ),
-                "bytes": sum(targets[path][2] for path in result["moved"]),
-                "errors": result["cleanup_errors"],
-                "reader_scan": scan,
-            }
+        targets = {
+            path: identity
+            for files in by_folder.values()
+            for path, identity in files.items()
+        }
+        result = self._remove_untracked_cbz_files(targets, claims, disposition="retain")
+        parents = {path.parent for path in result["moved"]}
+        self._remove_empty_directories(parents, root)
+        return {
+            "recycled": len(result["moved"]),
+            "folders": sorted(
+                parent.relative_to(root).as_posix() for parent in parents
+            ),
+            "bytes": sum(targets[path][2] for path in result["moved"]),
+            "errors": result["cleanup_errors"],
+        }
 
     async def automatic_library_cleanup(self, now: datetime) -> dict[str, int]:
         async with self._mutation_lock:
@@ -5932,9 +6067,10 @@ class TankarrService:
             counts = await asyncio.to_thread(
                 self._automatic_library_cleanup_locked, now
             )
-            if counts["archives_recycled"]:
-                await self._request_komga_reconciliation(True)
-            return counts
+        # Draining receipts takes the same lock, so it runs after the release.
+        if counts["archives_recycled"]:
+            await self._request_komga_reconciliation(True)
+        return counts
 
     def _automatic_library_cleanup_locked(self, now: datetime) -> dict[str, int]:
         root = self._library_root()
@@ -6007,6 +6143,100 @@ class TankarrService:
             1 for chapter in downloaded if str(chapter.get("volume") or "").strip()
         )
         return tagged * 2 > len(downloaded)
+
+    @staticmethod
+    def _chapter_number(chapter: dict[str, Any]) -> str:
+        return str(chapter.get("canonical_chapter") or chapter.get("chapter") or "")
+
+    @classmethod
+    def _chapters_numbered_per_volume(cls, chapters: list[dict[str, Any]]) -> set[str]:
+        """Chapter numbers this series uses in more than one book.
+
+        Their filenames must keep the book number: without it, chapter 1 of
+        book 1 and chapter 1 of book 2 would want the same name.
+        """
+
+        books: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for chapter in chapters:
+            number = cls._chapter_number(chapter)
+            volume = str(chapter.get("volume") or "").strip()
+            if (
+                number
+                and volume
+                and str(chapter.get("release_unit") or "chapter") != "volume"
+            ):
+                books[(str(chapter.get("language") or ""), number)].add(volume)
+        return {number for (_, number), volumes in books.items() if len(volumes) > 1}
+
+    @staticmethod
+    def _claimed_volumes(claims: list[tuple[dict[str, Any], Path]]) -> set[str]:
+        return {
+            volume
+            for chapter, _source in claims
+            if (volume := str(chapter.get("volume") or "").strip())
+        }
+
+    def _interchangeable_chapter_claims(
+        self, claims: list[tuple[dict[str, Any], Path]]
+    ) -> list[list[tuple[dict[str, Any], Path]]]:
+        """Split the files claiming one chapter number into copies of one chapter.
+
+        A number that appears in two different books is not proof of a
+        duplicate: some works restart their numbering in every book. Such
+        files are copies of each other only when their pages are identical.
+        """
+
+        if len(claims) < 2 or len(self._claimed_volumes(claims)) < 2:
+            return [claims]
+        groups: dict[str, list[tuple[dict[str, Any], Path]]] = defaultdict(list)
+        for chapter, source in claims:
+            content = self._verified_content_sha256(chapter, source)
+            groups[content or f"unverified:{chapter['id']}"].append((chapter, source))
+        return list(groups.values())
+
+    def _verified_content_sha256(
+        self, chapter: dict[str, Any], source: Path
+    ) -> str | None:
+        """Hash of the ordered pages of an intact tracked archive, or None."""
+
+        try:
+            expected = self._expected_library_digest(chapter)
+            if (
+                source.is_symlink()
+                or not source.is_file()
+                or not expected
+                or sha256(source) != expected
+            ):
+                return None
+            return self._local_cbz_content_sha256(source)
+        except (OSError, ValueError, zipfile.BadZipFile, LocalImportConflict):
+            return None
+
+    def _same_verified_content(self, claims: list[tuple[dict[str, Any], Path]]) -> bool:
+        contents = {
+            self._verified_content_sha256(chapter, source) for chapter, source in claims
+        }
+        return len(contents) == 1 and None not in contents
+
+    def _retire_duplicate_download(
+        self, chapter: dict[str, Any], source: Path | None
+    ) -> None:
+        """Clear a duplicate's ledger and move its file to the recycle bin."""
+
+        if source is None or not source.exists():
+            self.database.forget_duplicate_download(chapter["id"])
+            return
+        quarantine = self._stage_library_files([source], disposition="retain")
+        try:
+            self.database.forget_duplicate_download(
+                chapter["id"], quarantine.operation_id
+            )
+        except Exception as exc:
+            self._handle_deletion_database_exception(quarantine, exc)
+            raise
+        result = self._commit_file_quarantine(quarantine)
+        if result["cleanup_errors"]:
+            raise RuntimeError("; ".join(result["cleanup_errors"]))
 
     async def _purge_stale_komga_trash(
         self, expected: tuple[str, ...]
@@ -6247,6 +6477,7 @@ class TankarrService:
                 continue
             chapters = downloaded_by_manga.get(str(manga["id"]), [])
             names_books = self._series_names_books(chapters)
+            restarted = self._chapters_numbered_per_volume(chapters)
             for chapter in chapters:
                 downloaded_files += 1
                 recorded = chapter.get("library_path")
@@ -6259,7 +6490,9 @@ class TankarrService:
                     source = self._recorded_library_path(str(recorded), root)
                     named = (
                         chapter
-                        if names_books or not chapter.get("volume")
+                        if names_books
+                        or not chapter.get("volume")
+                        or self._chapter_number(chapter) in restarted
                         else {**chapter, "volume": None}
                     )
                     destination = self._confined_library_path(
@@ -6347,9 +6580,7 @@ class TankarrService:
         for _manga, chapter, source, _destination in candidates:
             if str(chapter.get("release_unit") or "chapter") == "volume":
                 continue
-            chapter_number = str(
-                chapter.get("canonical_chapter") or chapter.get("chapter") or ""
-            )
+            chapter_number = self._chapter_number(chapter)
             if not chapter_number:
                 continue
             logical_claims[
@@ -6360,66 +6591,35 @@ class TankarrService:
                 )
             ].append((chapter, source))
 
-        duplicates_removed = 0
-        planned_duplicate_removals = 0
+        # Nothing is removed until the whole pass is known to be clean: the
+        # losers are only collected here, and retired after the last check.
+        removals: list[tuple[dict[str, Any], Path, str]] = []
         logical_losers: set[str] = set()
-        for claims in logical_claims.values():
-            if len(claims) < 2:
-                continue
-            keeper = self._preferred_duplicate_download_keeper(claims)
-            if keeper is None:
-                continue
-            logical_losers.update(
-                str(chapter["id"])
-                for chapter, _source in claims
-                if chapter["id"] != keeper["id"]
-            )
-        retained_paths = {
-            source
-            for _manga, chapter, source, _destination in candidates
-            if str(chapter["id"]) not in logical_losers
-        }
-        logical_loser_paths = {
-            source
-            for _manga, chapter, source, _destination in candidates
-            if str(chapter["id"]) in logical_losers
-        }
-        for manga, chapter, source, destination in list(candidates):
-            if str(chapter["id"]) not in logical_losers:
-                continue
-            planned_duplicate_removals += 1
-            if dry_run:
-                actions.append(
-                    self._repair_action(
-                        chapter["id"],
-                        "duplicate",
-                        source,
-                        destination,
-                        "Another tracked release owns this canonical chapter; review both files before removal.",
-                        safe=False,
+        for number_claims in logical_claims.values():
+            for claims in self._interchangeable_chapter_claims(number_claims):
+                if len(claims) < 2:
+                    continue
+                keeper = self._preferred_duplicate_download_keeper(claims)
+                if keeper is None:
+                    continue
+                for chapter, source in claims:
+                    if chapter["id"] == keeper["id"]:
+                        continue
+                    logical_losers.add(str(chapter["id"]))
+                    removals.append((chapter, source, str(keeper["id"])))
+        if dry_run:
+            for _manga, chapter, source, destination in candidates:
+                if str(chapter["id"]) in logical_losers:
+                    actions.append(
+                        self._repair_action(
+                            chapter["id"],
+                            "duplicate",
+                            source,
+                            destination,
+                            "Another tracked release owns this canonical chapter; review both files before removal.",
+                            safe=False,
+                        )
                     )
-                )
-                continue
-            self.database.forget_duplicate_download(chapter["id"])
-            if source.exists() and source not in retained_paths:
-                try:
-                    quarantine = self._stage_library_files([source])
-                    self._commit_file_quarantine(quarantine)
-                except Exception as exc:  # noqa: BLE001 - fall back to a plain removal
-                    logger.info(
-                        "Logical duplicate %s removed without the deletion journal: %s",
-                        source,
-                        exc,
-                    )
-                    source.unlink(missing_ok=True)
-            logger.info(
-                "Removed logical duplicate %s (%s): chapter %s of %s",
-                chapter["id"],
-                source,
-                chapter.get("chapter"),
-                manga.get("title") or manga.get("id"),
-            )
-            duplicates_removed += 1
         candidates = [
             item for item in candidates if str(item[1]["id"]) not in logical_losers
         ]
@@ -6448,13 +6648,10 @@ class TankarrService:
                     f"{', '.join(sorted(owners))}: {destination}"
                 )
                 continue
-            other_paths = {
-                source for chapter, source in claims if chapter["id"] != keeper["id"]
-            }
             for chapter, source in claims:
                 if chapter["id"] == keeper["id"]:
                     continue
-                planned_duplicate_removals += 1
+                removals.append((chapter, source, str(keeper["id"])))
                 if dry_run:
                     actions.append(
                         self._repair_action(
@@ -6466,37 +6663,18 @@ class TankarrService:
                             safe=False,
                         )
                     )
-                    continue
-                self.database.forget_duplicate_download(chapter["id"])
-                if source != destination and source.exists() and source in other_paths:
-                    # Same journaled two-phase deletion as every other file
-                    # Tankarr removes: a crash between the ledger and the
-                    # disk is recovered at startup instead of leaving a
-                    # stray file, and the operation is on record.
-                    try:
-                        quarantine = self._stage_library_files([source])
-                        self._commit_file_quarantine(quarantine)
-                    except Exception as exc:  # noqa: BLE001 - fall back to a plain removal
-                        logger.info(
-                            "Duplicate %s removed without the deletion journal: %s",
-                            source,
-                            exc,
-                        )
-                        source.unlink(missing_ok=True)
-                logger.info(
-                    "Removed duplicate download %s (%s): chapter %s of %s is kept as %s",
-                    chapter["id"],
-                    source,
-                    chapter.get("chapter"),
-                    chapter.get("manga_id"),
-                    keeper["id"],
-                )
-                duplicates_removed += 1
             candidates = [
                 item
                 for item in candidates
                 if item[3] != destination or item[1]["id"] == keeper["id"]
             ]
+
+        # A file that also belongs to a release being kept stays on disk; only
+        # the ledger of its duplicate is cleared.
+        kept_paths = {source for _manga, _chapter, source, _wanted in candidates}
+        retired_paths = {
+            source for _chapter, source, _keeper in removals if source not in kept_paths
+        }
 
         # Renumbering a source shifts a whole run of files, so a destination
         # is legitimate when the file sitting there is itself moving away.
@@ -6512,7 +6690,10 @@ class TankarrService:
                 recorded = str(chapter["library_path"])
                 expected_digest = self._expected_library_digest(chapter)
                 source_exists = source.exists()
-                destination_exists = destination.exists()
+                # A duplicate leaves its name before anything moves onto it.
+                destination_exists = (
+                    destination.exists() and destination not in retired_paths
+                )
 
                 if source == destination:
                     if not source_exists:
@@ -6567,7 +6748,6 @@ class TankarrService:
                     source_exists
                     and destination_exists
                     and destination not in moving_sources
-                    and destination not in logical_loser_paths
                 ):
                     warnings.append(
                         "Refusing to overwrite an existing standardized path: "
@@ -6752,16 +6932,45 @@ class TankarrService:
                     for plan in plans
                 ),
                 planned_adoptions=sum(plan.adopt_existing for plan in plans),
-                planned_duplicate_removals=planned_duplicate_removals,
+                planned_duplicate_removals=len(removals),
                 hashes_to_record=hashed,
                 proposed_moves=self._proposed_moves(candidates),
+            )
+
+        duplicates_removed = 0
+        source_parents: set[Path] = set()
+        for chapter, source, keeper_id in removals:
+            try:
+                self._retire_duplicate_download(
+                    chapter, source if source in retired_paths else None
+                )
+            except Exception as exc:  # noqa: BLE001 - keep the file, report why
+                return self._organization_report(
+                    chapters_scanned=chapters_scanned,
+                    downloaded_files=downloaded_files,
+                    duplicates_removed=duplicates_removed,
+                    scan_required=bool(duplicates_removed),
+                    warnings=[
+                        f"Unable to recycle duplicate {source}: "
+                        f"{type(exc).__name__}: {exc}"
+                    ],
+                    organization_blocked=True,
+                )
+            duplicates_removed += 1
+            source_parents.add(source.parent)
+            logger.info(
+                "Recycled duplicate download %s (%s): chapter %s of %s is kept as %s",
+                chapter["id"],
+                source,
+                chapter.get("chapter"),
+                chapter.get("manga_id"),
+                keeper_id,
             )
 
         moved = 0
         adopted = 0
         normalized_records = 0
         hashes_recorded = 0
-        source_parents: set[Path] = set()
         moved_pairs: list[tuple[Path, Path]] = []
         execution_warnings: list[str] = []
         ordered, cycles = self._relocation_order(plans)
@@ -7232,21 +7441,7 @@ class TankarrService:
                 return None
             # A volume number alone cannot prove two editions interchangeable.
             # Compare every ordered image, ignoring only container metadata.
-            fingerprints = set()
-            try:
-                for chapter, source in claims:
-                    expected = self._expected_library_digest(chapter)
-                    if (
-                        source.is_symlink()
-                        or not source.is_file()
-                        or not expected
-                        or sha256(source) != expected
-                    ):
-                        return None
-                    fingerprints.add(self._local_cbz_content_sha256(source))
-            except (OSError, ValueError, zipfile.BadZipFile, LocalImportConflict):
-                return None
-            if len(fingerprints) != 1:
+            if not self._same_verified_content(claims):
                 return None
 
         # Only copies of one chapter can be duplicates of each other. When the
@@ -7259,6 +7454,13 @@ class TankarrService:
             for chapter, _source in claims
         }
         if not volume_claims and (len(numbers) > 1 or "" in numbers):
+            return None
+        # The same number in two books may be two different chapters.
+        if (
+            not volume_claims
+            and len(self._claimed_volumes(claims)) > 1
+            and not self._same_verified_content(claims)
+        ):
             return None
 
         settled = [
@@ -8493,6 +8695,48 @@ class TankarrService:
                 )
         return result
 
+    def _deletion_receipt_paths(self, operation: dict[str, Any]) -> list[str]:
+        """The validated library-relative paths one deletion receipt names."""
+
+        root = self._library_root()
+        stored_paths = operation.get("library_paths")
+        if not isinstance(stored_paths, list) or not stored_paths:
+            raise UnsafeLibraryPath(
+                "Committed deletion receipt has no authorized library "
+                f"paths: {operation['id']}"
+            )
+        result = []
+        for raw in stored_paths:
+            if not isinstance(raw, str):
+                raise UnsafeLibraryPath(
+                    f"Deletion receipt contains a non-string path: {operation['id']}"
+                )
+            relative = Path(raw)
+            if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+                raise UnsafeLibraryPath(f"Unsafe path in deletion receipt: {raw}")
+            self._confined_deletion_path(root / relative, root)
+            result.append(relative.as_posix())
+        return result
+
+    def _assert_receipt_books_absent(self, operation: dict[str, Any]) -> None:
+        """A deleted book must still be gone, unless the library owns the name."""
+
+        root = self._library_root()
+        restored = [
+            raw
+            for raw in self._deletion_receipt_paths(operation)
+            if Path(raw).suffix.casefold() == ".cbz" and (root / raw).exists()
+        ]
+        if not restored:
+            return
+        owned = self.database.owned_library_paths(str(root / raw) for raw in restored)
+        for raw in restored:
+            if str(root / raw) not in owned:
+                raise UnsafeLibraryPath(
+                    "A deleted library path was restored before "
+                    f"cleanup completed: {raw}"
+                )
+
     async def _request_komga_reconciliation(self, requested: bool) -> dict[str, Any]:
         """Drain committed deletion receipts only after a guarded Komga scan."""
 
@@ -8514,20 +8758,58 @@ class TankarrService:
                 self.last_komga_reconciliation = result
                 return result
 
-            operation_ids = [str(operation["id"]) for operation in operations]
-            try:
-                deletions = []
-                replacement_syncs = []
-                for operation in operations:
+            failures: dict[str, str] = {}
+            operation_ids: list[str] = []
+            deletions: list[dict[str, Any]] = []
+            replacement_syncs: list[dict[str, Any]] = []
+            # One receipt that cannot be verified must not hold back the
+            # others: it is kept for the next attempt and the rest go on.
+            for operation in operations:
+                operation_id = str(operation["id"])
+                try:
+                    synced = None
                     if (
                         operation.get("replacement_chapter_id") is not None
                         or operation.get("replacement_sha256") is not None
                     ):
                         synced = await self._reconcile_replacement_receipt(operation)
-                        if synced is not None:
-                            replacement_syncs.append(synced)
-                            continue
+                    if synced is None:
+                        self._assert_receipt_books_absent(operation)
+                except Exception as exc:  # noqa: BLE001 - deletion already committed
+                    failures[operation_id] = f"{type(exc).__name__}: {exc}"
+                    continue
+                operation_ids.append(operation_id)
+                if synced is None:
                     deletions.append(operation)
+                else:
+                    replacement_syncs.append(synced)
+            for operation_id, error in failures.items():
+                logger.warning(
+                    "Deletion receipt %s cannot be reconciled yet: %s",
+                    operation_id,
+                    error,
+                )
+                self.database.record_deletion_reconciliation_failure(
+                    [operation_id], error
+                )
+            unresolved: dict[str, Any] = (
+                {
+                    "pending_operations": len(failures),
+                    "error": "; ".join(dict.fromkeys(failures.values()))[:2000],
+                }
+                if failures
+                else {"pending_operations": 0}
+            )
+            if not operation_ids:
+                result = {
+                    "requested": True,
+                    "triggered": False,
+                    "purged": False,
+                    **unresolved,
+                }
+                self.last_komga_reconciliation = result
+                return result
+            try:
                 if not deletions:
                     for operation_id in operation_ids:
                         self.database.delete_deletion_operation(operation_id)
@@ -8537,37 +8819,17 @@ class TankarrService:
                             item.get("triggered") for item in replacement_syncs
                         ),
                         "purged": False,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
                     self.last_komga_reconciliation = result
                     return result
                 root = self._library_root()
-                relative_paths: list[str] = []
-                for operation in deletions:
-                    stored_paths = operation.get("library_paths")
-                    if not isinstance(stored_paths, list) or not stored_paths:
-                        raise UnsafeLibraryPath(
-                            "Committed deletion receipt has no authorized library "
-                            f"paths: {operation['id']}"
-                        )
-                    for raw in stored_paths:
-                        if not isinstance(raw, str):
-                            raise UnsafeLibraryPath(
-                                "Deletion receipt contains a non-string path: "
-                                f"{operation['id']}"
-                            )
-                        relative = Path(raw)
-                        if (
-                            relative.is_absolute()
-                            or not relative.parts
-                            or ".." in relative.parts
-                        ):
-                            raise UnsafeLibraryPath(
-                                f"Unsafe path in deletion receipt: {raw}"
-                            )
-                        self._confined_deletion_path(root / relative, root)
-                        relative_paths.append(relative.as_posix())
+                relative_paths = [
+                    path
+                    for operation in deletions
+                    for path in self._deletion_receipt_paths(operation)
+                ]
 
                 unique_relative_paths = tuple(dict.fromkeys(relative_paths))
                 # A receipt is obsolete once the library owns a book at the
@@ -8651,16 +8913,18 @@ class TankarrService:
                     result = {
                         "requested": False,
                         **reconciliation,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
                 elif legacy_scan_only:
                     result = {"requested": True, **reconciliation}
+                    if failures:
+                        result.update(unresolved)
                 else:
                     result = {
                         "requested": True,
                         **reconciliation,
-                        "pending_operations": 0,
+                        **unresolved,
                         "completed_operations": len(operation_ids),
                     }
             except Exception as exc:  # noqa: BLE001 - deletion already committed
@@ -8678,8 +8942,10 @@ class TankarrService:
                     "requested": True,
                     "triggered": False,
                     "purged": False,
-                    "pending_operations": len(operation_ids),
-                    "error": error,
+                    "pending_operations": len(operation_ids) + len(failures),
+                    "error": "; ".join(dict.fromkeys([error, *failures.values()]))[
+                        :2000
+                    ],
                 }
             self.last_komga_reconciliation = result
             return result
@@ -8725,7 +8991,7 @@ class TankarrService:
         """
 
         install_atomically(staged, destination, expected_sha256=archive_sha256)
-        self.database.mark_chapter_downloaded(chapter_id, destination, archive_sha256)
+        self._record_download(chapter_id, destination, archive_sha256)
         if supersedes_chapter_id:
             self._retire_superseded_download_locked(chapter_id, supersedes_chapter_id)
         return self._organize_imported_chapter_locked(chapter_id, archive_sha256)
@@ -8846,7 +9112,7 @@ class TankarrService:
         evidence: dict[str, Any],
         supersedes_chapter_id: str | None = None,
     ) -> Path:
-        self.database.mark_chapter_downloaded(chapter_id, destination, archive_sha256)
+        self._record_download(chapter_id, destination, archive_sha256)
         self.database.update_job(
             job_id,
             status="importing",
