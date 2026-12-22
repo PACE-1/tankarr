@@ -7,7 +7,7 @@ Main at fec3f23. Paths are relative to `frontend/src/`. Short names: `SeriesPage
 - `SeriesPage`: one library series, its actions and its dialogs. Book and chapter grouping belongs in `components/SeriesUnitGroups.tsx`; counting rules belong in the backend and `seriesStatus.ts`.
 - `SettingsPage`: a form generated from the `SECTIONS` table, plus connection tests. Validation and secret masking belong in the backend (`tankarr/settings_store.py`).
 - `api.ts`: the HTTP client, its ETag cache and the shared library snapshot. No UI and no translated text.
-- `types.ts`: hand-written payload types. Nothing checks them against the backend.
+- `types.ts`: hand-written payload types. `apiPayloads.test.ts` checks the main ones against replies recorded by `tests/test_api_payloads.py`.
 - `components.tsx`: icons, routing, contexts, `Cover`, `Modal`, formatting. No page logic.
 - `styles.css`: the only stylesheet. No component-scoped CSS exists.
 
@@ -178,10 +178,10 @@ There are no locks or tables here. The owned state is:
 
 - `api.manga` always asks for the compact payload. It has no `chapters`, and slot releases omit `page_quality` and `source_key`, although the types allow them. Unit tests that supply `chapters` hide this.
 - `Manga.chapters` therefore looks usable but is undefined in the running page. Take files from the units payload or a dedicated endpoint.
-- `/units` releases carry no `page_quality` either.
+- `/units` releases and files carry `page_quality` only when the file was measured.
 - Hooks in `SeriesPage` must stay above the early returns at line 391.
 - `refreshMetadata` handles its own errors, so the surrounding `run` still reports success.
-- The pack panel polls active statuses only. Finished and failed rows disappear.
+- `api.torrents` returns at most 500 rows. Use `allTorrents` when an older row must not disappear.
 - `ChapterRows` accepts `isExpanded` and `onToggleExpand` but ignores them.
 - Settings extras match the English `section.title` (for example `"Reader"`). Renaming a title removes its buttons without an error.
 - `reader_url` and similar keys appear in several fields. Only `visibleWhen` keeps their element IDs unique.
@@ -190,8 +190,8 @@ There are no locks or tables here. The owned state is:
 - `IconName` accepts any string. A wrong name compiles.
 - `Cover` infers its thumbnail width from the CSS class name.
 - `jobStatusPill` labels `completed` as "Imported"; `torrentStatusPill` labels it "Downloaded".
-- `Modal` renders in place, not through a portal. It sits above toasts (z-index 200 against 100).
-- `.history-table` card rules select English `data-label` values, but the page translates those labels. Use classes for new tables.
+- `Modal` renders in place, not through a portal. Toasts sit above it (z-index 300 against 200).
+- `data-label` values are translated. Select table cells by class.
 - `--border-strong` and `--bg-input` are used but never defined.
 - In `styles.css` later media queries win. The mobile navigation rules at 5015 override older sidebar and settings navigation rules at 2745.
 
@@ -201,7 +201,6 @@ There are no locks or tables here. The owned state is:
 | --- | --- |
 | `Health` | Backend also sends `restored_safe_mode`, `auth_configured`, `auth_method` |
 | `MonitorStatus` | Missing `last_cycle_checked`, `last_cycle_deferred`, `suwayomi_catalogue` |
-| `AuthStatus` | The login reply has only `authenticated`, `method`, `username`; `configured` is typed as required |
 | `WorkGroup`, `SearchResponse` | `works` repeats `results`; `sources` is never sent; `releases` and `release_matches` are always empty |
 | `LibraryCountSummary` | `edition_split` is always null in this version, so its text in `EditModal` never shows |
 | `TorrentDownload` | `source` omits `internetarchive`; `selected_paths` and `assigned` are untyped |
