@@ -126,6 +126,9 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 - `suwayomi_catalogue_keep_ids` also deletes expired rows (`:5257`).
 - `app.py` reads `manga_revision` fields **by position** (1, 7 and 9). Append new fields after the last one.
 - `release_block` holds source releases by id; `release_blocklist` holds torrent and usenet releases by hash or title.
+- `release_block.expires_at` is empty for a lasting block. `expire_release_blocks` drops the others at the next automatic pass.
+- `torrent_failure_retryable` decides whether a failed `torrent_download` still hides its release. A row without a `failure_scope` always does.
+- `_clear_blocks_without_release_fault` runs once, when a database older than version 16 is opened.
 - `merge_authors` copies aliases and works; the merged author keeps its own rows.
 - `download_job` has no foreign keys, so deleting a release does not delete its jobs.
 - `record_monitor_result` changes `manga.updated_at`, which is part of the numbering fingerprint (`:2983`).

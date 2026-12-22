@@ -122,11 +122,9 @@ async def test_a_dead_magnet_is_blocklisted_but_torrents_match_by_hash_only(
     database = _database(tmp_path)
     dead = _prowlarr_item(release(), info_hash="c" * 40, indexer="Nyaa.si")
     job = database.create_torrent_download("kamui", dead)
-    with database.connect() as connection:
-        connection.execute(
-            "UPDATE torrent_download SET created_at = ? WHERE id = ?",
-            ("2026-01-01T00:00:00+00:00", job["id"]),
-        )
+    database.update_torrent_download(
+        job["id"], metadata_since="2026-01-01T00:00:00+00:00"
+    )
     qbit = FakeQBitTorrent(tmp_path / "download")
     qbit.current = {
         "hash": job["info_hash"],

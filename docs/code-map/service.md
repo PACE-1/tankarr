@@ -83,17 +83,19 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 | none | `queued` | `create_job` DB:7663. An active job for the same release is returned instead. A blocked release needs `force` |
 | `queued` | `running` | `claim_queued_job` DB:7809, one transaction. Does nothing while a retry deadline or source cooldown is in the future |
 | `queued` | deleted | At claim: no longer allowed, volumes-only policy, unresolved numbering, or another release of the slot is active (DB:7859-7910). Also re-ranking (S:3142) and `mark_chapter_downloaded` for the same slot (DB:7159) |
-| `queued` | `failed` | Path cannot be verified or planned (S:9006, S:9025) |
+| `queued` | `failed` | Path cannot be verified or planned (S:9006, S:9025); `failure_scope` is `review` |
 | `running` | `downloading` | Page progress (S:9086) |
 | `downloading` | `packaging`, then `importing` | S:9156, S:9170 |
 | `running` | `importing` | Planned file already exists and matches its stored hash (S:8878) |
 | `importing` | `completed` | S:9214, or S:9395 after recovery |
-| active | `queued` | Changes blocked (S:9230); file already published (S:9267); temporary source error, at most 3 times after 30, 60 and 120 s, pages kept (S:9277); restart (DB:1523) |
-| active | `failed` | Everything else (S:9314). `failure_scope` is `service` or `release` |
+| active | `queued` | Changes blocked (S:9230); local fault (see below); temporary source error, at most 3 times after 30, 60 and 120 s, pages kept (S:9277); restart (DB:1523) |
+| active | `failed` | Everything else (S:9314). `failure_scope` is `service`, `release` or `review` |
 | `failed` | `queued` | `retry_job` DB:8062; also removes the release block |
 | `queued`, `running`, `downloading`, `packaging` | deleted | `DownloadWorker.remove`, then `cancel_job` DB:9361. Refused during `importing` |
 
-After `failed`, the worker calls `failover_failed_release` (S:3447). A `release` failure blocks that release and queues the next one. A `service` failure only counts against the source.
+After `failed`, the worker calls `failover_failed_release` (S:3447). A `release` failure blocks that release and queues the next one. A `service` failure only counts against the source. A `review` failure does neither: `create_job` refuses that release until an operator retries or forces it.
+
+`failures.py` decides whose fault an exception is. A local fault that every download would meet (`pauses_downloads`: full disk, missing library, unusable database) requeues the job, and `note_local_fault` holds the worker and the torrent imports for 60 s, doubling to 15 minutes. Any other local fault, and any error after publishing, backs off through `next_retry_at` and becomes `review` at the fifth failure. The pause is kept in memory, so a restart retries at once.
 
 ## 4. State and locks
 

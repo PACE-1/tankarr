@@ -18,6 +18,10 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif")
 MAX_COMIC_INFO_BYTES = 2 * 1024**2
 
 
+class StagedFileChanged(ValueError):
+    """The prepared file and its copy differ: the storage is at fault."""
+
+
 class ImportDurabilityError(RuntimeError):
     pass
 
@@ -188,7 +192,7 @@ def install_atomically(
     if destination.exists():
         source_sha256 = sha256(source)
         if expected_sha256 is not None and source_sha256 != expected_sha256:
-            raise ValueError("Staging file changed before publication")
+            raise StagedFileChanged("Staging file changed before publication")
         if source_sha256 == sha256(destination):
             _ensure_import_directory_durable(destination)
             return destination
@@ -206,9 +210,9 @@ def install_atomically(
             os.fsync(target_handle.fileno())
         source_sha256 = source_digest.hexdigest()
         if expected_sha256 is not None and source_sha256 != expected_sha256:
-            raise ValueError("Staging file changed before publication")
+            raise StagedFileChanged("Staging file changed before publication")
         if source_sha256 != sha256(partial):
-            raise ValueError("Imported CBZ hash does not match staging file")
+            raise StagedFileChanged("Imported CBZ hash does not match staging file")
         try:
             publish_without_overwrite(partial, destination)
         except FileExistsError as exc:
