@@ -25,7 +25,9 @@ from tankarr.monitor_schedule import (
 from tankarr.monitoring import (
     BACKLOG_MONITOR_MODES,
     FUTURE_MONITOR_MODES,
+    ON_COMPLETION_MONITOR_MODE,
     normalize_monitor_mode,
+    publication_completed,
 )
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.service import (
@@ -455,13 +457,23 @@ class ReleaseMonitor:
     async def _run_cycle(self, *, include_wanted: bool) -> dict[str, Any]:
         from tankarr.database import utc_now
 
-        due = self._due_series()
-        suwayomi = [item for item in due if item["needs_suwayomi"]]
-        other = [item for item in due if not item["needs_suwayomi"]]
         checked = 0
         queued = 0
         deferred = 0
         errors: list[dict[str, str]] = []
+        try:
+            # Before the due list, so a work that just ended is read now.
+            queued += (await self.start_completed_series())["queued"]
+        except Exception as exc:  # noqa: BLE001 - next cycle retries
+            errors.append(
+                {
+                    "manga_id": "*",
+                    "error": f"completed series: {type(exc).__name__}: {exc}",
+                }
+            )
+        due = self._due_series()
+        suwayomi = [item for item in due if item["needs_suwayomi"]]
+        other = [item for item in due if not item["needs_suwayomi"]]
         if suwayomi:
             hold = self._suwayomi_hold()
             try:
@@ -1140,6 +1152,45 @@ class ReleaseMonitor:
             removed += int(outcome.get("deleted") or 0)
         return removed
 
+    async def start_completed_series(self) -> dict[str, Any]:
+        """Start the series that were waiting for the work to be completed.
+
+        The metadata pass keeps the catalogue status fresh; this step reads
+        it. A completed work moves to ``all``: it enters Wanted and the
+        operator hears about it once.
+
+        Nothing is queued here while the Wanted search is on. That pass reads
+        the sources again and settles books or chapters first; queueing the
+        old index now would fetch a thousand loose chapters of a work that is
+        out in volumes.
+        """
+
+        started: list[str] = []
+        queued = 0
+        for manga_id in self.database.manga_awaiting_completion():
+            manga = self.database.get_manga(manga_id)
+            manga["publication_signals"] = self.database.publication_signals(manga_id)
+            metadata_row = self.database.get_series_metadata(manga_id)
+            metadata = (metadata_row or {}).get("data") or manga.get("metadata")
+            if not publication_completed(manga, metadata):
+                continue
+            if not self.database.start_completed_manga(manga_id):
+                continue  # changed by someone else in the meantime
+            title = str(manga.get("title") or manga_id)
+            started.append(title)
+            logger.info("%s is completed; it is wanted from now on", title)
+            notifier = getattr(self.service, "notifier", None)
+            if notifier is not None:
+                await notifier.series_completed(manga)
+            if self.settings.wanted_search_enabled:
+                continue
+            try:
+                await self._apply_unit_strategy(manga_id)
+                queued += await self.queue_missing(manga_id)
+            except Exception as exc:  # noqa: BLE001 - it stays in Wanted
+                logger.info("Could not queue %s yet: %s", title, exc)
+        return {"started": started, "queued": queued}
+
     async def track_publication_pauses(self) -> dict[str, Any]:
         """Notice when a work enters or leaves a hiatus and say so.
 
@@ -1423,7 +1474,10 @@ class ReleaseMonitor:
                 continue
             if not enabled():
                 break
-            if not manga.get("monitored"):
+            if (
+                not manga.get("monitored")
+                or manga.get("monitor_mode") == ON_COMPLETION_MONITOR_MODE
+            ):
                 continue
             metadata_row = self.database.get_series_metadata(str(manga["id"]))
             hosts = official_hosts(

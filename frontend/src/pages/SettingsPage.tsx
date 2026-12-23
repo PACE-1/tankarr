@@ -962,7 +962,7 @@ const SECTIONS: SectionDef[] = [
   {
     title: msg("Notifications (events)"),
     group: "notifications",
-    description: msg("Notify after a verified import, a failed download, or a new decision that needs your review. Imports and decisions use normal priority; failures use high priority. Routine queue activity and searches stay quiet. These switches apply to every channel below; each channel's test sends immediately using the values shown, even before you save them."),
+    description: msg("Notify after a verified import, a failed download, a new decision that needs your review, or the completion of a series you were waiting for. Failures use high priority, the others normal priority. Routine queue activity and searches stay quiet. These switches apply to every channel below; each channel's test sends immediately using the values shown, even before you save them."),
     fields: [
       {
         key: "ntfy_on_chapter_imported",
@@ -980,6 +980,12 @@ const SECTIONS: SectionDef[] = [
         key: "ntfy_on_decision_needed",
         label: msg("On decision needed"),
         hint: msg("Notify once for each new match review and each Wanted item every channel has given up on (\"Not obtainable\"). Tankarr never deletes or ignores anything on its own."),
+        kind: "boolean",
+      },
+      {
+        key: "ntfy_on_series_completed",
+        label: msg("On series completed"),
+        hint: msg("Notify when the catalogue marks a series monitored as \"When completed\" as completed and Tankarr adds it to Wanted."),
         kind: "boolean",
       },
     ],

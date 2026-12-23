@@ -1,4 +1,4 @@
-export type MonitorMode = "all" | "future" | "existing" | "none";
+export type MonitorMode = "all" | "future" | "existing" | "on_completion" | "none";
 export type VolumeMonitorState = "automatic" | "monitored" | "ignored";
 export type PublicationStatusOverride = "automatic" | "continuing" | "hiatus" | "ended";
 export type LibraryStatusOverride = "automatic" | "up_to_date";

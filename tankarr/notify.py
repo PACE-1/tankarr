@@ -371,6 +371,20 @@ class Notifier:
             },
         )
 
+    async def series_completed(self, manga: dict) -> bool:
+        """A series that waited for its ending can be downloaded now."""
+
+        if not self.settings.ntfy_on_series_completed:
+            return False
+        return await self.send(
+            f"{manga['title']} is completed",
+            "The catalogue marks the work as completed. "
+            "Tankarr added it to Wanted and starts looking for it.",
+            tags="books,checkered_flag",
+            event="series_completed",
+            data={"manga_id": manga.get("id"), "manga_title": manga.get("title")},
+        )
+
     async def decision_needed(self, summary: str, detail: str) -> bool:
         """Something only the operator can settle: a review, or a slot that
         no channel will ever fill. Sent once per new item, never repeated."""

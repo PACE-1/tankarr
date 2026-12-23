@@ -329,7 +329,9 @@ class Settings(BaseSettings):
     # A human has to decide: a new match review, or a slot every channel
     # has given up on.
     ntfy_on_decision_needed: bool = True
-    # More notification channels; the three ntfy_on_* switches gate them all.
+    # A series followed until its ending was marked completed.
+    ntfy_on_series_completed: bool = True
+    # More notification channels; the ntfy_on_* switches gate them all.
     webhook_url: str | None = None
     webhook_token: str | None = Field(default=None, repr=False)
     discord_webhook_url: str | None = Field(default=None, repr=False)

@@ -506,7 +506,7 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 | --- | --- | --- |
 | `TANKARR_IMPORT_LIST_ANILIST_USERNAME` | *empty* | AniList user whose manga list is imported. The list must be public. Empty disables the import list. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_ANILIST_STATUSES` | `CURRENT,PLANNING` | Comma-separated AniList list statuses to import: `CURRENT`, `PLANNING`, `COMPLETED`, `DROPPED`, `PAUSED`, `REPEATING`. Settings → Metadata. |
-| `TANKARR_IMPORT_LIST_MONITOR_MODE` | `future` | Monitor mode of the series an import list adds: `future` (new releases only), `all`, `existing` or `none`. `all` and `existing` also search the backlog. Settings → Metadata. |
+| `TANKARR_IMPORT_LIST_MONITOR_MODE` | `future` | Monitor mode of the series an import list adds: `future` (new releases only), `all`, `existing`, `on_completion` (nothing until the work is completed) or `none`. `all` and `existing` also search the backlog. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_INTERVAL_HOURS` | `12` | How often the import list is synced, in hours: 1 to 168. Settings → Metadata (advanced). |
 
 ## Notifications
@@ -523,6 +523,7 @@ only, never with the URL, which may hold a token.
 | `TANKARR_NTFY_ON_CHAPTER_IMPORTED` | `true` | Notify when a chapter or book has been written to the library. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_DOWNLOAD_FAILED` | `true` | Notify, with high priority, when a download job fails. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_DECISION_NEEDED` | `true` | Notify once for each new match review and for each Wanted item that every source has given up on ("Not obtainable"). Applies to every channel. Settings → Notifications. |
+| `TANKARR_NTFY_ON_SERIES_COMPLETED` | `true` | Notify when the catalogue marks a series monitored as **When completed** as completed and Tankarr adds it to Wanted. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_URL` | *unset* | Root address of the ntfy server, for example `https://ntfy.sh` or `http://nas.local:8081`. On iOS it must match the default server of the ntfy app exactly. Settings → Notifications. |
 | `TANKARR_NTFY_TOPIC` | `tankarr` | Topic to publish to; subscribe to the same topic in the ntfy app. Settings → Notifications. |
 | `TANKARR_WEBHOOK_URL` | *unset* | Address that receives one JSON document per event (`event`, `title`, `message`, `priority`, `tags`, `at`, `data`, `application`, `version`) by POST, for Home Assistant, n8n or a script of your own. Settings → Notifications. |

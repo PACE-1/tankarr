@@ -445,6 +445,12 @@ async def test_profile_upgrade_reaches_import_and_does_not_repeat(
     monitor = ReleaseMonitor(service.settings, database, service, worker)
     await worker.start()
     try:
+        # A series waiting for its ending keeps the files it has.
+        with database.connect() as connection:
+            connection.execute("UPDATE manga SET monitor_mode='on_completion'")
+        assert await monitor.upgrade_to_preferred_source() == 0
+        with database.connect() as connection:
+            connection.execute("UPDATE manga SET monitor_mode='all'")
         assert await monitor.upgrade_to_preferred_source() == 1
         pending = database.list_queued_job_ids()
         assert len(pending) == 1

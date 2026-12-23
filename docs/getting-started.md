@@ -97,6 +97,7 @@ Pick a result, then choose:
   | All chapters | Every available chapter, then new releases as they appear |
   | Future chapters | Only chapters published after today |
   | Existing chapters | The chapters available today, without following new ones |
+  | When completed | Nothing until the catalogue marks the work as completed, then every available chapter |
   | None | Nothing automatically: the series is tracked, you download by hand |
 
 - **Search for missing chapters as soon as the work is added**, to start

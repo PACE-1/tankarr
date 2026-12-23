@@ -3,12 +3,22 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from tankarr.series_summary import TERMINAL_STATUSES
+from tankarr.series_summary import TERMINAL_STATUSES, publication_summary
 
-MONITOR_MODES = frozenset({"all", "future", "existing", "none"})
+# Follow a work without downloading it until the catalogue marks it completed.
+ON_COMPLETION_MONITOR_MODE = "on_completion"
+MONITOR_MODES = frozenset(
+    {"all", "future", "existing", "none", ON_COMPLETION_MONITOR_MODE}
+)
 FUTURE_MONITOR_MODES = frozenset({"all", "future"})
+# Modes that keep an eye on the work, whether or not they download today.
+FOLLOWED_MONITOR_MODES = FUTURE_MONITOR_MODES | {ON_COMPLETION_MONITOR_MODE}
 BACKLOG_MONITOR_MODES = frozenset({"all", "existing"})
 TERMINAL_PUBLICATION_STATUSES = TERMINAL_STATUSES
+# A cancelled or abandoned work is over, but it never got its ending.
+COMPLETED_PUBLICATION_STATUSES = frozenset(
+    {"ended", "completed", "complete", "finished"}
+)
 
 
 def normalize_monitor_mode(value: str) -> str:
@@ -16,6 +26,18 @@ def normalize_monitor_mode(value: str) -> str:
     if mode not in MONITOR_MODES:
         raise ValueError(f"Unsupported monitor mode: {value}")
     return mode
+
+
+def publication_completed(
+    manga: dict[str, Any], metadata: dict[str, Any] | None = None
+) -> bool:
+    """Whether the work reached its ending according to its reference catalogue.
+
+    The operator's own status wins over the catalogue, as everywhere else.
+    """
+
+    raw_status = publication_summary(manga, metadata).get("raw_status")
+    return raw_status in COMPLETED_PUBLICATION_STATUSES
 
 
 def _chapter_number(value: Any) -> Decimal | None:
