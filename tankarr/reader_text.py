@@ -24,7 +24,7 @@ from pathlib import Path
 from tankarr.reader_layout import contents_candidates, prepare
 
 # Bump to read volumes again after a change to the engine or to the rules.
-METHOD = "rapidocr-1"
+METHOD = "rapidocr-2"
 PAGE_SIDE = 960
 CONTENTS_SIDE = 1920
 PAGE_LIMIT = 48 * 1024 * 1024

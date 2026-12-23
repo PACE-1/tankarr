@@ -129,6 +129,55 @@ def test_catalogue_lengths_contradicted_by_the_pages_are_no_suggestion():
     assert analyse(pages, evidence).outcome != "certain"
 
 
+FABLE = dict(
+    zip(range(108, 119), (4, 22, 40, 58, 75, 90, 108, 126, 144, 161, 179), strict=True)
+)
+DECLARED = (21, 18, 18, 17, 15, 18, 18, 18, 17, 18, 20)
+FABLE_CATALOGUE = Evidence(
+    expected=[[str(n) for n in FABLE]],
+    lengths=[dict(zip(map(str, FABLE), DECLARED, strict=True))],
+)
+
+
+def test_catalogue_lengths_do_not_replace_unread_titles():
+    # Two titles fit the declared lengths minus two pages, the other nine do not.
+    texts = {FABLE[n]: [f"Chapter {n} /"] for n in (108, 109)}
+    assert analyse(volume(199, texts), FABLE_CATALOGUE).outcome != "certain"
+
+
+def test_ones_read_as_letters_are_not_roman_numbers():
+    read = "108 109 IIo III II2 II3 II4 II5 II6 II7 II8".split()
+    texts = {p: [f"Chapter {t} /"] for p, t in zip(FABLE.values(), read, strict=True)}
+    result = analyse(volume(199, texts), FABLE_CATALOGUE)
+    # The catalogue pulls the first opening a little towards the cover.
+    assert result.sections[1:] == [[str(n), p] for n, p in FABLE.items()][1:]
+
+
+def test_roman_titles_are_still_read():
+    opened = {"I": 5, "II": 29, "III": 53, "IV": 78}
+    texts = {page: [f"Chapter {n}"] for n, page in opened.items()}
+    listed = Evidence(expected=[["1", "2", "3", "4"]])
+    result = analyse(volume(100, texts), listed)
+    assert result.sections == [["1", 5], ["2", 29], ["3", 53], ["4", 78]]
+
+
+def test_title_glued_to_its_number_keeps_the_number():
+    listed = ["Contents"]
+    listed += ["Lesson 104 Moonlight ... 5", "LeSSon105LOVE LOVE ... 29"]
+    listed += ["Lesson106 Great Teacher ... 53", "Lesson 107 Onizuka ... 78"]
+    headings = {5: ["Lesson 104"], 29: ["Lesson 105"], 53: ["Lesson 106"]}
+    result = analyse(
+        volume(100, {2: listed, **headings, 78: ["Lesson 107"]}), Evidence()
+    )
+    assert result.sections == [["104", 5], ["105", 29], ["106", 53], ["107", 78]]
+
+
+def test_unreadable_number_in_the_contents_is_skipped():
+    listed = [line.replace("Chapter 10", "Chapter L0") for line in FOUR[2]]
+    result = analyse(volume(100, {2: listed, **HEADINGS}), Evidence())
+    assert {page for _, page in result.sections} <= {5, 29, 53, 78}
+
+
 def test_title_with_the_end_does_not_close_a_chapter():
     entries = [(127, 5), (128, 51), (129, 97)]
     texts = {page: [f"Episode {n}: Plain"] for n, page in entries}

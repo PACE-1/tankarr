@@ -42,7 +42,8 @@ _TENS = {
     )
 }
 _HEADING = re.compile(
-    rf"(?<![a-z])(?P<w>{_WORD})\s*[.:#\-–—~_*]*\s*(?P<n>[0-9OolI|]{{1,4}}(?:[.,]\d)?)(?![\d])",
+    rf"(?<![a-z])(?P<w>{_WORD})\s*[.:#\-–—~_*]*\s*(?P<n>[0-9OolI|]{{1,4}}(?:[.,]\d)?)(?![\d])"
+    r"(?:(?<=\d)|(?![a-z]))",  # The first letter of a glued title is no digit.
     re.I,
 )
 _SPELLED = re.compile(
@@ -52,7 +53,7 @@ _SPELLED = re.compile(
 )
 _ROMAN_HEADING = re.compile(
     r"^\W*(chapter|capitolo|act|part|episode|book)\s*(?:[.:\-]\s*)?([IVXL]{1,7})"
-    r"(?![A-Za-z])",
+    r"(?![A-Za-z0-9])",
     re.I,
 )
 _ONLY_WORD = re.compile(rf"\W*(?:{_WORD})\W*", re.I)
@@ -264,6 +265,8 @@ def _headings(page):
         if match and _roman_value(match[2].lower()):
             word = re.sub(r"\W", "", match[1].lower())[:4]
             found.append((_roman_value(match[2].lower()), word, h, y, text, 1.0))
+            if re.fullmatch("[Il]{2,3}", match[2]):  # Also how 11 and 111 are misread.
+                found.append(("1" * len(match[2]), word, h, y, text, 0.7))
             continue
         match = _HEADING.search(text)
         if (
@@ -353,6 +356,7 @@ def _numbered_contents(pages):
                 match
                 and match.start() <= 3
                 and re.search(r"\d", match["n"])
+                and _number(match["n"])
                 and not _CLOSING.search(text)
             ):
                 middle = row[3] + row[5] / 2
@@ -646,6 +650,7 @@ class _Trial:
     cost: float
     titles: list[bool]
     missing: int
+    announced: list[bool]
     doubt: str | None = None
 
     @property
@@ -658,7 +663,8 @@ def _place(wanted, closings, pages, contents):
 
     ``wanted`` is [(label, printed page or None, {page: heading weight})]. Double pages
     count twice in the printed numbering. Returns openings, margins over the best choice
-    more than one page away, hints per chapter, shifts from the printed page and cost.
+    more than one page away, hints per chapter, shifts from the printed page, cost and
+    whether the pages themselves announce each opening.
     """
     count, printed_at, position = len(pages), [], 0
     for page in pages:
@@ -717,6 +723,7 @@ def _place(wanted, closings, pages, contents):
                 heading + closing + early,
                 None if printed is None else printed_at[s] - printed,
                 (heading <= 1.6) + (end is not None and s == end + 1),
+                bool(places and heading <= 1.6) or (end is not None and s == end + 1),
             )
         steps.append(step)
 
@@ -728,7 +735,7 @@ def _place(wanted, closings, pages, contents):
     forward: list[dict[int, float]] = []
     for j, step in enumerate(steps):
         reached = {}
-        for s, (cost, shift, _) in step.items():
+        for s, (cost, shift, _, _) in step.items():
             if j == 0:
                 reached[s] = cost
                 continue
@@ -777,7 +784,8 @@ def _place(wanted, closings, pages, contents):
         beside = [used[z] for z in (j - 1, j + 1) if 0 <= z < len(wanted)]
         hints.append(steps[j][s][2] + (used[j] is not None and used[j] in beside))
     cost = round(min(forward[-1].values()) / len(wanted), 2)
-    return openings, margins, hints, used, cost
+    announced = [steps[j][s][3] for j, s in enumerate(openings)]
+    return openings, margins, hints, used, cost, announced
 
 
 @dataclass
@@ -871,6 +879,9 @@ def _doubt(trial, evidence, contents, closings, count):
         return "unsupported opening"
     if sum(hint >= 2 for hint in trial.hints) < len(labels) * 0.6:
         return "too few double hints"
+    if trial.source == "lengths" and not all(trial.announced):
+        # Declared lengths drift: they place a chapter, they do not prove it.
+        return "openings not seen on the pages"
     if trial.source == "headings" and not _continues(numbers, evidence):
         return "unconfirmed chapter list"
     known = {d for d in trial.shifts if d is not None}
@@ -985,7 +996,7 @@ def analyse(pages, evidence, enlarged=None) -> Result:
         placed = _place(wanted, closings, pages, summary)
         if not placed:
             return
-        openings, margins, hints, shifts, cost = placed
+        openings, margins, hints, shifts, cost, announced = placed
         if source != "headings":  # An expected number on a title page of its own.
             hints = [
                 hint + (page in places and _bare(pages[page]))
@@ -1002,6 +1013,7 @@ def analyse(pages, evidence, enlarged=None) -> Result:
                 cost,
                 [bool(places) for _, _, places in wanted],
                 len(labels) - len(wanted),
+                announced,
             )
         )
 
