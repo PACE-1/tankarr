@@ -1541,16 +1541,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 and library_cache["payload"] is not None
             ):
                 return library_cache["payload"]
-            # Drop the previous snapshot before the new one is built so both
-            # multi-megabyte copies are not live together.
-            previous_payload = library_cache.get("payload")
-            library_cache["payload"] = None
-            try:
-                payload = await run_api_blocking(render_library_payload)
-            except Exception:
-                library_cache["payload"] = previous_payload
-                raise
-            previous_payload = None
+            # Keep the previous complete snapshot published meanwhile. A cold
+            # rebuild takes minutes on a large library, and ``cached=true``
+            # readers would otherwise all queue behind it.
+            payload = await run_api_blocking(render_library_payload)
             # Publish a complete snapshot even if the queue changed while it
             # was rendered. Keeping the starting revision guarantees that the
             # next request notices that race and schedules another refresh.
