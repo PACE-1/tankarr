@@ -176,13 +176,17 @@ def _english_dialogue_pages(texts: list[str]) -> int:
     )
 
 
-def _without_repeated_lines(texts: list[str]) -> list[str]:
+def _without_repeated_lines(texts: list[str], *, one_word_pages: int = 2) -> list[str]:
     """Drop lines that recur on several sampled pages.
 
     Scanlation credits and watermarks are stamped on every page, often in
     English on an untranslated raw ("Please support the author and buy the
     volume if you can"). Dialogue does not repeat word for word across pages
     taken far apart, so a line seen on two sampled pages is not dialogue.
+
+    Sparse OCR also puts single words on lines of their own, and a word such
+    as "all" does recur in dialogue. ``one_word_pages`` is the number of pages
+    a one-word line must be on before it counts as a stamp.
     """
 
     def key(line: str) -> str:
@@ -192,8 +196,14 @@ def _without_repeated_lines(texts: list[str]) -> list[str]:
     for text in texts:
         for line_key in {key(line) for line in text.splitlines()} - {""}:
             seen[line_key] = seen.get(line_key, 0) + 1
+
+    def is_stamp(line: str) -> bool:
+        line_key = key(line)
+        needed = 2 if " " in line_key else one_word_pages
+        return seen.get(line_key, 0) >= needed
+
     return [
-        "\n".join(line for line in text.splitlines() if seen.get(key(line), 0) < 2)
+        "\n".join(line for line in text.splitlines() if not is_stamp(line))
         for text in texts
     ]
 
@@ -477,7 +487,9 @@ def _widen_inconclusive_sample(
             sampled.append(text)
             foreign_letters += classify_english_text([text])["foreign_letter_count"]
     # Filter across both batches before counting even clean, full-page text.
-    unique = _without_repeated_lines(sampled)
+    # Two pages out of this many share a one-word line by chance: Chainsaw Man
+    # chapter 216 (1r0n) stayed in review over a single "all" on two pages.
+    unique = _without_repeated_lines(sampled, one_word_pages=3)
     noisy = list(unique[: len(texts)])
     for text in unique[len(texts) :]:
         if _confirms_english_alone(text):
