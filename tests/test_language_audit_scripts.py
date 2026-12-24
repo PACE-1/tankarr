@@ -537,6 +537,34 @@ def test_repeated_english_watermark_on_raw_pages_is_not_dialogue(tmp_path, monke
     assert decision["verdict"] == "review"
 
 
+def test_one_word_line_on_two_pages_does_not_hide_dialogue(tmp_path, monkeypatch):
+    """Sparse OCR splits balloons into one-word lines; "all" is on both pages."""
+    pages = {
+        3: "THAT\nABOUT\nWITH\nall\n" + _NOISE,
+        8: "HOW\nARE\nYOU\nall\n" + _NOISE,
+        10: SFX,
+        16: SFX,
+    }
+    evidence, decision = _audit_book(tmp_path, monkeypatch, pages)
+
+    assert evidence["widened_sample"]["dialogue_pages"] == 2
+    assert evidence["verdict"] == "confirmed"
+    assert decision["verdict"] == "confirmed"
+
+
+def test_watermark_split_into_one_word_lines_is_not_dialogue(tmp_path, monkeypatch):
+    raw = WATERMARK.replace(" ", "\n") + "\n" + SFX
+    evidence, decision = _audit_book(
+        tmp_path,
+        monkeypatch,
+        {index: raw for index in (3, 6, 8, 10, 11, 13, 16)},
+    )
+
+    assert evidence["widened_sample"]["dialogue_pages"] == 0
+    assert evidence["verdict"] == "review"
+    assert decision["verdict"] == "review"
+
+
 def test_english_watermark_on_foreign_dialogue_is_not_dialogue(tmp_path, monkeypatch):
     pages = {
         index: NOISY_FOREIGN_LATIN[language] + "\n" + WATERMARK + _NOISE
