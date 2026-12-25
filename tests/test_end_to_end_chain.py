@@ -645,3 +645,16 @@ def test_a_comic_lives_in_its_own_folder_and_survives_a_missing_disk(tmp_path):
     away.rename(comics)
     with chain.running():
         assert chain.read_only_book()["id"] == owned["id"]
+        # Off to the main library, by the real worker, and still readable.
+        response = chain.client.post(
+            f"/api/manga/{chain.manga_id}/move", json={"library_root": "default"}
+        )
+        assert response.status_code == 202, response.text
+        chain.wait("the move", lambda: not chain.get("/api/library/moves")["moves"])
+        assert chain.read_only_book()["id"] == owned["id"]
+        moved = Path(chain.database.get_chapter(owned["id"])["library_path"])
+        assert moved.is_relative_to(tmp_path / "library")
+        assert moved.relative_to(tmp_path / "library") == stored.relative_to(comics)
+        assert not list(comics.rglob("*.cbz"))
+        chain.wait_until_wanted((None, "1"))
+        assert chain.client.delete(f"/api/library/roots/{folder}").status_code == 200

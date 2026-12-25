@@ -1,4 +1,4 @@
-"""Settings -> Library folders: list, add, change and remove them."""
+"""Library folders: list, add, change, remove, and move a series between them."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from tankarr.library_move import LibraryMoves
 from tankarr.library_roots import LibraryRootError
 from tankarr.service import RecoveryBlocked
 
@@ -30,7 +31,16 @@ class UpdateLibraryRootRequest(BaseModel):
     reader_library: str | None = Field(default=None, max_length=300)
 
 
-def register_library_root_routes(app: FastAPI, service: Any) -> None:
+class MoveSeriesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # A library folder id, or "default" for the main library.
+    library_root: str = Field(min_length=1, max_length=32)
+
+
+def register_library_root_routes(
+    app: FastAPI, service: Any, moves: LibraryMoves
+) -> None:
     async def change(action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
             # The folders must not change under an import or a deletion.
@@ -38,7 +48,7 @@ def register_library_root_routes(app: FastAPI, service: Any) -> None:
                 service.assert_mutations_allowed(db_only=True)
                 return await asyncio.to_thread(action)
         except KeyError as exc:
-            raise HTTPException(404, "Library folder not found") from exc
+            raise HTTPException(404, "Library folder or series not found") from exc
         except LibraryRootError as exc:
             raise HTTPException(409, str(exc)) from exc
         except RecoveryBlocked as exc:
@@ -63,3 +73,19 @@ def register_library_root_routes(app: FastAPI, service: Any) -> None:
     @app.delete("/api/library/roots/{root_id}")
     async def remove_library_root(root_id: str):
         return await change(lambda: service.roots.remove(root_id))
+
+    @app.get("/api/library/moves")
+    async def list_library_moves():
+        return {"moves": await asyncio.to_thread(moves.listing)}
+
+    @app.post("/api/manga/{manga_id}/move", status_code=202)
+    async def move_series(manga_id: str, request: MoveSeriesRequest):
+        queued = await change(lambda: moves.request(manga_id, request.library_root))
+        moves.wake.set()
+        return queued
+
+    @app.delete("/api/library/moves/{move_id}")
+    async def cancel_library_move(move_id: str):
+        cancelled = await change(lambda: moves.cancel(move_id))
+        moves.wake.set()
+        return cancelled
