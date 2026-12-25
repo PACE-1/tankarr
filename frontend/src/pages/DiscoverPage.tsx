@@ -53,8 +53,11 @@ function writeFilters(filters: Filters): string {
 
 export default function DiscoverPage({ initialFilters }: { initialFilters: string }) {
   const { health } = useApp();
-  if (!health) return <div className="page"><Spinner /></div>;
-  if (!health.discovery_enabled) {
+  // A failed health check clears `health`; the lists stay on the page.
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => { if (health) setEnabled(health.discovery_enabled ?? false); }, [health]);
+  if (enabled === null) return <div className="page"><Spinner /></div>;
+  if (!enabled) {
     return (
       <div className="page">
         <EmptyState
