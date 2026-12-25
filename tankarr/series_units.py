@@ -24,6 +24,7 @@ from tankarr.chapter_mapping import (
     suspect_volume_reasons,
 )
 from tankarr.database import Database
+from tankarr.release_slots import VolumeGate
 from tankarr.series_unit import _context, is_volume_release
 from tankarr.source_numbering import is_unpublished
 
@@ -707,6 +708,8 @@ def build_series_units(
     if added_catalogue:
         unassigned.sort(key=lambda item: _sort_number(str(item.get("chapter") or "0")))
 
+    gate = VolumeGate(manga, metadata)
+    unreleased_volumes = set(index.get("unreleased_volumes") or ())
     books = []
     for volume in sorted(volumes, key=_sort_number):
         files = _file_rows(book_releases[volume])
@@ -761,7 +764,11 @@ def build_series_units(
         if ignored:
             monitored = False
         number = Decimal(volume) if canonical_label(volume) is not None else None
-        expected = (
+        release_date = gate.release_date(volume)
+        unreleased = not owned and (
+            volume in unreleased_volumes or gate.is_announced(volume)
+        )
+        expected = not unreleased and (
             bool(
                 number is not None
                 and number == number.to_integral_value()
@@ -770,8 +777,11 @@ def build_series_units(
             if expected_books
             else bool(labels or book_slots.get(volume, {}).get("expected"))
         )
+        announced = unreleased and gate.is_announced(volume)
         catalogue_only = bool(
-            volume in catalogue_volumes and not owned and not expected
+            (volume in catalogue_volumes or (unreleased and not announced))
+            and not owned
+            and not expected
         )
         if catalogue_only and monitor_state == "automatic":
             monitored = False
@@ -781,6 +791,8 @@ def build_series_units(
                 "volume": volume,
                 "expected": expected,
                 "catalogue_only": catalogue_only,
+                "announced": announced,
+                "release_date": release_date,
                 "owned": owned,
                 "monitored": monitored,
                 "ignored": ignored,
@@ -954,6 +966,13 @@ def load_series_units(
         content=content,
         frontier=frontier,
     )
+    for book in units["books"]:
+        if book.get("announced"):
+            # The form names every absent book missing; this one is not out.
+            book["status"] = "announced"
+            book["missing_chapter_count"] = 0
+            for slot in book.get("chapters") or []:
+                slot["missing"] = False
     from tankarr.reader_index import alternate_ids, indexes, navigation
 
     entries_by_digest = indexes(database.path.parent)

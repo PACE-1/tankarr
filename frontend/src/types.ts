@@ -1785,7 +1785,8 @@ export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provi
 export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; catalogue_only?: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
 export type SeriesBookGroup = ChapterNavigation & {
   key: string; volume: string; expected: boolean; catalogue_only?: boolean; owned: boolean; monitored: boolean; ignored: boolean;
-  volume_monitor_state: VolumeMonitorState; status: "owned" | "covered_by_chapters" | "missing" | "catalogue" | "unmapped";
+  volume_monitor_state: VolumeMonitorState; status: "owned" | "covered_by_chapters" | "missing" | "announced" | "catalogue" | "unmapped";
+  announced?: boolean; release_date?: string | null;
   pages: number | null; files: SeriesUnitFile[]; open_release_id: string | null; suspect: boolean;
   retirement_note: string | null; exact: boolean; chapter_range: { first: string; last: string } | null;
   map_sources?: string[];

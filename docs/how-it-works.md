@@ -232,6 +232,25 @@ on episodes. A finished work whose books are already on disk follows books
 even if chapter releases also exist, so Wanted stops asking for chapter files
 that were never downloaded.
 
+### When a book is on sale
+
+MangaBaka lists the published editions of a work with their dates. For the
+language a series is managed in, Tankarr turns them into dates per volume:
+
+- A volume with a coming date is **Announced**. It is not missing, not Wanted
+  and not queued before that day, and becomes Wanted on the day by itself.
+- A volume beyond the last one on sale, such as a book that exists only in
+  Japan, shows **In catalogue**. You can still search it by hand. It becomes
+  Wanted when it is on sale or a source offers it in your language.
+- For a running series followed by volume, every volume on sale is expected,
+  whether or not a source lists it yet.
+- Omnibuses and box sets have their own numbers and never count as volumes.
+- Without any dated volume in the language, nothing changes: the catalogue's
+  volume count decides, and the date stays unknown.
+
+These dates come from publishers. The date a scan was uploaded is shown as
+**Uploaded** in Wanted and is never used as a release date.
+
 ### Which chapter is in which book
 
 Book membership comes from evidence: the sources' own volume tags, a map you
