@@ -33,6 +33,7 @@ from tankarr.release_decision import (
     judge_slots,
 )
 from tankarr.release_kind import title_tokens
+from tankarr.release_upgrade import Held, decide_upgrade
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.slot_history import record_judgements
 
@@ -197,6 +198,11 @@ class FeedSync:
             and not automatic_updates_paused(entry["manga"])
         }
         result.update(await self._grab_wanted(releases, entries))
+        result["upgrades"] = await self._grab_upgrades(
+            releases,
+            {*result.pop("claimed")},
+            MAX_GRABS_PER_CYCLE - len(result["grabbed"]) - len(result["errors"]),
+        )
         # Only now: a crash before this point reads the same releases again.
         await asyncio.to_thread(self.database.record_feed_releases, seen)
         if result["gaps"]:
@@ -350,7 +356,73 @@ class FeedSync:
                     volumes=wanted[manga_id].volumes - set(books),
                     chapters=wanted[manga_id].chapters - {chapter},
                 )
-        return {"matched": len(takers), "grabbed": grabbed, "errors": errors}
+        return {
+            "matched": len(takers),
+            "grabbed": grabbed,
+            "errors": errors,
+            "claimed": list(takers),
+        }
+
+    async def _grab_upgrades(
+        self, releases: list[dict[str, Any]], claimed: set[str], limit: int
+    ) -> list[str]:
+        """Grab what is better than an owned file, where a profile asks for it.
+
+        What is missing goes first: a release that a wanted series could take,
+        by its name, is not looked at here.
+        """
+
+        replaceable = await asyncio.to_thread(self.monitor.replaceable_files)
+        if not replaceable:
+            return []
+        index = WantedIndex({key: item[0].titles for key, item in replaceable.items()})
+        accepted: dict[tuple[str, str], list[tuple[Decision, dict, Held]]] = {}
+        takers: dict[str, set[str]] = {}
+        for manga_id, (series, held) in replaceable.items():
+            if manga_id in self.monitor.hunting:
+                continue
+            rules = TitleRules.from_settings(self.monitor.settings, series.profile)
+            candidates = [
+                rules.apply(release)
+                for release in releases
+                if str(release["info_hash"]) not in claimed
+                and manga_id in index.lookup(str(release["title"]))
+                and rules.refusal(release) is None
+            ]
+            vouched = corroborated_titles(candidates, series)
+            for release in self.torrents.prepare(manga_id, candidates):
+                decision, owned = decide_upgrade(
+                    release, series, held, corroborated=vouched
+                )
+                if release["download"] or owned is None:
+                    continue
+                accepted.setdefault((manga_id, owned.chapter_id), []).append(
+                    (decision, release, owned)
+                )
+                takers.setdefault(str(release["info_hash"]), set()).add(manga_id)
+        grabbed: list[str] = []
+        for (manga_id, _chapter_id), choices in accepted.items():
+            if len(grabbed) >= limit:
+                break
+            _decision, release, owned = max(choices, key=lambda item: item[0].score)
+            if len(takers[str(release["info_hash"])]) > 1:
+                continue
+            try:
+                await self.torrents.grab(
+                    manga_id,
+                    str(release["provider"]),
+                    str(release["id"]),
+                    replaces=owned,
+                )
+            except Exception as exc:  # noqa: BLE001 - the owned file is still there
+                logger.info(
+                    "Upgrade to %s not grabbed: %s",
+                    release["title"],
+                    redact_secrets(f"{type(exc).__name__}: {exc}")[:200],
+                )
+                continue
+            grabbed.append(str(release["title"])[:200])
+        return grabbed
 
     def _index(self, entries: dict[str, dict[str, Any]]) -> WantedIndex:
         return WantedIndex(

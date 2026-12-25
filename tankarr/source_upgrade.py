@@ -71,8 +71,9 @@ def series_upgrade_candidates(database, settings, manga):
         release_source_keys,
     )
 
+    profile = database.profile_for(manga)
     if (
-        not settings.source_upgrade_enabled
+        not (profile.upgrades if profile else settings.source_upgrade_enabled)
         or automatic_updates_paused(manga)
         or not manga.get("monitored")
         or manga.get("monitor_mode") == ON_COMPLETION_MONITOR_MODE
@@ -85,7 +86,7 @@ def series_upgrade_candidates(database, settings, manga):
     # a source Tankarr no longer trusts, is not an upgrade: replacing
     # a file that works with one that cannot be fetched only costs a
     # failed download every cycle.
-    ranking = replace(settings.source_ranking, profile=database.profile_for(manga))
+    ranking = replace(settings.source_ranking, profile=profile)
     hosts = official_hosts(metadata.get("official_links"), language=language)
     releases = database.list_chapters(manga_id, language)
     blocked = {

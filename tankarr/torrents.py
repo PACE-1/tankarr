@@ -33,6 +33,7 @@ from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.redaction import redact_secrets
 from tankarr.release_kind import classify_release
+from tankarr.release_upgrade import Held
 from tankarr.sabnzbd import SABnzbdError, SABnzbdNoJobId
 from tankarr.search_memo import current_memo
 from tankarr.series_unit import is_volume_release, normalize_series_unit
@@ -1003,7 +1004,14 @@ class TorrentManager:
         release_id: str,
         *,
         translation: dict | None = None,
+        replaces: Held | None = None,
     ) -> dict[str, Any]:
+        """Hand a found release to its client.
+
+        ``replaces`` is the owned file that the import may put in the recycle
+        bin once the new one is ready; without it owned files are left alone.
+        """
+
         self.service.assert_mutations_allowed()
         if (memo := current_memo()) is not None:
             memo.forget_answers()
@@ -1049,6 +1057,13 @@ class TorrentManager:
         if translation is not None:
             job = self.database.update_torrent_download(
                 job["id"], language_evidence={"translation_request": translation}
+            )
+        if replaces is not None:
+            job = self.database.update_torrent_download(
+                job["id"],
+                replaces={replaces.chapter_id: replaces.content_sha256},
+                volume_hint=str(replaces.volume) if replaces.volume else None,
+                chapter_hint=replaces.chapter,
             )
         if str(release.get("protocol") or "torrent") == DIRECT_PROTOCOL:
             self.database.set_torrent_download_protocol(job["id"], DIRECT_PROTOCOL)
