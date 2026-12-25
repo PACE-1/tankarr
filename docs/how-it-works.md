@@ -799,6 +799,16 @@ Turning pages records nothing. **Save bookmark** in the reader records one
 resume point per series, the book and the page, and the series page then offers
 **Continue from bookmark**. The **Bookmarks** page lists them all.
 
+**Maximum page width** in **Settings → Reader** (advanced, off by default)
+makes large pages load faster on a slow connection. A page wider than the limit
+is scaled down and sent as WebP; a page within the limit is sent as WebP only
+when its file is over 1 MB. The original page is sent when the copy would not be
+smaller, when the page is animated, over 40 megapixels or damaged, and when
+many pages are already waiting. Pages are converted one at a time, and the
+copies are kept in a cache of at most 512 MB that drops the pages not shown for
+the longest time. A changed book gets new copies. The book files and their
+hashes stay as they are.
+
 ## External readers
 
 Komga, Kavita, Stump, Grimmory and any reader that opens a folder of CBZ files
