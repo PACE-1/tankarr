@@ -279,3 +279,15 @@ def test_administrators_get_one_message_for_a_list(site):
     assert json.loads(row[0])["message"] == (
         "reader asks for 3 titles of their AniList list."
     )
+
+
+def test_a_user_blocked_during_a_run_asks_for_nothing_more(site):
+    class Blocking(AniList):
+        def __call__(self, request):
+            if request.method == "GET" and self.lookups:
+                site.app.state.users.update(reader_id(site), disabled=True)
+            return super().__call__(request)
+
+    link(site, site.reader, Blocking(1, 2, 3))
+    run(site)
+    assert [group["external_id"] for group in site.queue()] == ["1"]

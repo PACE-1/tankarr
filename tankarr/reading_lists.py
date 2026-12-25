@@ -132,12 +132,15 @@ class ReadingLists:
         user = self.users.get(user_id)
         if linked is None or user is None or user.disabled:
             return
-        principal = user.principal()
 
         async def request(catalogue_id: str, language: str, _mode: str) -> str:
+            # A long run must notice a new limit, a block or a deletion.
+            current = self.users.get(user_id)
+            if current is None or current.disabled:
+                raise ImportListPause
             try:
                 await self.requests.create(
-                    principal,
+                    current.principal(),
                     f"mb:{catalogue_id}",
                     Wish(language=language),
                     announce=False,
