@@ -737,6 +737,29 @@ class ReleaseMonitor:
             )
             return result
 
+    @remembers_searches
+    async def search_slots(
+        self, manga_id: str, *, volumes: list[int], chapters: list[str]
+    ) -> None:
+        """Ask the indexers for these books and chapters, and nothing else.
+
+        Does not wait for a Wanted pass, which can take an hour. The caller
+        leaves out a series in ``hunting``: its own search is under way.
+        """
+
+        manga = self.database.get_manga(manga_id)
+        data = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
+        self.hunting.add(manga_id)
+        try:
+            if volumes:
+                await self._hunt_books(manga, data, volumes)
+            for chapter in chapters:
+                await self._recover_one_chapter(
+                    manga, {"manga_id": manga_id, "chapter": chapter}
+                )
+        finally:
+            self.hunting.discard(manga_id)
+
     async def _search_wanted_once(self, *, trigger: str) -> dict[str, Any]:
         """Queue every monitored missing release, independently of RSS refresh."""
 

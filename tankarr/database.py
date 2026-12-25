@@ -1178,7 +1178,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1750,6 +1750,7 @@ class Database:
             self._ensure_column(
                 connection, "torrent_download", "metadata_since", "TEXT"
             )
+            self._ensure_column(connection, "torrent_download", "stalled_since", "TEXT")
             if previous_version < 16:
                 self._clear_blocks_without_release_fault(connection)
             self._retire_direct_providers(connection)
@@ -10390,7 +10391,8 @@ class Database:
                         seeders=?, leechers=?, trusted=?, remake=?, volume_hint=?,
                         chapter_hint=?, publish_at=?, source_url=?, torrent_url=?,
                         status='adding', progress=0, failure_scope='',
-                        metadata_since=NULL, message=?, updated_at=?
+                        metadata_since=NULL, stalled_since=NULL, message=?,
+                        updated_at=?
                     WHERE id=?
                     """,
                     (
@@ -10646,6 +10648,7 @@ class Database:
         assigned: dict[str, dict[str, Any]] | None = None,
         failure_scope: str = "",
         metadata_since: str | None = None,
+        stalled_since: str | None = None,
     ) -> dict[str, Any]:
         """Record progress. ``failure_scope`` says whose fault a failure is
         ("local" or "service"); without one a failed release is not tried
@@ -10654,6 +10657,8 @@ class Database:
         updates: dict[str, Any] = {"updated_at": utc_now()}
         if metadata_since is not None:
             updates["metadata_since"] = metadata_since
+        if stalled_since is not None:
+            updates["stalled_since"] = stalled_since or None
         if selected_paths is not None:
             updates["selected_paths_json"] = json.dumps(sorted(set(selected_paths)))
         if assigned is not None:
@@ -10721,7 +10726,8 @@ class Database:
                 """
                 UPDATE torrent_download
                 SET status='queued', message='Retry requested', failure_scope='',
-                    failure_count=0, metadata_since=NULL, updated_at=?
+                    failure_count=0, metadata_since=NULL, stalled_since=NULL,
+                    updated_at=?
                 WHERE id=? AND status IN ('failed', 'review', 'completed')
                 """,
                 (utc_now(), download_id),
