@@ -662,8 +662,19 @@ installation without additional folders works as if this did not exist.
 - **Readers.** Set how the reader sees the folder in the same place: its path
   for Stump and Grimmory, the library ID for Komga. A folder without this is
   not reported to the reader.
-- **Removing a folder** is refused while it holds series or an unfinished
-  deletion. Its files and recycle bin stay on disk.
+- **Moving a series.** **Move to another folder** on the series page moves all
+  its books and covers. They are copied to a hidden folder on the new disk,
+  read back and compared by size and SHA-256; then the books and their records
+  change folder together, and the originals are deleted last. After a crash or
+  a restart the move goes on or is undone. A download of the series that is
+  running is waited for, and a book that changed during the copy is copied
+  again. A full disk, a file that is already there or a symbolic link stops the
+  move with nothing changed; a folder that is away only delays it. An original
+  that cannot be proven identical to its copy stays on disk. Files that Tankarr
+  does not know, such as your notes, stay in the old folder. A reader sees the
+  books at a new place and may not carry reading progress over.
+- **Removing a folder** is refused while it holds series, an unfinished move or
+  an unfinished deletion. Its files and recycle bin stay on disk.
 
 The folders are stored in the database, so a backup includes the list, not the
 files.

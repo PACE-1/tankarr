@@ -2929,6 +2929,15 @@ select.input option {
   overflow-wrap: anywhere;
 }
 
+.series-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
 .library-folder-actions,
 .library-folder-kinds {
   display: flex;
