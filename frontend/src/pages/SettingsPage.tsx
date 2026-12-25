@@ -66,6 +66,7 @@ const skippedEvents = (channel: string): FieldDef => ({
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
 const LibraryFolders = lazy(() => import("../components/LibraryFolders"));
 const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
+const AppKeys = lazy(() => import("../components/AppKeys"));
 const ReleasePushKey = lazy(() => import("../components/ReleasePushKey"));
 
 /** The interface language is a browser preference, not a server setting: each
@@ -2161,7 +2162,7 @@ export default function SettingsPage() {
                     <Icon name="refresh" size={14} /> {t("Regenerate")}
                   </button>
                 </div>
-                <Suspense fallback={null}><ReleasePushKey /></Suspense>
+                <Suspense fallback={null}><ReleasePushKey /><AppKeys /></Suspense>
               </div>
             ) : null}
             {section.notificationChannel ? (

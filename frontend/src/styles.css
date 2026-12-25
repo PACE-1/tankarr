@@ -5134,6 +5134,38 @@ select.input option {
   background: rgba(127, 127, 127, 0.14);
 }
 
+.app-keys {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.app-keys > p {
+  margin: 0;
+}
+
+.app-key {
+  overflow-wrap: anywhere;
+}
+
+.app-key-form {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.app-key-form > label:not(.app-key-scope) {
+  display: grid;
+  gap: 0.25rem;
+  width: min(320px, 100%);
+}
+
+.app-key-scope {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* System → Logs: the tail of the application log. */
 .log-tail {
   max-height: 340px;

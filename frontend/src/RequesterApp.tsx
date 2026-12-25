@@ -9,6 +9,7 @@ import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { t } from "./i18n";
 import type { AuthStatus, RequestOptions } from "./types";
 
+const AppKeys = lazy(() => import("./components/AppKeys"));
 const AddPage = lazy(() => import("./pages/AddPage"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
 const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
@@ -29,6 +30,8 @@ function page(route: Route) {
       return <ReaderPage key={route.id} id={route.id} initialPage={route.initialPage} />;
     case "bookmarks":
       return <BookmarksPage />;
+    case "keys":
+      return <div className="page"><h1 className="page-title">{t("App keys")}</h1><AppKeys /></div>;
     case "add":
       return <AddPage initialQuery={route.query} />;
     case "discover":
@@ -78,6 +81,7 @@ export default function RequesterApp({ authentication, onLogout }: {
       : []),
     { path: "#/requests", label: t("My requests"), icon: "user", active: route.page === "requests" },
     { path: "#/bookmarks", label: t("Bookmarks"), icon: "bookmark", active: route.page === "bookmarks" },
+    { path: "#/keys", label: t("App keys"), icon: "settings", active: route.page === "keys" },
   ];
   const signedInHere = authentication.configured && authentication.method === "forms";
 
