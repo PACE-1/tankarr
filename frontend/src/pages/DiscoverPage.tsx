@@ -1,32 +1,20 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { EmptyState, Spinner, useApp } from "../components";
 import { ListState, TitleStrip, useAddTitle, useDiscoverRow } from "../components/DiscoverTitles";
+import { genreLabel, statusLabel } from "../discoverLabels";
+import { keepAddress, restorePlace, savePlace, savedPlace } from "../discoverPlace";
 import type { DiscoverTitle } from "../types";
 import { msg, t } from "../i18n";
 
 /** The genres of `GENRES` in tankarr/discovery.py. */
-const GENRES: Record<string, string> = {
-  action: msg("Action"),
-  adventure: msg("Adventure"),
-  comedy: msg("Comedy"),
-  drama: msg("Drama"),
-  ecchi: msg("Ecchi"),
-  fantasy: msg("Fantasy"),
-  horror: msg("Horror"),
-  mahou_shoujo: msg("Mahou Shoujo"),
-  mecha: msg("Mecha"),
-  music: msg("Music"),
-  mystery: msg("Mystery"),
-  psychological: msg("Psychological"),
-  romance: msg("Romance"),
-  "sci-fi": msg("Sci-Fi"),
-  slice_of_life: msg("Slice of Life"),
-  sports: msg("Sports"),
-  supernatural: msg("Supernatural"),
-  thriller: msg("Thriller"),
-};
+const GENRES = [
+  "action", "adventure", "comedy", "drama", "ecchi", "fantasy", "horror", "mahou_shoujo", "mecha",
+  "music", "mystery", "psychological", "romance", "sci-fi", "slice_of_life", "sports", "supernatural",
+  "thriller",
+];
 const TYPES: [string, string][] = [["Manga", msg("Manga")], ["Manhwa", msg("Manhwa")], ["Manhua", msg("Manhua")]];
-const STATUSES: [string, string][] = [["ongoing", msg("Continuing")], ["ended", msg("Ended")], ["hiatus", msg("Hiatus")]];
+const STATUSES = ["ongoing", "ended", "hiatus"];
+const ROWS = 4;
 
 type Filters = { type: string; status: string; genre: string; hideOwned: boolean };
 
@@ -36,7 +24,7 @@ function readFilters(search: string): Filters {
   return {
     type: values.get("type") ?? "",
     status: values.get("status") ?? "",
-    genre: Object.hasOwn(GENRES, genre) ? genre : "action",
+    genre: GENRES.includes(genre) ? genre : "action",
     hideOwned: values.get("owned") === "hide",
   };
 }
@@ -75,10 +63,33 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
   const [filters, setFilters] = useState(() => readFilters(initialFilters));
   const { dialog, add, current } = useAddTitle();
 
+  const page = useRef<HTMLDivElement>(null);
+  const place = useRef(savedPlace());
+  const loaded = useRef(new Set<string>());
+
   // The address keeps the filters, so Back from a title returns to the same lists.
+  useEffect(() => keepAddress(writeFilters(filters)), [filters]);
+
+  // Whatever leaves the page is a click first (Enter on a link too).
   useEffect(() => {
-    window.history.replaceState(null, "", writeFilters(filters));
-  }, [filters]);
+    const save = (event: MouseEvent) => { if (page.current) savePlace(page.current, event.target); };
+    const stay = () => { place.current = null; };
+    document.addEventListener("click", save, true);
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const name of moves) document.addEventListener(name, stay, { passive: true });
+    return () => {
+      document.removeEventListener("click", save, true);
+      for (const name of moves) document.removeEventListener(name, stay);
+    };
+  }, []);
+
+  // Back to the old place once every row has its height, unless the reader has moved.
+  const onLoaded = useCallback((name: string) => {
+    loaded.current.add(name);
+    if (loaded.current.size < ROWS || !place.current || !page.current) return;
+    restorePlace(page.current, place.current);
+    place.current = null;
+  }, []);
 
   const change = (part: Partial<Filters>) => setFilters((value) => ({ ...value, ...part }));
   const select = (works: DiscoverTitle[]) =>
@@ -86,10 +97,10 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
       (!filters.type || work.work_type === filters.type)
       && (!filters.status || work.status === filters.status)
       && !(filters.hideOwned && work.in_library));
-  const row = { select, onAdd: add };
+  const row = { select, onAdd: add, onLoaded };
 
   return (
-    <div className="page">
+    <div className="page" ref={page}>
       {dialog}
       <div className="discover-filters" role="group" aria-label={t("Filter titles")}>
         <select className="input" aria-label={t("Type")} value={filters.type} onChange={(event) => change({ type: event.target.value })}>
@@ -98,7 +109,7 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
         </select>
         <select className="input" aria-label={t("Status")} value={filters.status} onChange={(event) => change({ status: event.target.value })}>
           <option value="">{t("Any status")}</option>
-          {STATUSES.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          {STATUSES.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
         </select>
         <label className="checkbox-row">
           <input type="checkbox" checked={filters.hideOwned} onChange={(event) => change({ hideOwned: event.target.checked })} />
@@ -113,7 +124,7 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
         title={t("By genre")}
         control={
           <select className="input" aria-label={t("Genre")} value={filters.genre} onChange={(event) => change({ genre: event.target.value })}>
-            {Object.entries(GENRES).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+            {GENRES.map((value) => <option key={value} value={value}>{genreLabel(value)}</option>)}
           </select>
         }
         {...row}
@@ -127,20 +138,22 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
   );
 }
 
-function DiscoverRow({ row, title, hint, control, select, onAdd }: {
+function DiscoverRow({ row, title, hint, control, select, onAdd, onLoaded }: {
   row: string;
   title: string;
   hint?: string;
   control?: ReactNode;
   select: (works: DiscoverTitle[]) => DiscoverTitle[];
   onAdd: (work: DiscoverTitle) => void;
+  onLoaded: (row: string) => void;
 }) {
   const heading = useId();
   const { list, error, retry } = useDiscoverRow(row);
+  useEffect(() => { if (list || error) onLoaded(row); }, [list, error, onLoaded, row]);
   const works = select(list?.results ?? []);
   const empty = works.length ? null : list?.results.length ? t("No titles match the filters.") : t("No titles to show.");
   return (
-    <section className="discover-row" aria-labelledby={heading}>
+    <section className="discover-row" aria-labelledby={heading} data-row={row}>
       <div className="discover-row-heading">
         <h2 id={heading}>{title}</h2>
         {control}
