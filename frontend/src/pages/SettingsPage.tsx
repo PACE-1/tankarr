@@ -706,6 +706,31 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: msg("Discovery"),
+    group: "metadata",
+    description: msg("Optional. Adds a Discover page with trending, popular, upcoming and similar titles. MangaBaka and AniList are asked only when somebody opens it."),
+    fields: [
+      {
+        key: "discovery_enabled",
+        label: msg("Enabled"),
+        hint: msg("While it is off, the page is hidden and neither catalogue is asked for lists."),
+        kind: "boolean",
+      },
+      {
+        key: "discovery_max_rating",
+        label: msg("Strongest content shown"),
+        hint: msg("Titles above this content rating are left out of every list, by the server."),
+        kind: "select",
+        options: [
+          ["safe", msg("Safe for everyone")],
+          ["suggestive", msg("Suggestive")],
+          ["erotica", msg("Erotica")],
+          ["pornographic", msg("Everything, including pornographic")],
+        ],
+      },
+    ],
+  },
+  {
     title: msg("Import lists"),
     group: "metadata",
     description: msg("Optional. Adds the works of a public AniList manga list that are not in the library yet, matched through MangaBaka by AniList ID. A series you remove from Tankarr is not added again."),
