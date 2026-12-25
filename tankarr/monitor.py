@@ -2036,6 +2036,7 @@ class ReleaseMonitor:
             book_hunt_outcome,
             chapter_queries,
             containing_volumes,
+            in_no_book_yet,
             issue_queries,
             merge_book_hunts,
             pick_chapter_release,
@@ -2141,7 +2142,17 @@ class ReleaseMonitor:
         # A chapter nobody scanned separately is often inside a book somebody
         # released. Only the catalogue's chapter↔volume map may say which one:
         # a volume number written in a chapter title is a hint, not a fact.
-        volumes = containing_volumes(chapter, self.database.chapter_map(manga_id))
+        chapter_map = self.database.chapter_map(manga_id)
+        if in_no_book_yet(manga, metadata, chapter, chapter_map):
+            self.database.record_wanted_attempt(
+                manga_id,
+                slot_key,
+                channel=CHANNEL_INDEXER_BOOK,
+                outcome=NOT_OFFERED,
+                detail="no published book holds this chapter yet",
+            )
+            return {"grabbed": 0}
+        volumes = containing_volumes(chapter, chapter_map)
         if not volumes:
             # For continuing works the book hunt waits until chapter search
             # has failed. Without a map it may ask for any missing book,
@@ -2329,9 +2340,11 @@ class ReleaseMonitor:
         """The books to look for, and those already on their way."""
 
         from tankarr.series_summary import publication_summary
+        from tankarr.wanted_recovery import in_no_book_yet
 
         metadata_row = self.database.get_series_metadata(str(manga["id"]))
         data = (metadata_row or {}).get("data") or {}
+        chapter_map = self.database.chapter_map(str(manga["id"]))
         publication = publication_summary(manga, data)
         continuing = publication["status"] == "continuing" or publication["paused"]
         current = self.database.preferred_missing_releases(str(manga["id"]))
@@ -2356,6 +2369,8 @@ class ReleaseMonitor:
                 ):
                     # _recover_one_chapter tries the numbered release first.
                     continue
+                if in_no_book_yet(manga, data, str(row["chapter"]), chapter_map):
+                    continue  # no book can fill this gap
                 # A blocked chapter is a gap too: every copy was refused.
                 chapter_gaps.append(str(row["chapter"]))
                 continue
