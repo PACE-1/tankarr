@@ -1944,6 +1944,7 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
+        from tankarr.series_category import is_comic
         from tankarr.series_summary import publication_summary
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
@@ -1956,8 +1957,10 @@ class ReleaseMonitor:
             book_hunt_outcome,
             chapter_queries,
             containing_volumes,
+            issue_queries,
             merge_book_hunts,
             pick_chapter_release,
+            pick_issue_release,
             slot_key_for,
         )
 
@@ -1974,11 +1977,26 @@ class ReleaseMonitor:
         # Complete volumes only: never ask the indexers for the chapter
         # itself; go straight to the book that holds it.
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
-        queries = (
-            []
-            if volumes_only
-            else chapter_queries(str(manga["title"]), chapter, publishers)
-        )
+        title = str(manga["title"])
+        comic = is_comic(manga, metadata)
+        year = int((metadata or {}).get("year") or manga.get("year") or 0) or None
+
+        def pick() -> tuple[dict[str, Any] | None, str]:
+            offers = list(pooled.values())
+            if comic:
+                return pick_issue_release(
+                    offers, title=title, issue=chapter, year=year, publisher=publishers
+                )
+            return pick_chapter_release(
+                offers, title=title, chapter=chapter, publisher=publishers
+            )
+
+        if volumes_only:
+            queries = []
+        elif comic:
+            queries = issue_queries(title, chapter)
+        else:
+            queries = chapter_queries(title, chapter, publishers)
         for query in queries:
             try:
                 # Indexers only: archive.org holds whole books and is asked
@@ -1998,20 +2016,10 @@ class ReleaseMonitor:
                 result.get("results") or [], self.settings
             ):
                 pooled.setdefault(str(release.get("id")), release)
-            chosen, _reason = pick_chapter_release(
-                list(pooled.values()),
-                title=str(manga["title"]),
-                chapter=chapter,
-                publisher=publishers,
-            )
+            chosen, _reason = pick()
             if chosen is not None:
                 break
-        chosen, reason = pick_chapter_release(
-            list(pooled.values()),
-            title=str(manga["title"]),
-            chapter=chapter,
-            publisher=publishers,
-        )
+        chosen, reason = pick()
         self._queue_indexer_reviews(manga_id, pooled.values())
         if chosen is not None:
             try:

@@ -409,7 +409,9 @@ missing slot is taken down a ladder of channels, in increasing cost:
 
 1. **Sources**: the mapped sources and the Suwayomi catalogue, just refreshed.
    If a release exists, it is queued.
-2. **Indexer, chapter**: Prowlarr is asked for that chapter by name.
+2. **Indexer, chapter**: Prowlarr is asked for that chapter by name. A comic is
+   asked for the way comics are named: `Series 012`. Annuals are a series of
+   their own (`Series Annual`), as Metron catalogues them.
 3. **Indexer, book**: Prowlarr is asked for the book that contains it, because
    a chapter nobody released on its own is often inside a volume.
 
@@ -432,6 +434,13 @@ Everything else becomes a match to confirm on **System → To confirm**, where
 **Accept** grabs the release. For series followed as books, a volume is grabbed
 automatically only when every word of the title is in the release name and the
 release names exactly that volume, at most 10 grabs per cycle.
+
+Comics restart: the same title can have an issue 12 from several runs. An issue
+is therefore grabbed automatically only when its release name opens with the
+title and carries a year that fits the run. A year before the series began is
+another run. A release without a year, or dated long after a monthly comic (a
+yearly one, for annuals) would have reached that number, is a match to confirm.
+A range of issues or a collected edition is never taken for one issue.
 
 The indexers are asked with care. A chapter costs at most three indexer
 searches per pass, a channel that answered "nobody has it" is not asked again

@@ -39,9 +39,22 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from tankarr.release_kind import classify_release, title_matches_release
-from tankarr.torrent_utils import release_match_score
-from tankarr.volume_hunt import _identity_review_reason, rank_release, series_queries
+from tankarr.release_kind import (
+    BOOK_MIN_PAGES,
+    classify_release,
+    title_matches_release,
+)
+from tankarr.torrent_utils import (
+    TRAILING_YEAR_PATTERN,
+    build_slot_search_queries,
+    release_match_score,
+)
+from tankarr.volume_hunt import (
+    _identity_review_reason,
+    _publisher_conflict_reason,
+    rank_release,
+    series_queries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +280,19 @@ def chapter_queries(
     return queries[:MAX_CHAPTER_QUERIES]
 
 
+def issue_queries(title: str, issue: str) -> list[str]:
+    """Indexer queries for one comic issue, most specific first.
+
+    Comic releases are named "Series 012 (2016)": no word says "chapter", and
+    the year is that of the issue. Annuals are a series of their own, as the
+    catalogues list them: "Series Annual", issue 1.
+    """
+
+    primary, fallbacks = build_slot_search_queries(title, chapter=issue, is_comic=True)
+    base = TRAILING_YEAR_PATTERN.sub("", " ".join(str(title or "").split()))
+    return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_CHAPTER_QUERIES]
+
+
 def recently_answered(
     attempts: list[dict[str, Any]],
     channel: str,
@@ -364,6 +390,133 @@ def pick_chapter_release(
         if reviewed:
             return None, f"{reviewed} result(s) name the work too loosely to take"
         return None, "no indexer result is this chapter of this work"
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1], ""
+
+
+# What may follow the title in the name of a single issue: the year or volume
+# of the run, then the number. A range or a second number is a pack, or a
+# title that ends in a number ("Spider-Man 2099 001").
+_ISSUE_AFTER_TITLE = re.compile(
+    r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
+    r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
+    r"(?:\#|issue[\s._]*\#?|no\.)?[\s._]*"
+    r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
+    r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)"
+    r"(?![\s._]+(?!(?:19|20)\d{2}(?!\d))\d)(?![a-z])",
+    re.IGNORECASE,
+)
+_LEADING_TAGS = re.compile(r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\))\s*)+")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+# An issue is far smaller than this; a collected edition is not.
+_MAX_ISSUE_BYTES = 160 * 1024 * 1024
+
+
+def _issue_of_release(
+    title: str, name: str
+) -> tuple[Decimal, int | None, int | None] | None:
+    """(number, year of the run, year of the issue) named by a release.
+
+    The title must open the name: "Absolute Batman 012" is not Batman, and
+    "Batman Beyond 012" and "Batman Annual 001" are not either, because no
+    number follows "Batman".
+    """
+
+    words = re.findall(r"[^\W_]+", title.casefold())
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    if not words:
+        return None
+    lead = re.compile(
+        r"\s*(?:the[\s._-]+)?" + r"[\W_]*".join(map(re.escape, words)) + r"(?![^\W_])",
+        re.IGNORECASE,
+    )
+    name = _LEADING_TAGS.sub("", name)
+    opening = lead.match(name)
+    found = _ISSUE_AFTER_TITLE.match(name, opening.end()) if opening else None
+    if found is None:
+        return None
+    dated = _YEAR.search(name, found.end())
+    return (
+        Decimal(found["number"]),
+        int(found["run"]) if found["run"] else None,
+        int(dated.group()) if dated else None,
+    )
+
+
+def pick_issue_release(
+    results: list[dict[str, Any]],
+    *,
+    title: str,
+    issue: str,
+    year: int | None = None,
+    publisher: str | list[str] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """The one indexer result that is unmistakably this issue of this run.
+
+    Runs restart: Batman #12 exists for 1942, 2012 and 2016 under one title.
+    The year in the release name tells them apart. A year before the run began
+    is another run. No year, or one long after a monthly comic would have
+    reached this number (a later run, or a slow one), is a question.
+    """
+
+    base = TRAILING_YEAR_PATTERN.sub("", " ".join(str(title or "").split()))
+    named_year = _YEAR.search(str(title or "")[len(base) :])
+    if named_year:
+        year = int(named_year.group())
+    wanted = _decimal(issue)
+    if wanted is None:
+        return None, "the slot has no issue number to search for"
+    publishers = [publisher] if isinstance(publisher, str) else list(publisher or [])
+    # A year of a monthly is twelve numbers; a year of an annual is one.
+    per_year = 1 if base.casefold().endswith(" annual") else 12
+    last_year = year + 1 + int(wanted) // per_year if year else None
+    candidates: list[tuple[tuple[int, ...], dict[str, Any]]] = []
+    reviewed = 0
+    for release in results:
+        job = release.get("download")
+        if job and not job.get("retryable"):
+            continue  # already grabbed or being grabbed
+        if release.get("blocklisted"):
+            continue  # failed before; only the operator grabs it again
+        name = str(release.get("title") or "")
+        found = _issue_of_release(base, name)
+        if found is None or found[0] != wanted:
+            continue
+        if (
+            classify_release(title=name).kind in {"rejected", "pack"}
+            or int(release.get("pages") or 0) >= BOOK_MIN_PAGES
+            or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
+        ):
+            continue  # a translation or a collected edition
+        score = max(
+            (rank_release(release, item) for item in publishers),
+            default=rank_release(release, None),
+        )
+        if score[0] < 0:
+            continue  # a dead torrent is not a candidate
+        _number, run, dated = found
+        if year and last_year and (run or dated):
+            if (run or year) != year or (dated or year) < year:
+                continue  # another run of the same title
+            review = (
+                "release is dated long after this issue was due"
+                if (dated or year) > last_year
+                else _publisher_conflict_reason(name, publishers)
+            )
+        elif year:
+            review = "release does not say which run of the title it belongs to"
+        else:
+            review = _identity_review_reason(base, name, publishers)
+        if review:
+            release["_review"] = review
+            reviewed += 1
+            continue
+        candidates.append((score, release))
+    if not candidates:
+        if reviewed:
+            return None, f"{reviewed} result(s) name the work too loosely to take"
+        return None, "no indexer result is this issue of this work"
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1], ""
 
@@ -534,7 +687,9 @@ __all__ = [
     "UNSEARCHED",
     "chapter_queries",
     "containing_volumes",
+    "issue_queries",
     "pick_chapter_release",
+    "pick_issue_release",
     "slot_key_for",
     "slot_verdict",
 ]
