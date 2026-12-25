@@ -128,9 +128,10 @@ async def test_one_failed_source_leaves_the_titles_of_the_other(discovery, down)
     answer = await discovery.row("popular")
 
     if down == "mangabaka":
-        assert ids(answer) == ["al:103"]
-        assert answer["results"][0]["external_id"] is None
+        # Nobody has rated 103 yet, so it is not shown as if it were allowed.
+        assert ids(answer) == []
         assert answer["unavailable"] == ["MangaBaka"]
+        assert answer["unrated"] == 1
         assert not match.called
     else:
         assert ids(answer) == ["mb:1"]
@@ -214,11 +215,79 @@ async def test_the_age_rating_holds_for_every_source(discovery):
 
 
 @respx.mock
-async def test_unmatched_titles_are_hidden_when_only_safe_ones_are_allowed(discovery):
-    discovery.settings.discovery_max_rating = "safe"
+@pytest.mark.parametrize("highest", ["safe", "suggestive", "erotica"])
+async def test_a_first_load_hides_titles_until_their_rating_is_known(
+    discovery, monkeypatch, highest
+):
+    discovery.settings.discovery_max_rating = highest
+    answered = asyncio.Event()
+
+    async def slow(request):
+        await answered.wait()
+        number = int(request.url.path.rsplit("/", 1)[1])
+        rating = "pornographic" if number == 103 else "safe"
+        found = series(number - 100, anilist=number, rating=rating)
+        return httpx.Response(200, json={"data": {"series": [found]}})
+
+    respx.get(f"{BAKA}/series/search").mock(return_value=data(series(1)))
+    respx.post(ANILIST).mock(return_value=page(media(103), media(104)))
+    respx.get(url__regex=rf"{BAKA}/source/anilist/\d+").mock(side_effect=slow)
+    monkeypatch.setattr(discovery_module, "MATCH_WAIT", 0.05)
+    answer = await discovery.row("popular")
+    assert ids(answer) == ["mb:1"]
+    assert (answer["unrated"], answer["unavailable"]) == (2, [])
+    with pytest.raises(discovery_module.SourceUnavailable):
+        await discovery.title("al:103")
+
+    answered.set()
+    monkeypatch.setattr(discovery_module, "MATCH_WAIT", 5)
+    answer = await discovery.row("popular")
+    assert ids(answer) == ["mb:1", "mb:4"]
+    assert answer["unrated"] == 0
+    with pytest.raises(LookupError):
+        await discovery.title("al:103")
+
+
+@respx.mock
+async def test_without_a_limit_unmatched_titles_are_listed(discovery):
+    discovery.settings.discovery_max_rating = "pornographic"
     respx.get(f"{BAKA}/series/search").mock(return_value=httpx.Response(503))
-    respx.post(ANILIST).mock(return_value=page(media(103)))
-    assert ids(await discovery.row("popular")) == []
+    respx.post(ANILIST).mock(return_value=page(media(103), media(104, isAdult=True)))
+    answer = await discovery.row("popular")
+    assert ids(answer) == ["al:103", "al:104"]
+    assert answer["unrated"] == 0
+    # A limit applied later, per person, must see that 103 has no rating.
+    assert [card["content_rating"] for card in answer["results"]] == [
+        None,
+        "pornographic",
+    ]
+
+
+@respx.mock
+async def test_an_outage_keeps_titles_already_matched(discovery, monkeypatch):
+    baka = respx.get(f"{BAKA}/series/search").mock(return_value=data())
+    respx.post(ANILIST).mock(return_value=page(media(103), media(104)))
+    respx.get(url__regex=rf"{BAKA}/source/anilist/\d+").mock(
+        side_effect=lambda request: httpx.Response(
+            200,
+            json={
+                "data": {
+                    "series": [
+                        series(3, anilist=103)
+                        if request.url.path.endswith("103")
+                        else series(4, anilist=104, rating="erotica")
+                    ]
+                }
+            },
+        )
+    )
+    assert ids(await discovery.row("popular")) == ["mb:3"]
+    baka.mock(return_value=httpx.Response(503))
+    now = discovery_module.monotonic()
+    monkeypatch.setattr(discovery_module, "monotonic", lambda: now + 7 * 3600)
+    answer = await discovery.row("popular")
+    assert ids(answer) == ["mb:3"]
+    assert (answer["unrated"], answer["unavailable"]) == (0, ["MangaBaka"])
 
 
 @respx.mock
@@ -366,9 +435,8 @@ async def test_a_title_found_on_anilist_opens_as_its_mangabaka_work(discovery):
 
 def test_the_page_offers_the_genres_the_server_knows():
     page = Path(__file__).parents[1] / "frontend/src/pages/DiscoverPage.tsx"
-    table = page.read_text(encoding="utf-8").split("const GENRES")[1].split("};")[0]
-    offered = re.findall(r'^\s*"?([a-z_-]+)"?: msg\("([^"]+)"\)', table, re.M)
-    assert dict(offered) == discovery_module.GENRES
+    table = page.read_text(encoding="utf-8").split("const GENRES")[1].split("];")[0]
+    assert re.findall(r'"([a-z_-]+)"', table) == list(discovery_module.GENRES)
 
 
 def test_switch_and_library_state(tmp_path: Path):
