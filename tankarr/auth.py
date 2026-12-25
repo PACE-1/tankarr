@@ -73,6 +73,15 @@ _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 CALENDAR_FEED_PATH = "/api/calendar.ics"
 
 
+# Reader apps offer a user name and a password and nothing else. Below this path
+# the password is a limited key; the account's own password is refused.
+OPDS_PATH = "/opds"
+
+
+def is_opds_path(path: str) -> bool:
+    return path == OPDS_PATH or path.startswith(f"{OPDS_PATH}/")
+
+
 class RefusedCredential(Exception):
     """A limited key that is wrong or revoked; nothing else lets the request in."""
 
@@ -960,7 +969,7 @@ class AuthenticationMiddleware:
             return
 
         headers = {"Cache-Control": "no-store"}
-        if self.manager.method == "basic":
+        if self.manager.method == "basic" or is_opds_path(path):
             headers["WWW-Authenticate"] = 'Basic realm="Tankarr", charset="UTF-8"'
         response = JSONResponse(
             {"detail": "Authentication required"},

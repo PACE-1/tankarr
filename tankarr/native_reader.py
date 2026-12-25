@@ -14,6 +14,7 @@ import stat as stat_module
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -53,6 +54,20 @@ class ReaderPreference(BaseModel):
 
     display_mode: Literal["manga", "webtoon"] | None = None
     reading_direction: Literal["ltr", "rtl"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BookAccess:
+    """The checked ways to a book, shared with the OPDS catalogue."""
+
+    #: ``(release, path, page names)`` of a book in the library, or a 404.
+    book: Callable[[str], tuple[dict[str, Any], Path, tuple[str, ...]]]
+    #: ``(read, close, etag, media type)`` of one page.
+    open_page: Callable[[str, int], tuple[Callable, Callable, str, str]]
+    #: Runs a function that opens a book while it may be moved.
+    settled: Callable[..., Any]
+    #: How many pages may be held in memory together.
+    page_reads: asyncio.Semaphore
 
 
 class NativeReaderLibrary:
@@ -382,7 +397,7 @@ def native_reader_link(
 
 def register_native_reader_routes(
     app: FastAPI, settings: Settings, database: Database
-) -> None:
+) -> BookAccess:
     # Bound decompression memory while allowing nearby pages to load together.
     page_reads = asyncio.Semaphore(2)
     smaller = ReaderPageCache(settings.data_dir / "cache" / "reader-pages", settings)
@@ -745,3 +760,5 @@ def register_native_reader_routes(
             raise HTTPException(status_code=404, detail="Manga not found") from exc
         database.clear_reader_bookmark(manga_id, user_id=user.user_id)
         return Response(status_code=204)
+
+    return BookAccess(release_and_pages, open_reader_page, read_settled, page_reads)

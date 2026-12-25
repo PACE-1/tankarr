@@ -93,6 +93,11 @@ def _is_webp(content: bytes) -> bool:
 
 
 class ReaderPageCache:
+    suffix = ".webp"
+    valid = staticmethod(_is_webp)
+    worth = staticmethod(worth_converting)
+    only_smaller = True
+
     def __init__(self, root: Path, settings: Settings, *, max_bytes: int = CACHE_BYTES):
         self.root = root
         self.max_bytes = max_bytes
@@ -125,7 +130,7 @@ class ReaderPageCache:
             if path.is_symlink():
                 return None
             content = path.read_bytes()
-            if not _is_webp(content):
+            if not self.valid(content):
                 return None
             # The least recently shown pages are removed first. Once an hour is
             # exact enough and spares the disk a write per page.
@@ -140,7 +145,7 @@ class ReaderPageCache:
         if (
             key in self._originals
             or self._waiting >= MAX_WAITING
-            or not worth_converting(content, max_width)
+            or not self.worth(content, max_width)
         ):
             return None
         self._waiting += 1
@@ -152,7 +157,7 @@ class ReaderPageCache:
             self._waiting -= 1
 
     def _path(self, key: str) -> Path:
-        return self.root / f"{key}.webp"
+        return self.root / f"{key}{self.suffix}"
 
     def _convert(self, key: str, content: bytes, max_width: int) -> bytes | None:
         # Another request may have converted the same page while this one waited.
@@ -174,7 +179,7 @@ class ReaderPageCache:
             ) as directory:
                 source = Path(directory) / "source"
                 source.write_bytes(content)
-                output = Path(directory) / "output" / "page.webp"
+                output = Path(directory) / "output" / f"page{self.suffix}"
                 try:
                     # A child process gives its memory back and can be stopped.
                     run_decoder(
@@ -195,7 +200,9 @@ class ReaderPageCache:
                     logger.warning("Reader page kept as it is: %s", exc)
                     self._keep_original(key)
                     return None
-                if not _is_webp(result) or len(result) >= len(content):
+                if not self.valid(result) or (
+                    self.only_smaller and len(result) >= len(content)
+                ):
                     self._keep_original(key)
                     return None
                 self._store(key, output, len(result))
@@ -227,7 +234,7 @@ class ReaderPageCache:
                 # Left behind by a stop in the middle of a conversion.
                 if entry.name != keep.name and entry.is_dir(follow_symlinks=False):
                     shutil.rmtree(entry.path, ignore_errors=True)
-            elif entry.name.endswith(".webp"):
+            elif entry.name.endswith(self.suffix):
                 info = entry.stat(follow_symlinks=False)
                 pages.append((info.st_mtime_ns, info.st_size, entry.path))
         total = sum(size for _shown, size, _path in pages)
@@ -238,6 +245,36 @@ class ReaderPageCache:
                 os.unlink(path)
                 total -= size
         return total
+
+
+def _is_jpeg(content: bytes) -> bool:
+    return content[:3] == b"\xff\xd8\xff" and content[-2:] == b"\xff\xd9"
+
+
+def _can_be_jpeg(content: bytes, _max_width: int) -> bool:
+    try:
+        with Image.open(BytesIO(content)) as image:
+            return (
+                image.size[0] * image.size[1] <= MAX_PAGE_PIXELS
+                and image.mode in _MODES | {"CMYK"}
+                and not getattr(image, "is_animated", False)
+            )
+    except Exception:  # noqa: BLE001 - as in worth_converting
+        return False
+
+
+class JpegPageCache(ReaderPageCache):
+    """JPEG copies for reader apps, which need not know WebP or AVIF."""
+
+    suffix = ".jpg"
+    valid = staticmethod(_is_jpeg)
+    worth = staticmethod(_can_be_jpeg)
+    only_smaller = False
+
+    @property
+    def max_width(self) -> int:
+        """The widest copy; 0 while nothing may be written."""
+        return 0 if self._settings.restored_safe_mode else WEBP_MAX_SIDE
 
 
 def render(source: Path, destination: Path, max_width: int) -> None:
@@ -253,6 +290,16 @@ def render(source: Path, destination: Path, max_width: int) -> None:
         # Loads a JPEG at a reduced size when that is enough.
         image.thumbnail(shown[::-1] if swapped else shown, Image.Resampling.LANCZOS)
         image = ImageOps.exif_transpose(image)
+        if destination.suffix == ".jpg":
+            if image.has_transparency_data:
+                # A page is paper: what is transparent is white.
+                page = image.convert("RGBA")
+                image = Image.new("RGB", page.size, "white")
+                image.paste(page, mask=page.getchannel("A"))
+            image.convert("RGB").save(
+                destination, format="JPEG", quality=88, icc_profile=profile
+            )
+            return
         if image.mode not in {"RGB", "RGBA"}:
             image = image.convert("RGBA" if image.mode == "LA" else "RGB")
         image.save(
