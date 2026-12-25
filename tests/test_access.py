@@ -12,6 +12,7 @@ from tankarr.app import create_app
 from tankarr.auth import CALENDAR_FEED_PATH, RELEASE_PUSH_PATH
 from tankarr.config import Settings
 from tankarr.content_limit import rating_allowed
+from tankarr.reader_page_cache import ReaderPageCache
 from tankarr.route_policies import ROUTE_POLICIES
 
 LOGIN = ("owner", "fixture-password")
@@ -236,6 +237,30 @@ def test_a_content_limit_hides_a_series_everywhere(library):
     assert seen() == [0] + [404] * len(paths)
     assert client.get("/api/reader/bookmarks").json() == []
     assert client.delete(bookmark).status_code == 404
+
+
+def test_a_converted_page_passes_the_same_check(library, monkeypatch):
+    rate(library, "series-1", "mangabaka", "erotica")
+    found = []
+
+    async def convert(_cache, key, _content, _width):
+        return b"small"
+
+    monkeypatch.setattr(ReaderPageCache, "convert", convert)
+    monkeypatch.setattr(
+        ReaderPageCache, "find", lambda _cache, key: found.append(key) or b"small"
+    )
+    library.state.settings.reader_page_max_width = 600
+    client = TestClient(library)
+    page = "/api/reader/books/book-1/pages/0"
+    as_user(library, content_limit="erotica")
+    answer = client.get(page)
+    assert (answer.content, len(found)) == (b"small", 1)
+    as_user(library, content_limit="safe")
+    known = {"If-None-Match": answer.headers["ETag"]}
+    assert client.get(page).status_code == 404
+    assert client.get(page, headers=known).status_code == 404
+    assert len(found) == 1
 
 
 def test_catalogue_search_follows_the_content_limit(library, monkeypatch):

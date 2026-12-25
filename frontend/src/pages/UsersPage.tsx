@@ -44,6 +44,8 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
   const { notify } = useAppActions();
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
+  // Without a login, or with one from elsewhere, the first administrator has no name.
+  const name = user.username || t("First administrator");
   const fixed = self || user.kind === "owner";
 
   const run = async (action: () => Promise<unknown>, done: string) => {
@@ -63,11 +65,11 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
   const change = (next: UserChange) => run(() => api.updateUser(user.id, next), t("User saved"));
 
   return (
-    <article className="panel user-card" aria-label={user.username}>
+    <article className="panel user-card" aria-label={name}>
       <div className="user-card-name">
-        <strong>{user.username}</strong>
+        <strong>{name}</strong>
         <span className="muted small">
-          {user.kind === "owner" ? t("First administrator") : user.kind === "oidc" ? t("Signs in with OpenID Connect") : t("Signs in with a password")}
+          {user.kind === "owner" ? (user.username ? t("First administrator") : t("No login set")) : user.kind === "oidc" ? t("Signs in with OpenID Connect") : t("Signs in with a password")}
           {" · "}
           {user.last_login_at ? t("Last sign-in {date}", { date: formatDate(user.last_login_at) }) : t("Not signed in yet")}
         </span>

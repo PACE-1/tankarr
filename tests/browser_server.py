@@ -184,8 +184,10 @@ def main() -> None:
                 "/api/library/repair/preview",
                 "/api/system/preflight",
             }
+            # Accounts of the disposable database.
+            users = path == "/api/users" or path.startswith("/api/users/")
             if request.method not in {"GET", "HEAD"} and not (
-                metadata_patch or fixture_rename or operator_preview
+                metadata_patch or fixture_rename or operator_preview or users
             ):
                 return JSONResponse({"detail": "Disabled in browser fixture"}, 403)
             return await call_next(request)
