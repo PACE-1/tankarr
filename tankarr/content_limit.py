@@ -73,6 +73,28 @@ def series_visible(database: Database, principal: Principal, manga_id: str) -> b
     )
 
 
+def visible_titles(
+    database: Database, principal: Principal, titles: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Catalogue titles (search, discovery) this user may see.
+
+    Each carries its ``content_rating``. A library series behind a title that
+    the user may not see is not mentioned.
+    """
+
+    shown = [
+        dict(title)
+        for title in titles
+        if rating_allowed(principal.content_limit, [title.get("content_rating")])
+    ]
+    visible = visible_series(database, principal)
+    if visible is not None:
+        for title in shown:
+            if title.get("library_manga_id") not in visible:
+                title.update(in_library=False, library_manga_id=None)
+    return shown
+
+
 def parameters_visible(
     database: Database, principal: Principal, parameters: Mapping[str, Any]
 ) -> bool:

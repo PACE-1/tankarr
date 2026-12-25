@@ -25,7 +25,7 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 | 2744-3132 | `replace_numbering_overrides`, `_reconcile_numbering_connection`, `shadow_numbering` | Canonical numbering |
 | 3133-3477 | `upsert_release_source`, `forget_*`, `retire_*`, rejections | Source mappings and removal of stale offers |
 | 3478-3523 | `adopt_catalogue_identity`, `set_release_pages` | Local series to catalogue work; page counts |
-| 3524-3601 | reader bookmark methods | One reading position per series |
+| 3524-3601 | reader bookmark and preference methods | One reading position and view per user and series; see [Users and access](access.md) |
 | 3602-3862 | source lists, `record_*_source_result`, publication pause | Source check results and pause state |
 | 3863-3929 | `configure_monitor_mode`, `list_monitored_manga` | Series-wide monitoring |
 | 3930-4684 | `preferred_*`, `wanted_inputs`, `_preferred_missing_releases` | Wanted inputs and release selection |
@@ -140,7 +140,7 @@ None of these features has a table here today.
 | Feature | Hook |
 | --- | --- |
 | Any new table | Add to `SCHEMA`, raise `SCHEMA_VERSION` (`:1014`), put data changes in `initialize` before `:1624`. Put its queries in a new store module that uses `connect()` |
-| Users and requests | New tables. An approved request should call the service's add-series path, not insert into `manga`. Per-user bookmarks need `reader_bookmark` rebuilt, because its key is `manga_id` (`:485`) |
+| Requests | A new table with a `user_account` reference. An approved request should call the service's add-series path, not insert into `manga` |
 | Release tracking per language | `chapter_release.language` exists, but `manga` has one `preferred_language`. Add a series/language table, then change `_preferred_missing_releases` (`:4237`), `wanted_inputs` (`:4012`), the count joins (`:1891`, `:2189`, `:3917`, `:6295`) and `library_snapshot.py:196` |
 | Feed sync | Store feed cursors in a new table and send results through `upsert_chapters` (`:2496`) or the indexer path, so ownership and numbering checks still run |
 | Quality profiles | Profile table plus a nullable reference on `manga`, allowed in `update_manga` (`:2215`). Apply it where `source_ranking.best` is called (`:4385`, `:4636`, `:4657`) and in the job gates. `page_quality` measures files; it is not a profile |
@@ -207,7 +207,9 @@ Owner is the module that writes the table in normal use; "database" means this f
 | `page_quality` | database | Page measurements per chapter | `record_`/`forget_page_quality`, start-up repair; cascade | `page_quality`, `manga_revision` |
 | `book_page_signatures` | database | Page signatures by file hash | `record_book_page_signatures` | `book_page_signatures` |
 | `chapter_content_alignment` | database | Whether chapter pages occur in a book | `record_`/`forget_content_alignment`; cascade | `content_alignment` |
-| `reader_bookmark` | database | Reading position | `save_`/`clear_reader_bookmark`; cascade | `reader_bookmark`, `list_reader_bookmarks` |
+| `user_account` | `users.py` | Accounts, password hashes, session stamps | `UserStore`; first administrator at start-up | `UserStore` |
+| `reader_bookmark` | database | Reading position per user | `save_`/`clear_reader_bookmark`; cascade | `reader_bookmark`, `list_reader_bookmarks` |
+| `reader_preference` | database | Reading view per user and series | `save_reader_preference`; cascade | `reader_preference` |
 | `readonly_library_root` | `readonly_libraries.py` | Folders read in place | `add_root`, `remove_root` | Same module |
 | `adopted_file` | `readonly_libraries.py` | Location of an adopted book | `_register_group`, `remove_root`; cascade | Same module |
 | `reader_binding` | `readers.py` | External reader identity cache, created on demand | `_kavita_binding` | Same function |

@@ -377,10 +377,10 @@ async def test_every_users_bookmark_follows_into_another_edition(tmp_path):
     _import_book(db, library, "1", book)
     users = UserStore(db)
     places = {1: ("c1", 6), 2: ("c2", 4), 3: ("c2", 1)}
-    for user_id, (chapter, page) in places.items():
+    for user_id, (release, page) in places.items():
         if user_id > 1:
             users.create_local(f"reader-{user_id}", "fixture-password")
-        db.save_reader_bookmark("manga-1", chapter, page_index=page, user_id=user_id)
+        db.save_reader_bookmark("manga-1", release, page_index=page, user_id=user_id)
     async with service._mutation_lock:
         outcome = service._delete_duplicate_chapter_files_locked("manga-1")
     assert outcome["chapters_reset"] == 2

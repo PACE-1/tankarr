@@ -56,6 +56,10 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/chapters/{chapter_id}/download": ADMIN,
     # /api/covers
     "GET /api/covers/{provider_name}/{manga_id}/{filename}": REQUESTER,
+    # /api/discover
+    "GET /api/discover/{row}": REQUESTER,
+    "GET /api/discover/genres/{genre}": REQUESTER,
+    "GET /api/discover/titles/{identifier}/similar": REQUESTER,
     # /api/health
     "GET /api/health": PUBLIC,
     # /api/history

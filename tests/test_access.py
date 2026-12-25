@@ -91,7 +91,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 15
+    assert len(allowed) == 18
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():
@@ -254,6 +254,45 @@ def test_catalogue_search_follows_the_content_limit(library, monkeypatch):
         as_user(library, content_limit=limit)
         answer = client.get("/api/search", params={"q": "example"})
         assert len(answer.json()["results"]) == titles, answer.text
+
+
+def test_discovery_follows_the_content_limit(library, monkeypatch):
+    rate(library, "series-1", "mangabaka", "erotica")
+    titles = {
+        # A catalogue that rates the work milder than the library's own record.
+        "mb:1": {"id": "mb:1", "content_rating": "safe", "library_manga_id": "series-1"}
+        | {"in_library": True},
+        "mb:2": {"id": "mb:2", "content_rating": "erotica", "in_library": False},
+        "mb:3": {"id": "mb:3", "content_rating": None, "in_library": False},
+    }
+
+    async def answer(*_arguments):
+        return {"results": list(titles.values()), "unavailable": []}
+
+    async def title_card(identifier):
+        return titles[identifier]
+
+    library.state.settings.discovery_enabled = True
+    for name in ("row", "genre", "similar"):
+        monkeypatch.setattr(library.state.discovery, name, answer)
+    monkeypatch.setattr(library.state.discovery, "title_card", title_card)
+    client = TestClient(library)
+    paths = ("trending", "genres/action", "titles/mb:1/similar")
+
+    as_user(library)
+    for path in paths:
+        assert client.get(f"/api/discover/{path}").json() == {
+            "results": list(titles.values()),
+            "unavailable": [],
+        }
+    as_user(library, content_limit="safe")
+    for path in paths:
+        assert client.get(f"/api/discover/{path}").json()["results"] == [
+            {**titles["mb:1"], "in_library": False, "library_manga_id": None}
+        ]
+    for hidden in ("mb:2", "mb:3"):
+        address = f"/api/discover/titles/{hidden}/similar"
+        assert client.get(address).status_code == 404
 
 
 @pytest.mark.parametrize(
