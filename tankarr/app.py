@@ -2671,6 +2671,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
             "default_language": settings.default_language,
             "search_languages": list(settings.search_language_codes),
+            "discovery_enabled": settings.discovery_enabled,
             "library_dir": str(settings.library_dir),
             "auth_configured": settings.auth_configured,
             "auth_method": settings.auth_method,

@@ -5300,3 +5300,106 @@ select.input option {
 .calendar-feed {
   margin-top: 1.5rem;
 }
+
+/* -------------------------------- discover -------------------------------- */
+
+.discover-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 18px;
+}
+
+.discover-filters .input,
+.discover-row-heading .input {
+  width: auto;
+}
+
+.discover-row {
+  margin-bottom: 26px;
+}
+
+.discover-row > h2 {
+  margin-bottom: 10px;
+}
+
+.discover-row h2 {
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.discover-row-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+}
+
+.discover-strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 150px;
+  gap: 14px;
+  margin: 0;
+  /* Room for the focus outline, which the scrolling box would cut off. */
+  padding: 4px 4px 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+}
+
+.discover-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.discover-card .btn {
+  justify-content: center;
+}
+
+.title-description p {
+  max-width: 880px;
+}
+
+.title-edition {
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+
+.title-edition summary {
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.title-volumes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 4px 24px;
+  margin: 0;
+  padding: 0 14px 12px;
+  list-style: none;
+}
+
+.title-volumes li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 620px) {
+  .discover-strip {
+    grid-auto-columns: 124px;
+    gap: 10px;
+  }
+
+  .discover-filters .input {
+    flex: 1 1 130px;
+  }
+}

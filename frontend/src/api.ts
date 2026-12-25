@@ -1,6 +1,8 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  DiscoverList,
+  TitleDetails,
   PendingRelease,
   QualityProfile,
   QualityProfileInput,
@@ -348,6 +350,10 @@ export const api = {
   health: () => request<Health>("/api/system/health"),
   search: (query: string) =>
     request<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`),
+  discover: (row: string, signal?: AbortSignal) =>
+    request<DiscoverList>(`/api/discover/${row}`, signal ? { signal } : undefined),
+  discoverTitle: (id: string, signal?: AbortSignal) =>
+    request<TitleDetails>(`/api/discover/titles/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
   library: loadLibrary,
   manga: (id: string, fresh = false, signal?: AbortSignal) => {
     const path = `/api/manga/${encodeURIComponent(id)}?compact=true`;

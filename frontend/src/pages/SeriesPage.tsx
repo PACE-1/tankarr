@@ -4,6 +4,7 @@ import { ApiError, allTorrents, api } from "../api";
 import { DiscardedResults } from "../components/DiscardedResults";
 import { ReleaseVerdict } from "../components/ReleaseVerdict";
 import { LibraryDate } from "../components/LibraryDate";
+import { Description } from "../components/Description";
 import { LoadError } from "../components/LoadError";
 import ChapterRecoveryDialog from "../components/ChapterRecoveryDialog";
 import ChapterMapEditor from "../components/ChapterMapEditor";
@@ -37,6 +38,7 @@ import {
   navigate,
   providerChainLabel,
   seriesCoverUrl,
+  titlePath,
   useApp,
 } from "../components";
 import { countNoun, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
@@ -200,7 +202,7 @@ function describeCorroboration(metadata: CanonicalMetadata): string {
 }
 
 export default function SeriesPage({ id }: { id: string }) {
-  const { notify, refreshJobs } = useApp();
+  const { health, notify, refreshJobs } = useApp();
   const [manga, setManga] = useState<Manga | null>(null);
   const [units, setUnits] = useState<SeriesUnits | null>(null);
   const [unitsError, setUnitsError] = useState<string | null>(null);
@@ -744,7 +746,7 @@ export default function SeriesPage({ id }: { id: string }) {
                 onClick={() => setDescriptionOpen((value) => !value)}
                 title={t("Click to expand")}
               >
-                {renderDescription(displayDescription)}
+                <Description text={displayDescription} />
               </div>
             ) : null}
             {manga.metadata_last_enriched_at ? (
@@ -879,6 +881,11 @@ export default function SeriesPage({ id }: { id: string }) {
           <button type="button" className="btn" disabled={busy} onClick={() => setShowEdit(true)}>
             <Icon name="edit" /> {t("Edit")}
           </button>
+          {health?.discovery_enabled && enriched?.external_ids?.mangabaka ? (
+            <a className="btn" href={titlePath(`mb:${enriched.external_ids.mangabaka}`)}>
+              <Icon name="discover" /> {t("Similar titles")}
+            </a>
+          ) : null}
           <button type="button" className="btn" disabled={busy} onClick={() => setShowAudit(true)}>{t("Audit files")}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setShowChapterMap(true)}>
             <Icon name="library" /> {t("Set book boundaries")}
@@ -2896,46 +2903,4 @@ function formatChapterList(chapters: Chapter[]): string {
   if (labels.length === 0) return tn(chapters.length, "{count} chapter", "{count} chapters");
   if (labels.length <= 6) return labels.map((label) => `c${label}`).join(", ");
   return `c${labels[0]}–c${labels[labels.length - 1]}`;
-}
-
-
-const DESCRIPTION_INLINE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*\n]+)\*|__([^_]+)__|(?:^|(?<=\s))_([^_\n]+)_(?=\s|$)/g;
-
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let last = 0;
-  for (const match of text.matchAll(DESCRIPTION_INLINE)) {
-    const index = match.index ?? 0;
-    if (index > last) nodes.push(text.slice(last, index));
-    const key = `${keyPrefix}-${index}`;
-    if (match[1] && match[2]) {
-      nodes.push(
-        <a key={key} href={match[2]} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}>
-          {match[1]}
-        </a>,
-      );
-    } else if (match[3] || match[5]) {
-      nodes.push(<strong key={key}>{match[3] ?? match[5]}</strong>);
-    } else {
-      nodes.push(<em key={key}>{match[4] ?? match[6]}</em>);
-    }
-    last = index + match[0].length;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
-}
-
-function renderDescription(text: string): ReactNode[] {
-  // Markdown-lite as MangaBaka writes it: paragraphs, "• " bullets,
-  // **bold**, *italic* and [text](https://…) links. No raw HTML.
-  return text.split(/\n\s*\n/).map((paragraph, index) => (
-    <p key={index} className="series-description-paragraph">
-      {paragraph.split("\n").map((line, lineIndex, lines) => (
-        <span key={lineIndex}>
-          {renderInline(line, `${index}-${lineIndex}`)}
-          {lineIndex < lines.length - 1 ? <br /> : null}
-        </span>
-      ))}
-    </p>
-  ));
 }
