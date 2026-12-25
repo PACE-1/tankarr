@@ -1,0 +1,454 @@
+"""The whole pickup chain in one running app: add, monitor, grab, import, read.
+
+Every step has tests of its own. These cross all of them: the real scheduler
+finds the missing release, the real clients talk to a fake Prowlarr and a fake
+qBittorrent over HTTP, the real importer files the book, and the built-in
+reader serves its pages. Only the network is fake.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import zipfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+import respx
+from fastapi.testclient import TestClient
+from httpx import Request, Response
+from PIL import Image, ImageDraw
+
+from tankarr.app import create_app
+from tankarr.config import Settings
+from tankarr.database import Database
+from tankarr.maintenance import MaintenanceWorker
+
+CATALOGUE = "https://mb.test"
+PROWLARR = "http://prowlarr.test:9696"
+QBITTORRENT = "http://qbittorrent.test:8080"
+REMOTE_DOWNLOADS = "/downloads/tankarr"
+TITLE = "Harbor Lantern"
+PAGES = 3
+STEP_TIMEOUT = 45.0
+
+
+@pytest.fixture(autouse=True)
+def no_nightly_run(monkeypatch):
+    """The nightly pass starts by wall clock; these tests must not."""
+
+    async def run(self):
+        return None
+
+    monkeypatch.setattr(MaintenanceWorker, "run", run)
+
+
+def page_image(number: int) -> bytes:
+    image = Image.new("RGB", (800, 1200), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((40, 40, 760, 1160), outline="black", width=6)
+    draw.ellipse((100 * number, 300, 100 * number + 200, 500), fill="gray")
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
+def book(folder: Path, name: str) -> None:
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / f"{name}.cbz", "w") as archive:
+        for number in range(1, PAGES + 1):
+            archive.writestr(f"{number:03d}.png", page_image(number))
+
+
+def not_a_book(folder: Path, name: str) -> None:
+    folder.mkdir(parents=True)
+    (folder / f"{name}.txt").write_text("Visit our site", encoding="utf-8")
+
+
+class FakeNetwork:
+    """A catalogue, an indexer and a download client, with state."""
+
+    def __init__(self, downloads: Path, work: dict[str, Any]):
+        self.downloads = downloads
+        self.work = work
+        self.releases: list[dict[str, Any]] = []
+        self.torrents: dict[str, dict[str, Any]] = {}
+        self.queries: list[str] = []
+        self.grabs: list[str] = []
+        self.unexpected: list[str] = []
+        self.finish_downloads = True
+
+    def release(
+        self, name: str, *, seeders: int, content: Callable[[Path, str], None] = book
+    ) -> None:
+        """Publish one torrent on the indexer."""
+
+        info = f"d4:name{len(name)}:{name}e".encode()
+        self.releases.append(
+            {
+                "name": name,
+                "seeders": seeders,
+                "content": content,
+                "payload": b"d4:info" + info + b"e",
+                "hash": hashlib.sha1(info, usedforsecurity=False).hexdigest(),
+            }
+        )
+
+    def catalogue(self, request: Request) -> Response:
+        if request.url.path == "/series/377":
+            return Response(200, json={"data": self.work})
+        if request.url.path == "/series/search":
+            return Response(200, json={"data": [self.work]})
+        return Response(404)
+
+    def prowlarr(self, request: Request) -> Response:
+        path = request.url.path
+        if path == "/api/v1/search":
+            query = request.url.params["query"]
+            self.queries.append(query)
+            words = query.casefold().split()
+            return Response(
+                200,
+                json=[
+                    {
+                        "title": item["name"],
+                        "protocol": "torrent",
+                        "indexerId": 1,
+                        "indexer": "Fixture Indexer",
+                        "infoHash": item["hash"],
+                        "downloadUrl": f"{PROWLARR}/1/download?link={item['hash']}",
+                        "size": 30_000_000,
+                        "seeders": item["seeders"],
+                        "categories": [{"id": 7030, "name": "Comics"}],
+                    }
+                    for item in self.releases
+                    # Indexers match whole words, whatever Tankarr asks.
+                    if set(words) <= set(item["name"].casefold().split())
+                ],
+            )
+        if path == "/api/v1/indexer":
+            return Response(
+                200, json=[{"id": 1, "name": "Fixture Indexer", "enable": True}]
+            )
+        if path == "/api/v1/indexerstatus":
+            return Response(200, json=[])
+        if path == "/1/download":
+            wanted = request.url.params["link"]
+            for item in self.releases:
+                if item["hash"] == wanted:
+                    return Response(200, content=item["payload"])
+        return Response(404)
+
+    def qbittorrent(self, request: Request) -> Response:
+        path = request.url.path.removeprefix("/api/v2")
+        if path == "/auth/login":
+            return Response(200, text="Ok.")
+        if path == "/torrents/categories":
+            return Response(200, json={"tankarr": {"savePath": REMOTE_DOWNLOADS}})
+        if path == "/torrents/add":
+            body = request.read()
+            item = next(item for item in self.releases if item["payload"] in body)
+            self.grabs.append(item["name"])
+            item["content"](self.downloads / item["name"], item["name"])
+            self.torrents[item["hash"]] = item
+            return Response(200, text="Ok.")
+        if path == "/torrents/info":
+            wanted = request.url.params.get("hashes")
+            return Response(
+                200,
+                json=[
+                    {
+                        "hash": item["hash"],
+                        "name": item["name"],
+                        "category": "tankarr",
+                        "content_path": f"{REMOTE_DOWNLOADS}/{item['name']}",
+                        "progress": 1 if self.finish_downloads else 0.4,
+                        "state": "stalledUP"
+                        if self.finish_downloads
+                        else "downloading",
+                    }
+                    for item in self.torrents.values()
+                    if wanted in (None, item["hash"])
+                ],
+            )
+        if path == "/torrents/delete":
+            self.torrents.pop(request.url.params.get("hashes", ""), None)
+            return Response(200)
+        return Response(404)
+
+    def refuse(self, request: Request) -> Response:
+        self.unexpected.append(str(request.url))
+        return Response(503)
+
+
+class Chain:
+    """One installation. ``running`` can be entered again, like a restart."""
+
+    def __init__(self, root: Path, work: dict[str, Any]):
+        self.root = root
+        for name in ("data", "library", "downloads"):
+            (root / name).mkdir()
+        for name in ("data", "library"):
+            (root / name / ".tankarr-library-id").write_text(
+                "0123456789abcdef0123456789abcdef\n", encoding="utf-8"
+            )
+        self.network = FakeNetwork(root / "downloads", work)
+        self.client: TestClient
+        self.database: Database
+        self.manga_id = ""
+
+    @contextmanager
+    def running(self) -> Iterator[None]:
+        settings = Settings(
+            data_dir=self.root / "data",
+            library_dir=self.root / "library",
+            frontend_dir=self.root / "no-frontend",
+            mangabaka_api_url=CATALOGUE,
+            metadata_enabled=False,
+            update_check_enabled=False,
+            internet_archive_enabled=False,
+            suwayomi_enabled=False,
+            monitor_enabled=True,
+            prowlarr_enabled=True,
+            prowlarr_url=PROWLARR,
+            prowlarr_api_key="fixture-key",
+            qbittorrent_url=QBITTORRENT,
+            qbittorrent_username="fixture-user",
+            qbittorrent_password="fixture-password",
+            qbittorrent_save_path=REMOTE_DOWNLOADS,
+            torrent_download_dir=self.root / "downloads",
+        )
+        # Below the limits an operator can set, so the real loops run at once.
+        settings.wanted_search_interval_seconds = 1
+        settings.torrent_poll_interval_seconds = 0.2
+        app = create_app(settings)
+        self.database = app.state.database
+        with respx.mock(assert_all_called=False) as router:
+            router.route(url__startswith=CATALOGUE).mock(
+                side_effect=self.network.catalogue
+            )
+            router.route(url__startswith=PROWLARR).mock(
+                side_effect=self.network.prowlarr
+            )
+            router.route(url__startswith=QBITTORRENT).mock(
+                side_effect=self.network.qbittorrent
+            )
+            router.route().mock(side_effect=self.network.refuse)
+            with TestClient(app) as client:
+                self.client = client
+                self.wait("startup", lambda: self.get("/api/ready", check=False))
+                yield
+
+    def get(self, path: str, *, check: bool = True) -> Any:
+        response = self.client.get(path)
+        if not check and response.status_code != 200:
+            return None
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def wait(self, what: str, probe: Callable[[], Any]) -> Any:
+        deadline = time.monotonic() + STEP_TIMEOUT
+        while not (found := probe()):
+            if time.monotonic() > deadline:
+                pytest.fail(f"{what} did not happen in time: {self.state()}")
+            time.sleep(0.05)
+        return found
+
+    def state(self) -> str:
+        return json.dumps(
+            {
+                "queries": self.network.queries,
+                "grabs": self.network.grabs,
+                "unexpected": self.network.unexpected,
+                "downloads": self.get("/api/torrents"),
+                "wanted": self.get("/api/wanted?fresh=true"),
+            },
+            indent=1,
+        )
+
+    def add(self, *, chapters: int = 0, category: str | None = None) -> None:
+        """Add the work as a person does; ``chapters`` follows it by chapter."""
+
+        response = self.client.post(
+            "/api/manga",
+            json={
+                "manga_id": "mb:377",
+                "provider": "catalogue",
+                "language": "en",
+                "monitor_mode": "all",
+                "series_unit": "chapters" if chapters else "volumes",
+                # Leave the search to the scheduler.
+                "search_now": False,
+            },
+        )
+        assert response.status_code == 201, response.text
+        self.manga_id = response.json()["id"]
+        changes: dict[str, Any] = {}
+        if chapters:
+            changes["expected_count_override"] = chapters
+        if category:
+            changes["category_override"] = category
+        if changes:
+            response = self.client.patch(f"/api/manga/{self.manga_id}", json=changes)
+            assert response.status_code == 200, response.text
+
+    def downloads(self) -> dict[str, dict[str, Any]]:
+        return {item["title"]: item for item in self.get("/api/torrents")}
+
+    def wait_for_status(self, title: str, status: str) -> dict[str, Any]:
+        def reached() -> dict[str, Any] | None:
+            item = self.downloads().get(title)
+            return item if item and item["status"] == status else None
+
+        return self.wait(f"{title}: {status}", reached)
+
+    def wanted(self) -> set[tuple[str | None, str | None]]:
+        """The missing (volume, chapter) slots of the series."""
+
+        return {
+            (row["volume"], row["chapter"])
+            for entry in self.get("/api/wanted?fresh=true")
+            for row in entry["chapters"]
+        }
+
+    def wait_until_wanted(self, *slots: tuple[str | None, str | None]) -> None:
+        self.wait(f"Wanted {slots}", lambda: self.wanted() == set(slots))
+
+    def let_a_week_pass(self) -> None:
+        """Age what the last searches found, so their waits are over."""
+
+        long_ago = "2000-01-01T00:00:00+00:00"
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE wanted_search_state SET next_search_at=?", (long_ago,)
+            )
+            connection.execute("UPDATE wanted_attempt SET attempted_at=?", (long_ago,))
+
+    def wait_for_a_later_search(self, title: str, status: str) -> None:
+        """Let time pass until the scheduler's searches bring this release."""
+
+        def reached() -> bool:
+            item = self.downloads().get(title)
+            if item is None:
+                # Again on each look: a search under way starts a new wait.
+                self.let_a_week_pass()
+            return item is not None and item["status"] == status
+
+        self.wait(f"{title}: {status}", reached)
+
+    def read_only_book(self) -> dict[str, Any]:
+        """The one book in the library, opened page by page in the reader."""
+
+        chapters = self.get(f"/api/manga/{self.manga_id}")["chapters"]
+        (owned,) = [item for item in chapters if item["downloaded"]]
+        opened = self.get(f"/api/reader/books/{owned['id']}")
+        assert opened["page_count"] == PAGES
+        for number in range(PAGES):
+            page = self.client.get(f"/api/reader/books/{owned['id']}/pages/{number}")
+            assert page.status_code == 200, page.text
+            assert page.content == page_image(number + 1)
+        return owned
+
+
+def catalogue_work(**changes: Any) -> dict[str, Any]:
+    return {
+        "id": 377,
+        "title": TITLE,
+        "type": "manga",
+        "status": "completed",
+        "year": 2021,
+        "authors": ["Test Author"],
+        "description": "A test work.",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    ("work", "added_as", "release", "slot", "missing"),
+    [
+        pytest.param(
+            {"final_volume": 2},
+            {},
+            f"{TITLE} v02 (2021) (Digital)",
+            ("2", None),
+            ("1", None),
+            id="manga-volume",
+        ),
+        pytest.param(
+            {"status": "releasing"},
+            {"chapters": 2},
+            f"{TITLE} c002 (2021) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="manga-chapter",
+        ),
+        pytest.param(
+            {"status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} 002 (2021) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-issue",
+        ),
+    ],
+)
+def test_a_new_release_travels_from_the_indexer_to_the_reader(
+    tmp_path: Path, work, added_as, release, slot, missing
+):
+    chain = Chain(tmp_path, catalogue_work(**work))
+    with chain.running():
+        chain.add(**added_as)
+        chain.wait_until_wanted(slot, missing)
+        chain.wait("a search without results", lambda: chain.network.queries)
+        # Published only now. Nobody asks for a search: the scheduler does.
+        chain.network.release(release, seeders=5)
+        chain.wait_for_a_later_search(release, "imported")
+
+        owned = chain.read_only_book()
+        assert (owned["volume"], owned["chapter"]) == slot
+        chain.wait_until_wanted(missing)
+        assert chain.network.grabs == [release]
+
+
+def test_a_failed_grab_is_followed_by_the_next_candidate(tmp_path: Path):
+    favourite = f"{TITLE} v01 (2021) (Digital) (Broken)"
+    runner_up = f"{TITLE} v01 (2021) (Digital) (Good)"
+    chain = Chain(tmp_path, catalogue_work(final_volume=1))
+    chain.network.release(favourite, seeders=50, content=not_a_book)
+    chain.network.release(runner_up, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait_for_status(favourite, "failed")
+        chain.wait_until_wanted(("1", None))
+
+        chain.wait_for_a_later_search(runner_up, "imported")
+
+        chain.read_only_book()
+        chain.wait_until_wanted()
+        assert chain.network.grabs == [favourite, runner_up]
+        assert chain.downloads()[favourite]["status"] == "failed"
+
+
+def test_a_restart_during_a_download_loses_and_repeats_nothing(tmp_path: Path):
+    release = f"{TITLE} v01 (2021) (Digital)"
+    chain = Chain(tmp_path, catalogue_work(final_volume=1))
+    chain.network.release(release, seeders=5)
+    chain.network.finish_downloads = False
+    with chain.running():
+        chain.add()
+        chain.wait_for_status(release, "downloading")
+
+    # The download finishes while Tankarr is not running.
+    chain.network.finish_downloads = True
+    with chain.running():
+        chain.wait_for_status(release, "imported")
+
+        chain.read_only_book()
+        chain.wait_until_wanted()
+        assert chain.network.grabs == [release]
+        assert len(chain.downloads()) == 1

@@ -412,3 +412,31 @@ async def test_automatic_pack_really_upgrades_assembly_and_retains_original_arch
         canonical.relative_to(service.settings.library_dir).as_posix()
     ]
     assert reader.purged == [] and database.list_deletion_operations() == []
+
+
+@pytest.mark.parametrize(
+    ("unit", "name", "hints", "expected"),
+    [
+        # A comic issue names no unit: the grab was for issue 2.
+        ("chapters", "Example 002 (2021).cbz", {"chapter_hint": "2"}, (None, "2")),
+        # Followed by book, a bare number is a book, whatever the title hint.
+        ("volumes", "Example 002 (2021).cbz", {"chapter_hint": "2"}, ("2", None)),
+        # The file says it is a book.
+        ("chapters", "Example v02 (2021).cbz", {"chapter_hint": "2"}, ("2", None)),
+        # The grab was for something else, or for nothing in particular.
+        ("chapters", "Example 002 (2021).cbz", {"chapter_hint": "3"}, ("2", None)),
+        ("chapters", "Example 002 (2021).cbz", {}, ("2", None)),
+    ],
+)
+async def test_a_lone_bare_number_keeps_the_unit_it_was_grabbed_as(
+    context, unit, name, hints, expected
+):
+    database, _service, importer, content, job, published, _calls = context
+    database.update_manga("manga-1", {"series_unit_override": unit})
+    archive(context, name)
+
+    await importer.import_torrent_download(
+        {**job, **hints}, content, automatic_decision=True
+    )
+
+    assert [(book["volume"], book["chapter"]) for book in published] == [expected]

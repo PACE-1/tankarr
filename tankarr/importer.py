@@ -51,6 +51,7 @@ from tankarr.language_audit import (
     corroborate_release_language,
 )
 from tankarr.page_order import restore_cover_first
+from tankarr.series_unit import normalize_series_unit
 from tankarr.service import (
     LOCAL_CONTENT_FINGERPRINT_VERSION,
     ExternalImportConflict,
@@ -1646,6 +1647,31 @@ class LibraryImporter:
                 pages[0] if include_cover else None,
             )
 
+    @staticmethod
+    def _read_as_grabbed_chapter(
+        item: dict[str, Any], job: dict[str, Any], manga: dict[str, Any]
+    ) -> None:
+        """Keep a bare number the chapter it was grabbed as.
+
+        "Series 002 (2021)" names no unit, and a lone file reads as a book by
+        default. In a series followed by chapters or issues, a release taken for
+        chapter 2 would then fill book 2 and leave issue 2 missing.
+        """
+
+        number = canonical_label(item.get("volume"))
+        if (
+            number is None
+            or item.get("chapter")
+            or job.get("volume_hint")
+            or number != canonical_label(job.get("chapter_hint"))
+            or normalize_series_unit(manga.get("series_unit_override")) != "chapters"
+            or FLEXIBLE_VOLUME_PATTERN.search(
+                _release_stem(Path(str(item["path"])).stem)
+            )
+        ):
+            return
+        item["chapter"], item["volume"] = item["volume"], None
+
     def _single_book_work(self, manga: dict[str, Any]) -> bool:
         """Whether the catalogue (or the operator) says the edition is one book."""
 
@@ -2008,6 +2034,8 @@ class LibraryImporter:
             item["volume"] = volume or None
             item["chapter"] = chapter or None
         manga = self.database.get_manga(str(job["manga_id"]))
+        if len(items) == 1 and not assigned:
+            self._read_as_grabbed_chapter(items[0], job, manga)
         language = str(job["language"])
         provider_source = str(job.get("source") or "").casefold()
         if provider_source not in TORRENT_IMPORT_PROVIDERS:
