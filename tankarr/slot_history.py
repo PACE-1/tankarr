@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS slot_event (
     release_title TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
+    -- Whose fault a failure was, as the job said at that moment.
+    failure_scope TEXT NOT NULL DEFAULT '',
     torrent_id INTEGER,
     times INTEGER NOT NULL DEFAULT 1,
     at TEXT NOT NULL
@@ -61,9 +63,10 @@ def install_slot_history(connection: sqlite3.Connection, *, own: Iterable[str]) 
     not_own = ",".join(f"'{provider}'" for provider in sorted(own))
     torrent = (
         "INSERT INTO slot_event (manga_id, volume, chapter, event, release_title, "
-        "source, detail, torrent_id, at) VALUES (NEW.manga_id, NEW.volume_hint, "
+        "source, detail, failure_scope, torrent_id, at) "
+        "VALUES (NEW.manga_id, NEW.volume_hint, "
         "NEW.chapter_hint, '{event}', NEW.title, COALESCE(NEW.indexer, NEW.source), "
-        "{detail}, NEW.id, NEW.updated_at);"
+        "{detail}, NEW.failure_scope, NEW.id, NEW.updated_at);"
     )
     job = (
         "INSERT INTO slot_event (manga_id, volume, chapter, event, release_title, "
