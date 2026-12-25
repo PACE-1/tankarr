@@ -1,4 +1,4 @@
-export type MonitorMode = "all" | "future" | "existing" | "none";
+export type MonitorMode = "all" | "future" | "existing" | "on_completion" | "none";
 export type VolumeMonitorState = "automatic" | "monitored" | "ignored";
 export type PublicationStatusOverride = "automatic" | "continuing" | "hiatus" | "ended";
 export type LibraryStatusOverride = "automatic" | "up_to_date";
@@ -1417,6 +1417,20 @@ export type ReaderLink = {
     url: string;
   } | null;
   reason?: string;
+};
+
+export type ReaderVisionStatus = {
+  configured: boolean;
+  reachable: boolean;
+  model: string;
+  installed: boolean;
+  models: { model: string; tested: boolean; installed: boolean }[];
+  download: {
+    model: string;
+    status: "downloading" | "done" | "failed";
+    completed: number;
+    total: number;
+  } | null;
 };
 
 export type ChapterNavigation = {

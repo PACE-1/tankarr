@@ -703,6 +703,29 @@ def test_ocr_conflicts_require_review_and_offsets_are_corrected():
     assert discover(2, lambda i: "Chapter 183") == {"source": "review"}
 
 
+def test_section_and_episode_headings_are_discovered():
+    from tankarr.reader_scan import discover
+
+    pages = {
+        1: "Section 14   Pursuit    6\nSection 15   Proof    24",
+        5: "Section 14",
+        23: "Section 15",
+    }
+    assert discover(30, lambda i: pages.get(i, "")) == {
+        "source": "ocr",
+        "sections": [["14", 5], ["15", 23]],
+    }
+    pages = {
+        1: "Episode 1   Start    6\nEpisode 2   Wedding    24",
+        5: "Episode 1",
+        23: "Episode 2",
+    }
+    assert discover(30, lambda i: pages.get(i, "")) == {
+        "source": "ocr",
+        "sections": [["1", 5], ["2", 23]],
+    }
+
+
 def setup_review(app, db, client):
     from tankarr.reader_scan import persist
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from tankarr.series_category import SeriesCategory
 
-MonitorMode = Literal["all", "future", "existing", "none"]
+MonitorMode = Literal["all", "future", "existing", "none", "on_completion"]
 
 
 class LoginRequest(BaseModel):

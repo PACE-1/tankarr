@@ -512,13 +512,13 @@ It does not start Kavita scans.
 
 ## Notifications
 
-Tankarr sends the same three events to every channel you configure under
+Tankarr sends the same four events to every channel you configure under
 **Settings → Notifications**, each panel with its own **Send test
 notification** button:
 
 | Panel | Fields | Variables |
 | --- | --- | --- |
-| **Events** | On chapter imported, On download failed, On decision needed | `TANKARR_NTFY_ON_CHAPTER_IMPORTED`, `TANKARR_NTFY_ON_DOWNLOAD_FAILED`, `TANKARR_NTFY_ON_DECISION_NEEDED` |
+| **Events** | On chapter imported, On download failed, On decision needed, On series completed | `TANKARR_NTFY_ON_CHAPTER_IMPORTED`, `TANKARR_NTFY_ON_DOWNLOAD_FAILED`, `TANKARR_NTFY_ON_DECISION_NEEDED`, `TANKARR_NTFY_ON_SERIES_COMPLETED` |
 | **ntfy** | ntfy URL, Topic | `TANKARR_NTFY_URL`, `TANKARR_NTFY_TOPIC` |
 | **Webhook** | URL, Bearer token | `TANKARR_WEBHOOK_URL`, `TANKARR_WEBHOOK_TOKEN` |
 | **Discord** | Webhook URL | `TANKARR_DISCORD_WEBHOOK_URL` |

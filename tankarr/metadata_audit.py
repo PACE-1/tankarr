@@ -13,6 +13,7 @@ import unicodedata
 from typing import Any
 
 from tankarr.cover_audit import cover_findings
+from tankarr.index_audit import index_findings
 from tankarr.translation_strip_audit import (
     StripScanStore,
     library_files,
@@ -177,6 +178,7 @@ def library_metadata_findings(
     )
 
     covers = cover_findings(database)
+    unindexed = index_findings(database)
     external = database.series_with_external_metadata_ids()
     links = database.manga_authors_by_series()
     series = []
@@ -190,6 +192,7 @@ def library_metadata_findings(
             strip_volumes=strips.get(manga_id),
         )
         findings.extend(covers.get(manga_id, []))
+        findings.extend(unindexed.get(manga_id, []))
         if not findings:
             continue
         for finding in findings:

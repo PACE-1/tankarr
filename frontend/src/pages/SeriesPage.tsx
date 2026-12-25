@@ -2675,11 +2675,11 @@ export function EditModal({
                 type="button"
                 className={`option-card ${mode === option.value ? "selected" : ""}`}
                 disabled={disabled}
-                title={disabled ? manga.future_monitoring_reason : option.description}
+                title={disabled ? manga.future_monitoring_reason : t(option.description)}
                 onClick={() => setMode(option.value)}
               >
-                <strong>{option.title}</strong>
-                <span>{option.description}</span>
+                <strong>{t(option.title)}</strong>
+                <span>{t(option.description)}</span>
               </button>
             );
           })}

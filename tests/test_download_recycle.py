@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import errno
 import json
 import os
@@ -249,6 +250,140 @@ def test_crash_after_rename_recovers_without_capturing_recreated_source(
     assert (
         next((root / BIN_NAME).glob("*.payload")).read_bytes() == b"original download"
     )
+
+
+def refuse_flagged_rename(monkeypatch, code):
+    """Act like a filesystem that has no rename-without-replace."""
+
+    def refused(*_args):
+        ctypes.set_errno(code)
+        return -1
+
+    monkeypatch.setattr(download_recycle, "_linux_renameat2", lambda: refused)
+
+
+def rename_with_new_directory_inode(parent_fd, source, recycle_fd, target):
+    """Move a directory as union filesystems with path-based inodes show it."""
+    info = os.stat(source, dir_fd=parent_fd)
+    os.mkdir(target, dir_fd=recycle_fd)
+    old = os.open(source, os.O_RDONLY, dir_fd=parent_fd)
+    new = os.open(target, os.O_RDONLY, dir_fd=recycle_fd)
+    try:
+        for name in os.listdir(old):
+            os.rename(name, name, src_dir_fd=old, dst_dir_fd=new)
+    finally:
+        os.close(old)
+        os.close(new)
+    os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns), dir_fd=recycle_fd)
+    # The old directory is parked, not removed, so its inode is never reused.
+    os.rename(source, f"{source}.old", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+
+@pytest.fixture
+def pack(downloads):
+    root, _content, settings = downloads
+    directory = root / "Pack"
+    directory.mkdir()
+    for name in ("1.cbz", "2.cbz"):
+        (directory / name).write_bytes(name.encode())
+    return root, directory, settings
+
+
+@pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP])
+def test_retirement_works_without_flagged_rename(pack, monkeypatch, code):
+    root, directory, settings = pack
+    refuse_flagged_rename(monkeypatch, code)
+    book = recycle_payload(root, root / "Book.cbz", 17)
+    books = recycle_payload(root, directory, 18)
+    assert not (root / "Book.cbz").exists() and not directory.exists()
+    assert Path(book["path"]).read_bytes() == b"original download"
+    assert (Path(books["path"]) / "2.cbz").read_bytes() == b"2.cbz"
+    assert receipt(root, book)[1]["state"] == "committed"
+    assert recycle_payload(root, directory, 18)["already_retired"] is True
+    expired = purge_download_recycle(settings, now=due(root, books))
+    assert expired == {"purged": 2, "files_deleted": 3, "errors": []}
+
+
+def test_other_rename_errors_keep_the_payload_in_place(downloads, monkeypatch):
+    root, content, _settings = downloads
+    refuse_flagged_rename(monkeypatch, errno.EXDEV)
+    with pytest.raises(OSError) as raised:
+        recycle_payload(root, content, 17)
+    assert raised.value.errno == errno.EXDEV
+    assert content.read_bytes() == b"original download"
+
+
+def test_plain_rename_never_replaces_a_retired_payload(tmp_path, monkeypatch):
+    refuse_flagged_rename(monkeypatch, errno.EINVAL)
+    (tmp_path / "new").write_bytes(b"new")
+    (tmp_path / "retired").write_bytes(b"retired")
+    descriptor = os.open(tmp_path, os.O_RDONLY)
+    try:
+        with pytest.raises(FileExistsError):
+            download_recycle._rename_payload(descriptor, "new", descriptor, "retired")
+    finally:
+        os.close(descriptor)
+    assert (tmp_path / "new").read_bytes() == b"new"
+    assert (tmp_path / "retired").read_bytes() == b"retired"
+
+
+def test_directory_with_a_new_inode_after_the_move_is_retired(pack, monkeypatch):
+    root, directory, settings = pack
+    before = directory.stat().st_ino
+    monkeypatch.setattr(
+        download_recycle, "_rename_payload", rename_with_new_directory_inode
+    )
+    result = recycle_payload(root, directory, 17)
+    retired = Path(result["path"])
+    assert retired.stat().st_ino != before
+    value = receipt(root, result)[1]
+    assert value["state"] == "committed"
+    assert value["fingerprint"]["inode"] == retired.stat().st_ino
+    assert recycle_payload(root, directory, 17)["already_retired"] is True
+    expired = purge_download_recycle(settings, now=due(root, result))
+    assert expired == {"purged": 1, "files_deleted": 2, "errors": []}
+    assert not retired.exists()
+
+
+@pytest.mark.parametrize("recovery", ["retry", "maintenance"])
+def test_crash_after_a_move_with_a_new_inode_recovers(pack, monkeypatch, recovery):
+    root, directory, settings = pack
+
+    def interrupted(*_args):
+        raise OSError("simulated interruption before commit receipt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            download_recycle, "_rename_payload", rename_with_new_directory_inode
+        )
+        patch.setattr(download_recycle, "_commit_receipt", interrupted)
+        with pytest.raises(OSError, match="simulated interruption"):
+            recycle_payload(root, directory, 17)
+    if recovery == "maintenance":
+        recovered = purge_download_recycle(settings)
+        assert recovered == {"purged": 0, "files_deleted": 0, "errors": []}
+    result = recycle_payload(root, directory, 17)
+    value = receipt(root, result)[1]
+    assert value["state"] == "committed"
+    assert value["fingerprint"]["inode"] == Path(result["path"]).stat().st_ino
+    expired = purge_download_recycle(settings, now=due(root, result))
+    assert expired == {"purged": 1, "files_deleted": 2, "errors": []}
+
+
+def test_prepared_receipt_rejects_another_directory_in_the_bin(pack, monkeypatch):
+    root, directory, settings = pack
+
+    def swapped(parent_fd, source, recycle_fd, target):
+        rename_with_new_directory_inode(parent_fd, source, recycle_fd, target)
+        os.utime(target, ns=(1, 1), dir_fd=recycle_fd)
+
+    monkeypatch.setattr(download_recycle, "_rename_payload", swapped)
+    with pytest.raises(DownloadRecycleConflict, match="differs from its prepared"):
+        recycle_payload(root, directory, 17)
+    late = datetime.now(UTC) + timedelta(days=800)
+    assert purge_download_recycle(settings, now=late)["errors"]
+    retired = next((root / BIN_NAME).glob("*.payload"))
+    assert (retired / "1.cbz").read_bytes() == b"1.cbz"
 
 
 def test_prepared_receipt_rejects_replaced_source(downloads, monkeypatch):

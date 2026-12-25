@@ -196,12 +196,22 @@ def _fingerprint(info: os.stat_result) -> dict[str, int]:
     }
 
 
-def _matches(info: os.stat_result, expected: dict[str, int], *, purging=False) -> bool:
+def _matches(
+    info: os.stat_result,
+    expected: dict[str, int],
+    *,
+    purging: bool = False,
+    moved: bool = False,
+) -> bool:
     current = _fingerprint(info)
     # The device number changes when the downloads filesystem is remounted, so
     # it never proves a payload changed; callers compare live device numbers to
     # keep a payload on the root's filesystem.
-    keys = ("inode", "kind") if purging else expected.keys() - {"device"}
+    keys = {"inode", "kind"} if purging else expected.keys() - {"device"}
+    if moved and stat.S_ISDIR(info.st_mode):
+        # Union filesystems can derive a directory inode from its path, so the
+        # move itself changes it; the receipt records the new one on commit.
+        keys = keys - {"inode"}
     return all(current[key] == expected[key] for key in keys)
 
 
@@ -240,13 +250,21 @@ def _operation_id(job_id: int, relative: Path, attempt_key: str | None = None) -
 
 def _rename_payload(parent_fd: int, source: str, recycle_fd: int, target: str) -> None:
     rename = _linux_renameat2()
-    if rename is None:
-        raise OSError(
-            errno.ENOTSUP, "Download recycling requires atomic no-overwrite rename"
-        )
-    if rename(parent_fd, os.fsencode(source), recycle_fd, os.fsencode(target), 1) != 0:
+    if rename is not None:
+        if (
+            rename(parent_fd, os.fsencode(source), recycle_fd, os.fsencode(target), 1)
+            == 0
+        ):
+            return
         error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), target)
+        if error not in {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP}:
+            raise OSError(error, os.strerror(error), target)
+    # FUSE and network filesystems can lack rename-without-replace. The bin is
+    # private to Tankarr and its lock is held here, so nothing can publish the
+    # target between this check and the rename, which stays atomic.
+    if _info(recycle_fd, target) is not None:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target)
+    os.rename(source, target, src_dir_fd=parent_fd, dst_dir_fd=recycle_fd)
 
 
 def _timestamp(value: object) -> datetime:
@@ -287,8 +305,14 @@ def _validate_receipt(value: dict[str, Any], identifier: str) -> dict[str, Any]:
     return value
 
 
-def _commit_receipt(directory: int, receipt: dict[str, Any], now: datetime) -> None:
-    receipt.update(state="committed", retired_at=now.isoformat())
+def _commit_receipt(
+    directory: int, receipt: dict[str, Any], retired: os.stat_result, now: datetime
+) -> None:
+    receipt.update(
+        state="committed",
+        retired_at=now.isoformat(),
+        fingerprint=_fingerprint(retired),
+    )
     _write_json(directory, f"{receipt['operation_id']}.json", receipt)
 
 
@@ -371,6 +395,7 @@ def recycle_payload(
                     retired,
                     receipt["fingerprint"],
                     purging=receipt["state"] == "purging",
+                    moved=receipt["state"] == "prepared",
                 ):
                     raise DownloadRecycleConflict(
                         "Retired download differs from its receipt"
@@ -389,7 +414,9 @@ def recycle_payload(
                     )
                 _rename_payload(parent_fd, relative.name, recycle_fd, payload)
                 retired = _info(recycle_fd, payload)
-                if retired is None or not _matches(retired, receipt["fingerprint"]):
+                if retired is None or not _matches(
+                    retired, receipt["fingerprint"], moved=True
+                ):
                     raise DownloadRecycleConflict(
                         "Moved download differs from its prepared receipt"
                     )
@@ -400,7 +427,7 @@ def recycle_payload(
                 if parent_fd is not None:
                     os.fsync(parent_fd)
                 os.fsync(recycle_fd)
-                _commit_receipt(recycle_fd, receipt, datetime.now(UTC))
+                _commit_receipt(recycle_fd, receipt, retired, datetime.now(UTC))
             return {
                 "path": str(root / BIN_NAME / payload) if retired is not None else None,
                 "operation_id": identifier,
@@ -451,7 +478,10 @@ def _purge_root(root: Path, days: int, now: datetime, result: dict[str, Any]) ->
                         )
                     continue
                 if info is not None and not _matches(
-                    info, receipt["fingerprint"], purging=receipt["state"] == "purging"
+                    info,
+                    receipt["fingerprint"],
+                    purging=receipt["state"] == "purging",
+                    moved=receipt["state"] == "prepared",
                 ):
                     raise DownloadRecycleConflict(
                         "Retired download differs from its receipt"
@@ -467,7 +497,7 @@ def _purge_root(root: Path, days: int, now: datetime, result: dict[str, Any]) ->
                             os.fsync(parent_fd)
                     os.fsync(root_fd)
                     os.fsync(recycle_fd)
-                    _commit_receipt(recycle_fd, receipt, now)
+                    _commit_receipt(recycle_fd, receipt, info, now)
                 retired_at = _timestamp(receipt["retired_at"])
                 if now - retired_at < timedelta(days=days):
                     continue

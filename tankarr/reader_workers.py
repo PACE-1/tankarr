@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from tankarr.reader_index import indexes
 from tankarr.reader_scan import inventory, ordered, persist
+from tankarr.reader_text import METHOD, valid
 
 LEASE_SECONDS = 600
 
@@ -19,6 +20,21 @@ class ReviewQueue:
         self.lock = threading.Lock()
         self.leases = {}
         self.backoff = {}
+        self.last_claim = {}
+        # The pass that reads pages on this host, so both never take the same volume.
+        self.local = None
+
+    def seen(self, engine, seconds):
+        """Whether a worker asked for this kind of job recently."""
+        asked = self.last_claim.get(engine)
+        return (
+            self.enabled() and asked is not None and time.monotonic() - asked < seconds
+        )
+
+    def holds(self, digest):
+        with self.lock:
+            lease = self.leases.get(digest)
+            return bool(lease and lease[0] > time.monotonic())
 
     def enabled(self):
         return (
@@ -37,6 +53,8 @@ class ReviewQueue:
 
     @staticmethod
     def eligible(item, engine):
+        if engine == "text":
+            return item.get("text") != METHOD
         # A local vision worker can pick up an OCR miss exactly once.
         return not item.get("worker") or (
             item["worker"] == "ocr" and not item.get("suggested") and engine == "vision"
@@ -45,8 +63,9 @@ class ReviewQueue:
     def claim(self, engine):
         with self.lock:
             self.check()
-            if engine not in ("ocr", "vision"):
+            if engine not in ("ocr", "vision", "text"):
                 raise HTTPException(422, "Unknown engine")
+            self.last_claim[engine] = time.monotonic()
             if len(self.leases) >= 8:
                 return None
             entries = indexes(self.settings.data_dir)
@@ -61,6 +80,7 @@ class ReviewQueue:
                     or not self.eligible(item, engine)
                     or digest in self.leases
                     or digest in self.backoff
+                    or (self.local and self.local.reading == digest)
                 ):
                     continue
                 token = secrets.token_urlsafe(32)
@@ -117,6 +137,8 @@ class ReviewQueue:
                     engine,
                 )
                 return {"ttl": LEASE_SECONDS}
+            if engine == "text":
+                return self._save_text(row, item, payload)
             sections = payload.get("sections")
             if (
                 not isinstance(sections, list)
@@ -157,3 +179,17 @@ class ReviewQueue:
                 "review": proposal["source"] == "review",
                 "suggested": bool(proposal.get("suggested")),
             }
+
+    def _save_text(self, row, item, payload):
+        from tankarr.reader_text_index import save
+
+        pages, enlarged = payload.get("pages"), payload.get("enlarged", {})
+        if not valid(pages, enlarged, item["pages"]):
+            raise HTTPException(422, "Invalid page text")
+        manga = self.database.get_manga(row["manga_id"])
+        row = {**row, "series": manga.get("title_override") or manga.get("title")}
+        outcome = save(self.settings, self.database, row, pages, enlarged)
+        if outcome is None:
+            raise HTTPException(409, "Review changed")
+        del self.leases[row["library_sha256"]]
+        return {"review": outcome != "certain", "suggested": outcome == "estimated"}

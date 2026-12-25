@@ -26,7 +26,7 @@ _writer = threading.Lock()
 # How long a book whose file cannot be reached waits for its next scan.
 UNAVAILABLE_RETRY_SECONDS = 600
 _heading = re.compile(
-    r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
+    r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?|section|sec\.?|sezione|episode|ep\.?|episodio)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
     re.I,
 )
 
@@ -72,7 +72,7 @@ def metadata_index_hook(directory, row):
         return None
     if entry.get("release_id", row["id"]) != row["id"]:
         return None
-    if entry.get("source") != "single" and not navigation(
+    if entry.get("source") not in ("single", "excluded") and not navigation(
         row, entries, entry.get("pages")
     ):
         return None

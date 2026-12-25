@@ -60,6 +60,7 @@ def preferred_source_upgrades(chapters, ranking, hosts=frozenset()):
 def series_upgrade_candidates(database, settings, manga):
     """Every upgrade this series should get now, before the per-pass limit."""
 
+    from tankarr.monitoring import ON_COMPLETION_MONITOR_MODE
     from tankarr.series_summary import automatic_updates_paused
     from tankarr.source_ranking import (
         beyond_chapter_limit,
@@ -72,6 +73,7 @@ def series_upgrade_candidates(database, settings, manga):
         not settings.source_upgrade_enabled
         or automatic_updates_paused(manga)
         or not manga.get("monitored")
+        or manga.get("monitor_mode") == ON_COMPLETION_MONITOR_MODE
     ):
         return []
     manga_id = str(manga["id"])

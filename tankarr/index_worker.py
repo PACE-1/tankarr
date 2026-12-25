@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import time
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -15,10 +17,12 @@ from urllib.parse import quote
 import httpx
 from PIL import Image, ImageOps
 
+from tankarr import reader_text
 from tankarr.reader_scan import _heading
 
 ROOT = "/api/reader/index"
 LIMIT = 16 * 1024 * 1024
+HEARTBEAT = 60
 
 
 def thumbnail(data):
@@ -86,11 +90,62 @@ def recognize(image, language):
     return numbers[0]
 
 
-def run_one(client, model=None):
+_reader = None
+
+
+def _start_reader():
+    global _reader
+    _reader = reader_text.PageReader()
+
+
+def _read_page(data):
+    return _reader.page(data)
+
+
+def _read_contents(data):
+    return _reader.read(data, reader_text.CONTENTS_SIDE)
+
+
+def reader_pool(processes):
+    """Page readers on one thread each. They stay loaded between volumes."""
+    for name in reader_text.THREADS:
+        os.environ[name] = "1"
+    return ProcessPoolExecutor(processes, initializer=_start_reader)
+
+
+def fetch_page(client, book, index, limit=LIMIT):
+    with client.stream("GET", f"{book}/pages/{index}") as response:
+        response.raise_for_status()
+        raw = bytearray()
+        for chunk in response.iter_bytes(65536):
+            if len(raw) + len(chunk) > limit:
+                raise ValueError("Oversized image")
+            raw.extend(chunk)
+    return bytes(raw)
+
+
+def read_volume(pool, processes, count, fetch, beat):
+    """Text of every page in order, with a few pages in memory at a time."""
+    pages, running = [], deque()
+    for index in range(count):
+        beat()
+        running.append(pool.submit(_read_page, fetch(index)))
+        if len(running) >= processes * 2:
+            pages.append(running.popleft().result())
+    while running:
+        beat()
+        pages.append(running.popleft().result())
+
+    def again(index):
+        return pool.submit(_read_contents, fetch(index)).result()
+
+    return {"pages": pages, "enlarged": reader_text.enlarge(pages, again)}
+
+
+def run_one(client, model=None, pool=None, processes=1):
+    engine = "text" if pool else "vision" if model else "ocr"
     task = (
-        client.post(ROOT + "/claim", json={"engine": "vision" if model else "ocr"})
-        .raise_for_status()
-        .json()
+        client.post(ROOT + "/claim", json={"engine": engine}).raise_for_status().json()
     )
     if not task:
         return False
@@ -98,21 +153,29 @@ def run_one(client, model=None):
     book = "/api/reader/books/" + quote(task["id"], safe="")
     last = time.monotonic()
     sections = []
+
+    def beat():
+        nonlocal last
+        if time.monotonic() - last > HEARTBEAT:
+            client.post(
+                ROOT + "/proposal", json={**lease, "heartbeat": True}
+            ).raise_for_status()
+            last = time.monotonic()
+
     try:
+        if pool:
+
+            def fetch(index):
+                return fetch_page(client, book, index, reader_text.PAGE_LIMIT)
+
+            text = read_volume(pool, processes, task["pages"], fetch, beat)
+            client.post(
+                ROOT + "/proposal", json={**lease, **text}, timeout=180
+            ).raise_for_status()
+            return True
         for i in range(task["pages"]):
-            if time.monotonic() - last > 60:
-                client.post(
-                    ROOT + "/proposal", json={**lease, "heartbeat": True}
-                ).raise_for_status()
-                last = time.monotonic()
-            with client.stream("GET", f"{book}/pages/{i}") as response:
-                response.raise_for_status()
-                raw = bytearray()
-                for chunk in response.iter_bytes(65536):
-                    if len(raw) + len(chunk) > LIMIT:
-                        raise ValueError("Oversized image")
-                    raw.extend(chunk)
-            image = thumbnail(raw)
+            beat()
+            image = thumbnail(fetch_page(client, book, i))
             label = (
                 vision(model, image) if model else recognize(image, task["language"])
             )
@@ -143,10 +206,28 @@ def main():
     parser.add_argument("--server", required=True)
     parser.add_argument("--key-file", required=True, type=Path)
     parser.add_argument("--ollama-model", help="Local vision model on the worker")
-    parser.add_argument("--once", action="store_true")
+    parser.add_argument(
+        "--page-text",
+        action="store_true",
+        help="Read all printed text with RapidOCR and let the server work out the index",
+    )
+    parser.add_argument(
+        "--processes", type=int, default=1, help="Pages read at once with --page-text"
+    )
+    parser.add_argument("--once", action="store_true", help="Handle one volume at most")
+    parser.add_argument(
+        "--drain", action="store_true", help="Exit when no volume is waiting"
+    )
     args = parser.parse_args()
-    if not args.ollama_model and not shutil.which("tesseract"):
-        parser.error("Install Tesseract or specify --ollama-model")
+    if args.page_text:
+        if args.ollama_model:
+            parser.error("Choose either --page-text or --ollama-model")
+        if not reader_text.installed():
+            parser.error("Install the page reader with: pip install 'tankarr[ocr]'")
+        if not 1 <= args.processes <= 64:
+            parser.error("--processes must be between 1 and 64")
+    elif not args.ollama_model and not shutil.which("tesseract"):
+        parser.error("Install Tesseract, or specify --page-text or --ollama-model")
     endpoint = httpx.URL(args.server)
     if (
         endpoint.userinfo
@@ -165,22 +246,23 @@ def main():
     key = args.key_file.read_text().strip()
     if not key:
         parser.error("Missing key")
+    pool = reader_pool(args.processes) if args.page_text else None
     with httpx.Client(
         base_url=args.server, headers={"X-Api-Key": key}, timeout=60, trust_env=False
     ) as client:
         while True:
             try:
-                worked = run_one(client, args.ollama_model)
+                worked = run_one(client, args.ollama_model, pool, args.processes)
             except Exception:  # noqa: BLE001 - never include private content in service logs
                 print(
                     "Reader review unavailable. Check server, settings and engine.",
                     flush=True,
                 )
-                if args.once:
+                if args.once or args.drain:
                     raise SystemExit(1) from None
                 time.sleep(90)
                 continue
-            if args.once:
+            if args.once or (args.drain and not worked):
                 return
             time.sleep(2 if worked else 60)
 

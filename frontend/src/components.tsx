@@ -390,6 +390,12 @@ export const MONITOR_OPTIONS: {
     description: msg("Download the chapters available now without monitoring future releases."),
   },
   {
+    value: "on_completion",
+    title: msg("When completed"),
+    short: msg("When completed"),
+    description: msg("Wait until the catalogue marks the work as completed, then add everything to Wanted and send a notification."),
+  },
+  {
     value: "none",
     title: msg("None"),
     short: msg("Manual"),
