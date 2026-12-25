@@ -1,8 +1,7 @@
 """The library as a read-only catalogue for reader apps: ``/opds``.
 
-OPDS 1.2 with the page streaming extension (PSE) 1.2 and OpenSearch, because
-that is what comic readers support. OPDS 2.0 is a draft, and the readers that
-know it also read 1.2.
+OPDS 1.2 with the page streaming extension (PSE) 1.2 and OpenSearch: the page
+streaming of comic readers is an extension of 1.2, not of OPDS 2.0.
 
 * An app signs in with HTTP Basic and an app key for reading as the password
   (``ApiKeyStore.principal``).
