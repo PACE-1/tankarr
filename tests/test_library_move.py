@@ -165,6 +165,31 @@ async def test_unknown_files_and_other_series_stay(tmp_path: Path):
     assert not world.files["chapter-1"].exists()
 
 
+@pytest.mark.asyncio
+async def test_originals_are_deleted_only_after_a_durable_commit(
+    tmp_path: Path, monkeypatch
+):
+    """A power cut must not undo the commit once the originals are gone."""
+
+    world = shelf(tmp_path)
+    modes = []
+    real = world.moves._refuse_running_jobs
+
+    def spy(connection, manga_id):
+        if connection.in_transaction:
+            modes.append(connection.execute("PRAGMA synchronous").fetchone()[0])
+            assert all(path.exists() for path in world.files.values())
+        real(connection, manga_id)
+
+    monkeypatch.setattr(world.moves, "_refuse_running_jobs", spy)
+    request(world)
+    await world.moves.run_pending()
+    assert modes == [2]  # FULL
+    assert_in(world, world.comics, tree(world.comics))
+    with world.database.connect() as connection:
+        assert connection.execute("PRAGMA synchronous").fetchone()[0] == 1
+
+
 CRASHES = [
     "after some copies",
     "after all copies",

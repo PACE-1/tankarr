@@ -29,8 +29,8 @@ import re
 import shutil
 import threading
 import uuid
-from collections.abc import Callable, Iterable
-from contextlib import suppress
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -130,6 +130,23 @@ class LibraryMoves:
                 f"UPDATE library_move SET {columns} WHERE id=?",
                 (*changes.values(), move_id),
             )
+
+    @contextmanager
+    def _durable(self) -> Iterator[Any]:
+        """A transaction that is on the disk when it returns.
+
+        The database normally may lose its last commits in a power cut. The
+        originals must not be deleted on the word of such a commit.
+        """
+
+        with self.database.connect() as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            try:
+                yield connection
+                connection.commit()
+            finally:
+                connection.rollback()
+                connection.execute("PRAGMA synchronous=NORMAL")
 
     def _forget(self, move_id: str) -> None:
         with self.database.connect() as connection:
@@ -613,11 +630,11 @@ class LibraryMoves:
             stage = self._stage(staging, item)
             if not item.sha256 or fingerprint(stage) != item.copy:
                 raise MoveError(f"The copy of {item.source} changed")
-        self._save(
-            move["id"],
-            state="publishing",
-            files_json=json.dumps([asdict(item) for item in files]),
-        )
+        with self._durable() as connection:
+            connection.execute(
+                "UPDATE library_move SET state='publishing', files_json=? WHERE id=?",
+                (json.dumps([asdict(item) for item in files]), move["id"]),
+            )
         parents = set()
         for item in files:
             destination = self.service._confined_regular_file(
@@ -652,7 +669,7 @@ class LibraryMoves:
                 return None
             return str(target_root / path.relative_to(source_root))
 
-        with self.database.connect() as connection:
+        with self._durable() as connection:
             connection.execute("BEGIN IMMEDIATE")
             self._refuse_running_jobs(connection, manga_id)
             changed = connection.execute(
