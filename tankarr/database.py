@@ -23,6 +23,7 @@ from tankarr.access import OWNER_ID
 from tankarr.anilist_progress import ANILIST_TABLES
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
+from tankarr.catalogue_add import SERIES_SETUP_TABLE
 from tankarr.chapter_map import (
     AUTOMATIC_BOUNDARY_SOURCES,
     MapEntry,
@@ -51,6 +52,7 @@ from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.quality_profile import QUALITY_PROFILE_TABLE, QualityProfile
 from tankarr.redaction import redact_secrets
 from tankarr.release_slots import VolumeGate
+from tankarr.requests import REQUEST_TABLES
 from tankarr.series_category import known_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import is_volume_release, select_releases
@@ -1232,7 +1234,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 29
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1420,6 +1422,8 @@ class Database:
             connection.executescript(USER_TABLES)
             connection.executescript(ANILIST_TABLES)
             self._migrate_personal_tables(connection)
+            connection.executescript(REQUEST_TABLES)
+            connection.executescript(SERIES_SETUP_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "

@@ -140,7 +140,7 @@ None of these features has a table here today.
 | Feature | Hook |
 | --- | --- |
 | Any new table | Add to `SCHEMA`, raise `SCHEMA_VERSION` (`:1014`), put data changes in `initialize` before `:1624`. Put its queries in a new store module that uses `connect()` |
-| Requests | A new table with a `user_account` reference. An approved request should call the service's add-series path, not insert into `manga` |
+| Requests | Done: `title_request`, see [Requests](requests.md) |
 | Release tracking per language | `chapter_release.language` exists, but `manga` has one `preferred_language`. Add a series/language table, then change `_preferred_missing_releases` (`:4237`), `wanted_inputs` (`:4012`), the count joins (`:1891`, `:2189`, `:3917`, `:6295`) and `library_snapshot.py:196` |
 | Feed sync | Store feed cursors in a new table and send results through `upsert_chapters` (`:2496`) or the indexer path, so ownership and numbering checks still run |
 | Quality profiles | Profile table plus a nullable reference on `manga`, allowed in `update_manga` (`:2215`). Apply it where `source_ranking.best` is called (`:4385`, `:4636`, `:4657`) and in the job gates. `page_quality` measures files; it is not a profile |
@@ -209,6 +209,8 @@ Owner is the module that writes the table in normal use; "database" means this f
 | `chapter_content_alignment` | database | Whether chapter pages occur in a book | `record_`/`forget_content_alignment`; cascade | `content_alignment` |
 | `user_account` | `users.py` | Accounts, password hashes, session stamps | `UserStore`; first administrator at start-up | `UserStore` |
 | `anilist_account`, `anilist_progress` | `anilist_progress.py` | Connected AniList accounts, updates to send | `AniListProgress`; cascade | `AniListProgress` |
+| `title_request` | `requests.py` | Who asked for which title, and the answer | `RequestStore` | `Requests` |
+| `series_setup` | `catalogue_add.py` | Added series whose first search did not finish | `CatalogueAdds` | start-up |
 | `reader_bookmark` | database | Reading position per user | `save_`/`clear_reader_bookmark`; cascade | `reader_bookmark`, `list_reader_bookmarks` |
 | `reader_preference` | database | Reading view per user and series | `save_reader_preference`; cascade | `reader_preference` |
 | `library_root` | `library_roots.py` | Additional library folders; `manga.library_root_id` names the one of a series, NULL is the main library | `add`, `update`, `remove` | Same module |

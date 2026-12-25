@@ -94,7 +94,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 25
+    assert len(allowed) == 29
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():
@@ -377,13 +377,17 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
     as_user(library)
     for path in paths:
         assert client.get(f"/api/discover/{path}").json() == {
-            "results": list(titles.values()),
+            "results": [
+                {**title, "title_state": "available" if title["in_library"] else None}
+                for title in titles.values()
+            ],
             "unavailable": [],
         }
     as_user(library, content_limit="safe")
     for path in paths:
         assert client.get(f"/api/discover/{path}").json()["results"] == [
             {**titles["mb:1"], "in_library": False, "library_manga_id": None}
+            | {"title_state": None}
         ]
     page = client.get("/api/discover/titles/mb:1").json()
     assert page["library_manga_id"] is None

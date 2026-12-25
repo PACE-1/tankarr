@@ -616,20 +616,20 @@ def test_the_stored_id_an_administrator_chose_comes_first(app):
     assert anilist_ids(database, ["series-1"]) == {}
 
 
-@pytest.mark.parametrize("version", [16, 25, 26])
+@pytest.mark.parametrize("version", [16, 25, 28])
 def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version: int):
     path = tmp_path / "tankarr.sqlite3"
     old_database(path)
     if version == 25:
         before_accounts(path)
-    elif version == 26:
+    elif version == 28:
         database = Database(path)
         database.initialize()
         database.close()
         with sqlite3.connect(path) as connection:
             connection.executescript(
                 "DROP TABLE anilist_progress; DROP TABLE anilist_account;"
-                "PRAGMA user_version=26;"
+                "PRAGMA user_version=28;"
             )
     for _start in range(2):
         database = Database(path)
