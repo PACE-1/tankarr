@@ -372,6 +372,19 @@ const SECTIONS: SectionDef[] = [
         kind: "number",
       },
       {
+        key: "feed_sync_enabled",
+        label: msg("Feed sync"),
+        hint: msg("Read the newest releases of the Prowlarr indexers and grab the ones that are missing, minutes after they are posted."),
+        kind: "boolean",
+      },
+      {
+        key: "feed_sync_interval_seconds",
+        advanced: true,
+        label: msg("Feed sync interval (seconds)"),
+        hint: msg("One request per read, whatever the size of the library. Default 900 means every 15 minutes (min 900)."),
+        kind: "number",
+      },
+      {
         key: "download_concurrency",
         advanced: true,
         label: msg("Maximum page concurrency"),

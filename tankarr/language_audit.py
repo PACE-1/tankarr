@@ -100,6 +100,57 @@ COMMON_ENGLISH_WORDS = frozenset(
 )
 
 
+# Frequent words the English OCR model still reads on pages in other languages.
+# Words that are also English ("die", "war", "pour", "son") are left out.
+_OTHER_LANGUAGE_WORDS = {
+    language: frozenset(words.split())
+    for language, words in {
+        "French": "alors avec avoir bien cette dans des donc elle encore est faire "
+        "ils les leur mais mes moi mon nous pas peut que qui quoi rien ses sont suis "
+        "sur toi tout une votre vous",
+        "German": "aber auch auf das dem der dich dir doch ein eine einen haben hier "
+        "ich ihr ist jetzt kein mich mir mit nicht noch nur schon sie sind und von "
+        "wenn wie wir zum",
+        "Italian": "alla anche che come cosa della essere gli hai hanno mio nel non "
+        "perche questa questo qui sei sono sta suo tuo tutto una",
+        "Portuguese": "agora aqui com das ele ela esse foi isso mais mas meu minha "
+        "muito nao para por porque quando que sao sem seu tem tudo uma voce",
+        "Spanish": "ahora aqui cuando del ella ellos ese esta este esto hacer hay las "
+        "los muy para pero por porque que quien ser tiene todo una",
+    }.items()
+}
+
+
+def _other_latin_language(texts: list[str]) -> str | None:
+    """The language of pages that clearly are not English, though in Latin script.
+
+    English OCR of a French page finds enough short "English" words ("on", "a",
+    "me") to look like dialogue. Such a page holds many different function words
+    of its own language and hardly any longer English ones; in 64 official
+    English books no other language came near this.
+    """
+    words = {
+        word.casefold() for text in texts for word in re.findall(r"[A-Za-z]+", text)
+    }
+    english = sum(len(word) >= 3 for word in words & COMMON_ENGLISH_WORDS)
+    language, found = max(
+        (
+            (name, len(words & vocabulary))
+            for name, vocabulary in _OTHER_LANGUAGE_WORDS.items()
+        ),
+        key=lambda item: item[1],
+    )
+    return language if found >= 5 and found >= 2 * english else None
+
+
+def _mark_other_language(evidence: dict[str, Any], language: str) -> None:
+    evidence.update(
+        verdict="review",
+        other_language=language,
+        reason=f"The sampled pages read as {language}, not English",
+    )
+
+
 def classify_english_text(texts: list[str]) -> dict[str, Any]:
     foreign_letters = sum(
         character.isalpha() and "LATIN" not in unicodedata.name(character, "")
@@ -252,6 +303,13 @@ def automatic_english_decision(
             "basis": "script_uncertain",
             "reason": "Additional OCR samples contain non-Latin letters. Confirm the page language manually.",
         }
+    if audit.get("other_language"):
+        return {
+            "verdict": "review",
+            "basis": "other_language",
+            "reason": f"The sampled pages read as {audit['other_language']}; "
+            "confirm the page language manually",
+        }
     if audit.get("repeated_text_review_required"):
         return {
             "verdict": "review",
@@ -303,6 +361,7 @@ def corroborate_release_language(audits: list[dict[str, Any]]) -> list[dict[str,
         if (
             decision.get("verdict") == "review"
             and decision.get("basis") in {"ocr_noise", "script_uncertain"}
+            and not audit.get("script_on_every_page")
             and not audit.get("foreign_letter_count")
             and not audit.get("foreign_script_detected")
             and audit.get("successful_samples", 0) > 0
@@ -350,8 +409,8 @@ def accept_declared_english_release(
     only after the release and series language matched and no file name
     declared another language, so it is accepted on that declaration when
     OCR read no non-Latin letter and no non-Latin script was guessed on two
-    sampled pages. Foreign letters, corroborated script guesses and repeated
-    credits still need a person.
+    sampled pages, or on every one. Foreign letters, corroborated script guesses
+    and repeated credits still need a person.
     """
     result = []
     for audit in audits:
@@ -361,6 +420,7 @@ def accept_declared_english_release(
             and decision.get("basis") in {"ocr_noise", "script_uncertain"}
             and not audit.get("foreign_script_detected")
             and not int(audit.get("foreign_letter_count") or 0)
+            and not audit.get("script_on_every_page")
             and not _corroborated_script_guess(audit)
         ):
             result.append(
@@ -380,6 +440,23 @@ def accept_declared_english_release(
         else:
             result.append(audit)
     return result
+
+
+def _script_on_every_page(scripts: list[dict[str, Any]]) -> str | None:
+    """One non-Latin script guessed on all of at least three sampled pages.
+
+    Each guess may be too weak alone, but artwork makes the guesses of an
+    English book disagree or drop to almost no confidence on some page.
+    """
+    found = {sample["script"] for sample in scripts}
+    if (
+        len(scripts) < 3
+        or len(found) != 1
+        or found & {"Latin", "Common", "Unknown"}
+        or min(sample["confidence"] for sample in scripts) < 1
+    ):
+        return None
+    return found.pop()
 
 
 # Fallback pages OCR'd only when the first three samples are inconclusive.
@@ -465,6 +542,7 @@ def _widen_inconclusive_sample(
     if (
         evidence.get("verdict") != "review"
         or evidence.get("foreign_script_detected")
+        or evidence.get("other_language")
         or int(evidence.get("foreign_letter_count") or 0) > 0
     ):
         return
@@ -510,6 +588,9 @@ def _widen_inconclusive_sample(
         evidence["foreign_letter_count"] = foreign_letters
         evidence["script_review_required"] = True
         evidence["reason"] = "Additional OCR samples contain non-Latin letters"
+        return
+    if language := _other_latin_language(sampled):
+        _mark_other_language(evidence, language)
         return
     if confirmed + dialogue < 2:
         return
@@ -708,5 +789,24 @@ def audit_english_pages(
             evidence["script_note"] = (
                 "a script guess on a single page is not corroborated by another page"
             )
+        script = _script_on_every_page(scripts)
+        if (
+            script
+            and texts
+            and not evidence.get("foreign_script_detected")
+            and not _english_dialogue_pages(texts)
+        ):
+            # OCR noise on a Japanese page can hold enough short words to look
+            # like English. More pages may still confirm the book below.
+            evidence.update(
+                verdict="review",
+                script_review_required=True,
+                script_on_every_page=script,
+                reason=f"Every sampled page looks {script}, none has clear English "
+                "dialogue",
+            )
+    language = _other_latin_language(texts)
+    if language and not evidence.get("foreign_script_detected"):
+        _mark_other_language(evidence, language)
     _widen_inconclusive_sample(evidence, pages, indexes, executable, texts)
     return evidence
