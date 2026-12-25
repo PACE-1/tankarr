@@ -880,6 +880,18 @@ export type TorrentRelease = {
   decision?: ReleaseDecision;
 };
 
+export type PendingRelease = {
+  id: number;
+  manga_id: string;
+  manga_title: string;
+  title: string;
+  indexer: string;
+  protocol: string;
+  volumes: number[];
+  chapter: string | null;
+  due_at: string;
+};
+
 export type SourceKind = "usenet" | "torrent" | "direct" | "official" | "origin" | "scan_hq" | "aggregator" | "unknown";
 
 export type QualityProfileInput = {

@@ -3,6 +3,7 @@ import { allTorrents, api } from "../api";
 import { SeriesFilter } from "../components/SeriesFilter";
 import { LoadError } from "../components/LoadError";
 import ForeignTorrents from "../components/ForeignTorrents";
+import PendingReleases from "../components/PendingReleases";
 import {
   Cover,
   EmptyState,
@@ -440,6 +441,7 @@ export default function ActivityPage() {
           {health.download_worker.error ? `: ${health.download_worker.error}` : "."}
         </div>
       ) : null}
+      <PendingReleases onGrabbed={() => void refreshTorrents()} />
       <ForeignTorrents onAdopted={() => void refreshTorrents()} />
       {sections.length ? (
         <div className="list-controls" aria-label={t("Filter and sort activity queue")}>

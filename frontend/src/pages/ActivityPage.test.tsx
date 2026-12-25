@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.spyOn(api, "jobs").mockResolvedValue([]);
   vi.spyOn(api, "torrents").mockResolvedValue([release]);
   vi.spyOn(api, "foreignTorrents").mockResolvedValue([]);
+  vi.spyOn(api, "pendingReleases").mockResolvedValue([]);
 });
 afterEach(cleanup);
 

@@ -1,6 +1,7 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  PendingRelease,
   QualityProfile,
   QualityProfileInput,
   SlotEvent,
@@ -611,6 +612,11 @@ export const api = {
     if (state) parameters.set("state", state);
     return request<HistoryPayload>(`/api/history?${parameters}`, { signal });
   },
+  pendingReleases: () => request<PendingRelease[]>("/api/pending-releases"),
+  grabPendingRelease: (id: number) =>
+    request<TorrentDownload>(`/api/pending-releases/${id}/grab`, { method: "POST" }),
+  dropPendingRelease: (id: number) =>
+    request<void>(`/api/pending-releases/${id}`, { method: "DELETE" }),
   qualityProfiles: () => request<QualityProfile[]>("/api/quality-profiles"),
   saveQualityProfile: (profile: QualityProfileInput, id: number | null) =>
     request<{ id: number }>(id === null ? "/api/quality-profiles" : `/api/quality-profiles/${id}`, {
