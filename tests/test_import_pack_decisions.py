@@ -440,3 +440,74 @@ async def test_a_lone_bare_number_keeps_the_unit_it_was_grabbed_as(
     )
 
     assert [(book["volume"], book["chapter"]) for book in published] == [expected]
+
+
+def _numbering(published):
+    return [(book["volume"], book["chapter"]) for book in published]
+
+
+@pytest.mark.parametrize("with_books", [True, False])
+async def test_bare_numbers_far_past_the_last_book_are_chapters(context, with_books):
+    """A pack of books and loose chapters, and one with the chapters alone."""
+    database, _service, importer, content, job, published, _calls = context
+    database.upsert_manga({**manga(), "last_volume": "24"}, "en", "all")
+    books = range(1, 21) if with_books else ()
+    for number in books:
+        archive(context, f"Example v{number:02} (2020) (Digital) (group) (f2).cbz")
+    for number in range(187, 231):
+        archive(context, f"Example {number} (2025) (Digital) (group).cbz")
+
+    result = await importer.import_torrent_download(
+        {**job, "title": "Example (Digital) (group)"},
+        content,
+        automatic_decision=True,
+        skip_unnumbered=True,
+    )
+
+    assert result["skip_decisions"] == []
+    assert sorted(_numbering(published), key=str) == sorted(
+        [(str(number), None) for number in books]
+        + [(None, str(number)) for number in range(187, 231)],
+        key=str,
+    )
+
+
+@pytest.mark.parametrize(
+    ("known", "names", "bare"),
+    [
+        # Nobody says how many books there are.
+        (None, ["Example v01", "Example 187"], (None, None)),
+        # New books the catalogue may not list yet.
+        ("24", ["Example v24", "Example 27"], (None, None)),
+        ("3", ["Example v03", "Example 9"], (None, None)),
+        # The pack or the shelf goes further than the catalogue.
+        ("3", ["Example v100", "Example 187"], (None, None)),
+        # One long run reaches from possible books into chapters.
+        ("24", ["Example v01", "Example 30", "Example 60"], (None, None)),
+        # A year, not chapter 2021.
+        ("24", ["Example v01", "Example 2021"], (None, None)),
+        # Without a book beside it, a possible book stays a book.
+        ("24", ["Example 27"], ("27", None)),
+    ],
+)
+def test_bare_numbers_that_could_be_books_are_not_guessed(context, known, names, bare):
+    database, _service, importer, content, *_ = context
+    database.upsert_manga({**manga(), "last_volume": known}, "en", "all")
+    for name in names:
+        archive(context, f"{name}.cbz")
+
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+
+    last = next(item for item in scan["items"] if item["path"] == f"{names[-1]}.cbz")
+    assert (last["volume"], last["chapter"]) == bare
+
+
+def test_books_on_disk_raise_a_catalogue_count_that_is_too_low(context):
+    database, _service, importer, content, *_ = context
+    database.upsert_manga({**manga(), "last_volume": "3"}, "en", "all")
+    owned(context, "20")
+    archive(context, "Example 21.cbz")
+
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+
+    assert scan["items"][0]["volume"] == "21"

@@ -880,7 +880,7 @@ class BookBoundaryFetcher:
                 report.outcomes[source] = ERROR
                 return None
 
-        if viz_chapters_url(canonical):
+        if self.settings.viz_enabled and viz_chapters_url(canonical):
             report.tracker = await ask("viz", self.fetch_viz_snapshot(canonical))
             publisher = _settled_publisher_books(
                 (report.tracker or {}).get("volumes") or {}

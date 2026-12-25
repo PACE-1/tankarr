@@ -36,12 +36,11 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from tankarr.release_kind import classify_release, title_matches_release
-from tankarr.torrent_utils import release_match_score
-from tankarr.volume_hunt import _identity_review_reason, rank_release, series_queries
+from tankarr.release_decision import Wanted, best_release
+from tankarr.release_decision import decimal_number as _decimal
+from tankarr.volume_hunt import series_queries
 
 logger = logging.getLogger(__name__)
 
@@ -207,17 +206,6 @@ def merge_book_hunts(
     }
 
 
-def _decimal(value: object) -> Decimal | None:
-    text = str(value if value is not None else "").strip()
-    if not text:
-        return None
-    try:
-        number = Decimal(text)
-    except (InvalidOperation, ValueError):
-        return None
-    return number if number.is_finite() else None
-
-
 def slot_key_for(row: dict[str, Any]) -> str:
     """The canonical slot a wanted row stands for.
 
@@ -303,10 +291,6 @@ def _timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _release_chapter(release: dict[str, Any], kind: Any) -> Decimal | None:
-    return _decimal(kind.chapter) or _decimal(release.get("chapter"))
-
-
 def pick_chapter_release(
     results: list[dict[str, Any]],
     *,
@@ -322,50 +306,21 @@ def pick_chapter_release(
     this work's title - and a chapter number that has to be guessed.
     """
 
-    wanted = _decimal(chapter)
-    if wanted is None:
+    if _decimal(chapter) is None:
         return None, "the slot has no chapter number to search for"
-    publishers = [publisher] if isinstance(publisher, str) else list(publisher or [])
-    candidates: list[tuple[tuple[int, ...], dict[str, Any]]] = []
-    reviewed = 0
-    for release in results:
-        job = release.get("download")
-        if job and not job.get("retryable"):
-            continue  # already grabbed or being grabbed
-        if release.get("blocklisted"):
-            continue  # failed before; only the operator grabs it again
-        name = str(release.get("title") or "")
-        kind = classify_release(
-            title=name,
-            pages=release.get("pages"),
-            size_bytes=release.get("size_bytes"),
-        )
-        if kind.kind != "chapter":
-            continue
-        if _release_chapter(release, kind) != wanted:
-            continue
-        if release_match_score(title, name) < 100 or not title_matches_release(
-            title, name
-        ):
-            continue
-        identity_review = _identity_review_reason(title, name, publishers)
-        if identity_review:
-            release["_review"] = identity_review
-            reviewed += 1
-            continue
-        score = max(
-            (rank_release(release, name) for name in publishers),
-            default=rank_release(release, None),
-        )
-        if score[0] < 0:
-            continue  # a dead torrent is not a candidate
-        candidates.append((score, release))
-    if not candidates:
-        if reviewed:
-            return None, f"{reviewed} result(s) name the work too loosely to take"
-        return None, "no indexer result is this chapter of this work"
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    return candidates[0][1], ""
+    wanted = Wanted(
+        title=title,
+        chapter=chapter,
+        publishers=(publisher,)
+        if isinstance(publisher, str)
+        else tuple(publisher or ()),
+    )
+    chosen, decisions = best_release(results, wanted)
+    if chosen is not None:
+        return chosen, ""
+    if reviewed := sum(decision.review is not None for decision in decisions):
+        return None, f"{reviewed} result(s) name the work too loosely to take"
+    return None, "no indexer result is this chapter of this work"
 
 
 _VOLUME_OF_CHAPTER = re.compile(r"^\s*(\d+)")
