@@ -877,7 +877,11 @@ export type TorrentRelease = {
   match_score: number;
   download: Pick<TorrentDownload, "id" | "status" | "progress" | "message"> | null;
   blocklisted?: { reason: string; created_at: string } | null;
+  decision?: ReleaseDecision;
 };
+
+/** What the automatic rules make of a release, whoever is asking. */
+export type ReleaseDecision = { accepted: boolean; reasons: string[] };
 
 export type TorrentSearchResponse = {
   provider: "aggregate";

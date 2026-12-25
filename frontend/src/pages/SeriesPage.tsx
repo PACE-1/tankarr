@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, allTorrents, api } from "../api";
 import { DiscardedResults } from "../components/DiscardedResults";
+import { ReleaseVerdict } from "../components/ReleaseVerdict";
 import { LibraryDate } from "../components/LibraryDate";
 import { LoadError } from "../components/LoadError";
 import ChapterRecoveryDialog from "../components/ChapterRecoveryDialog";
@@ -1927,6 +1928,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                             {release.blocklisted ? (
                               <StatusPill kind="danger" title={release.blocklisted.reason}>{t("Blocklisted")}</StatusPill>
                             ) : null}
+                            <ReleaseVerdict decision={release.decision} />
                           </td>
                           <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? t("Chapter {number}", { number: release.chapter }) : t("Inspect archive")}</td>
                           <td>{release.size}</td>
