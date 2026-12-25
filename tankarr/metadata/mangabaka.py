@@ -271,6 +271,22 @@ class MangaBakaMetadataSource(MetadataSource):
             if isinstance(item, dict)
         )
 
+    async def related_series(
+        self, external_id: str, *, ratings: tuple[str, ...]
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """The relation and the work, the closest relations first."""
+
+        payload = await self.api.get_json(
+            self._url(f"series/{external_id}/relationships"),
+            params={"content_rating": list(ratings), "limit": 50},
+        )
+        return [
+            (clean_text(item.get("relation_type")), record)
+            for item in payload.get("data") or []
+            if isinstance(item, dict)
+            for record in self._records([item.get("series")])
+        ]
+
     async def get_many(self, external_ids: list[str]) -> list[dict[str, Any]]:
         """Several series in one request; MangaBaka allows 50."""
 
@@ -305,21 +321,23 @@ class MangaBakaMetadataSource(MetadataSource):
             if isinstance(item, dict) and not item.get("merged_with")
         ]
 
-    async def list_works(self, external_id: str) -> list[dict[str, Any]]:
+    async def list_works(
+        self, external_id: str, *, priority: int = 40
+    ) -> list[dict[str, Any]]:
         """Every dated edition of one series, in all languages."""
 
-        return await self._work_pages(f"series/{external_id}/works")
+        return await self._work_pages(f"series/{external_id}/works", priority)
 
-    async def list_upcoming_works(self) -> list[dict[str, Any]]:
+    async def list_upcoming_works(self, *, priority: int = 40) -> list[dict[str, Any]]:
         """Editions of any series that go on sale in the next 30 days."""
 
-        return await self._work_pages("works/upcoming")
+        return await self._work_pages("works/upcoming", priority)
 
-    async def _work_pages(self, path: str) -> list[dict[str, Any]]:
+    async def _work_pages(self, path: str, priority: int) -> list[dict[str, Any]]:
         works: list[dict[str, Any]] = []
         for page in range(1, MAX_WORK_PAGES + 1):
             payload = await self.api.get_json(
-                self._url(path), params={"limit": 50, "page": page}, priority=40
+                self._url(path), params={"limit": 50, "page": page}, priority=priority
             )
             works.extend(item for item in payload["data"] if isinstance(item, dict))
             if not (payload.get("pagination") or {}).get("next"):

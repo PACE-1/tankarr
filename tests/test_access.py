@@ -91,7 +91,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 18
+    assert len(allowed) == 19
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():
@@ -272,7 +272,11 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
     async def title_card(identifier):
         return titles[identifier]
 
+    async def title(identifier):
+        return {**titles[identifier], "relations": [titles["mb:2"], titles["mb:1"]]}
+
     library.state.settings.discovery_enabled = True
+    monkeypatch.setattr(library.state.discovery, "title", title)
     for name in ("row", "genre", "similar"):
         monkeypatch.setattr(library.state.discovery, name, answer)
     monkeypatch.setattr(library.state.discovery, "title_card", title_card)
@@ -290,9 +294,13 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
         assert client.get(f"/api/discover/{path}").json()["results"] == [
             {**titles["mb:1"], "in_library": False, "library_manga_id": None}
         ]
+    page = client.get("/api/discover/titles/mb:1").json()
+    assert page["library_manga_id"] is None
+    assert [work["id"] for work in page["relations"]] == ["mb:1"]
     for hidden in ("mb:2", "mb:3"):
-        address = f"/api/discover/titles/{hidden}/similar"
+        address = f"/api/discover/titles/{hidden}"
         assert client.get(address).status_code == 404
+        assert client.get(f"{address}/similar").status_code == 404
 
 
 @pytest.mark.parametrize(

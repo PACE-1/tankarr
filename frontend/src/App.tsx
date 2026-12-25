@@ -30,6 +30,8 @@ const ActivityPage = lazy(() => import("./pages/ActivityPage"));
 const AddPage = lazy(() => import("./pages/AddPage"));
 const AuthorPage = lazy(() => import("./pages/AuthorPage"));
 const CalendarPage = lazy(() => import("./pages/CalendarPage"));
+const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
+const TitlePage = lazy(() => import("./pages/TitlePage"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
 const ImportPage = lazy(() => import("./pages/ImportPage"));
 const SetupPage = lazy(() => import("./pages/SetupPage"));
@@ -219,6 +221,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: "#/", page: "library", label: msg("Comics"), icon: "comics", activePages: ["library", "series", "author"] },
   { path: "#/add", page: "add", label: msg("Add New"), icon: "add", subitem: true },
   { path: "#/import", page: "import", label: msg("Library Import"), icon: "upload", subitem: true },
+  { path: "#/discover", page: "discover", label: msg("Discover"), icon: "discover", activePages: ["discover", "title"] },
   { path: "#/calendar", page: "calendar", label: msg("Calendar"), icon: "calendar" },
   { path: "#/bookmarks", page: "bookmarks", label: msg("Bookmarks"), icon: "bookmark" },
   {
@@ -248,6 +251,10 @@ const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Rou
       return <ReaderPage key={route.id} id={route.id} initialPage={route.initialPage} />;
     case "bookmarks":
       return <BookmarksPage />;
+    case "discover":
+      return <DiscoverPage initialFilters={route.filters} />;
+    case "title":
+      return <TitlePage key={route.id} id={route.id} />;
     case "calendar":
       return <CalendarPage />;
     case "import":
@@ -386,6 +393,7 @@ export default function App({
   );
 
   const activeCount = queueActive ?? 0;
+  const navItems = NAV_ITEMS.filter((item) => item.page !== "discover" || health?.discovery_enabled);
   const blocked =
     health?.deletion_recovery?.recovery_blocked || health?.library_organization?.organization_blocked;
   const libraryDown = health !== null && !health.library.available;
@@ -407,7 +415,7 @@ export default function App({
             <span className="brand-name">tankarr</span>
           </a>
           <nav className="sidebar-nav" aria-label={t("Main navigation")}>
-            {NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <a
                 key={item.page}
                 className={[
@@ -464,7 +472,7 @@ export default function App({
           </header>
           {mobileNavOpen ? <Modal title={t("Navigation")} className="navigation-dialog" onClose={() => setMobileNavOpen(false)}>
             <nav aria-label={t("Mobile navigation")}>
-              {NAV_ITEMS.map((item) => <a key={item.page} href={item.path}
+              {navItems.map((item) => <a key={item.page} href={item.path}
                 className={`nav-item${item.groupStart ? " nav-group-start" : ""}${(item.activePages ?? [item.page]).includes(route.page) ? " active" : ""}`}
                 aria-current={(item.activePages ?? [item.page]).includes(route.page) ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}>

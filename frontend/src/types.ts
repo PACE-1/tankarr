@@ -1134,6 +1134,37 @@ export type KomgaRefreshStatus = {
   }) | null;
 };
 
+/** A catalogue title offered by discovery; `al:` ids are not matched yet. */
+export type DiscoverTitle = Omit<MangaSummary, "external_id"> & {
+  external_id: string | null;
+  next_volume?: { number: string; language: string; release_date: string };
+  relation?: string;
+};
+
+export type DiscoverList = {
+  results: DiscoverTitle[];
+  /** Catalogues that did not answer; the rest of the list is still good. */
+  unavailable: string[];
+};
+
+export type TitleVolume = {
+  language: string;
+  /** "" for the standard edition. */
+  edition: string;
+  publisher: string;
+  number: string;
+  release_date: string | null;
+};
+
+export type TitleDetails = DiscoverTitle & {
+  creators: { name: string; role: string }[];
+  publishers: { name: string; type: string }[];
+  external_sources: { source: string; label: string; url: string; rating: number | null }[];
+  /** null: the catalogue did not answer. */
+  volumes: TitleVolume[] | null;
+  relations: DiscoverTitle[] | null;
+};
+
 export type Health = {
   status: string;
   version: string;
@@ -1141,6 +1172,7 @@ export type Health = {
   providers: ProviderInfo[];
   default_language: string;
   search_languages: string[];
+  discovery_enabled?: boolean;
   library_dir: string;
   library_alignment: LibraryAlignment | null;
   komga_refresh: KomgaRefreshStatus;

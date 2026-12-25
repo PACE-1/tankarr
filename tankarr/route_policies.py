@@ -59,6 +59,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     # /api/discover
     "GET /api/discover/{row}": REQUESTER,
     "GET /api/discover/genres/{genre}": REQUESTER,
+    "GET /api/discover/titles/{identifier}": REQUESTER,
     "GET /api/discover/titles/{identifier}/similar": REQUESTER,
     # /api/health
     "GET /api/health": PUBLIC,

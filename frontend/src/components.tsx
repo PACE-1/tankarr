@@ -41,6 +41,12 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <polyline points="12 6 12 12 16 14" />
     </>
   ),
+  discover: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+    </>
+  ),
   calendar: (
     <>
       <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -478,6 +484,8 @@ export type Route =
   | { page: "reader"; id: string; initialPage: number | null }
   | { page: "bookmarks" }
   | { page: "calendar" }
+  | { page: "discover"; filters: string }
+  | { page: "title"; id: string }
   | { page: "activity" }
   | { page: "wanted" }
   | { page: "history" }
@@ -525,6 +533,10 @@ export function parseRoute(hash: string): Route {
   }
   if (segments[0] === "bookmarks") return { page: "bookmarks" };
   if (segments[0] === "calendar") return { page: "calendar" };
+  if (segments[0] === "discover" && segments[1]) {
+    return { page: "title", id: decodeURIComponent(segments[1]) };
+  }
+  if (segments[0] === "discover") return { page: "discover", filters: search ?? "" };
   if (segments[0] === "activity") return { page: "activity" };
   if (segments[0] === "import") return { page: "import" };
   if (segments[0] === "settings") return { page: "settings" };
@@ -555,6 +567,11 @@ export function useHashRoute(): Route {
 
 export function navigate(path: string) {
   window.location.hash = path;
+}
+
+/** The page of a catalogue title ("mb:377"), in the library or not. */
+export function titlePath(id: string) {
+  return `#/discover/${encodeURIComponent(id)}`;
 }
 
 export function seriesPath(id: string) {

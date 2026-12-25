@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Cover, EmptyState, Icon, Spinner, StatusPill, languageName, seriesCoverUrl } from "../components";
+import { Description } from "../components/Description";
 import { LoadError } from "../components/LoadError";
 import { publicationStatus } from "../seriesStatus";
 import type { Manga, ReaderLink } from "../types";
@@ -54,7 +55,7 @@ export default function RequesterSeriesPage({ id }: { id: string }) {
               <StatusPill kind="muted">{languageName(series.preferred_language)}</StatusPill>
             </div>
             <span className="series-authors">{authors.join(", ")}</span>
-            {description ? <p>{description}</p> : null}
+            {description ? <Description text={description} /> : null}
             {reading.bookmark ? (
               <div>
                 <a className="btn btn-primary" href={reading.bookmark.url}>
