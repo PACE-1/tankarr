@@ -14,7 +14,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from time import monotonic
@@ -172,6 +172,7 @@ from tankarr.readonly_libraries import (
     ReadOnlyLibraryError,
 )
 from tankarr.redaction import redact_secrets
+from tankarr.release_calendar import calendar_entries
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases
 from tankarr.release_sources import ReleaseSourceManager
@@ -2604,18 +2605,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/auth/release-push-key")
     async def read_release_push_key():
-        key = await run_api_blocking(authentication.release_push_key)
+        key = await run_api_blocking(authentication.release_push_key.read)
         return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/release-push-key")
     async def create_release_push_key(request: Request):
-        key = await run_api_blocking(authentication.create_release_push_key)
+        key = await run_api_blocking(authentication.release_push_key.renew)
         logger.info("Release push key created from %s", client_address(request.scope))
         return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/auth/release-push-key", status_code=204)
     async def delete_release_push_key(request: Request):
-        await run_api_blocking(authentication.delete_release_push_key)
+        await run_api_blocking(authentication.release_push_key.delete)
         logger.info("Release push key deleted from %s", client_address(request.scope))
 
     @app.post(RELEASE_PUSH_PATH)
@@ -4979,6 +4980,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await snapshot_response(
             "wanted-compact" if compact else "wanted", payload, request
         )
+
+    @app.get("/api/calendar")
+    async def release_calendar(start: date, end: date):
+        """Dated volumes of the library between two days, both included."""
+
+        if not 0 <= (end - start).days <= 366:
+            raise HTTPException(
+                status_code=422, detail="Choose a period of one year at most"
+            )
+        wanted = json.loads(await cached_wanted_payload(compact=True, fresh=False))
+        return await asyncio.to_thread(calendar_entries, database, start, end, wanted)
 
     @app.post("/api/wanted/search")
     async def search_wanted():

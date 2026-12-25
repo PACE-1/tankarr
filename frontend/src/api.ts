@@ -85,6 +85,7 @@ import type {
   MatchReview,
   AuthorPage,
   TorrentContents,
+  CalendarEntry,
 } from "./types";
 import type { AcquisitionPreview, BackupVerification, LibraryListItem, LibraryListPreview, MaintenanceStatus, PreflightReport, ReaderAlignment, RepairPreview } from "./operationTypes";
 
@@ -715,6 +716,7 @@ export const api = {
     const path = "/api/wanted?compact=true";
     return request<WantedEntry[]>(fresh ? `${path}&fresh=true` : `${path}&cached=true`, signal ? { signal } : undefined, path);
   },
+  calendar: (start: string, end: string, signal?: AbortSignal) => request<CalendarEntry[]>(`/api/calendar?start=${start}&end=${end}`, signal ? { signal } : undefined),
   searchWanted: () => request<WantedSearchResult>("/api/wanted/search", { method: "POST" }),
   monitorStatus: (signal?: AbortSignal) => request<MonitorStatus>("/api/monitor/status", signal ? { signal } : undefined),
   systemStatus: () => request<SystemStatus>("/api/system/status"),
