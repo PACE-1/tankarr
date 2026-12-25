@@ -41,6 +41,7 @@ from tankarr.worker import DownloadWorker
 if TYPE_CHECKING:
     from tankarr.release_decision import SeriesWanted
     from tankarr.release_sources import ReleaseSourceManager
+    from tankarr.release_upgrade import Held
 
 logger = logging.getLogger(__name__)
 
@@ -1554,7 +1555,9 @@ class ReleaseMonitor:
         )
 
         def enabled():
-            return settings is not None and settings.source_upgrade_enabled
+            return settings is not None and (
+                settings.source_upgrade_enabled or self._profile_upgrades()
+            )
 
         settings = getattr(self.service, "settings", None)
         if not enabled():
@@ -2321,6 +2324,50 @@ class ReleaseMonitor:
             comic=comic,
             year=year,
         )
+
+    def _profile_upgrades(self) -> bool:
+        profiles = self.database.list_quality_profiles()
+        return any(profile.get("upgrades") for profile in profiles)
+
+    def replaceable_files(self) -> dict[str, tuple[SeriesWanted, list[Held]]]:
+        """The series whose profile lets a better release replace a file."""
+
+        from tankarr.release_upgrade import held_files, upgradable
+
+        result: dict[str, tuple[SeriesWanted, list[Held]]] = {}
+        if not self._profile_upgrades():
+            return result
+        for manga in self.database.list_manga():
+            manga_id = str(manga["id"])
+            profile = self.database.profile_for(manga)
+            if (
+                profile is None
+                or not profile.upgrades
+                or not manga.get("monitored")
+                or str(manga.get("preferred_language") or "") != "en"
+                or automatic_updates_paused(manga)
+            ):
+                continue
+            held = upgradable(
+                held_files(self.database.list_chapters(manga_id, "en")), profile
+            )
+            chapters = self.database.pending_chapters(manga_id)
+            volumes = self.database.pending_book_volumes([manga_id]).get(
+                manga_id, set()
+            )
+            held = [
+                item
+                for item in held
+                if (
+                    item.chapter not in chapters
+                    if item.chapter
+                    else item.volume not in volumes
+                )
+            ]
+            if held:
+                nothing = {"manga": manga, "chapters": []}
+                result[manga_id] = (self.series_wanted(manga_id, nothing), held)
+        return result
 
     def _missing_books(
         self,

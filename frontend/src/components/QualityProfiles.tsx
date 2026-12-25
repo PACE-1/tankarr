@@ -18,7 +18,7 @@ const KINDS: Record<SourceKind, string> = {
 const ALL_KINDS = Object.keys(KINDS) as SourceKind[];
 
 type Tier = "permanent" | "temporary" | "off";
-type Draft = { id: number | null; name: string; sources: { kind: SourceKind; tier: Tier }[]; terms: string };
+type Draft = { id: number | null; name: string; sources: { kind: SourceKind; tier: Tier }[]; terms: string; upgrades: boolean; cutoff: string };
 
 function draftOf(profile: QualityProfile | null): Draft {
   const listed = profile?.sources ?? ALL_KINDS.map((kind) => ({ kind, temporary: false }));
@@ -31,6 +31,8 @@ function draftOf(profile: QualityProfile | null): Draft {
       ...missing.map((kind) => ({ kind, tier: "off" as Tier })),
     ],
     terms: (profile?.terms ?? []).map((item) => `${item.term} = ${item.score}`).join("\n"),
+    upgrades: profile?.upgrades ?? false,
+    cutoff: String(profile?.cutoff ?? 0),
   };
 }
 
@@ -85,12 +87,13 @@ export default function QualityProfiles() {
     const sources = current.sources
       .filter((source) => source.tier !== "off")
       .map(({ kind, tier }) => ({ kind, temporary: tier === "temporary" }));
-    if (!current.name.trim() || !sources.length || terms === null) {
-      notify("error", t("A profile needs a name, one allowed source, and terms written as: words = score."));
+    const cutoff = Number(current.cutoff);
+    if (!current.name.trim() || !sources.length || terms === null || !Number.isInteger(cutoff)) {
+      notify("error", t("A profile needs a name, one allowed source, a whole number as cutoff, and terms written as: words = score."));
       return;
     }
     void run(
-      () => api.saveQualityProfile({ name: current.name.trim(), sources, terms }, current.id),
+      () => api.saveQualityProfile({ name: current.name.trim(), sources, terms, upgrades: current.upgrades, cutoff }, current.id),
       t("Quality profile saved."),
     );
   };
@@ -170,6 +173,22 @@ export default function QualityProfiles() {
               onChange={(event) => setDraft({ ...draft, terms: event.target.value })} />
             <p className="muted small">{t("One per line: words = score. Words are matched in indexer release names; the higher total is preferred within one source.")}</p>
           </div>
+          <div className="form-row">
+            <label className="checkbox-row">
+              <input type="checkbox" checked={draft.upgrades} disabled={busy}
+                onChange={(event) => setDraft({ ...draft, upgrades: event.target.checked })} />{" "}
+              {t("Replace files with better releases")}
+            </label>
+            <p className="muted small">{t("Off by default. Releases come from the indexers' feed and the source pages, without extra searches. The old file goes to the recycle bin only when the new one is imported.")}</p>
+          </div>
+          {draft.upgrades ? (
+            <div className="form-row">
+              <label htmlFor="quality-profile-cutoff">{t("Cutoff score")}</label>
+              <input id="quality-profile-cutoff" className="input" type="number" step={1} value={draft.cutoff} disabled={busy}
+                onChange={(event) => setDraft({ ...draft, cutoff: event.target.value })} />
+              <p className="muted small">{t("A file from a permanent source with at least this term score is kept for good.")}</p>
+            </div>
+          ) : null}
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(draft)}>
             <Icon name="check" /> {t("Save profile")}
           </button>{" "}

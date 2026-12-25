@@ -1180,7 +1180,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1755,6 +1755,10 @@ class Database:
                 connection, "torrent_download", "metadata_since", "TEXT"
             )
             self._ensure_column(connection, "torrent_download", "stalled_since", "TEXT")
+            # The owned file this download may replace, and the release that
+            # an imported file came from.
+            self._ensure_column(connection, "torrent_download", "replaces_json", "TEXT")
+            self._ensure_column(connection, "chapter_release", "acquired_json", "TEXT")
             if previous_version < 16:
                 self._clear_blocks_without_release_fault(connection)
             self._retire_direct_providers(connection)
@@ -7876,6 +7880,8 @@ class Database:
                             )
                         )
                     )
+                    and existing["local_import_sha256"]
+                    != (chapter.get("replaces") or "")
                     and not (
                         not existing["downloaded"]
                         and not existing["library_path"]
@@ -7953,9 +7959,13 @@ class Database:
                 ),
             )
             connection.execute(
-                "UPDATE chapter_release SET assembled_from=? WHERE id=?",
+                "UPDATE chapter_release SET assembled_from=?, acquired_json=? "
+                "WHERE id=?",
                 (
                     json.dumps(provenance, ensure_ascii=False) if provenance else None,
+                    json.dumps(chapter["acquired"], ensure_ascii=False)
+                    if chapter.get("acquired")
+                    else None,
                     chapter["id"],
                 ),
             )
@@ -10752,6 +10762,7 @@ class Database:
         failure_scope: str = "",
         metadata_since: str | None = None,
         stalled_since: str | None = None,
+        replaces: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Record progress. ``failure_scope`` says whose fault a failure is
         ("local" or "service"); without one a failed release is not tried
@@ -10762,6 +10773,8 @@ class Database:
             updates["metadata_since"] = metadata_since
         if stalled_since is not None:
             updates["stalled_since"] = stalled_since or None
+        if replaces is not None:
+            updates["replaces_json"] = json.dumps(replaces)
         if selected_paths is not None:
             updates["selected_paths_json"] = json.dumps(sorted(set(selected_paths)))
         if assigned is not None:
@@ -11305,6 +11318,7 @@ class Database:
         except json.JSONDecodeError:
             result["selected_paths"] = None
         result["assigned"] = json.loads(result.pop("assigned_json", None) or "null")
+        result["replaces"] = json.loads(result.pop("replaces_json", None) or "null")
         try:
             result["language_evidence"] = json.loads(
                 result.pop("language_evidence_json", "{}")
@@ -11533,6 +11547,9 @@ class Database:
         result["numbering_evidence"] = (
             {} if evidence_json in ("{}", "", None) else json.loads(evidence_json)
         )
+        acquired_json = result.pop("acquired_json", None)
+        if acquired_json:
+            result["acquired"] = json.loads(acquired_json)
         canonical = result.get("canonical_chapter")
         if (
             str(result.get("release_unit") or "chapter") == "volume"

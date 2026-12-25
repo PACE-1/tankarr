@@ -1,0 +1,182 @@
+"""Better releases replace owned files, and only when a profile asks for it."""
+
+from __future__ import annotations
+
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from tankarr.archive import sha256
+from tankarr.quality_profile import QualityProfile
+from tankarr.release_decision import SeriesWanted
+from tankarr.release_upgrade import Held, decide_upgrade, upgradable
+from tankarr.source_ranking import SourceRanking
+from tankarr.source_upgrade import preferred_source_upgrades
+from tests.test_end_to_end_chain import (
+    TITLE,
+    Chain,
+    catalogue_work,
+    not_a_book,
+    page_image,
+)
+
+PLAIN = f"{TITLE} v01 (2021) (Digital)"
+BETTER = f"{TITLE} v01 (2021) (Digital) (Better)"
+RIVAL = f"{TITLE} v01 (2021) (Digital) (Better) (Other)"
+
+
+def profile(**values) -> QualityProfile:
+    return QualityProfile(
+        **{
+            "name": "Fixture",
+            "sources": [{"kind": "usenet"}, {"kind": "torrent", "temporary": True}],
+            "terms": [{"term": "better", "score": 10}],
+            "upgrades": True,
+            "cutoff": 10,
+            **values,
+        }
+    )
+
+
+def held(kind: str, title: str) -> Held:
+    return Held("c", "0" * 64, kind, title, volume=1)
+
+
+def verdict(owned: Held, protocol: str, title: str, **values) -> str:
+    chosen = profile(**values)
+    decision, replaced = decide_upgrade(
+        {
+            "title": title,
+            "protocol": protocol,
+            "provider": "prowlarr",
+            "seeders": 5,
+        },
+        SeriesWanted("m", (TITLE,), volume_count=3, profile=chosen),
+        [owned],
+    )
+    assert decision.accepted == (replaced is not None)
+    return decision.reasons[0]
+
+
+def test_only_a_strictly_better_release_of_the_same_book_replaces_a_file():
+    owned = held("torrent", PLAIN)
+    same = "the owned file is as good or better"
+    assert verdict(owned, "usenet", PLAIN) == "matches volume 1"
+    assert verdict(owned, "torrent", BETTER) == "matches volume 1"
+    assert verdict(owned, "torrent", PLAIN) == same
+    assert verdict(held("usenet", PLAIN), "torrent", BETTER) == same
+    assert verdict(held("usenet", BETTER), "usenet", RIVAL) == same
+    assert "holds no missing" in verdict(owned, "usenet", BETTER.replace("v01", "v02"))
+    assert "pack of" in verdict(owned, "usenet", BETTER.replace("v01", "v01-03"))
+
+
+def test_a_file_is_final_from_the_cutoff_and_when_upgrades_are_off():
+    files = [held("torrent", BETTER), held("usenet", PLAIN), held("usenet", BETTER)]
+    assert upgradable(files, profile()) == files[:2]
+    assert upgradable(files, profile(cutoff=0)) == files[:1]
+    assert upgradable(files, profile(upgrades=False)) == []
+    assert upgradable(files, None) == []
+
+
+def test_pages_are_replaced_by_a_better_tier_only():
+    chosen = profile(
+        sources=[
+            {"kind": "scan_hq"},
+            {"kind": "origin"},
+            {"kind": "aggregator", "temporary": True},
+        ]
+    )
+    ranking = SourceRanking(profile=chosen)
+
+    def release(source: str, **values) -> dict:
+        return {
+            "id": source,
+            "chapter": "1",
+            "language": "en",
+            "provider": "suwayomi",
+            "source_key": f"suwayomi:{source}",
+            **values,
+        }
+
+    aggregator = release("mangafire", downloaded=True)
+    curated = release("weebcentral")
+    assert preferred_source_upgrades([aggregator, curated], ranking) == [curated]
+    owned = release("asurascans", downloaded=True)
+    assert preferred_source_upgrades([owned, curated], ranking) == []
+    own_file = release("x", provider="prowlarr", source_key=None, downloaded=True)
+    assert preferred_source_upgrades([own_file, curated], ranking) == []
+
+
+def other_book(folder: Path, name: str) -> None:
+    """The same book with one page more."""
+
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / f"{name}.cbz", "w") as archive:
+        for number in (1, 2, 3, 4):
+            archive.writestr(f"{number:03d}.png", page_image(number))
+
+
+@pytest.mark.parametrize(
+    ("content", "pages"), [(other_book, 4), (not_a_book, 3)], ids=["good", "bad"]
+)
+def test_the_owned_book_goes_only_when_the_better_one_is_ready(
+    tmp_path: Path, content: Callable[[Path, str], None], pages: int
+):
+    chain = Chain(tmp_path, catalogue_work(final_volume=1))
+    chain.settings = {
+        "wanted_search_enabled": False,
+        "feed_sync_enabled": True,
+        "feed_sync_interval_seconds": 1,
+    }
+    chain.network.release("Another Work v01 (2021) (Digital)", seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait_until_wanted(("1", None))
+        chain.wait("a read of the feed", lambda: chain.network.queries)
+        chain.network.release(PLAIN, seeders=5)
+        chain.wait_for_status(PLAIN, "imported")
+        before = chain.read_only_book()
+        assert before["acquired"] == {"title": PLAIN, "kind": "torrent"}
+
+        created = chain.client.post(
+            "/api/quality-profiles",
+            json=profile(sources=[{"kind": "torrent"}]).model_dump(),
+        )
+        chain.client.patch(
+            f"/api/manga/{chain.manga_id}",
+            json={"quality_profile_id": created.json()["id"]},
+        )
+        chain.network.release(BETTER, seeders=5, content=content)
+        chain.wait_for_status(BETTER, "imported" if pages == 4 else "failed")
+
+        path = f"/api/manga/{chain.manga_id}"
+        (owned,) = [item for item in chain.get(path)["chapters"] if item["downloaded"]]
+        assert owned["id"] == before["id"]
+        assert owned["acquired"]["title"] == (BETTER if pages == 4 else PLAIN)
+        assert Path(owned["library_path"]).exists()
+        opened = chain.get(f"/api/reader/books/{owned['id']}")
+        assert opened["page_count"] == pages
+        library = sorted(
+            item.name
+            for item in (tmp_path / "library").rglob("*.cbz")
+            if ".tankarr" not in str(item.relative_to(tmp_path))
+        )
+        # Replaced means moved to the recycle bin, not deleted.
+        assert before["library_sha256"] in {
+            sha256(item) for item in tmp_path.rglob("*") if item.is_file()
+        }
+        assert library == [Path(owned["library_path"]).name]
+        events = chain.get(f"{path}/slot-history?volume=1")["events"]
+        upgraded = [
+            item["release_title"] for item in events if item["event"] == "upgraded"
+        ]
+        assert upgraded == ([BETTER] if pages == 4 else [])
+
+        if pages == 4:
+            # As good as the owned one now: never fetched.
+            chain.network.release(RIVAL, seeders=50)
+            asked = len(chain.network.queries)
+            chain.wait("later reads", lambda: len(chain.network.queries) > asked + 2)
+            assert chain.network.grabs == [PLAIN, BETTER]

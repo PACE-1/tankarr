@@ -105,6 +105,9 @@ class Installation:
             def _queue_indexer_reviews(self, manga_id, releases):
                 pass
 
+            def replaceable_files(self):
+                return {}
+
         monitor = Monitor()
         monitor.search_wanted_series = search_wanted_series
         database = SimpleNamespace(

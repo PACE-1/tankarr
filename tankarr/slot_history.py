@@ -87,6 +87,12 @@ def install_slot_history(connection: sqlite3.Connection, *, own: Iterable[str]) 
         "THEN 'upgraded' ELSE 'imported' END, "
         "NEW.title, NEW.provider, NEW.updated_at);"
     )
+    replaced = (
+        "INSERT INTO slot_event (manga_id, volume, chapter, event, release_title, "
+        "source, at) VALUES (NEW.manga_id, NEW.volume, NEW.chapter, 'upgraded', "
+        "COALESCE(json_extract(NEW.acquired_json, '$.title'), NEW.title), "
+        "NEW.provider, NEW.updated_at);"
+    )
     for name, timing, body in (
         (
             "slot_event_torrent_grabbed",
@@ -134,6 +140,14 @@ def install_slot_history(connection: sqlite3.Connection, *, own: Iterable[str]) 
             "AFTER UPDATE OF downloaded ON chapter_release WHEN NEW.downloaded=1 "
             f"AND OLD.downloaded=0 AND NEW.provider NOT IN ({not_own})",
             imported,
+        ),
+        (
+            # The release is recorded last, when the new file is in its place.
+            "slot_event_replaced",
+            "AFTER UPDATE OF acquired_json ON chapter_release WHEN NEW.downloaded=1 "
+            "AND OLD.downloaded=1 AND OLD.acquired_json<>NEW.acquired_json "
+            f"AND NEW.provider NOT IN ({not_own})",
+            replaced,
         ),
     ):
         connection.execute(
