@@ -49,6 +49,8 @@
   "duplicate of another result": "duplicato di un altro risultato",
   "no usable download link": "nessun link di download utilizzabile",
   "not in English": "non in inglese",
+  "Notify once when a volume of a monitored series goes on sale in its language and becomes Wanted.": "Notifica una volta quando un volume di una serie monitorata esce nella sua lingua e diventa Ricercato.",
+  "On volume released": "All'uscita di un volume",
   "outside the selected categories": "fuori dalle categorie selezionate",
   "outside the selected indexers": "fuori dagli indexer selezionati",
   "over the result limit": "oltre il limite di risultati",
@@ -2135,6 +2137,7 @@
   "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
   "Find": "Trova",
   "Catalogue:": "Catalogo:",
+  "Catalogues last checked {date}": "Cataloghi controllati l'ultima volta: {date}",
   "{count} in owned books": "{count} nei volumi posseduti",
   "{count} series failed: {reason}": {
     "one": "{count} serie non riuscita: {reason}",

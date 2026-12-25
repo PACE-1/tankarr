@@ -225,17 +225,39 @@ def volume_releases(
     }
 
 
+def newly_released(
+    before: dict[str, Any] | None, after: dict[str, Any] | None
+) -> list[str]:
+    """The volumes that came out between two states of the same edition.
+
+    A series listed for the first time, or one that changed language, has no
+    earlier state: its books are not news.
+    """
+
+    if not before or not after or before.get("language") != after.get("language"):
+        return []
+    return [
+        str(number)
+        for number in range(
+            int(before.get("released_through") or 0) + 1,
+            int(after.get("released_through") or 0) + 1,
+        )
+    ]
+
+
 def refresh_volume_releases(
     database: Database, today: date | None = None, manga_id: str | None = None
-) -> list[str]:
-    """Copy due dates into the metadata; the series whose copy changed.
+) -> dict[str, list[str]]:
+    """Copy due dates into the metadata.
+
+    Returns the series whose copy changed, each with the volumes that came out.
 
     Cheap enough for every cycle: one read, and a write only when a date was
     added, moved or arrived, or when the series changed language.
     """
 
     today = today or today_utc()
-    changed: list[str] = []
+    changed: dict[str, list[str]] = {}
     clause, values = ("WHERE m.id=?", (manga_id,)) if manga_id else ("", ())
     with database.connect() as connection:
         slots: dict[str, list[dict[str, Any]]] = {}
@@ -261,7 +283,7 @@ def refresh_volume_releases(
                 "json_set(data_json, '$.volume_releases', json(?)) WHERE manga_id=?",
                 (json.dumps(wanted), row["id"]),
             )
-            changed.append(row["id"])
+            changed[row["id"]] = newly_released(current, wanted)
     return changed
 
 
