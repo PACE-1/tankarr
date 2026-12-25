@@ -575,7 +575,10 @@ Tankarr identifies works through public catalogues that need no account and no
 API key. **Settings → Metadata**, panel **Metadata catalogues**, shows
 **MangaBaka · Always on** with a **Test connection** button, and the
 **Refresh interval (hours)** (advanced; `TANKARR_METADATA_REFRESH_INTERVAL_HOURS`,
-default 168, one week).
+default 168, one week). The interval is for finished works. A work that can
+still change is read at least once a day, and twice a day around the release
+date of one of its books. A record is replaced only after its catalogue has
+answered, and a cover is downloaded again only when its address changes.
 
 - [MangaBaka](https://mangabaka.org) is the catalogue spine. **Add New**
   searches it, and each series' record gives titles, creators, description,

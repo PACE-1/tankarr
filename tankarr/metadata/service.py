@@ -93,6 +93,13 @@ from tankarr.series_summary import automatic_updates_paused
 
 logger = logging.getLogger(__name__)
 
+# The configured interval is for finished works. One that can still change is
+# read every day, and twice a day around the date of a book.
+ONGOING_REFRESH = timedelta(hours=24)
+RELEASE_DAY_REFRESH = timedelta(hours=12)
+RELEASE_DAY_WINDOW = timedelta(days=2)
+# A record this fresh is not asked for again, whatever triggers the refresh.
+FRESH_RECORD = timedelta(hours=6)
 AUTO_MATCH_THRESHOLD = 0.86
 AUTO_MATCH_MIN_MARGIN = 0.06
 MATCH_POLICY_VERSION = 17
@@ -451,6 +458,14 @@ def _adult_age_rating(records: list[dict[str, Any]]) -> str | None:
     if ratings and ratings <= _ADULT_CONTENT_RATINGS:
         return _ADULT_AGE_RATING
     return None
+
+
+def _is_fresh(record: dict[str, Any]) -> bool:
+    try:
+        fetched = datetime.fromisoformat(str(record.get("fetched_at") or ""))
+    except ValueError:
+        return False
+    return datetime.now(UTC) - fetched < FRESH_RECORD
 
 
 class ArtworkStore:
@@ -1045,14 +1060,20 @@ class MetadataService:
         if not self.settings.metadata_enabled:
             return {"enabled": False, "checked": 0, "errors": []}
         async with self._refresh_lock:
-            stale_before = (
-                datetime.now(UTC)
-                - timedelta(hours=self.settings.metadata_refresh_interval_hours)
-            ).isoformat()
+            now = datetime.now(UTC)
+            interval = timedelta(hours=self.settings.metadata_refresh_interval_hours)
             manga_list = (
                 self.database.list_manga()
                 if force
-                else self.database.list_manga_needing_metadata(stale_before)
+                else self.database.list_manga_needing_metadata(
+                    (now - interval).isoformat(),
+                    ongoing_before=(now - min(interval, ONGOING_REFRESH)).isoformat(),
+                    due_before=(now - min(interval, RELEASE_DAY_REFRESH)).isoformat(),
+                    due_dates=(
+                        (now - RELEASE_DAY_WINDOW).date().isoformat(),
+                        (now + RELEASE_DAY_WINDOW).date().isoformat(),
+                    ),
+                )
             )
             checked = 0
             synced = 0
@@ -1877,10 +1898,10 @@ class MetadataService:
         stale_sources = {
             str(record["source"])
             for record in stored_records
-            # A forced refresh ("Refresh Metadata") re-reads every catalogue;
-            # otherwise only records from an older matching policy are redone.
-            if force
-            or record["data"].get("match_policy_version") != MATCH_POLICY_VERSION
+            # A record from an older matching policy may name another work. Any
+            # other record stays until its catalogue has answered: a source
+            # that is down must not cost the series its status and counts.
+            if record["data"].get("match_policy_version") != MATCH_POLICY_VERSION
         }
         for source_name in stale_sources:
             self.database.delete_metadata_source_records(
@@ -1996,7 +2017,7 @@ class MetadataService:
                     source_status.append(status)
                     continue
                 try:
-                    if cached_matches and not force:
+                    if cached_matches and not force and _is_fresh(cached):
                         record = dict(cached["data"])
                         state = "cached"
                     else:
@@ -2696,8 +2717,11 @@ class MetadataService:
         for source in bulk_volume_sources:
             cached_map = cached_by_source.get(source.name, {})
             owned_keys = set(publications.keys())
-            all_owned_cached = bool(cached_map) and (
-                not owned_keys or owned_keys.issubset(cached_map.keys())
+            all_owned_cached = (
+                bool(cached_map)
+                and (not owned_keys or owned_keys.issubset(cached_map.keys()))
+                # An older list may lack the newest volume's cover and date.
+                and any(_is_fresh(item) for item in cached_map.values())
             )
             if not force and all_owned_cached:
                 bulk_source_status[source.name] = {"state": "cached", "error": None}
@@ -3038,7 +3062,40 @@ class MetadataService:
         signature = self._artwork_candidate_signature(candidates)
         work_type = self._resolve_work_type(manga, records)
         contenders: list[dict[str, Any]] = []
+        known = (
+            {
+                str(row["candidate_id"]): row
+                for row in self.database.list_series_artwork_candidates(manga["id"])
+            }
+            if ((previous or {}).get("data") or {}).get("artwork_selection_version")
+            == ARTWORK_SELECTION_VERSION
+            else {}
+        )
         for candidate in candidates:
+            candidate_id = _json_hash(
+                {
+                    "source": str(candidate["source"]),
+                    "identifier": str(candidate["identifier"]),
+                }
+            )[:24]
+            # A catalogue gives a new cover a new address. A download source
+            # always uses the same one, so only a forced refresh reads it again.
+            row = known.get(candidate_id)
+            if (
+                row is not None
+                and not (force and candidate.get("origin_url"))
+                and self._artwork_candidate_path(row)
+            ):
+                contenders.append(
+                    {
+                        **candidate,
+                        **self._candidate_as_artwork(row),
+                        "candidate_id": candidate_id,
+                        "prepared": row,
+                        "quality": row,
+                    }
+                )
+                continue
             try:
                 if candidate.get("origin_url"):
                     prepared = await self._prepare_origin_cover(
@@ -3054,12 +3111,6 @@ class MetadataService:
                     work_type=work_type,
                     entity_kind="series",
                 )
-                candidate_id = _json_hash(
-                    {
-                        "source": str(candidate["source"]),
-                        "identifier": str(candidate["identifier"]),
-                    }
-                )[:24]
                 stored = await asyncio.to_thread(
                     self.artwork.store_prepared,
                     manga["id"],
@@ -3234,6 +3285,16 @@ class MetadataService:
         if local is not None:
             candidates.append(local)
         signature = self._artwork_candidate_signature(candidates)
+        if (
+            cached is not None
+            and candidates
+            and cached.get("candidate_signature") == signature
+            and cached.get("candidates_evaluated") == len(candidates)
+            and cached.get("selection_version") == ARTWORK_SELECTION_VERSION
+            and not self._is_manual_artwork(cached)
+        ):
+            # The same images were all compared before.
+            return cached
         work_type = (matched or {}).get("work_type")
         if not work_type and (
             str(manga.get("provider") or "").casefold() == "mangadex"
