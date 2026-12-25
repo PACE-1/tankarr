@@ -738,6 +738,12 @@ class AuthenticationManager:
         if not self.configured:
             return self.owner()
         headers = Headers(scope=scope)
+        if self.method == "forms":
+            # First: a signed-in user is themselves, at home too, and cannot
+            # try another user's password without the throttle noticing.
+            principal = self.session_user(self._session_cookie(headers.get("cookie")))
+            if principal is not None:
+                return principal
         if authenticate_basic_header(
             headers.get("authorization"),
             self.settings.auth_username or "",
@@ -753,11 +759,6 @@ class AuthenticationManager:
             user = self.users.check_password(*credentials)
             if user is not None:
                 return user.principal()
-        if self.method == "forms":
-            # Before the address: at home, a signed-in user is still themselves.
-            principal = self.session_user(self._session_cookie(headers.get("cookie")))
-            if principal is not None:
-                return principal
         # Without a login, whoever is trusted by address is the first
         # administrator, as they were before there were more accounts.
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
@@ -799,8 +800,13 @@ class AuthenticationManager:
                         self.signing_secret_path
                     )
         password = (self.settings.auth_password or "").encode("utf-8")
+        # Deciding differently who is the first administrator ends sessions too.
+        roles = (self.settings.oidc_admin_groups, self.settings.oidc_owner_subjects)
+        mapping = b"\0" + json.dumps(roles).encode("utf-8") if any(roles) else b""
         return hmac.new(
-            self._signing_secret, b"tankarr-session-v2\0" + password, hashlib.sha256
+            self._signing_secret,
+            b"tankarr-session-v2\0" + password + mapping,
+            hashlib.sha256,
         ).digest()
 
     def oidc_state_signing_key(self) -> str:

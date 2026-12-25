@@ -207,6 +207,27 @@ def test_the_status_page_is_no_way_around_the_throttle(app):
     assert client.get("/api/auth/status").json()["authenticated"] is False
 
 
+def test_a_signed_in_user_cannot_try_other_logins_unnoticed(app):
+    add_reader(sign_in(app, LOGIN))
+    reader = sign_in(app, READER)
+    key = app.state.authentication.api_key()
+    # Right or wrong, the answer tells nothing about the login of another user.
+    for credentials in (
+        {"auth": tuple(LOGIN.values())},
+        {"auth": ("owner", "wrong")},
+        {"headers": {"X-Api-Key": key}},
+    ):
+        status = reader.get("/api/auth/status", **credentials).json()
+        assert (status["username"], status["role"]) == ("reader", "requester")
+        assert reader.get("/api/users", **credentials).status_code == 403
+
+
+def test_a_new_role_mapping_ends_the_sessions_of_the_old_one(app):
+    client = sign_in(app, LOGIN)
+    app.state.settings.oidc_admin_groups = "operators"
+    assert client.get("/api/manga").status_code == 401
+
+
 def test_a_forged_session_is_refused(app):
     admin = sign_in(app, LOGIN)
     add_reader(admin)
