@@ -25,7 +25,7 @@ An installation without a required login has one user, the first administrator (
 1. Add its line to `ROUTE_POLICIES`: `ADMIN`, or `REQUESTER` when a requester needs it. `tests/test_access.py` fails without it.
 2. Ask for the user with a parameter `user: CurrentUser`; `user.user_id` is the key for everything personal.
 3. A `REQUESTER` route returns no file paths, sources, job or error texts. Check `user.is_admin` before adding any of these, and prefer an allow-list. Its validator (`ETag`) must differ from the administrator's when the body does.
-4. Name path parameters `manga_id` or `release_id`, so that the content limit applies by itself. A route that lists series filters with `visible_series`; one that lists catalogue works uses `rating_allowed(user.content_limit, ratings)`.
+4. Name path parameters `manga_id` or `release_id`, so that the content limit applies by itself. A route that lists series filters with `visible_series`; one that lists catalogue titles returns `visible_titles(database, user, titles)`, as search and discovery do.
 
 ## Adding a limited key
 

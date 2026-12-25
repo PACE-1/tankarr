@@ -819,6 +819,13 @@ const SECTIONS: SectionDef[] = [
         ],
       },
       {
+        key: "reader_page_max_width",
+        advanced: true,
+        label: msg("Maximum page width (pixels)"),
+        hint: msg("Send wider pages to the built-in reader as smaller WebP copies, for example 1600 (min 320). A two-page spread may be twice as wide. Copies use up to 512 MB in the data folder; the books are never changed. 0 sends the original pages."),
+        kind: "number",
+      },
+      {
         key: "reader_url",
         label: msg("Reader URL"),
         hint: msg("Browser-facing root of the reader, for example http://nas.local:5000 (Kavita) or http://nas.local:10801 (Stump)."),

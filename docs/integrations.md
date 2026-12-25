@@ -713,6 +713,31 @@ on **Sync now**, which also appears as **Import lists** under
 - `POST /api/import-lists/anilist/retry` queues skipped entries for the next
   sync: all of them, or only `{"external_ids": ["105778"]}`.
 
+## Discovery
+
+With `TANKARR_DISCOVERY_ENABLED=true` Tankarr offers titles to add: the
+rankings of MangaBaka and AniList, volumes going on sale within 30 days in your
+languages, announced titles, and titles similar to one you name. Novels are
+left out.
+
+- Titles are matched to a MangaBaka work by AniList ID, never by title. One
+  MangaBaka does not know cannot be added, so it is not listed.
+- Answers are kept in memory: rankings for 6 hours, similar titles for a day.
+  Only opening a list asks for it.
+- If one catalogue does not answer, the list holds the titles of the other, or
+  its own previous ones, and names it in `unavailable`. It is asked again after
+  five minutes.
+- `TANKARR_DISCOVERY_MAX_RATING` hides titles above a content rating. While
+  MangaBaka does not answer, AniList's titles count as `suggestive`, or as
+  `pornographic` if AniList marks them as adult.
+
+The API, each answering `{"results": [...], "unavailable": [...]}`:
+
+- `GET /api/discover/trending`, `/api/discover/popular` and
+  `/api/discover/upcoming`
+- `GET /api/discover/genres/{genre}`, for example `slice_of_life`
+- `GET /api/discover/titles/{id}/similar`, with an ID such as `mb:377`
+
 ## Translation fallback
 
 When no release exists in a series' language, Tankarr can machine-translate a
@@ -736,9 +761,9 @@ services. Unless noted, its requests identify themselves with the user agent
 
 | Service | Address | When |
 | --- | --- | --- |
-| MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, published editions, metadata refreshes |
+| MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, published editions, metadata refreshes; discovery, when enabled |
 | MangaUpdates | `api.mangaupdates.com` | Metadata refreshes, by catalogue ID |
-| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set |
+| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set; discovery, when enabled |
 | VIZ | `www.viz.com` | Metadata refreshes of series linked to VIZ: the public chapter page, read with a browser's user agent. Off with `TANKARR_VIZ_ENABLED=false` |
 | Kitsu | `kitsu.io` | Metadata refreshes, by catalogue ID |
 | Jikan (MyAnimeList data) | `api.jikan.moe` | Metadata refreshes, by catalogue ID |

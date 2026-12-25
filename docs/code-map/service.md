@@ -68,7 +68,7 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 **D. External import** (`publish_external_import`, S:1007)
 1. Check language and identity; find an existing book with the same language, volume and chapter.
 2. Reuse the file if its page content matches, otherwise install the staged archive.
-3. Publish ledger and cover inside `_book_publication` (S:831). If that fails, a newly installed file is removed.
+3. Publish ledger and cover inside `_book_publication` (S:831). If that fails, a newly installed file is removed. Book assembly passes `revalidate`, which checks its plan again inside this transaction by file size and change time; all hashing happens before it.
 4. Apply the standard name.
 
 **E. Organize or rename**
