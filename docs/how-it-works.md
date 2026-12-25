@@ -248,6 +248,10 @@ language a series is managed in, Tankarr turns them into dates per volume:
 - Without any dated volume in the language, nothing changes: the catalogue's
   volume count decides, and the date stays unknown.
 
+**Calendar** shows these dates by month, with a list of what comes next. Each
+volume is Announced, Wanted, Grabbed, Imported or, when the series does not ask
+for it, Released. It lists single volumes in each series' own language.
+
 These dates come from publishers. The date a scan was uploaded is shown as
 **Uploaded** in Wanted and is never used as a release date.
 

@@ -5168,3 +5168,102 @@ select.input option {
     grid-template-columns: 1fr;
   }
 }
+
+/* --------------------------------- calendar -------------------------------- */
+
+.calendar-month {
+  min-width: 9rem;
+  text-align: center;
+}
+
+.calendar-weekdays,
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.calendar-weekdays {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.calendar-grid {
+  list-style: none;
+  margin: 0.25rem 0 1.5rem;
+  padding: 0;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+}
+
+.calendar-day {
+  min-height: 6rem;
+  padding: 0.35rem;
+  background: var(--bg-panel);
+}
+
+.calendar-outside {
+  background: var(--bg);
+}
+
+.calendar-today > time {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.calendar-entry {
+  display: grid;
+  margin-top: 0.3rem;
+  padding: 0.25rem 0.4rem;
+  border-left: 3px solid var(--border);
+  background: var(--bg-elevated);
+  overflow-wrap: anywhere;
+}
+
+.calendar-announced,
+.calendar-grabbed {
+  border-left-color: var(--accent);
+}
+
+.calendar-wanted {
+  border-left-color: var(--warn);
+}
+
+.calendar-imported {
+  border-left-color: var(--success);
+}
+
+.calendar-upcoming {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-upcoming li {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+  .calendar-weekdays,
+  .calendar-empty {
+    display: none;
+  }
+
+  .calendar-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .calendar-day {
+    min-height: 0;
+  }
+
+  .calendar-upcoming li {
+    grid-template-columns: 1fr auto;
+  }
+}

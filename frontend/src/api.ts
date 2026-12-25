@@ -1,6 +1,7 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  CalendarEntry,
   SystemLogs,
   SystemTask,
   InternetArchiveProbe,
@@ -686,6 +687,7 @@ export const api = {
     const path = "/api/wanted?compact=true";
     return request<WantedEntry[]>(fresh ? `${path}&fresh=true` : `${path}&cached=true`, signal ? { signal } : undefined, path);
   },
+  calendar: (start: string, end: string, signal?: AbortSignal) => request<CalendarEntry[]>(`/api/calendar?start=${start}&end=${end}`, signal ? { signal } : undefined),
   searchWanted: () => request<WantedSearchResult>("/api/wanted/search", { method: "POST" }),
   monitorStatus: (signal?: AbortSignal) => request<MonitorStatus>("/api/monitor/status", signal ? { signal } : undefined),
   systemStatus: () => request<SystemStatus>("/api/system/status"),

@@ -1879,3 +1879,13 @@ export interface ChapterRecoveryPreview {
   chapters: { id: string; chapter: string; source: string }[];
   confirmation_snapshot: string;
 }
+
+/** One dated volume of a series in the library (GET /api/calendar). */
+export type CalendarEntry = {
+  manga_id: string;
+  title: string;
+  volume: string;
+  language: string;
+  release_date: string;
+  state: "announced" | "released" | "wanted" | "grabbed" | "imported" | "unknown";
+};
