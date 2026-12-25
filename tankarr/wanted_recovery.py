@@ -366,6 +366,52 @@ def containing_volumes(chapter: str, chapter_map: list[Any] | None) -> list[int]
     return sorted(set(volumes))
 
 
+def in_no_book_yet(
+    manga: dict[str, Any],
+    metadata: dict[str, Any] | None,
+    chapter: str,
+    chapter_map: list[Any] | None,
+) -> bool:
+    """Whether the catalogues show that no published book holds this chapter.
+
+    The publisher's list of uncollected chapters decides first, also against
+    the map: a map can follow the original edition, whose books run ahead. A
+    finished work whose publisher page names no book at all proves nothing
+    (one-book works are listed that way). Without that list, a chapter after
+    the last one of a map that reaches the newest book is in none either.
+    Anything else is unknown, and unknown is not "no".
+    """
+
+    from tankarr.chapter_map import chapters_by_volume
+    from tankarr.chapter_mapping import canonical_number, official_chapter_labels
+    from tankarr.series_summary import publication_summary
+
+    data = metadata or {}
+    if canonical_number(chapter) in official_chapter_labels(manga, data) and (
+        (data.get("official_tracker") or {}).get("volume_count")
+        or publication_summary(manga, data)["status"] != "ended"
+    ):
+        return True
+    number = _decimal(chapter)
+    newest_book = _decimal(data.get("volume_count"))
+    books = chapters_by_volume(list(chapter_map or []))
+    mapped_books = [book for item in books if (book := _decimal(item)) is not None]
+    mapped = [
+        label
+        for chapters in books.values()
+        for item in chapters
+        if (label := _decimal(item)) is not None
+    ]
+    return bool(
+        number is not None
+        and newest_book
+        and mapped_books
+        and mapped
+        and max(mapped_books) >= newest_book
+        and number > max(mapped)
+    )
+
+
 def slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
     """Attach observed checks and retry eligibility, never a promised run time."""
 
@@ -512,6 +558,7 @@ __all__ = [
     "UNSEARCHED",
     "chapter_queries",
     "containing_volumes",
+    "in_no_book_yet",
     "issue_queries",
     "pick_chapter_release",
     "slot_key_for",
