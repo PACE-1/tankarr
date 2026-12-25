@@ -80,6 +80,20 @@ def install_revision_triggers(connection) -> None:
                     series_clock += (
                         "DELETE FROM read_model_series_revision WHERE manga_id=OLD.id; "
                     )
+            if table == "author" and operation == "UPDATE":
+                # Cards show only an author's name and identity. The periodic
+                # catalogue pass rewrites refresh dates every few minutes; it
+                # must not invalidate anything, and a rename only touches the
+                # series crediting that author.
+                condition = (
+                    "WHEN OLD.display_name IS NOT NEW.display_name "
+                    "OR OLD.merged_into IS NOT NEW.merged_into"
+                )
+                series_clock = (
+                    "INSERT INTO read_model_series_revision(manga_id,revision) "
+                    "SELECT manga_id, 1 FROM manga_author WHERE author_id=NEW.id "
+                    "ON CONFLICT(manga_id) DO UPDATE SET revision=revision+1; "
+                )
             if table == "download_job":
                 if operation == "INSERT":
                     condition = f"WHEN NEW.status IN {active}"
@@ -128,8 +142,7 @@ def decode_chapter_summary(row) -> dict[str, Any]:
 def manga_revisions(database: "Database") -> dict[str, tuple[str, ...]]:
     with database.connect() as connection:
         rows = connection.execute(
-            "SELECT m.id, COALESCE(r.revision,0), "
-            "COALESCE((SELECT revision FROM read_model_revision WHERE table_name='author'),0) "
+            "SELECT m.id, COALESCE(r.revision,0) "
             "FROM manga m LEFT JOIN read_model_series_revision r ON r.manga_id=m.id "
             "ORDER BY lower(COALESCE(NULLIF(trim(m.title_override), ''), "
             "NULLIF(trim(m.metadata_title), ''), m.title))"

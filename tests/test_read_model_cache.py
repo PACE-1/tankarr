@@ -305,6 +305,90 @@ def test_wanted_cache_notices_download_hidden_behind_newer_release(cache_app):
     assert [row["chapter"] for row in service.list_wanted()[0]["chapters"]] == ["2"]
 
 
+def test_author_refresh_only_rebuilds_the_cards_that_show_the_author(cache_app):
+    import tankarr.app as app_module
+
+    database = cache_app.state.database
+    for manga_id in ("first", "second"):
+        add_series(database, manga_id)
+        author_id = f"author-{manga_id}"
+        database.create_author(author_id, f"Author {manga_id}")
+        database.replace_manga_authors(
+            manga_id,
+            [{"author_id": author_id, "credited_names": [], "roles": ["writer"]}],
+        )
+    client = TestClient(cache_app)
+    built: list[str] = []
+    build = app_module.build_chapter_index
+
+    def counted(manga, *args, **kwargs):
+        built.append(str(manga["id"]))
+        return build(manga, *args, **kwargs)
+
+    with patch.object(app_module, "build_chapter_index", counted):
+        before = client.get("/api/manga?fresh=true")
+        assert sorted(built) == ["first", "second"]
+        built.clear()
+        library, wanted = database.library_revision(), database.wanted_revision()
+
+        # The periodic pass only records when the author page was read.
+        dates = {"refreshed_at": "2030-01-01", "next_refresh_at": "2030-01-02"}
+        database.mark_author_refreshed("author-first", **dates)
+        database.replace_author_works("author-first", [], **dates)
+        database.update_author_display_name("author-first", "Author first")
+        database.record_author_refresh_failure(
+            "author-second", error="timeout", next_refresh_at="2030-01-02"
+        )
+        assert database.library_revision() == library
+        assert database.wanted_revision() == wanted
+        client.get("/api/manga?fresh=true")
+        assert built == []
+
+        database.update_author_display_name("author-first", "New spelling")
+        after = client.get("/api/manga?fresh=true")
+        assert built == ["first"]
+    assert after.headers["etag"] != before.headers["etag"]
+    names = {
+        row["id"]: [author["name"] for author in row["author_entities"]]
+        for row in after.json()
+    }
+    assert names == {"first": ["New spelling"], "second": ["Author second"]}
+
+
+def test_cached_list_is_served_while_a_rebuild_is_already_running(
+    cache_app, monkeypatch
+):
+    database = cache_app.state.database
+    add_series(database, "running")
+    database.upsert_chapters("running", [release("running", 1)])
+    started = threading.Event()
+    finish = threading.Event()
+    original = database.list_manga
+
+    def blocked_render(*args, **kwargs):
+        started.set()
+        assert finish.wait(5), "a cached read waited for the running rebuild"
+        return original(*args, **kwargs)
+
+    with TestClient(cache_app) as client:
+        before = client.get("/api/manga?fresh=true")
+        database.upsert_chapters("running", [release("running", 2)])
+        monkeypatch.setattr(database, "list_manga", blocked_render)
+        try:
+            assert client.get("/api/manga?cached=true").content == before.content
+            assert started.wait(2)
+            # The first read started the rebuild; the next ones must not queue
+            # behind it.
+            for _ in range(2):
+                during = client.get("/api/manga?cached=true")
+                assert during.status_code == 200
+                assert during.content == before.content
+        finally:
+            finish.set()
+        fresh = client.get("/api/manga?fresh=true")
+        assert fresh.content != before.content
+
+
 def test_library_snapshot_keeps_revision_and_inputs_together(cache_app):
     database = cache_app.state.database
     add_series(database, "snapshot")

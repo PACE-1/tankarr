@@ -352,7 +352,17 @@ the series' Edit dialog:
 | All | Every available chapter, then new releases as they appear |
 | Future | Only chapters published after the series was added |
 | Existing | The chapters available today, without following new ones |
+| When completed | Nothing until the work is completed, then every available chapter |
 | None | Nothing automatically; you download by hand |
+
+**When completed** is for works you want to read only once they are finished.
+While the work is running or on hiatus the series stays out of Wanted and
+nothing is searched or downloaded; files you already have are left alone. When
+the reference catalogue (MangaBaka first) marks it as completed, the next
+monitor cycle changes the profile to **All**, adds the series to Wanted and
+sends one notification; the next Wanted search downloads it. A cancelled or abandoned work does not count as
+completed. A publication status you set by hand wins over the catalogue: with
+**Ongoing** or **Hiatus** set by hand, the series keeps waiting.
 
 For a finished work, following new chapters continues until the translation
 reaches the declared final chapter.

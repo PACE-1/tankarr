@@ -39,6 +39,11 @@ from tankarr.library_snapshot import (
     decode_chapter_summary,
     install_revision_triggers,
 )
+from tankarr.monitoring import (
+    FOLLOWED_MONITOR_MODES,
+    MONITOR_MODES,
+    ON_COMPLETION_MONITOR_MODE,
+)
 from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.redaction import redact_secrets
 from tankarr.series_category import known_category
@@ -1986,7 +1991,8 @@ class Database:
                     END,
                     monitored=CASE
                         WHEN ? IS NULL THEN manga.monitored
-                        WHEN excluded.monitor_mode IN ('all', 'future') THEN 1
+                        WHEN excluded.monitor_mode IN ('all', 'future', 'on_completion')
+                            THEN 1
                         ELSE 0
                     END,
                     auto_download=CASE
@@ -2020,7 +2026,7 @@ class Database:
                     manga.get("source_id"),
                     preferred_language,
                     monitor_mode or "none",
-                    int((monitor_mode or "none") in {"all", "future"}),
+                    int((monitor_mode or "none") in FOLLOWED_MONITOR_MODES),
                     int((monitor_mode or "none") in {"all", "future"}),
                     now,
                     now,
@@ -2561,7 +2567,9 @@ class Database:
             selected["monitor_initialized"] = 0
             selected["last_check_error"] = None
         if "monitor_mode" in selected:
-            selected["monitored"] = int(selected["monitor_mode"] in {"all", "future"})
+            selected["monitored"] = int(
+                selected["monitor_mode"] in FOLLOWED_MONITOR_MODES
+            )
             selected["auto_download"] = int(
                 selected["monitor_mode"] in {"all", "future"}
             )
@@ -2673,7 +2681,7 @@ class Database:
         }
         if monitor_mode is not None:
             updates["monitor_mode"] = monitor_mode
-            updates["monitored"] = int(monitor_mode in {"all", "future"})
+            updates["monitored"] = int(monitor_mode in FOLLOWED_MONITOR_MODES)
             updates["auto_download"] = int(monitor_mode in {"all", "future"})
         assignments = ", ".join(f"{key}=?" for key in updates)
         with self.connect() as connection:
@@ -4079,7 +4087,7 @@ class Database:
     ) -> dict[str, Any]:
         """Apply Sonarr-style series monitoring to all releases already known."""
 
-        if monitor_mode not in {"all", "future", "existing", "none"}:
+        if monitor_mode not in MONITOR_MODES:
             raise ValueError(f"Unsupported monitor mode: {monitor_mode}")
         monitor_existing = monitor_mode in {"all", "existing"}
         now = utc_now()
@@ -4092,7 +4100,7 @@ class Database:
                 """,
                 (
                     monitor_mode,
-                    int(monitor_mode in {"all", "future"}),
+                    int(monitor_mode in FOLLOWED_MONITOR_MODES),
                     int(monitor_mode in {"all", "future"}),
                     now,
                     manga_id,
@@ -4105,6 +4113,46 @@ class Database:
                 (int(monitor_existing), now, manga_id),
             )
         return self.get_manga(manga_id)
+
+    def manga_awaiting_completion(self) -> list[str]:
+        """Series that download nothing until the work is completed."""
+
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM manga WHERE monitor_mode=? ORDER BY id",
+                (ON_COMPLETION_MONITOR_MODE,),
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def start_completed_manga(self, manga_id: str) -> bool:
+        """Turn a series that waited for its ending into a wanted one.
+
+        True for the one caller that made the change, so it is announced once.
+        Its sources were not followed in the meantime: the next monitor cycle
+        and the next Wanted pass both look at it straight away.
+        """
+
+        now = utc_now()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE manga
+                SET monitor_mode='all', monitored=1, auto_download=1,
+                    last_checked_at=NULL, updated_at=?
+                WHERE id=? AND monitor_mode=?
+                """,
+                (now, manga_id, ON_COMPLETION_MONITOR_MODE),
+            )
+            if cursor.rowcount != 1:
+                return False
+            connection.execute(
+                "UPDATE chapter_release SET monitored=1, updated_at=? WHERE manga_id=?",
+                (now, manga_id),
+            )
+            connection.execute(
+                "DELETE FROM wanted_search_state WHERE manga_id=?", (manga_id,)
+            )
+        return True
 
     def list_monitored_manga(self) -> list[dict[str, Any]]:
         with self.connect() as connection:

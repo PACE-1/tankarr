@@ -28,6 +28,7 @@ from tankarr.chapter_map import canonical_label
 from tankarr.chapter_mapping import build_chapter_index
 from tankarr.cover_audit import cover_findings
 from tankarr.database import Database
+from tankarr.index_audit import index_findings
 from tankarr.metadata_audit import series_metadata_findings
 from tankarr.translation_strip_audit import (
     StripScanStore,
@@ -217,6 +218,9 @@ class SeriesAudit:
             )
             metadata_findings.extend(
                 cover_findings(self.database, manga_id).get(manga_id, [])
+            )
+            metadata_findings.extend(
+                index_findings(self.database, manga_id).get(manga_id, [])
             )
             catalogue_cleanup = {
                 "last_chapter": index.get("edition_chapter_limit"),

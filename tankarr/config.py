@@ -329,7 +329,9 @@ class Settings(BaseSettings):
     # A human has to decide: a new match review, or a slot every channel
     # has given up on.
     ntfy_on_decision_needed: bool = True
-    # More notification channels; the three ntfy_on_* switches gate them all.
+    # A series followed until its ending was marked completed.
+    ntfy_on_series_completed: bool = True
+    # More notification channels; the ntfy_on_* switches gate them all.
     webhook_url: str | None = None
     webhook_token: str | None = Field(default=None, repr=False)
     discord_webhook_url: str | None = Field(default=None, repr=False)
@@ -344,6 +346,12 @@ class Settings(BaseSettings):
     reader_auto_index: bool = False
     reader_index_workers: bool = False
     reader_confirm_ocr: bool = False
+    # Volumes the first scan cannot settle: read all their pages on this host.
+    reader_page_ocr: bool = True
+    # Second pass by a vision model on the local network. Pages go nowhere else.
+    reader_vision_url: str | None = None
+    reader_vision_model: str = "qwen3-vl:4b-instruct"
+    reader_confirm_vision: bool = False
     reader_kind: str = "auto"
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
     # is a continuous vertical strip.
@@ -547,6 +555,24 @@ class Settings(BaseSettings):
                 "credentials, path, query, or fragment"
             )
         return normalized
+
+    @field_validator("reader_vision_url")
+    @classmethod
+    def validate_reader_vision_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        from tankarr.settings_store import _validate_internal_service_url
+
+        normalized = value.strip().rstrip("/")
+        _validate_internal_service_url("TANKARR_READER_VISION_URL", normalized)
+        return normalized
+
+    @field_validator("reader_vision_model")
+    @classmethod
+    def validate_reader_vision_model(cls, value: str) -> str:
+        from tankarr.reader_vision import validate_model
+
+        return validate_model(value)
 
     @field_validator("sabnzbd_public_url")
     @classmethod

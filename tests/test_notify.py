@@ -322,13 +322,33 @@ async def test_the_event_switches_gate_every_channel():
             ntfy_on_download_failed=False,
             ntfy_on_chapter_imported=False,
             ntfy_on_decision_needed=False,
+            ntfy_on_series_completed=False,
         )
     )
     assert await notifier.job_failed("Example", "boom") is False
+    assert await notifier.series_completed({"title": "Example"}) is False
     assert (
         await notifier.chapter_imported({"title": "Example"}, {"chapter": "1"}) is False
     )
     assert await notifier.decision_needed("review", "detail") is False
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_completed_series_is_announced_with_its_identity():
+    from tankarr.notify import Notifier
+
+    route = respx.post("https://hooks.example.test/tankarr").mock(
+        return_value=httpx.Response(200)
+    )
+    notifier = Notifier(Settings(webhook_url="https://hooks.example.test/tankarr"))
+
+    assert await notifier.series_completed({"id": "manga-1", "title": "Example"})
+
+    payload = json.loads(route.calls.last.request.content)
+    assert payload["event"] == "series_completed"
+    assert payload["title"] == "Example is completed"
+    assert payload["data"] == {"manga_id": "manga-1", "manga_title": "Example"}
 
 
 @respx.mock

@@ -311,10 +311,10 @@ export function AddModal({
               className={`option-card ${mode === option.value ? "selected" : ""}`}
               aria-pressed={mode === option.value}
               onClick={() => setMode(option.value)}
-              title={option.description}
+              title={t(option.description)}
             >
-              <strong>{option.title}</strong>
-              <span>{option.description}</span>
+              <strong>{t(option.title)}</strong>
+              <span>{t(option.description)}</span>
             </button>
           ))}
         </div>
@@ -339,7 +339,7 @@ export function AddModal({
           <input
             type="checkbox"
             checked={searchNow}
-            disabled={mode === "future" || mode === "none"}
+            disabled={mode === "future" || mode === "on_completion" || mode === "none"}
             onChange={(event) => setSearchNow(event.target.checked)}
           />
           {t("Search for missing chapters as soon as the work is added")}

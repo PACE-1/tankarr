@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, type ReaderDiscoveryMatch } from "../api";
+import { ReaderVisionModel } from "../components/ReaderVisionModel";
 import { SuwayomiManager } from "../components/SuwayomiManager";
 import { Icon, LANGUAGES, MONITOR_OPTIONS, Spinner, StatusPill, useApp } from "../components";
 import { useUnsavedChangesGuard } from "../useUnsavedChangesGuard";
@@ -717,6 +718,13 @@ const SECTIONS: SectionDef[] = [
         kind: "boolean",
       },
       {
+        key: "reader_page_ocr",
+        label: msg("Read every page of unresolved volumes"),
+        hint: msg("When the contents page is not enough, read the printed text of the whole volume in the background and propose an index to confirm in the Reader. Uses one processor core. Waits while a page text worker is active."),
+        kind: "boolean",
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
+      },
+      {
         key: "reader_index_workers",
         label: msg("External chapter review workers"),
         hint: msg("Allow trusted workers to check uncertain volumes. Requires automatic indexing and a running worker. Confirm proposals in the Reader."),
@@ -725,9 +733,30 @@ const SECTIONS: SectionDef[] = [
       {
         key: "reader_confirm_ocr",
         label: msg("Publish confirmed OCR matches"),
-        hint: msg("With automatic indexing and trusted workers enabled, publish a single missing heading only when a full OCR pass confirms every chapter and page. AI results still require review."),
+        hint: msg("Publish an index without asking when the printed text of the whole volume confirms every chapter and page. Off keeps it as a proposal in the Reader. AI results still require review."),
         kind: "boolean",
-        visibleWhen: { key: "reader_index_workers", equals: "true" },
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
+      },
+      {
+        key: "reader_vision_url",
+        label: msg("Local vision model server"),
+        hint: msg("Address of an Ollama server on your network, for example http://192.0.2.10:11434. Pages of volumes waiting for a chapter index are sent only to this address."),
+        kind: "url",
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
+      },
+      {
+        key: "reader_vision_model",
+        label: msg("Vision model"),
+        hint: msg("Tested model: qwen3-vl:4b-instruct. Other vision models can work but are not tested."),
+        kind: "text",
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
+      },
+      {
+        key: "reader_confirm_vision",
+        label: msg("Publish indexes confirmed by the vision model"),
+        hint: msg("Only when the chapter numbers found on the pages are consecutive and agree with the printed contents list, a neighbouring volume or the known chapter list. Anything else stays in review."),
+        kind: "boolean",
+        visibleWhen: { key: "reader_auto_index", equals: "true" },
       },
       {
         key: "reader_display_mode",
@@ -933,7 +962,7 @@ const SECTIONS: SectionDef[] = [
   {
     title: msg("Notifications (events)"),
     group: "notifications",
-    description: msg("Notify after a verified import, a failed download, or a new decision that needs your review. Imports and decisions use normal priority; failures use high priority. Routine queue activity and searches stay quiet. These switches apply to every channel below; each channel's test sends immediately using the values shown, even before you save them."),
+    description: msg("Notify after a verified import, a failed download, a new decision that needs your review, or the completion of a series you were waiting for. Failures use high priority, the others normal priority. Routine queue activity and searches stay quiet. These switches apply to every channel below; each channel's test sends immediately using the values shown, even before you save them."),
     fields: [
       {
         key: "ntfy_on_chapter_imported",
@@ -951,6 +980,12 @@ const SECTIONS: SectionDef[] = [
         key: "ntfy_on_decision_needed",
         label: msg("On decision needed"),
         hint: msg("Notify once for each new match review and each Wanted item every channel has given up on (\"Not obtainable\"). Tankarr never deletes or ignores anything on its own."),
+        kind: "boolean",
+      },
+      {
+        key: "ntfy_on_series_completed",
+        label: msg("On series completed"),
+        hint: msg("Notify when the catalogue marks a series monitored as \"When completed\" as completed and Tankarr adds it to Wanted."),
         kind: "boolean",
       },
     ],
@@ -1804,6 +1839,12 @@ export default function SettingsPage() {
               </div>
             ) : null}
             {section.title === "Reader" ? <ChapterQueue /> : null}
+            {section.title === "Reader" && settings.reader_vision_url && values.reader_auto_index === "true" ? (
+              // The key reloads the status once a new address or model is saved.
+              <ReaderVisionModel
+                key={`${String(settings.reader_vision_url.value ?? "")}|${String(settings.reader_vision_model?.value ?? "")}`}
+              />
+            ) : null}
             {section.title === "Reader" ? (
               <div className="form-row setting-test-row reader-actions">
                 <button
@@ -2008,7 +2049,7 @@ function ChapterQueue() {
       {queue.review.length > 0 && <>
         <input type="search" aria-label={t("Search series")} placeholder={t("Search series")} value={query} onChange={e => setQuery(e.target.value)} />
         <ul>{matches.slice(0,limit).map(r => <li key={r.id}>
-          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.worker === "vision" ? " · AI" : r.worker === "ocr" || r.suggested ? " · OCR" : ""}{r.worker && !r.suggested ? " · " + t("No proposal") : ""}</a>
+          <a href={`#/reader/${encodeURIComponent(r.id)}`}>{r.series} · {t("Volume")} {r.volume}{r.worker === "vision" ? " · AI" : r.worker === "ocr" || r.worker === "text" || r.suggested ? " · OCR" : ""}{r.worker && !r.suggested ? " · " + t("No proposal") : ""}</a>
         </li>)}</ul>
         {matches.length > limit && <button className="btn btn-small" type="button" onClick={() => setLimit(n => n+25)}>{t("Show more")}</button>}
       </>}
