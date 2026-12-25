@@ -748,7 +748,8 @@ The built-in web reader opens the library's CBZ files directly, so it needs no
 second catalogue and no scan: a book can be read as soon as it is imported.
 Open a book from its row on the series page.
 
-The display mode is chosen in this order: the series' own setting in its Edit
+The display mode is chosen in this order: your own **View** for the series in
+the reader's toolbar, then the series' own setting in its Edit
 dialog, then **Default reading mode** in **Settings → Reader**, then the
 catalogue (a webtoon scrolls vertically, a manga is paged), then the page shape
 (tall strips scroll vertically). A series can set its own page direction.
@@ -763,7 +764,8 @@ between paged and vertical display for the current session and between
 **Fit page** and **Fit width**.
 
 Turning pages records nothing. **Save bookmark** in the reader records one
-resume point per series, the book and the page, and the series page then offers
+resume point per series and [user](configuration.md#users-and-roles), the book
+and the page, and the series page then offers
 **Continue from bookmark**. The **Bookmarks** page lists them all.
 
 **Maximum page width** in **Settings → Reader** (advanced, off by default)
