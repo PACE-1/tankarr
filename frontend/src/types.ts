@@ -113,6 +113,7 @@ export type CanonicalMetadata = {
   year: number | null;
   status: string | null;
   work_type: string | null;
+  boundary_map?: BoundaryMapReport | null;
   content_kind?: "manga" | "webtoon" | "comic" | "book" | "unknown";
   classification?: {
     kind: "manga" | "webtoon" | "comic" | "book" | "unknown";
@@ -1836,6 +1837,8 @@ export type SeriesBookGroup = ChapterNavigation & {
   // The form layer (series_form): an estimated range, the completion plan and its wording.
   estimated?: boolean; plan_state?: "book" | "assemble" | "partial" | "missing"; plan_text?: string; redundant_book?: boolean;
 };
+/** What each source answered when Tankarr last looked for the chapters of the books. */
+export type BoundaryMapReport = { policy: number | string | null; source: string | null; outcomes: Record<string, "found" | "hint" | "none" | "error" | "skipped">; checked_at: string };
 export type SeriesMapConfidence = { level: "exact" | "partial" | "estimated" | "none"; estimated_books: number; unknown_books?: number; sources: string[]; hint_sources: string[] };
 export type SeriesUnits = {
   completeness?: { indexed_chapters: number; indexed_chapters_on_disk: number; owned_books: number; expected_books: number | null; edition_files_complete: boolean; estimated_groups: number; manual_boundaries: boolean };

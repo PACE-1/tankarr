@@ -115,6 +115,31 @@ def test_refresh_deadline_follows_status_and_book_dates(
     assert due(database) is expected
 
 
+@pytest.mark.parametrize(("policy", "expected"), [(3, False), (None, True)])
+def test_a_book_map_lookup_without_an_answer_is_repeated_the_next_day(
+    tmp_path: Path, policy, expected
+):
+    database, _ = build(tmp_path, Catalogue([]))
+    database.save_series_metadata(
+        "manga-1",
+        fake_record(
+            status="ended",
+            boundary_map={"policy": policy, "checked_at": NOW.isoformat()},
+        ),
+        artwork_path=None,
+        artwork_sha256=None,
+        artwork_media_type=None,
+        source_status=[],
+    )
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE series_metadata SET last_enriched_at=?",
+            ((NOW - timedelta(hours=25)).isoformat(),),
+        )
+
+    assert due(database) is expected
+
+
 @pytest.mark.asyncio
 async def test_exact_id_record_is_read_again_without_a_forced_refresh(tmp_path: Path):
     def record(volumes: int) -> dict[str, Any]:

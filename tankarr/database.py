@@ -6749,8 +6749,8 @@ class Database:
     ) -> list[dict[str, Any]]:
         """Series never enriched, in error, or older than their deadline.
 
-        A work that ended keeps ``stale_before``; one that can still change
-        uses ``ongoing_before``. ``due_before`` applies to a series with a book
+        A work that ended keeps ``stale_before``; one that can still change, or
+        whose book-map lookup got no answer, uses ``ongoing_before``. ``due_before`` applies to a series with a book
         in its own language dated within ``due_dates``.
         """
 
@@ -6781,6 +6781,13 @@ class Database:
                    OR sm.last_enriched_at < CASE
                        WHEN json_extract(sm.data_json, '$.status')
                             IN ('ended', 'completed', 'abandoned', 'cancelled')
+                            -- A source did not answer the book-map lookup.
+                            AND NOT (
+                                json_extract(sm.data_json, '$.boundary_map.checked_at')
+                                    IS NOT NULL
+                                AND json_extract(sm.data_json, '$.boundary_map.policy')
+                                    IS NULL
+                            )
                        THEN ? ELSE ? END
                    OR (sm.last_enriched_at < ? AND EXISTS (
                        SELECT 1 FROM release_slot slot

@@ -24,6 +24,8 @@ The unit chosen when adding a series is saved before the first search runs, whic
 
 ## Series actions
 
+Tankarr looks up a missing map by itself; **Set book boundaries** opens the same editor at any time.
+
 - **Compile or import map** edits confirmed boundaries, with preview before saving. JSON is an array (or an object with `boundaries`) of `{ "volume": "1", "first_chapter": "1" }`. Identifiers are strings to preserve decimal numbering. Imported data remains a draft until reviewed and saved.
 - **Download chapters anyway** previews currently mapped, eligible chapter releases and asks for confirmation. It keeps volume format and normal language, numbering, source, monitoring, block and duplicate checks. The signed preview is revalidated against the current queue before creating jobs. Without a confirmed map, chapters stay as chapters and assembly waits.
 
