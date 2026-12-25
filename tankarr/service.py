@@ -4371,11 +4371,15 @@ class TankarrService:
         """Commit the removal and its cleanup scope without touching the library."""
         self.assert_mutations_allowed(db_only=True)
         request_id = uuid.uuid4().hex
-        folder = self.roots.folder_of_series(manga_id)
         deleted = await self._finish_import_thread(
             lambda: self.database.delete_manga_record(
                 manga_id,
-                deferred_scope=(request_id, str(folder)) if delete_files else None,
+                deferred_scope=(
+                    request_id,
+                    lambda manga: str(self.roots.folder_of_series(manga)),
+                )
+                if delete_files
+                else None,
             )
         )
         return {

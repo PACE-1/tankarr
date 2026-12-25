@@ -164,6 +164,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 - `enqueue_manga_deletion` does not take the lock, on purpose.
 - `organize_library` returns a blocked report instead of raising. That report then blocks later changes.
 - `_library_root` is the main library only. Code about one series uses `_series_root(manga)`, code about a path or a deletion receipt uses `_root_holding` or `_operation_root`, and a pass over the whole library uses `_library_roots` or `_series_folders`. The last one answers `None` for a folder that is not mounted: skip that series, its files are out of reach, not gone (`library_roots.py`).
+- `_series_root` reads the folder from the row, never from the `manga` dictionary a caller fetched earlier: the series may have moved since (`library_move.py`). Work it out under `_mutation_lock`. A running download blocks a move, so its folder cannot change under it.
 - Reader calls go through `self.reader` with the names from `_reader_key`, not through `self.komga` with a relative path (`rooted_reader.py`).
 - `_library_root` may create or adopt the marker file on first use.
 - Quality data is recorded after publication, outside the publication transaction.
