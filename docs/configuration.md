@@ -403,6 +403,13 @@ wrong key is slowed down like a wrong password.
 curl -H "X-Api-Key: $API_KEY" http://localhost:8787/api/system/health
 ```
 
+A tool that announces releases gets its own **release push key** instead. It
+opens one request, `POST /api/release/push`, and nothing else: it cannot read
+anything or change a setting. There is none until you create it under
+**Settings → Security**, where it can also be replaced or deleted. It is stored
+in `release-push-key` in the data directory (mode 0600). See
+[Release push](integrations.md#release-push).
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TANKARR_AUTH_REQUIRED_FOR_LOCAL` | `true` | `false` lets requests from private and loopback addresses in without a login, like "Disabled for local addresses" in the other *arr applications. Behind a reverse proxy set `TANKARR_AUTH_TRUSTED_PROXIES`, so the forwarded client address is used; forwarding headers from an address Tankarr does not trust never count as local. Settings → Security. |

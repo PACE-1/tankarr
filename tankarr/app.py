@@ -50,6 +50,7 @@ from tankarr.assemble import register_assemble_routes
 from tankarr.assembly_batch import BookAssemblyBatch, register_assembly_batch_routes
 from tankarr.audit_actions import register_audit_routes
 from tankarr.auth import (
+    RELEASE_PUSH_PATH,
     SESSION_COOKIE,
     AuthenticationManager,
     AuthenticationMiddleware,
@@ -171,6 +172,7 @@ from tankarr.readonly_libraries import (
     ReadOnlyLibraryError,
 )
 from tankarr.redaction import redact_secrets
+from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases
 from tankarr.release_sources import ReleaseSourceManager
 from tankarr.response_snapshots import ResponseSnapshots
@@ -1182,6 +1184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from tankarr.feed_sync import FeedSync
 
     feed_sync = FeedSync(database, monitor, torrents, prowlarr)
+    release_push = ReleasePush(feed_sync)
     from tankarr.failed_retry import FailedRetry
 
     failed_retry = FailedRetry(database, monitor)
@@ -2597,6 +2600,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         key = await run_api_blocking(authentication.regenerate_api_key)
         logger.info("API key regenerated from %s", client_address(request.scope))
         return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/auth/release-push-key")
+    async def read_release_push_key():
+        key = await run_api_blocking(authentication.release_push_key)
+        return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/auth/release-push-key")
+    async def create_release_push_key(request: Request):
+        key = await run_api_blocking(authentication.create_release_push_key)
+        logger.info("Release push key created from %s", client_address(request.scope))
+        return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.delete("/api/auth/release-push-key", status_code=204)
+    async def delete_release_push_key(request: Request):
+        await run_api_blocking(authentication.delete_release_push_key)
+        logger.info("Release push key deleted from %s", client_address(request.scope))
+
+    @app.post(RELEASE_PUSH_PATH)
+    async def push_release(release: PushedRelease):
+        """Judge a release that another tool announces, and take it if wanted."""
+
+        try:
+            return await release_push.push(release)
+        except (ReleasePushBusy, RecoveryBlocked) as exc:
+            raise HTTPException(503, str(exc), headers={"Retry-After": "60"}) from exc
 
     def reader_alignment_status() -> dict[str, Any]:
         kind = effective_reader_kind(settings)

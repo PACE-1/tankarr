@@ -106,7 +106,7 @@ class PendingReleases:
     ) -> bool:
         """Whether this release is not to be grabbed by the caller now."""
 
-        if self._dropped(manga_id, release):
+        if self.dropped(manga_id, release):
             return True
         waiting = self._rows(manga_id)
         due = self.due_at(release) <= datetime.now(UTC)
@@ -312,7 +312,7 @@ class PendingReleases:
             raise KeyError(pending_id)
         return _decode(row)
 
-    def _dropped(self, manga_id: str, release: dict[str, Any]) -> bool:
+    def dropped(self, manga_id: str, release: dict[str, Any]) -> bool:
         since = datetime.now(UTC) - timedelta(days=DROPPED_DAYS)
         with self.database.connect() as connection:
             return (

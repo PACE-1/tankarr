@@ -44,6 +44,7 @@ type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | 
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
 const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
+const ReleasePushKey = lazy(() => import("../components/ReleasePushKey"));
 
 /** The interface language is a browser preference, not a server setting: each
  * browser keeps its own choice and the page reloads so every module sees one
@@ -2040,6 +2041,7 @@ export default function SettingsPage() {
                     <Icon name="refresh" size={14} /> {t("Regenerate")}
                   </button>
                 </div>
+                <Suspense fallback={null}><ReleasePushKey /></Suspense>
               </div>
             ) : null}
             {section.notificationChannel ? (
