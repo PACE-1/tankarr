@@ -385,6 +385,26 @@ class Notifier:
             data={"manga_id": manga.get("id"), "manga_title": manga.get("title")},
         )
 
+    async def volume_released(self, manga: dict, volumes: list[str]) -> bool:
+        """Books of a monitored series went on sale and are Wanted now."""
+
+        if not self.settings.ntfy_on_volume_released:
+            return False
+        numbers = volumes[0] if len(volumes) == 1 else f"{volumes[0]}-{volumes[-1]}"
+        return await self.send(
+            f"{manga['title']} — Volume {numbers} is out",
+            f"On sale [{manga.get('preferred_language', '?')}]. "
+            "Tankarr added it to Wanted and starts looking for it.",
+            tags="books,calendar",
+            event="volume_released",
+            data={
+                "manga_id": manga.get("id"),
+                "manga_title": manga.get("title"),
+                "volumes": volumes,
+                "language": manga.get("preferred_language"),
+            },
+        )
+
     async def decision_needed(self, summary: str, detail: str) -> bool:
         """Something only the operator can settle: a review, or a slot that
         no channel will ever fill. Sent once per new item, never repeated."""

@@ -67,6 +67,7 @@ from tankarr.metadata.publications import (
     publication_metadata_key,
     publication_number,
 )
+from tankarr.notify import Notifier
 from tankarr.providers.base import Provider, ProviderHTTP
 from tankarr.published_works import (
     RECHECK_AFTER,
@@ -84,12 +85,14 @@ from tankarr.readonly_libraries import (
 )
 from tankarr.release_slots import (
     list_slots,
+    newly_released,
     refresh_volume_releases,
     sync_slots,
     today_utc,
     volume_releases,
 )
 from tankarr.series_summary import automatic_updates_paused
+from tankarr.series_units import load_series_units
 
 logger = logging.getLogger(__name__)
 
@@ -867,6 +870,7 @@ class MetadataService:
         *,
         library_publisher: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
         origin_refresher: Callable[[str], Awaitable[dict[str, Any]]] | None = None,
+        notifier: Notifier | None = None,
         canonical_title_publisher: (
             Callable[[str, str | None], Awaitable[dict[str, Any]]] | None
         ) = None,
@@ -877,6 +881,7 @@ class MetadataService:
         self.komga = komga
         self.library_publisher = library_publisher
         self.origin_refresher = origin_refresher
+        self.notifier = notifier
         self.canonical_title_publisher = canonical_title_publisher
         self.providers = providers
         self.sources = sources
@@ -1132,7 +1137,8 @@ class MetadataService:
                 checked += 1
             self.current_manga_id = None
             await self.refresh_upcoming_works()
-            refresh_volume_releases(self.database)
+            for manga_id, numbers in refresh_volume_releases(self.database).items():
+                await self._announce_released(manga_id, numbers)
             result = {
                 "enabled": True,
                 "force": force,
@@ -1147,6 +1153,25 @@ class MetadataService:
                 self.last_cycle_error = errors[0]["error"] if errors else None
                 self.last_cycle_result = result
             return result
+
+    async def _announce_released(self, manga_id: str, numbers: list[str]) -> None:
+        """One notification for the books that went on sale and are Wanted now."""
+
+        if self.notifier is None or not self.notifier.configured or not numbers:
+            return
+        manga = self.database.get_manga(manga_id, include_logical_counts=False)
+        if automatic_updates_paused(manga):
+            return
+        units = await asyncio.to_thread(load_series_units, self.database, manga_id)
+        wanted = [
+            book["volume"]
+            for book in units["books"]
+            if book["volume"] in numbers
+            and book["status"] == "missing"
+            and book["monitored"]
+        ]
+        if wanted:
+            await self.notifier.volume_released(manga, wanted)
 
     async def preview_chapter_completeness(
         self,
@@ -2191,6 +2216,13 @@ class MetadataService:
             artwork_sha256=artwork.get("sha256") if artwork else None,
             artwork_media_type=artwork.get("media_type") if artwork else None,
             source_status=source_status,
+        )
+        await self._announce_released(
+            manga_id,
+            newly_released(
+                ((previous or {}).get("data") or {}).get("volume_releases"),
+                canonical["volume_releases"],
+            ),
         )
         volumes = await self._enrich_volumes(manga, canonical, force=force)
         if self.library_publisher is not None:

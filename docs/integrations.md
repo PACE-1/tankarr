@@ -518,7 +518,7 @@ notification** button:
 
 | Panel | Fields | Variables |
 | --- | --- | --- |
-| **Events** | On chapter imported, On download failed, On decision needed, On series completed | `TANKARR_NTFY_ON_CHAPTER_IMPORTED`, `TANKARR_NTFY_ON_DOWNLOAD_FAILED`, `TANKARR_NTFY_ON_DECISION_NEEDED`, `TANKARR_NTFY_ON_SERIES_COMPLETED` |
+| **Events** | On chapter imported, On download failed, On decision needed, On series completed, On volume released | `TANKARR_NTFY_ON_CHAPTER_IMPORTED`, `TANKARR_NTFY_ON_DOWNLOAD_FAILED`, `TANKARR_NTFY_ON_DECISION_NEEDED`, `TANKARR_NTFY_ON_SERIES_COMPLETED`, `TANKARR_NTFY_ON_VOLUME_RELEASED` |
 | **ntfy** | ntfy URL, Topic | `TANKARR_NTFY_URL`, `TANKARR_NTFY_TOPIC` |
 | **Webhook** | URL, Bearer token | `TANKARR_WEBHOOK_URL`, `TANKARR_WEBHOOK_TOKEN` |
 | **Discord** | Webhook URL | `TANKARR_DISCORD_WEBHOOK_URL` |

@@ -185,6 +185,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "ntfy_on_download_failed": SettingSpec("bool"),
     "ntfy_on_decision_needed": SettingSpec("bool"),
     "ntfy_on_series_completed": SettingSpec("bool"),
+    "ntfy_on_volume_released": SettingSpec("bool"),
     "webhook_url": SettingSpec("optional_str", max_length=500),
     "webhook_token": SettingSpec("optional_str", secret=True, max_length=500),
     "discord_webhook_url": SettingSpec("optional_str", secret=True, max_length=500),

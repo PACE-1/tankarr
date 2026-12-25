@@ -733,6 +733,11 @@ export default function SeriesPage({ id }: { id: string }) {
                 {renderDescription(displayDescription)}
               </div>
             ) : null}
+            {manga.metadata_last_enriched_at ? (
+              <div className="muted small">
+                {t("Catalogues last checked {date}", { date: formatDate(manga.metadata_last_enriched_at) })}
+              </div>
+            ) : null}
             {metadataIssues.map((source) => (
               <div
                 key={source.name}

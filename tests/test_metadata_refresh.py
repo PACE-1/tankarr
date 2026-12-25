@@ -264,3 +264,54 @@ async def test_new_volume_gets_its_cover_and_known_ones_are_not_downloaded_again
         item["volume_key"]: bool(item["artwork_sha256"])
         for item in database.list_volume_metadata("manga-1")
     } == {"1": True, "2": True}
+
+
+class Notices:
+    configured = True
+
+    def __init__(self) -> None:
+        self.sent: list[list[str]] = []
+
+    async def volume_released(self, manga: dict, volumes: list[str]) -> bool:
+        self.sent.append(volumes)
+        return True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("all", [["2"]]), ("future", [["2"]]), ("none", [])]
+)
+async def test_a_released_volume_is_announced_once_when_wanted(
+    tmp_path: Path, monkeypatch, mode, expected
+):
+    today = NOW.date()
+    monkeypatch.setattr("tankarr.release_slots.today_utc", lambda: today)
+    monkeypatch.setattr("tankarr.metadata.service.today_utc", lambda: today)
+    source = Catalogue(
+        [fake_record(catalogue_scope="work", status="ongoing", volume_count=5)]
+    )
+    database, service = build(tmp_path, source)
+    database.update_manga(
+        "manga-1", {"series_unit_override": "volumes", "monitor_mode": mode}
+    )
+    notices = Notices()
+    service.notifier = notices  # type: ignore[assignment]
+    works = [work("1", "2026-01-01"), work("2", "2026-12-26")]
+    replace_works(database, "manga-1", "1", works)
+    try:
+        # The first look at a series reports none of the books already out.
+        await service.enrich_series("manga-1")
+        await service.run_cycle()
+        assert notices.sent == []
+
+        today = (NOW + timedelta(days=1)).date()
+        await service.run_cycle()
+        await service.run_cycle()
+        assert notices.sent == expected
+
+        # A book the catalogue lists only once it is out is news as well.
+        replace_works(database, "manga-1", "1", [*works, work("3", "2026-12-26")])
+        await service.enrich_series("manga-1")
+        assert notices.sent == [*expected, *([["3"]] if expected else [])]
+    finally:
+        await service.stop()

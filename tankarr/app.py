@@ -643,6 +643,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         origin_refresher=service.refresh_metadata,
         canonical_title_publisher=service.apply_metadata_title,
         boundary_fetcher=BookBoundaryFetcher(settings),
+        notifier=service.notifier,
     )
     catalogue_metadata = next(
         source
