@@ -452,3 +452,27 @@ def test_a_restart_during_a_download_loses_and_repeats_nothing(tmp_path: Path):
         chain.wait_until_wanted()
         assert chain.network.grabs == [release]
         assert len(chain.downloads()) == 1
+
+
+def test_interactive_search_says_why_each_release_was_rejected(tmp_path: Path):
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    dead = f"{TITLE} Volume 1 (2021) (Digital)"
+    other = f"{TITLE} v02 (2021) (Digital)"
+    with chain.running():
+        chain.add()
+        chain.wait_until_wanted(("1", None), ("2", None))
+        chain.wait("a search without results", lambda: chain.network.queries)
+        # Nothing the scheduler could take, so its loop cannot interfere.
+        for name in (dead, other):
+            chain.network.release(name, seeders=0)
+        slot = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search", json={"volume": "1"}
+        ).json()["torrent"]["results"]
+        series = chain.get(f"/api/manga/{chain.manga_id}/torrent-search")["results"]
+
+    def reasons(results) -> dict[str, list[str]]:
+        assert not any(item["decision"]["accepted"] for item in results)
+        return {item["title"]: item["decision"]["reasons"] for item in results}
+
+    assert reasons(slot)[dead] == ["no seeders"]
+    assert reasons(series)[dead] == reasons(series)[other] == ["no seeders"]
