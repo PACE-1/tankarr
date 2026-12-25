@@ -344,6 +344,11 @@ async def hunt_volumes(
     _prune_conflicting_stored_offers(torrents, manga, publisher)
     grabbed: list[dict[str, Any]] = []
     errors: list[str] = []
+    profile = (
+        torrents.database.profile_for(manga)
+        if manga.get("quality_profile_id")
+        else None
+    )
     wanted = sorted(set(missing_volumes))
     if not wanted:
         return {"grabbed": [], "errors": [], "searched_volumes": []}
@@ -363,7 +368,9 @@ async def hunt_volumes(
                 sources=(DIRECT_PROVIDER,),
             )
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
-            for release in automatic_candidates(result.get("results") or [], settings):
+            for release in automatic_candidates(
+                result.get("results") or [], settings, profile
+            ):
                 pooled.setdefault(str(release.get("id")), release)
         except Exception as exc:  # noqa: BLE001 - the indexers may still offer books
             errors.append(f"Internet Archive: {type(exc).__name__}: {exc}"[:200])
@@ -390,7 +397,9 @@ async def hunt_volumes(
             # Not one result for the bare title: no numbered form of it can
             # find more. ``received`` is absent when the source cannot say.
             numbered = False
-        for release in automatic_candidates(result.get("results") or [], settings):
+        for release in automatic_candidates(
+            result.get("results") or [], settings, profile
+        ):
             pooled.setdefault(str(release.get("id")), release)
         planned = plan_releases(
             list(pooled.values()),
@@ -454,7 +463,9 @@ async def hunt_volumes(
             errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
             continue
         errors.extend(str(error)[:200] for error in result.get("errors") or [])
-        for release in automatic_candidates(result.get("results") or [], settings):
+        for release in automatic_candidates(
+            result.get("results") or [], settings, profile
+        ):
             pooled.setdefault(str(release.get("id")), release)
             kind = classify_release(
                 title=str(release.get("title") or ""),
