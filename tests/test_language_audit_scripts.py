@@ -659,3 +659,134 @@ def test_repeated_credit_does_not_count_as_a_second_page(tmp_path, monkeypatch):
     assert evidence["widened_sample"]["confirmed_pages"] == 0
     assert evidence["widened_sample"]["dialogue_pages"] == 1
     assert decision["verdict"] == "review"
+
+
+FRENCH_PAGES = [
+    "Mais vous ne savez pas qui est dans la maison ? On me dit que les autres "
+    "sont avec elle. Oh non, a plus tard !",
+    "Je suis perdu, et mon ami est encore dans la foret. Il faut partir avec eux "
+    "avant la nuit, on a peu de temps.",
+    "Vous avez une idee ? Oui, mais elle est tres mauvaise. On y va, no ?",
+]
+# Shape of real English OCR of a Japanese chapter: short and long nonsense with
+# a few accidental English words, and no word of another language.
+JAPANESE_NOISE = [
+    "Ae SRB is ta BEOR on KASS no eas RLT me TERS of WEAK do BOTY",
+    "ENS at SHOR we i RAT as TOMS go FERS it LAE by NURS up a OBS",
+    "TASH he KER so BAS my DONT TERY or LUD us i VAS an ROTS in EEL",
+]
+
+
+def _audit_with(tmp_path, monkeypatch, texts, guesses, *, pages=3):
+    """Audit pages whose OCR text and (script, confidence) guess are given."""
+
+    read = iter(texts)
+    guessed = iter(guesses)
+
+    def run(command, **_kwargs):
+        if "osd" in command:
+            script, confidence = next(guessed)
+            out = f"Script: {script}\nScript confidence: {confidence}\n"
+        else:
+            out = next(read)
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    monkeypatch.setattr(language_audit.shutil, "which", lambda _name: "tesseract")
+    monkeypatch.setattr(language_audit.subprocess, "run", run)
+    audit = language_audit.audit_english_pages(
+        _pages(tmp_path, pages), detect_scripts=True
+    )
+    decision = language_audit.automatic_english_decision(
+        audit, declared_language="en", expected_language="en", names=["Example"]
+    )
+    return {**audit, "automatic_decision": decision}
+
+
+def _pack_verdict(audit):
+    """The verdict after a pack that is otherwise English vouches for its files."""
+
+    english = {"automatic_decision": {"verdict": "confirmed", "basis": "ocr"}}
+    audits = language_audit.accept_declared_english_release(
+        language_audit.corroborate_release_language([audit, *[english] * 9])
+    )
+    return audits[0]["automatic_decision"]["verdict"]
+
+
+def test_french_pages_with_short_english_words_are_not_english(tmp_path, monkeypatch):
+    # The word counts alone call these pages English.
+    assert language_audit.classify_english_text(FRENCH_PAGES)["verdict"] == "confirmed"
+
+    audit = _audit_with(tmp_path, monkeypatch, FRENCH_PAGES, [("Latin", 6.0)] * 3)
+
+    assert audit["other_language"] == "French"
+    assert audit["automatic_decision"]["verdict"] == "review"
+    assert audit["automatic_decision"]["basis"] == "other_language"
+    assert _pack_verdict(audit) == "review"
+
+
+def test_french_dialogue_found_only_on_extra_pages_is_not_english(
+    tmp_path, monkeypatch
+):
+    audit = _audit_with(
+        tmp_path,
+        monkeypatch,
+        ["", "", "", *FRENCH_PAGES, ""],
+        [("Latin", 1.0)] * 3,
+        pages=40,
+    )
+
+    assert audit["other_language"] == "French"
+    assert _pack_verdict(audit) == "review"
+
+
+def test_english_dialogue_with_french_phrases_stays_english(tmp_path, monkeypatch):
+    texts = [f"{ENGLISH} Mais oui, elle est avec vous.", ENGLISH_2, ENGLISH_3]
+
+    audit = _audit_with(tmp_path, monkeypatch, texts, [("Latin", 3.0)] * 3)
+
+    assert "other_language" not in audit
+    assert audit["automatic_decision"]["verdict"] == "confirmed"
+
+
+def test_japanese_guessed_on_every_page_outweighs_accidental_english_words(
+    tmp_path, monkeypatch
+):
+    assert (
+        language_audit.classify_english_text(JAPANESE_NOISE)["verdict"] == "confirmed"
+    )
+    guesses = [("Japanese", 3.47), ("Japanese", 1.18), ("Japanese", 1.38)]
+
+    audit = _audit_with(tmp_path, monkeypatch, JAPANESE_NOISE, guesses)
+
+    assert audit["automatic_decision"]["verdict"] == "review"
+    assert audit["automatic_decision"]["basis"] == "script_uncertain"
+    assert _pack_verdict(audit) == "review"
+
+
+@pytest.mark.parametrize(
+    "guesses",
+    [
+        # Guesses about the artwork of official English books disagree...
+        [("Cyrillic", 3.21), ("Cyrillic", 1.82), ("Japanese", 1.0)],
+        # ...or have next to no confidence on some page.
+        [("Cyrillic", 0.42), ("Cyrillic", 1.43), ("Cyrillic", 1.33)],
+    ],
+)
+def test_uneven_script_guesses_do_not_question_the_text(tmp_path, monkeypatch, guesses):
+    audit = _audit_with(tmp_path, monkeypatch, JAPANESE_NOISE, guesses)
+
+    assert audit["automatic_decision"]["verdict"] == "confirmed"
+
+
+def test_english_on_extra_pages_outweighs_a_script_on_every_first_page(
+    tmp_path, monkeypatch
+):
+    audit = _audit_with(
+        tmp_path,
+        monkeypatch,
+        [*JAPANESE_NOISE, ENGLISH, ENGLISH_2, ENGLISH_3, ""],
+        [("Japanese", 1.5)] * 3,
+        pages=40,
+    )
+
+    assert audit["automatic_decision"]["verdict"] == "confirmed"

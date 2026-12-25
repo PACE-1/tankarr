@@ -342,6 +342,15 @@ CREATE TABLE IF NOT EXISTS source_circuit (
     failure_code TEXT NOT NULL DEFAULT ''
 );
 
+-- What the indexers' feed listed, by a hash of each item's own id. A page
+-- without one known row means that releases were missed in between.
+CREATE TABLE IF NOT EXISTS seen_release (
+    indexer_id INTEGER NOT NULL,
+    release_key TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (indexer_id, release_key)
+) WITHOUT ROWID;
+
 -- Suwayomi numeric ids Tankarr looked at recently. Search stubs often keep
 -- last_fetched_at at 0, so the age window cannot see them in Suwayomi's
 -- own columns. Rows older than the window are deleted when the keep-set
@@ -9248,6 +9257,74 @@ class Database:
                 range(first, last + 1)
             )
         return result
+
+    def pending_chapters(self, manga_id: str) -> set[str]:
+        """Chapters an indexer download is bringing in right now."""
+
+        from tankarr.chapter_mapping import canonical_number
+
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT chapter_hint FROM torrent_download WHERE manga_id=? "
+                "AND status IN ('adding','queued','downloading','checking','completed','importing') "
+                "AND chapter_hint IS NOT NULL AND chapter_hint <> ''",
+                (manga_id,),
+            ).fetchall()
+        return {
+            number
+            for row in rows
+            if (number := canonical_number(row["chapter_hint"])) is not None
+        }
+
+    def feed_indexers(self) -> set[int]:
+        """The indexers whose feed was read before."""
+
+        with self.connect() as connection:
+            return {
+                int(row["indexer_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT indexer_id FROM seen_release"
+                )
+            }
+
+    def known_feed_keys(self, keys: dict[int, list[str]]) -> set[tuple[int, str]]:
+        """Which of these feed items an earlier read has seen."""
+
+        known: set[tuple[int, str]] = set()
+        with self.connect() as connection:
+            for indexer_id, values in keys.items():
+                for start in range(0, len(values), 500):
+                    chunk = values[start : start + 500]
+                    known.update(
+                        (indexer_id, str(row["release_key"]))
+                        for row in connection.execute(
+                            "SELECT release_key FROM seen_release WHERE indexer_id=? "
+                            f"AND release_key IN ({','.join('?' * len(chunk))})",
+                            (indexer_id, *chunk),
+                        )
+                    )
+        return known
+
+    def record_feed_releases(self, keys: dict[int, list[str]]) -> None:
+        """Remember a read of the feed, and forget what was last listed long ago."""
+
+        now = datetime.now(UTC)
+        with self.connect() as connection:
+            for indexer_id, values in keys.items():
+                if not values:
+                    continue
+                connection.executemany(
+                    "INSERT INTO seen_release (indexer_id, release_key, seen_at) "
+                    "VALUES (?, ?, ?) ON CONFLICT(indexer_id, release_key) "
+                    "DO UPDATE SET seen_at=excluded.seen_at",
+                    [(indexer_id, value, now.isoformat()) for value in values],
+                )
+                # Only where a newer read exists: an indexer that was away
+                # for months must still show the gap when it returns.
+                connection.execute(
+                    "DELETE FROM seen_release WHERE indexer_id=? AND seen_at < ?",
+                    (indexer_id, (now - timedelta(days=30)).isoformat()),
+                )
 
     def list_indexer_volumes(self, manga_id: str) -> set[int]:
         with self.connect() as connection:

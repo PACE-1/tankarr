@@ -296,6 +296,10 @@ class Settings(BaseSettings):
     # Series looked at per Wanted pass, most overdue first; the rest wait for
     # the next pass. Finished works back off between passes (search_cadence).
     wanted_search_budget: int = Field(default=25, ge=1, le=500)
+    # Reads the indexers' newest releases and grabs the wanted ones. Off by
+    # default: it is a new way to start downloads on its own.
+    feed_sync_enabled: bool = False
+    feed_sync_interval_seconds: float = Field(default=900.0, ge=900.0, le=21600.0)
     auth_method: str = "forms"
     auth_username: str | None = None
     auth_password: str | None = Field(default=None, repr=False)
