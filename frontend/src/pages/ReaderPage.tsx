@@ -220,6 +220,16 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [book, displayMode, goToPage, move]);
 
+  // Only for a user who sends progress to AniList. A short stay on the last
+  // page, so that dragging the slider past it does not count as reading.
+  const lastPage = book !== null && book.release_id === id && page === book.page_count - 1 && seekPage === null;
+  const sendsProgress = Boolean(book?.anilist_progress);
+  useEffect(() => {
+    if (!lastPage || !sendsProgress) return;
+    const timer = window.setTimeout(() => { void api.finishedReaderBook(id).catch(() => undefined); }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [id, lastPage, sendsProgress]);
+
   const toggleBookmark = async () => {
     if (!book || savingBookmark) return;
     setSavingBookmark(true);
@@ -327,6 +337,9 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
               ? t("Bookmark saved · {book} · page {page}", { book: book.book_title, page: book.bookmark_page_index + 1 })
               : t("No bookmark in this book")}
           </span>
+          {book.anilist_progress === "stopped" ? (
+            <a className="warn-text small" href="#/bookmarks">{t("AniList progress has stopped. Connect again.")}</a>
+          ) : null}
           <span className="reader-counter">{sliderPage + 1} / {book.page_count}</span>
         </div>
       </header>

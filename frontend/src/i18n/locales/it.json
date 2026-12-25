@@ -2320,5 +2320,48 @@
   "Automatic, by kind of series": "Automatica, in base al tipo di serie",
   "{name} (not available)": "{name} (non disponibile)",
   "Folder: {name}": "Cartella: {name}",
-  "Folder {name} is not available": "La cartella {name} non è disponibile"
+  "Folder {name} is not available": "La cartella {name} non è disponibile",
+  "AniList progress": "Progressi su AniList",
+  "No AniList ID is stored for this series": "Per questa serie non è salvato alcun ID AniList",
+  "AniList does not list this title as a manga": "AniList non elenca questo titolo come manga",
+  "Not on your AniList list": "Non è nella tua lista AniList",
+  "Private entry on AniList": "Voce privata su AniList",
+  "Already finished on AniList": "Già completato su AniList",
+  "AniList counts fewer chapters or volumes": "AniList conta meno capitoli o volumi",
+  "AniList is already as far or further": "AniList è già allo stesso punto o più avanti",
+  "On": "Attivo",
+  "Off": "Disattivo",
+  "Sends the chapters and volumes you finish here to your own AniList list. Only titles already on your list are changed, and progress never goes down. Private and finished titles are left alone. AniList may show the updates in your activity.": "Invia alla tua lista AniList i capitoli e i volumi che finisci qui. Vengono modificati solo i titoli già presenti nella tua lista e i progressi non diminuiscono mai. I titoli privati e completati non vengono toccati. AniList può mostrare gli aggiornamenti nella tua attività.",
+  "Connected as {name}": "Connesso come {name}",
+  "AniList no longer accepts this connection, so nothing is sent. Connect again to go on.": "AniList non accetta più questa connessione, quindi non viene inviato nulla. Connettiti di nuovo per continuare.",
+  "Get a code from AniList": "Ottieni un codice da AniList",
+  "Paste the code here": "Incolla qui il codice",
+  "Connect": "Connetti",
+  "Disconnect": "Disconnetti",
+  "Last update sent {date}.": "Ultimo aggiornamento inviato {date}.",
+  "Nothing has been sent yet.": "Non è ancora stato inviato nulla.",
+  "{count} titles wait to be sent.": {
+    "one": "{count} titolo in attesa di invio.",
+    "other": "{count} titoli in attesa di invio."
+  },
+  "{count} titles could not be sent; the next book you finish tries again.": {
+    "one": "{count} titolo non inviato; il prossimo libro che finisci riprova.",
+    "other": "{count} titoli non inviati; il prossimo libro che finisci riprova."
+  },
+  "Starting now would change this on AniList:": "Avviando ora, su AniList cambierebbe questo:",
+  "Starting now would change nothing on AniList. Books you finish from now on are sent.": "Avviando ora, su AniList non cambierebbe nulla. Verranno inviati i libri che finisci da adesso in poi.",
+  "chapter {before} → {after}": "capitolo {before} → {after}",
+  "volume {before} → {after}": "volume {before} → {after}",
+  "{count} titles stay as they are": {
+    "one": "{count} titolo resta com'è",
+    "other": "{count} titoli restano come sono"
+  },
+  "Start sending": "Avvia l'invio",
+  "Show what would change": "Mostra cosa cambierebbe",
+  "Disconnecting deletes the access Tankarr stores. To withdraw the permission itself, also remove the application in your AniList settings.": "La disconnessione elimina l'accesso salvato da Tankarr. Per revocare anche l'autorizzazione, rimuovi l'applicazione nelle impostazioni di AniList.",
+  "AniList progress has stopped. Connect again.": "L'invio dei progressi ad AniList si è interrotto. Connettiti di nuovo.",
+  "Optional. Lets every user send what they finish reading to their own AniList list. Create an application in the AniList developer settings with the redirect URL https://anilist.co/api/v2/oauth/pin and enter its values here. Each user then connects on the Bookmarks page; nothing is sent before that.": "Facoltativo. Permette a ogni utente di inviare alla propria lista AniList ciò che finisce di leggere. Crea un'applicazione nelle impostazioni sviluppatore di AniList con l'URL di reindirizzamento https://anilist.co/api/v2/oauth/pin e inserisci qui i suoi valori. Ogni utente si connette poi nella pagina Segnalibri; prima di allora non viene inviato nulla.",
+  "AniList client ID": "ID client AniList",
+  "AniList client secret": "Segreto client AniList",
+  "Leave empty to turn this off for everybody.": "Lascia vuoto per disattivarlo per tutti."
 }

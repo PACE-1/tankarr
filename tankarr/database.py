@@ -20,6 +20,7 @@ from typing import Any
 
 from tankarr import __version__, source_health
 from tankarr.access import OWNER_ID
+from tankarr.anilist_progress import ANILIST_TABLES
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
 from tankarr.chapter_map import (
@@ -1218,7 +1219,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1404,6 +1405,7 @@ class Database:
             connection.executescript(SLOT_EVENT_TABLE)
             connection.executescript(QUALITY_PROFILE_TABLE)
             connection.executescript(USER_TABLES)
+            connection.executescript(ANILIST_TABLES)
             self._migrate_personal_tables(connection)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(

@@ -271,3 +271,34 @@ it("saves how this user reads the series and shows the book that way", async () 
   // The page stays where it was.
   expect(screen.getByAltText("Page 2 of 3")).toBeTruthy();
 });
+
+it("reports a finished book only for a reader who sends progress, after a stay on the last page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const book = {
+      release_id: "book-1", manga_id: "series-1", series_title: "Example", book_title: "Volume 1",
+      display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 2, page_index: 0,
+      bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+    } as ReaderBook;
+    const finished = vi.spyOn(api, "finishedReaderBook").mockResolvedValue(undefined);
+    const read = vi.spyOn(api, "readerBook").mockResolvedValue(book);
+    render(<ReaderPage id="book-1" initialPage={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(finished).not.toHaveBeenCalled();
+    cleanup();
+
+    read.mockResolvedValue({ ...book, anilist_progress: "on" });
+    render(<ReaderPage id="book-1" initialPage={null} />);
+    const next = await screen.findByRole("button", { name: "Next page" });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(finished).not.toHaveBeenCalled();
+    fireEvent.click(next);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(finished).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(finished).toHaveBeenCalledExactlyOnceWith("book-1");
+  } finally {
+    vi.useRealTimers();
+  }
+});

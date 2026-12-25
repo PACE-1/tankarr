@@ -31,6 +31,7 @@ Every setting also has a `TANKARR_*` environment variable. The
 | [Prometheus](#monitoring-prometheus) | Metrics scraping | API key |
 | [Metadata catalogues](#metadata-catalogues) | Identifying works: titles, creators, covers, counts | Metadata |
 | [Import lists](#import-lists) | Adding the works of an AniList reading list | Metadata |
+| [AniList progress](#reading-progress-to-anilist) | Sending finished chapters and volumes to each user's own AniList list | Metadata |
 | [AI provider](#translation-fallback) | Optional machine translation of missing books and chapters | Translation |
 
 ## Suwayomi
@@ -716,6 +717,46 @@ on **Sync now**, which also appears as **Import lists** under
 - `POST /api/import-lists/anilist/retry` queues skipped entries for the next
   sync: all of them, or only `{"external_ids": ["105778"]}`.
 
+## Reading progress to AniList
+
+Every user can send what they finish in the built-in reader to their own
+AniList manga list. It is off by default and goes one way: Tankarr reads the
+entry only to compare it, and nothing from AniList changes the library.
+
+**Set-up, once, by an administrator.** Create an application in the
+[AniList developer settings](https://anilist.co/settings/developer) with the
+redirect URL `https://anilist.co/api/v2/oauth/pin`. Enter its client ID and
+secret in **Settings → Metadata**, panel **AniList progress**.
+
+**Each user**, on the **Bookmarks** page under **AniList progress**:
+
+1. Open AniList, allow the application, and paste the code it shows.
+2. Press **Show what would change**. For the first sync the books before each
+   bookmark count as read. Nothing is sent yet.
+3. Press **Start sending**.
+
+What is sent:
+
+- A book counts as finished after two seconds on its last page. A chapter
+  raises the chapter progress and a volume the volume progress. Books without
+  a whole number are not sent; a split chapter (12.1, 12.2) is sent when its
+  last part is finished and a later chapter is known.
+- Updates go out about five minutes later, so several books in a row are one
+  update. AniList may show them in the user's activity.
+- Series are matched by the AniList ID stored for them, never by title.
+- Progress is only raised. The list status stays as it is: Tankarr completes
+  or reopens nothing. Titles that are not on the list, private entries and
+  completed titles are left alone, and so is a number above AniList's total.
+- After a failure Tankarr tries up to ten times, with growing pauses. After
+  that the next finished book of the series tries again.
+
+AniList gives access for a year and has no way to renew it. When it ends, or
+when the user withdraws it, sending stops and the Bookmarks page and the reader
+ask to connect again. **Disconnect** deletes the stored access; the permission
+itself is withdrawn in the user's AniList settings. The access tokens are in
+`anilist-tokens.json` in the data directory, readable by Tankarr's user only.
+They are not part of a backup, so after a restore each user connects again.
+
 ## Discovery
 
 Turn it on under **Settings → Metadata**, panel **Discovery**
@@ -771,7 +812,7 @@ services. Unless noted, its requests identify themselves with the user agent
 | --- | --- | --- |
 | MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, published editions, metadata refreshes; discovery, when enabled |
 | MangaUpdates | `api.mangaupdates.com` | Metadata refreshes, by catalogue ID |
-| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set; discovery, when enabled |
+| AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set; discovery, when enabled; reading progress, for users who turned it on (connecting an account also asks `anilist.co`) |
 | VIZ | `www.viz.com` | Metadata refreshes of series linked to VIZ: the public chapter page, read with a browser's user agent. Off with `TANKARR_VIZ_ENABLED=false` |
 | Kitsu | `kitsu.io` | Metadata refreshes, by catalogue ID |
 | Jikan (MyAnimeList data) | `api.jikan.moe` | Metadata refreshes, by catalogue ID |

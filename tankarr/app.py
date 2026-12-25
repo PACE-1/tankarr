@@ -43,6 +43,7 @@ from tankarr.access import (
     CurrentUser,
     scope_principal,
 )
+from tankarr.anilist_progress import register_anilist_progress_routes
 from tankarr.artwork_thumbnails import (
     ARTWORK_THUMBNAIL_VERSION,
     SUPPORTED_ARTWORK_THUMBNAIL_WIDTHS,
@@ -2431,6 +2432,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         import_list_loop(), name="tankarr-import-lists"
                     ),
                     asyncio.create_task(
+                        anilist_progress.run(), name="tankarr-anilist-progress"
+                    ),
+                    asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
                     ),
                     asyncio.create_task(updates.run(), name="tankarr-update-check"),
@@ -2565,6 +2569,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.users = users
     register_oidc_routes(app, settings, authentication, users)
     register_user_routes(app, settings, users)
+    anilist_progress = register_anilist_progress_routes(
+        app, settings, database, users, metadata.sources
+    )
+    app.state.anilist_progress = anilist_progress
     app.state.api_executor = api_executor
     app.state.revision_executor = revision_executor
 

@@ -732,6 +732,15 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: msg("AniList progress"),
+    group: "metadata",
+    description: msg("Optional. Lets every user send what they finish reading to their own AniList list. Create an application in the AniList developer settings with the redirect URL https://anilist.co/api/v2/oauth/pin and enter its values here. Each user then connects on the Bookmarks page; nothing is sent before that."),
+    fields: [
+      { key: "anilist_client_id", label: msg("AniList client ID"), kind: "text", hint: msg("Leave empty to turn this off for everybody.") },
+      { key: "anilist_client_secret", label: msg("AniList client secret"), kind: "password" },
+    ],
+  },
+  {
     title: msg("Import lists"),
     group: "metadata",
     description: msg("Optional. Adds the works of a public AniList manga list that are not in the library yet, matched through MangaBaka by AniList ID. A series you remove from Tankarr is not added again."),
