@@ -37,7 +37,7 @@ import {
   seriesCoverUrl,
   useApp,
 } from "../components";
-import { countNoun, libraryStatus, publicationStatus, seriesCounts } from "../seriesStatus";
+import { countNoun, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
 import { workYears } from "../workYears";
 import { categoryLabel, seriesCategory } from "../seriesCategory";
 import type {
@@ -431,6 +431,16 @@ export default function SeriesPage({ id }: { id: string }) {
     (source) => source.name === "mangabaka" || source.correlation_origin === "manual",
   );
   const secondaryIssues = allMetadataIssues.filter((source) => !metadataIssues.includes(source));
+  // A series kept as books that could also be built from chapters.
+  const booksFromChapters = units?.manga_id === manga.id &&
+    units.form === "volumes" &&
+    !(manga.category === "comic" || manga.metadata?.content_kind === "comic") &&
+    !(
+      units.expected_book_count === 1 &&
+      (units.expected_chapter_count ?? 1) <= 1 &&
+      units.books.length === 1 &&
+      units.unassigned_chapters.length === 0
+    );
 
   async function run<T>(
     action: () => Promise<T>,
@@ -869,6 +879,11 @@ export default function SeriesPage({ id }: { id: string }) {
           <button type="button" className="btn" disabled={busy} onClick={() => setShowChapterMap(true)}>
             <Icon name="library" /> {t("Set book boundaries")}
           </button>
+          {booksFromChapters && !manga.complete_volumes_only ? (
+            <button type="button" className="btn" disabled={busy} onClick={() => setShowChapterRecovery(true)}>
+              {t("Download chapters anyway")}
+            </button>
+          ) : null}
         </div>
         <div className="toolbar-group">
           {readerLink?.available && readerLink.url ? (
@@ -944,20 +959,9 @@ export default function SeriesPage({ id }: { id: string }) {
         <Icon name="info" />
         {t("Complete volumes only: chapter releases and releases in another language are never queued for this series. A missing volume stays Wanted until a whole volume is offered.")}
       </div> : null}
-      {units?.manga_id === manga.id &&
-      units.form === "volumes" &&
-      !(manga.category === "comic" || manga.metadata?.content_kind === "comic") &&
-      !(
-        units.expected_book_count === 1 &&
-        (units.expected_chapter_count ?? 1) <= 1 &&
-        units.books.length === 1 &&
-        units.unassigned_chapters.length === 0
-      ) ? <section className="banner banner-info">
-        {units.map_confidence?.level !== "exact" ? <p>{t("Book boundaries are missing or incomplete. Whole volumes can still be downloaded. Confirm a map before assembling chapters.")}</p> : null}
-        <div className="toolbar-group">
-          <button className="btn" onClick={() => setShowChapterMap(true)}>{t("Compile or import map")}</button>
-          {manga.complete_volumes_only ? null : <button className="btn" onClick={() => setShowChapterRecovery(true)}>{t("Download chapters anyway")}</button>}
-        </div>
+      {units && booksFromChapters && needsBoundaryMap(units, manga.metadata?.boundary_map) ? <section className="banner banner-info" data-testid="boundary-prompt">
+        <p>{t("No source lists the chapters of these books, so the chapters on disk cannot be assembled. Whole volumes can still be downloaded.")}</p>
+        <button type="button" className="btn" onClick={() => setShowChapterMap(true)}>{t("Compile or import map")}</button>
       </section> : null}
       {units?.manga_id === manga.id ? <SeriesUnitGroups
         key={`series-units:${manga.id}`}
