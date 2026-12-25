@@ -56,6 +56,7 @@ export type AuthStatus = {
   method: "forms" | "basic" | "external";
   authenticated: boolean;
   username: string | null;
+  role?: "admin" | "requester";
   oidc_login_url?: string;
   /** Absent or true keeps the username/password form. False is OIDC-only mode. */
   local_login_enabled?: boolean;

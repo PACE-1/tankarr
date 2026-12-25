@@ -197,6 +197,7 @@ One-off tasks: author refresh 696, add-time discovery 758, library 1571, series 
 - The SPA catch-all (6761) must stay the last GET route. It exists only if the frontend build exists.
 - `/api/jobs/summary` must stay above `/api/jobs/{job_id}`.
 - `suwayomi_runtime` (766) is used by closures defined earlier. Do not call `bind_suwayomi_hooks` before 775.
+- Every route needs a line in `route_policies.py`. Without one `AccessMiddleware` answers 403, also to an administrator.
 - `create_app` starts a thread and sets `series_unit.unit_context`. Two apps in one process share that global: the last one wins.
 - `operational_series_revision_change` (1756) uses positions 1, 7 and 9 of the revision tuple. Changing `Database.manga_revision` means changing this too.
 - The `provider` variable (593) is fixed at construction. Use `providers` to see changes from Settings.
@@ -211,7 +212,7 @@ One-off tasks: author refresh 696, add-time discovery 758, library 1571, series 
 
 | Feature | Hook |
 |---|---|
-| Users | Identity in `auth.py` (`AuthenticationMiddleware`, session). Expose it from `authentication_status` 2448. Add role checks per route group, including registered modules. |
+| Users | See [Users and access](access.md): one line per route in `route_policies.py`, the user through `CurrentUser`. |
 | Requests | New `requests_routes.py`, registered near 6498. Approval calls `add_catalogue_work` 2679, as `import_list_add_work` 2718 does. |
 | Releases per language | Data in `database.py`; tracking in `monitor.py` and `ReleaseSourceManager`. Today one `preferred_language` drives `render_series_snapshot` 1663, `update_manga` 3624 and `add_release_source` 3838. Add new fields to the series revision. |
 | Feed sync | New module, constructed near 663. Start it in the `lifespan` list (2324) and add a `ScheduledTask` (6624). Match through `release_sources`; queue through `monitor`. |

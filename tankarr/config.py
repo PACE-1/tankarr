@@ -82,6 +82,19 @@ def normalize_anilist_statuses(value: str) -> str:
     return ",".join(statuses)
 
 
+# MangaBaka's content ratings, mildest first.
+CATALOGUE_RATINGS = ("safe", "suggestive", "erotica", "pornographic")
+
+
+def normalize_catalogue_rating(value: str) -> str:
+    rating = str(value or "").strip().casefold()
+    if rating not in CATALOGUE_RATINGS:
+        raise ValueError(
+            "The highest content rating must be one of " + ", ".join(CATALOGUE_RATINGS)
+        )
+    return rating
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         hide_input_in_errors=True,
@@ -371,6 +384,9 @@ class Settings(BaseSettings):
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
     # is a continuous vertical strip.
     reader_display_mode: str = "auto"
+    # Pages wider than this many pixels reach the built-in reader as smaller
+    # WebP copies from a bounded cache. 0 always sends the original page.
+    reader_page_max_width: int = Field(default=0, ge=0, le=8000)
     reader_url: str | None = None
     reader_api_key: str | None = Field(default=None, repr=False)
     reader_username: str | None = None
@@ -419,6 +435,10 @@ class Settings(BaseSettings):
     import_list_anilist_statuses: str = "CURRENT,PLANNING"
     import_list_monitor_mode: str = "future"
     import_list_interval_hours: int = Field(default=12, ge=1, le=168)
+    # Discovery: trending, popular, upcoming and similar titles, read from
+    # MangaBaka and AniList when somebody opens them. Opt-in.
+    discovery_enabled: bool = False
+    discovery_max_rating: str = "suggestive"
 
     @field_validator("url_base")
     @classmethod
@@ -491,6 +511,11 @@ class Settings(BaseSettings):
         from tankarr.monitoring import normalize_monitor_mode
 
         return normalize_monitor_mode(value)
+
+    @field_validator("discovery_max_rating")
+    @classmethod
+    def validate_discovery_max_rating(cls, value: str) -> str:
+        return normalize_catalogue_rating(value)
 
     @field_validator("suwayomi_mode")
     @classmethod
@@ -646,6 +671,13 @@ class Settings(BaseSettings):
                 "grimmory, url or none"
             )
         return normalized
+
+    @field_validator("reader_page_max_width")
+    @classmethod
+    def validate_reader_page_max_width(cls, value: int) -> int:
+        if 0 < value < 320:
+            raise ValueError("reader_page_max_width must be 0 or at least 320")
+        return value
 
     @field_validator("reader_display_mode")
     @classmethod

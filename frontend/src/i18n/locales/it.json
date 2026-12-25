@@ -441,6 +441,8 @@
   "Choose the reading languages offered when adding a series. Translation can use other source languages.": "Scegli le lingue di lettura disponibili quando aggiungi una serie. La traduzione può usare fonti in altre lingue.",
   "Default language": "Lingua predefinita",
   "Default reading mode": "Modalità di lettura predefinita",
+  "Maximum page width (pixels)": "Larghezza massima delle pagine (pixel)",
+  "Send wider pages to the built-in reader as smaller WebP copies, for example 1600 (min 320). A two-page spread may be twice as wide. Copies use up to 512 MB in the data folder; the books are never changed. 0 sends the original pages.": "Invia al lettore integrato le pagine più larghe come copie WebP più piccole, per esempio 1600 (min 320). Una doppia pagina può essere larga il doppio. Le copie occupano al massimo 512 MB nella cartella dei dati; i libri non vengono mai modificati. 0 invia le pagine originali.",
   "Degraded pages": "Pagine degradate",
   "Delete": "Elimina",
   "Delete chapter {chapter} file": "Elimina il file del capitolo {chapter}",

@@ -20,6 +20,7 @@ from tankarr.auth import forget_generated_login, generated_login_active
 from tankarr.config import (
     Settings,
     normalize_anilist_statuses,
+    normalize_catalogue_rating,
     normalize_setup_completed_at,
     validate_extension_store_url,
 )
@@ -165,6 +166,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "reader_confirm_vision": SettingSpec("bool"),
     "reader_kind": SettingSpec("str", min_length=3, max_length=8),
     "reader_display_mode": SettingSpec("str", min_length=4, max_length=7),
+    "reader_page_max_width": SettingSpec("int", minimum=0, maximum=8000),
     "reader_url": SettingSpec("optional_str", max_length=300),
     "reader_api_key": SettingSpec("optional_str", secret=True, max_length=300),
     "reader_username": SettingSpec("optional_str", max_length=200),
@@ -186,6 +188,8 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "import_list_anilist_statuses": SettingSpec("str", min_length=1, max_length=100),
     "import_list_monitor_mode": SettingSpec("str", min_length=3, max_length=8),
     "import_list_interval_hours": SettingSpec("int", minimum=1, maximum=168),
+    "discovery_enabled": SettingSpec("bool"),
+    "discovery_max_rating": SettingSpec("str", max_length=20),
     "ntfy_url": SettingSpec("optional_str", max_length=300),
     "ntfy_topic": SettingSpec("str", min_length=1, max_length=100),
     "ntfy_on_chapter_imported": SettingSpec("bool"),
@@ -239,6 +243,8 @@ def coerce_setting(name: str, raw: str) -> Any:
             from tankarr.monitoring import normalize_monitor_mode
 
             return normalize_monitor_mode(value)
+        if name == "discovery_max_rating":
+            return normalize_catalogue_rating(value)
         if name == "search_languages":
             return normalize_language_list(value)
         if name == "translation_source_languages":
@@ -339,6 +345,8 @@ def coerce_setting(name: str, raw: str) -> Any:
             number = int(exact)
     except (InvalidOperation, OverflowError) as exc:
         raise ValueError(f"{name} must be a number") from exc
+    if name == "reader_page_max_width" and 0 < number < 320:
+        raise ValueError("reader_page_max_width must be 0 or at least 320")
     if spec.minimum is not None and number < spec.minimum:
         raise ValueError(f"{name} must be at least {spec.minimum:g}")
     if spec.maximum is not None and number > spec.maximum:

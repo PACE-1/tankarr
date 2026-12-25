@@ -25,6 +25,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from tankarr.access import OWNER_ID, Principal, Role, set_principal
 from tankarr.config import Settings
 from tankarr.url_base import route_path
 
@@ -416,6 +417,28 @@ class AuthenticationManager:
         self._api_key_lock = threading.Lock()
         self.release_push_key = LimitedKey(settings.data_dir / "release-push-key")
         self.throttle = LoginThrottle()
+        # Credentials for part of what a user may do. Each entry recognises
+        # its own credential in a request and returns the user with
+        # ``Principal.scopes`` set, or None quickly for any other request.
+        # Which routes accept a scope is decided in ``route_policies.py``.
+        self.limited_credentials: list[Callable[[Scope], Principal | None]] = [
+            self._release_push_principal
+        ]
+
+    def owner(self, scopes: frozenset[str] | None = None) -> Principal:
+        """The first administrator, whose login is the one in Settings."""
+
+        return Principal(
+            user_id=OWNER_ID,
+            username=self.settings.auth_username or "",
+            role=Role.ADMIN,
+            scopes=scopes,
+        )
+
+    def _release_push_principal(self, scope: Scope) -> Principal | None:
+        if not self.release_push_authenticated(scope):
+            return None
+        return self.owner(frozenset({"release-push"}))
 
     def _sessions(self) -> sqlite3.Connection:
         self.session_path.parent.mkdir(parents=True, exist_ok=True)
@@ -634,31 +657,51 @@ class AuthenticationManager:
             return is_local_address(peer)
         return False
 
-    def request_authenticated(self, scope: Scope) -> bool:
+    def identify(self, scope: Scope) -> Principal | None:
+        """The user behind a request, or None when it needs a sign-in."""
+
+        if self.configured:
+            for recognise in self.limited_credentials:
+                principal = recognise(scope)
+                if principal is not None:
+                    return principal
+        return self.signed_in_user(scope)
+
+    def signed_in_user(self, scope: Scope) -> Principal | None:
+        """The user a full credential names; limited keys do not count."""
+
         if not self.configured:
-            return True
+            return self.owner()
         headers = Headers(scope=scope)
         if authenticate_basic_header(
             headers.get("authorization"),
             self.settings.auth_username or "",
             self.settings.auth_password or "",
         ):
-            return True
+            return self.owner()
         if self.api_key_valid(
             headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
         ):
-            return True
+            return self.owner()
+        if self.method == "forms" and self.validate_session(
+            self._session_cookie(headers.get("cookie"))
+        ):
+            return self.owner()
+        # Without a login, whoever is trusted by address is the first
+        # administrator, as they were before there were more accounts.
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
-            return True
-        if self.method == "external":
-            return self.trusted_proxy(client_address(scope))
-        if self.method != "forms":
-            return False
-        return self.validate_session(self._session_cookie(headers.get("cookie")))
+            return self.owner()
+        if self.method == "external" and self.trusted_proxy(client_address(scope)):
+            return self.owner()
+        return None
+
+    def request_authenticated(self, scope: Scope) -> bool:
+        return self.signed_in_user(scope) is not None
 
     def status(self, scope: Scope) -> dict[str, Any]:
-        authenticated = self.request_authenticated(scope)
-        username = self.settings.auth_username if authenticated else None
+        user = self.signed_in_user(scope)
+        authenticated = user is not None
+        username = (user.username or None) if user else None
         if authenticated and self.method == "external":
             headers = Headers(scope=scope)
             for name in REMOTE_USER_HEADERS:
@@ -671,6 +714,7 @@ class AuthenticationManager:
             "method": self.method,
             "authenticated": authenticated,
             "username": username,
+            **({"role": user.role} if user else {}),
         }
 
     def _signing_key(self) -> bytes:
@@ -731,11 +775,11 @@ class AuthenticationMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = route_path(scope)
         if scope["type"] == "websocket":
-            if self.manager.configured and not self.manager.request_authenticated(
-                scope
-            ):
+            principal = self.manager.signed_in_user(scope)
+            if principal is None:
                 await send({"type": "websocket.close", "code": 1008})
                 return
+            set_principal(scope, principal)
             await self.app(scope, receive, send)
             return
         if scope["type"] == "http" and path == LOGIN_PATH:
@@ -752,9 +796,12 @@ class AuthenticationMiddleware:
                     headers={"Cache-Control": "no-store"},
                 )(scope, receive, send)
                 return
+        if scope["type"] == "http" and not self.manager.configured:
+            set_principal(scope, self.manager.owner())
+            await self.app(scope, receive, send)
+            return
         if (
             scope["type"] != "http"
-            or not self.manager.configured
             or path in PUBLIC_HEALTHCHECK_PATHS
             or path in PUBLIC_AUTH_PATHS
             or (
@@ -776,9 +823,9 @@ class AuthenticationMiddleware:
                 await too_many_attempts(wait)(scope, receive, send)
                 return
 
-        if self.manager.request_authenticated(
-            scope
-        ) or self.manager.release_push_authenticated(scope):
+        principal = self.manager.identify(scope)
+        if principal is not None:
+            set_principal(scope, principal)
             await self.app(scope, receive, send)
             return
 
@@ -793,6 +840,7 @@ class AuthenticationMiddleware:
                 return
             if self.manager.calendar_feed_authenticated(scope):
                 self.manager.calendar_throttle.succeeded(client)
+                set_principal(scope, self.manager.owner(frozenset({"calendar"})))
                 await self.app(scope, receive, send)
                 return
             self.manager.calendar_throttle.failed(client)

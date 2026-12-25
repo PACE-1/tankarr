@@ -418,6 +418,7 @@ def test_external_authentication_trusts_only_the_proxy(tmp_path: Path):
         "method": "external",
         "authenticated": True,
         "username": "alice",
+        "role": "admin",
     }
     assert proxied.get("/api/manga").status_code == 200
     assert proxied.get("/").text == "Tankarr UI"

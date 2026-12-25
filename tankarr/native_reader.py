@@ -23,8 +23,10 @@ from fastapi.responses import Response
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
+from tankarr.access import CurrentUser
 from tankarr.archive import is_junk_name
 from tankarr.config import Settings
+from tankarr.content_limit import visible_series
 from tankarr.database import ADOPTED_PROVIDER, Database
 from tankarr.reader_index import (
     alternate_ids,
@@ -32,7 +34,9 @@ from tankarr.reader_index import (
     navigation,
     without_chapters,
 )
+from tankarr.reader_page_cache import ReaderPageCache
 from tankarr.reading_direction import infer_reading_direction
+from tankarr.requester_view import requester_book
 from tankarr.series_form import _is_webtoon
 
 IMAGE_SUFFIXES = {".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"}
@@ -335,6 +339,7 @@ def native_reader_link(database: Database, manga_id: str) -> dict[str, Any]:
         {
             "chapter_id": str(item["id"]),
             "book_id": str(item["id"]),
+            "label": _book_label(item),
             "url": f"#/reader/{item['id']}",
         }
         for item in releases
@@ -369,9 +374,11 @@ def register_native_reader_routes(
 ) -> None:
     # Bound decompression memory while allowing nearby pages to load together.
     page_reads = asyncio.Semaphore(2)
+    smaller = ReaderPageCache(settings.data_dir / "cache" / "reader-pages", settings)
 
     @app.get("/api/reader/bookmarks")
-    def list_bookmarks():
+    def list_bookmarks(user: CurrentUser):
+        visible = visible_series(database, user)
         return [
             {
                 "manga_id": item["manga_id"],
@@ -384,6 +391,7 @@ def register_native_reader_routes(
                 "url": f"#/reader/{item['chapter_id']}?page={item['page_index'] + 1}",
             }
             for item in database.list_reader_bookmarks()
+            if visible is None or str(item["manga_id"]) in visible
         ]
 
     def library_claim(release_id: str) -> tuple[Any, ...] | None:
@@ -557,7 +565,9 @@ def register_native_reader_routes(
         modified = path.stat().st_mtime_ns
         return {
             "release_id": release_id,
-            "page_version": str(release.get("library_sha256") or f"{modified:x}")[:16],
+            # Another width means other images behind the same page addresses.
+            "page_version": str(release.get("library_sha256") or f"{modified:x}")[:16]
+            + (f"-w{smaller.max_width}" if smaller.max_width else ""),
             "manga_id": manga_id,
             "series_title": manga.get("title"),
             "book_title": label,
@@ -649,8 +659,9 @@ def register_native_reader_routes(
             ) from exc
 
     @app.get("/api/reader/books/{release_id}")
-    def read_book(release_id: str):
-        return read_settled(release_id, lambda: reader_book(release_id))
+    def read_book(release_id: str, user: CurrentUser):
+        book = read_settled(release_id, lambda: reader_book(release_id))
+        return book if user.is_admin else requester_book(book)
 
     @app.get("/api/reader/books/{release_id}/pages/{page_index}")
     async def read_page(release_id: str, page_index: int, request: Request):
@@ -664,8 +675,19 @@ def register_native_reader_routes(
                 lambda page: page[1](),
             )
             headers = {"Cache-Control": "private, max-age=86400", "ETag": etag}
+            # Read once: the setting may change while this page waits.
+            max_width = smaller.max_width
+            key = smaller.key(release_id, page_index, etag, max_width)
+            small_headers = {**headers, "ETag": f'"{key}"'}
+            known = request.headers.get("if-none-match")
             try:
-                if request.headers.get("if-none-match") == etag:
+                if key and known == small_headers["ETag"]:
+                    return Response(status_code=304, headers=small_headers)
+                if key and (small := await run_in_threadpool(smaller.find, key)):
+                    return Response(
+                        small, media_type="image/webp", headers=small_headers
+                    )
+                if not key and known == etag:
                     return Response(status_code=304, headers=headers)
                 try:
                     content = await run_in_threadpool(read)
@@ -673,9 +695,14 @@ def register_native_reader_routes(
                     raise HTTPException(
                         status_code=422, detail="The book cannot be read"
                     ) from exc
-                return Response(content, media_type=media_type, headers=headers)
             finally:
                 close()
+        # Outside the read limit: a conversion must not hold up other pages.
+        if key and (small := await smaller.convert(key, content, max_width)):
+            return Response(small, media_type="image/webp", headers=small_headers)
+        if known == etag:
+            return Response(status_code=304, headers=headers)
+        return Response(content, media_type=media_type, headers=headers)
 
     @app.put("/api/reader/series/{manga_id}/bookmark")
     def save_bookmark(manga_id: str, payload: dict[str, object]):

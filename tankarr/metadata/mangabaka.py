@@ -19,8 +19,11 @@ import html
 import re
 from typing import Any
 
+import httpx
+
 from tankarr import USER_AGENT
 from tankarr.config import Settings
+from tankarr.import_lists import select_catalogue_id
 from tankarr.metadata.base import (
     MetadataSource,
     clean_text,
@@ -233,6 +236,74 @@ class MangaBakaMetadataSource(MetadataSource):
             payload = await self.api.get_json(self._url(f"series/{merged}"))
             item = payload.get("data") or {}
         return self._normalize(item)
+
+    async def list_series(
+        self,
+        sort: str,
+        *,
+        ratings: tuple[str, ...],
+        genre: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """One page of MangaBaka's own ranking, without novels."""
+
+        params: dict[str, Any] = {
+            "content_rating": list(ratings),
+            "limit": limit,
+            "sort_by": sort,
+            "type_not": "novel",
+        }
+        if genre:
+            params["genre"] = genre
+        payload = await self.api.get_json(self._url("series/search"), params=params)
+        return self._records(payload.get("data"))
+
+    async def similar_series(
+        self, external_id: str, *, ratings: tuple[str, ...]
+    ) -> list[dict[str, Any]]:
+        payload = await self.api.get_json(
+            self._url(f"series/{external_id}/similar"),
+            params={"content_rating": list(ratings), "limit": 24},
+        )
+        return self._records(
+            item.get("series")
+            for item in payload.get("data") or []
+            if isinstance(item, dict)
+        )
+
+    async def get_many(self, external_ids: list[str]) -> list[dict[str, Any]]:
+        """Several series in one request; MangaBaka allows 50."""
+
+        payload = await self.api.get_json(
+            self._url("series/batch"), params={"id": external_ids}
+        )
+        return self._records(payload.get("data"))
+
+    async def by_anilist_id(self, anilist_id: str) -> dict[str, Any] | None:
+        """The one work with this AniList id; ``None`` if there is no such one."""
+
+        try:
+            payload = await self.api.get_json(
+                self._url(f"source/anilist/{int(anilist_id)}"), priority=30
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        external_id, _ = select_catalogue_id(payload)
+        if external_id is None:
+            return None
+        for item in payload["data"]["series"]:
+            if str(item.get("id")) == external_id:
+                return self._normalize(item)
+        return await self.get_series(external_id)
+
+    def _records(self, items: Any) -> list[dict[str, Any]]:
+        return [
+            self._normalize(item)
+            for item in items or []
+            if isinstance(item, dict) and not item.get("merged_with")
+        ]
 
     async def list_works(self, external_id: str) -> list[dict[str, Any]]:
         """Every dated edition of one series, in all languages."""

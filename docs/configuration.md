@@ -480,6 +480,7 @@ scanned and up to date.
 | `TANKARR_READER_CONFIRM_VISION` | `false` | Settings → Reader → Publish indexes confirmed by the vision model. See [local vision model](#local-vision-model) for the conditions. |
 | `TANKARR_READER_KIND` | `auto` | Reader that series and book links open: `tankarr` (built-in), `komga`, `kavita`, `stump`, `grimmory`, `url` (the series URL template) or `none`. `auto` means Komga when the Komga link is enabled, otherwise the URL template when one is set, otherwise the built-in reader. Settings → Reader. |
 | `TANKARR_READER_DISPLAY_MODE` | `auto` | Default mode of the built-in reader: `manga` (pages, right to left unless the series says otherwise), `webtoon` (one continuous vertical strip) or `auto` (chosen per series from its metadata, then from the shape of its pages). A choice made on a series wins. Settings → Reader. |
+| `TANKARR_READER_PAGE_MAX_WIDTH` | `0` | Send pages wider than this many pixels to the built-in reader as smaller WebP copies: 320 to 8000, for example `1600`. A two-page spread may be twice as wide. Copies are made when a page is first shown and kept in `cache/reader-pages` in the data folder, up to 512 MB. The books are never changed. `0` always sends the original page. Settings → Reader (advanced). |
 | `TANKARR_READER_URL` | *unset* | Address of the external reader as your browser reaches it, starting with `http://` or `https://`, for example `http://nas.local:25600` (Komga), `http://nas.local:5000` (Kavita), `http://nas.local:10801` (Stump) or `http://nas.local:6060` (Grimmory). Settings → Reader (Komga, Kavita, Stump or Grimmory). |
 | `TANKARR_READER_INTERNAL_URL` | *unset* | Address Tankarr uses for the reader's API when the browser address does not work from inside Tankarr's container, typically the Docker service name, for example `http://kavita:5000`. Settings → Reader (advanced). |
 | `TANKARR_READER_API_KEY` | *unset* | API key of Komga (Account → API keys) or Kavita (Settings → Account). Secret; stored in the secrets file. Settings → Reader (Komga or Kavita). |
@@ -534,6 +535,8 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 | `TANKARR_IMPORT_LIST_ANILIST_STATUSES` | `CURRENT,PLANNING` | Comma-separated AniList list statuses to import: `CURRENT`, `PLANNING`, `COMPLETED`, `DROPPED`, `PAUSED`, `REPEATING`. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_MONITOR_MODE` | `future` | Monitor mode of the series an import list adds: `future` (new releases only), `all`, `existing`, `on_completion` (nothing until the work is completed) or `none`. `all` and `existing` also search the backlog. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_INTERVAL_HOURS` | `12` | How often the import list is synced, in hours: 1 to 168. Settings → Metadata (advanced). |
+| `TANKARR_DISCOVERY_ENABLED` | `false` | Lists of trending, popular, upcoming and similar titles, read from MangaBaka and AniList when somebody opens them. While it is off neither is asked. |
+| `TANKARR_DISCOVERY_MAX_RATING` | `suggestive` | The strongest content rating discovery shows, in MangaBaka's words: `safe`, `suggestive`, `erotica` or `pornographic`. The server applies it. A title without a rating is shown only with `pornographic`. |
 
 ## Notifications
 
