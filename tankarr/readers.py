@@ -31,6 +31,7 @@ import httpx
 from tankarr.config import Settings
 from tankarr.grimmory import grimmory_book_path
 from tankarr.http import async_client
+from tankarr.library_roots import LibraryRoots
 from tankarr.naming import NamingTemplates, series_directory_name
 
 READER_KINDS = (
@@ -110,10 +111,13 @@ def _managed_library_books(
             continue
         source_path = Path(str(raw_path))
         path = source_path.resolve()
-        try:
-            relative = path.relative_to(root)
-        except ValueError:
-            continue
+        folder = root
+        if not path.is_relative_to(root):
+            additional = LibraryRoots(settings, database).holding(path)
+            if additional is None:
+                continue
+            folder = additional.path
+        relative = path.relative_to(folder)
         if not path.is_file() or source_path.is_symlink():
             continue
         books.append(
@@ -768,6 +772,17 @@ async def resolve_reader_link(
     manga = await asyncio.to_thread(database.get_manga, manga_id)
     if kind == "none":
         return {**base, "reason": "No reader shortcut is configured"}
+    folder = await asyncio.to_thread(LibraryRoots(settings, database).of_series, manga)
+    if folder is not None and kind in {"komga", "stump", "grimmory"}:
+        if not folder.reader_library:
+            return {
+                **base,
+                "reason": f"Say how {label} sees the library folder {folder.label} "
+                "under Settings → Library folders",
+            }
+        settings = folder.scoped_settings(settings)
+        if kind == "komga" and komga_links is not None:
+            komga_links = type(komga_links)(settings)
     if kind in {"url", "stump"}:
         naming, _ = await asyncio.to_thread(
             NamingTemplates.from_settings(settings).applied_layout, database

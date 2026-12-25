@@ -38,7 +38,9 @@ from tankarr.chapter_map import (
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
+from tankarr.failures import LibraryUnavailable
 from tankarr.komga import KomgaClient
+from tankarr.library_roots import LibraryRoots, reader_key
 from tankarr.metadata import MetadataSource
 from tankarr.metadata.base import (
     SeriesMatchAssessment,
@@ -91,6 +93,7 @@ from tankarr.release_slots import (
     today_utc,
     volume_releases,
 )
+from tankarr.rooted_reader import RootedReader
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.series_units import load_series_units
 
@@ -3680,10 +3683,7 @@ class MetadataService:
                 str(ch["id"]),
             )
         )
-        try:
-            library_root = self.settings.library_dir.resolve(strict=True)
-        except (FileNotFoundError, OSError):
-            library_root = None
+        library_root = self._library_folder(manga)
         for chapter in releases:
             resolved = self._resolve_readable_book(chapter, library_root)
             if resolved is None:
@@ -3763,10 +3763,7 @@ class MetadataService:
                 str(chapter["id"]),
             )
         )
-        try:
-            library_root = self.settings.library_dir.resolve(strict=True)
-        except (FileNotFoundError, OSError):
-            library_root = None
+        library_root = self._library_folder(manga)
         books: list[tuple[dict[str, Any], Path, Path, str]] = []
         for chapter in candidates:
             resolved = self._resolve_readable_book(chapter, library_root)
@@ -3774,6 +3771,15 @@ class MetadataService:
                 path, root, file_format = resolved
                 books.append((chapter, path, root, file_format))
         return books
+
+    def _library_folder(self, manga: dict[str, Any]) -> Path | None:
+        """The folder this series' books are in, or ``None`` while it is away."""
+
+        try:
+            folder = LibraryRoots(self.settings, self.database).folder_of_series(manga)
+            return folder.resolve(strict=True)
+        except (LibraryUnavailable, OSError):
+            return None
 
     def _volume_books(
         self, manga: dict[str, Any], volume: str
@@ -3796,9 +3802,8 @@ class MetadataService:
                 str(chapter["id"]),
             )
         )
-        try:
-            root = self.settings.library_dir.resolve(strict=True)
-        except (FileNotFoundError, OSError):
+        root = self._library_folder(manga)
+        if root is None:
             return []
         books: list[tuple[dict[str, Any], Path]] = []
         for chapter in candidates:
@@ -4974,16 +4979,31 @@ class MetadataService:
 
     def _reader_relative_paths(self, chapters: list[dict[str, Any]]) -> dict[str, str]:
         library_root = self.settings.library_dir.resolve()
+        roots = LibraryRoots(self.settings, self.database)
         relative: dict[str, str] = {}
         for chapter in chapters:
             if not chapter.get("downloaded") or not chapter.get("library_path"):
                 continue
             path = Path(str(chapter["library_path"])).resolve()
-            try:
+            if path.is_relative_to(library_root):
                 relative[chapter["id"]] = path.relative_to(library_root).as_posix()
-            except ValueError:
                 continue
+            folder = roots.holding(path)
+            # A folder the reader does not see, or that is not mounted, has no
+            # book to update there.
+            if folder and folder.reader_library and roots.available(folder):
+                relative[chapter["id"]] = reader_key(
+                    folder, path.relative_to(folder.path).as_posix()
+                )
         return relative
+
+    def _reader(self) -> Any:
+        """The reader client; one per library folder once there are several."""
+
+        roots = LibraryRoots(self.settings, self.database)
+        if self.komga is None or not roots.additional():
+            return self.komga
+        return RootedReader(self.komga, roots)
 
     def _reader_sync_inventory(self) -> tuple[list[str], list[str]]:
         relative_paths: list[str] = []
@@ -5006,10 +5026,11 @@ class MetadataService:
                 "synced": 0,
                 "reason": "Managed Komga synchronization is disabled",
             }
+        reader = self._reader()
         force_sync = self._komga_sync_required if force is None else bool(force)
         relative_paths, eligible = await asyncio.to_thread(self._reader_sync_inventory)
 
-        catalogue = await self.komga.catalogue_for_paths(relative_paths)
+        catalogue = await reader.catalogue_for_paths(relative_paths)
         if not catalogue.get("configured"):
             return {
                 "configured": False,
@@ -5019,8 +5040,8 @@ class MetadataService:
             }
         missing = set(relative_paths) - set(catalogue.get("books", {}))
         if missing and hasattr(self.komga, "scan"):
-            await self.komga.scan(relative_paths)
-            catalogue = await self.komga.catalogue_for_paths(relative_paths)
+            await reader.scan(relative_paths)
+            catalogue = await reader.catalogue_for_paths(relative_paths)
 
         results: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
@@ -5090,21 +5111,20 @@ class MetadataService:
         relative_by_chapter = await asyncio.to_thread(
             self._reader_relative_paths, chapters
         )
+        if not relative_by_chapter:
+            return {"synced": False, "reason": "The reader does not see these books"}
+        reader = self._reader()
         shared_catalogue = catalogue is not None
         if catalogue is None:
-            catalogue = await self.komga.catalogue_for_paths(
-                relative_by_chapter.values()
-            )
+            catalogue = await reader.catalogue_for_paths(relative_by_chapter.values())
         if not catalogue.get("configured"):
             return {"synced": False, "reason": "Komga is not configured"}
         missing_paths = set(relative_by_chapter.values()) - set(
             catalogue.get("books", {})
         )
         if missing_paths and not shared_catalogue and hasattr(self.komga, "scan"):
-            await self.komga.scan(relative_by_chapter.values())
-            catalogue = await self.komga.catalogue_for_paths(
-                relative_by_chapter.values()
-            )
+            await reader.scan(relative_by_chapter.values())
+            catalogue = await reader.catalogue_for_paths(relative_by_chapter.values())
 
         canonical = dict(series_metadata["data"])
         # Manual aliases and title overrides are first-class Tankarr state.

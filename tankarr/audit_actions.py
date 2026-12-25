@@ -165,7 +165,7 @@ class AuditActions:
         ):
             raise StaleAudit("Files or source changed; preview and confirm again")
         selected = set(reviewed["chapter_ids"])
-        root = self.service._library_root()
+        root = self.service._series_root(manga_id)
         expected = {}
         for release in plan["database"]["releases"]:
             if str(release["id"]) not in selected:

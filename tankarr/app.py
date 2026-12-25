@@ -95,6 +95,8 @@ from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
 from tankarr.languages import normalize_language_code
 from tankarr.library_reader import ReaderIndependentLibrary
+from tankarr.library_root_routes import register_library_root_routes
+from tankarr.library_roots import LibraryRootError
 from tankarr.library_snapshot import changed_inputs, manga_revisions
 from tankarr.logs import (
     apply_log_level,
@@ -2122,12 +2124,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.sleep(900)  # let startup settle
         while True:
             try:
-                files = await asyncio.to_thread(library_files, database)
+                folder_of = await asyncio.to_thread(service._series_folders)
+                files = [
+                    item
+                    for item in await asyncio.to_thread(library_files, database)
+                    if folder_of(item["manga_id"]) is not None
+                ]
                 release = next_unscanned(files, strip_store)
                 if release is None:
                     await asyncio.sleep(3600)
                     continue
-                root = await asyncio.to_thread(service._library_root)
+                root = folder_of(release["manga_id"])
                 path = await asyncio.to_thread(
                     service._recorded_library_path, str(release["library_path"]), root
                 )
@@ -2150,6 +2157,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         next_alignment_at = 0.0
         while True:
             await asyncio.sleep(60)
+            try:
+                await service.recover_returned_folders()
+            except Exception:  # noqa: BLE001 - its series stay closed until then
+                logger.exception("Unable to check a library folder that is back")
             try:
                 await service.retry_pending_komga_reconciliation()
             except Exception:  # noqa: BLE001 - the durable outbox remains retryable
@@ -2779,6 +2790,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         *,
         series_unit: str = "automatic",
         search_now: bool = False,
+        library_root: str | None = None,
     ) -> dict[str, Any]:
         """Add a catalogue work and start its background mapping.
 
@@ -2788,7 +2800,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
 
         manga = await service.add_catalogue_series(
-            record, language, monitor_mode, series_unit=series_unit
+            record,
+            language,
+            monitor_mode,
+            series_unit=series_unit,
+            library_root=library_root,
         )
         manga_id = str(manga["id"])
         catalogue_id = str(record["external_id"])
@@ -3077,7 +3093,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         language = enabled_search_language(request.language)
         try:
             manga = await service.add_manual_series(
-                request.model_dump(), language, request.monitor_mode
+                request.model_dump(exclude={"library_root"}),
+                language,
+                request.monitor_mode,
+                library_root=request.library_root,
             )
         except RecoveryBlocked as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -3099,6 +3118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     request.monitor_mode,
                     series_unit=request.series_unit,
                     search_now=request.search_now,
+                    library_root=request.library_root,
                 )
             except FutureMonitoringUnavailable as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3116,6 +3136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 request.monitor_mode,
                 request.provider,
                 series_unit=request.series_unit,
+                library_root=request.library_root,
             )
             queued = 0
             if request.monitor_mode in BACKLOG_MONITOR_MODES:
@@ -3129,7 +3150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             manga = decorate_manga(database.get_manga(request.manga_id))
             manga["queued"] = queued
             return manga
-        except FutureMonitoringUnavailable as exc:
+        except (FutureMonitoringUnavailable, LibraryRootError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except RecoveryBlocked as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -5213,9 +5234,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "href": "#/activity",
                 }
             )
+        folders = service.roots.listing()[1:] if service.roots.additional() else []
+        alerts.extend(
+            {
+                "level": "danger",
+                "key": f"library_folder_{folder['id']}",
+                "title": f"Library folder {folder['label']} is not available",
+                "detail": (
+                    f"{folder['reason']}. Its {folder['series']} series are left "
+                    "untouched until it is back."
+                ),
+                "href": "#/settings?tab=library",
+            }
+            for folder in folders
+            if not folder["available"]
+        )
         for name, path in (
             ("library", settings.library_dir),
             ("config", settings.data_dir),
+            *(
+                (folder["label"], Path(folder["path"]))
+                for folder in folders
+                if folder["available"]
+            ),
         ):
             try:
                 usage = shutil.disk_usage(path)
@@ -5392,6 +5433,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "storage": {
                     "data": disk(settings.data_dir),
                     "library": disk(settings.library_dir),
+                    **(
+                        {"folders": service.roots.listing()[1:]}
+                        if service.roots.additional()
+                        else {}
+                    ),
                 },
                 "totals": {
                     "series": snap["manga"]["series"],
@@ -6813,6 +6859,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_recovery_routes(app, service, worker)
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
+    register_library_root_routes(app, service)
     register_native_reader_routes(app, settings, database)
     reader_text.queue = app.state.reader_workers
     app.state.reader_workers.local = reader_text
