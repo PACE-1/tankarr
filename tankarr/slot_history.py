@@ -230,7 +230,7 @@ def release_failures(
             "JOIN torrent_download job ON job.id=event.torrent_id "
             "WHERE event.event='failed' AND event.id > ? AND event.at >= ? "
             "AND event.manga_id = COALESCE(?, event.manga_id) "
-            "AND job.failure_scope='' AND event.detail NOT LIKE ? "
+            "AND event.failure_scope='' AND event.detail NOT LIKE ? "
             "AND json_extract(job.language_evidence_json, '$.translation_request') "
             "IS NULL ORDER BY event.id",
             (
