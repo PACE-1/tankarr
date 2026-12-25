@@ -1,6 +1,8 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  DiscoverList,
+  TitleDetails,
   PendingRelease,
   QualityProfile,
   QualityProfileInput,
@@ -41,6 +43,7 @@ import type {
   CatalogueMatchResult,
   AdoptedVolume,
   ReadOnlyJob,
+  LibraryRoot,
   ReadOnlyLibraryRoot,
   ReadOnlyScan,
   ImportState,
@@ -347,6 +350,10 @@ export const api = {
   health: () => request<Health>("/api/system/health"),
   search: (query: string) =>
     request<SearchResponse>(`/api/search?q=${encodeURIComponent(query)}`),
+  discover: (row: string, signal?: AbortSignal) =>
+    request<DiscoverList>(`/api/discover/${row}`, signal ? { signal } : undefined),
+  discoverTitle: (id: string, signal?: AbortSignal) =>
+    request<TitleDetails>(`/api/discover/titles/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
   library: loadLibrary,
   manga: (id: string, fresh = false, signal?: AbortSignal) => {
     const path = `/api/manga/${encodeURIComponent(id)}?compact=true`;
@@ -386,7 +393,7 @@ export const api = {
     provider: string,
     language: string,
     monitorMode: MonitorMode,
-    options: { seriesUnit?: SeriesUnitChoice; searchNow?: boolean } = {},
+    options: { seriesUnit?: SeriesUnitChoice; searchNow?: boolean; libraryRoot?: string } = {},
   ) =>
     request<Manga & { queued: number }>("/api/manga", {
       method: "POST",
@@ -397,6 +404,7 @@ export const api = {
         monitor_mode: monitorMode,
         series_unit: options.seriesUnit ?? "automatic",
         search_now: options.searchNow ?? true,
+        ...(options.libraryRoot ? { library_root: options.libraryRoot } : {}),
       }),
     }),
   removeReleaseSource: (mangaId: string, provider: string, providerMangaId: string) =>
@@ -991,6 +999,13 @@ export const api = {
       }),
     }),
   importStatus: () => request<ImportState>("/api/import/status"),
+  libraryRoots: () => request<{ roots: LibraryRoot[] }>("/api/library/roots"),
+  addLibraryRoot: (root: Pick<LibraryRoot, "path" | "label" | "categories" | "reader_library">) =>
+    request<LibraryRoot>("/api/library/roots", { method: "POST", body: JSON.stringify(root) }),
+  updateLibraryRoot: (id: string, changes: Partial<Pick<LibraryRoot, "label" | "categories" | "reader_library">>) =>
+    request<LibraryRoot>(`/api/library/roots/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(changes) }),
+  removeLibraryRoot: (id: string) =>
+    request<{ removed: string }>(`/api/library/roots/${encodeURIComponent(id)}`, { method: "DELETE" }),
   readOnlyLibraries: () => request<{ roots: ReadOnlyLibraryRoot[] }>("/api/readonly-libraries"),
   readOnlyLibraryAdd: (path: string, label = "") =>
     request<ReadOnlyLibraryRoot>("/api/readonly-libraries", {

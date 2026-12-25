@@ -481,6 +481,9 @@ When Tankarr cannot reach the browser address from its container, set
 **Reader URL from inside Tankarr** (advanced) to the service name, for example
 `http://komga:25600`.
 
+With more than one [library folder](how-it-works.md#library-folders), tell Tankarr
+how the reader sees each of them in **Settings → General → Library folders**.
+
 ### Komga
 
 Enter the **Komga URL** (the address your browser uses) and a
@@ -715,10 +718,13 @@ on **Sync now**, which also appears as **Import lists** under
 
 ## Discovery
 
-With `TANKARR_DISCOVERY_ENABLED=true` Tankarr offers titles to add: the
-rankings of MangaBaka and AniList, volumes going on sale within 30 days in your
-languages, announced titles, and titles similar to one you name. Novels are
-left out.
+Turn it on under **Settings → Metadata**, panel **Discovery**
+(`TANKARR_DISCOVERY_ENABLED`). The **Discover** page then offers titles to add:
+the rankings of MangaBaka and AniList, volumes going on sale within 30 days in
+your languages, and announced titles. Each title has a page with its
+description, credits, volumes with their dates, related and similar titles,
+and the **Add** button of Add New. A series of the library links to the same
+page through **Similar titles**. Novels are left out.
 
 - Titles are matched to a MangaBaka work by AniList ID, never by title. One
   MangaBaka does not know cannot be added, so it is not listed.
@@ -726,17 +732,19 @@ left out.
   Only opening a list asks for it.
 - If one catalogue does not answer, the list holds the titles of the other, or
   its own previous ones, and names it in `unavailable`. It is asked again after
-  five minutes.
+  a minute.
 - `TANKARR_DISCOVERY_MAX_RATING` hides titles above a content rating. While
   MangaBaka does not answer, AniList's titles count as `suggestive`, or as
   `pornographic` if AniList marks them as adult.
 
-The API, each answering `{"results": [...], "unavailable": [...]}`:
+The API. A list answers `{"results": [...], "unavailable": [...]}`:
 
 - `GET /api/discover/trending`, `/api/discover/popular` and
   `/api/discover/upcoming`
 - `GET /api/discover/genres/{genre}`, for example `slice_of_life`
-- `GET /api/discover/titles/{id}/similar`, with an ID such as `mb:377`
+- `GET /api/discover/titles/{id}`, one title with an ID such as `mb:377`; its
+  `volumes` or `relations` are `null` when MangaBaka did not answer for them
+- `GET /api/discover/titles/{id}/similar`
 
 ## Translation fallback
 

@@ -43,6 +43,7 @@ type DownloadProvider = "suwayomi";
 type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | "notifications" | "security" | "data" | "translation";
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
+const LibraryFolders = lazy(() => import("../components/LibraryFolders"));
 const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
 const ReleasePushKey = lazy(() => import("../components/ReleasePushKey"));
 
@@ -702,6 +703,31 @@ const SECTIONS: SectionDef[] = [
         label: msg("Refresh interval (hours)"),
         hint: msg("New series are discovered promptly; existing source records are queried again only after this interval. 168 hours means weekly."),
         kind: "number",
+      },
+    ],
+  },
+  {
+    title: msg("Discovery"),
+    group: "metadata",
+    description: msg("Optional. Adds a Discover page with trending, popular, upcoming and similar titles. MangaBaka and AniList are asked only when somebody opens it."),
+    fields: [
+      {
+        key: "discovery_enabled",
+        label: msg("Enabled"),
+        hint: msg("While it is off, the page is hidden and neither catalogue is asked for lists."),
+        kind: "boolean",
+      },
+      {
+        key: "discovery_max_rating",
+        label: msg("Strongest content shown"),
+        hint: msg("Titles above this content rating are left out of every list, by the server."),
+        kind: "select",
+        options: [
+          ["safe", msg("Safe for everyone")],
+          ["suggestive", msg("Suggestive")],
+          ["erotica", msg("Erotica")],
+          ["pornographic", msg("Everything, including pornographic")],
+        ],
       },
     ],
   },
@@ -1697,6 +1723,7 @@ export default function SettingsPage() {
         </nav>
         <div className="settings-content">
         {activeTab === "general" ? <InterfaceLanguageSection /> : null}
+        {activeTab === "general" ? <Suspense fallback={<Spinner />}><LibraryFolders /></Suspense> : null}
         {activeTab === "indexers" ? <Suspense fallback={<Spinner />}><QualityProfiles /></Suspense> : null}
         {activeTab === "data" ? <Suspense fallback={<Spinner />}><BackupPanel /></Suspense> : null}
         {SECTIONS.filter((section) => section.group === activeTab).map((section) => (

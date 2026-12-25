@@ -91,6 +91,7 @@ Does NOT belong here: SQL (`database.py`), file and library rules (`service.py`)
 |---|---|---|
 | 2443 | `oidc.py` | Login 194 and callback 220. |
 | 6471 | `operations.py` | Maintenance 365, 371; preflight 396, 400; diagnostics 452; library list 487, 493, 510; acquisition preview 550; reader alignment 570; library repair 590, 600. Receives the `add_manga` and `get_manga_reader_link` handlers as functions. |
+| 6484 | `library_root_routes.py` | `/api/library/roots` GET, POST, PUT, DELETE. Additional library folders, changed under the mutation lock. |
 | 6484 | `chapter_recovery.py` | POST `recover-chapters` 121. Queues chapters for a series counted in books, without changing its format. Refused when complete volumes are enforced or a book download is active. |
 | 6485 | `operator_map.py` | `chapter-map` GET 448, PUT 487, DELETE 557: read, change or remove the operator's book boundaries. PUT `chapter-map/ocr` 505 replaces the `ocr` source directly; it has no preview. |
 | 6486 | `verified_books.py` | GET `verified-books` 212; `volumes/{volume}/verification` PUT 219, DELETE 231. A proof binds a digest, a volume and its mapped chapters. A wrong digest or map gives 409. |

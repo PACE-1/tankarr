@@ -47,6 +47,9 @@ class StumpLibraryClient:
     supports_catalogue_metadata = False
     supports_catalogue_artwork = True
 
+    # Set for an additional library folder: only the library at its own path.
+    exact_library = False
+
     def __init__(self, settings: Settings):
         self.settings = settings
         self._operation_lock = asyncio.Lock()
@@ -130,7 +133,7 @@ class StumpLibraryClient:
         for node in nodes:
             if str(node.get("path") or "").rstrip("/") == wanted:
                 return {"id": str(node["id"]), "name": node.get("name"), "root": wanted}
-        if len(nodes) == 1:
+        if len(nodes) == 1 and not self.exact_library:
             node = nodes[0]
             return {
                 "id": str(node["id"]),

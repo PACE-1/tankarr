@@ -47,7 +47,7 @@ def context(tmp_path, monkeypatch):
     library.mkdir()
     service = SimpleNamespace(
         settings=SimpleNamespace(data_dir=tmp_path),
-        _library_root=lambda: library,
+        _series_root=lambda _manga: library,
         _recorded_library_path=lambda path, root: TankarrService._confined_library_path(
             Path(path), root
         ),

@@ -60,6 +60,7 @@ from tankarr.importer import (
     looks_like_page_run,
     natural_key,
 )
+from tankarr.library_roots import LibraryRoots
 from tankarr.service import LocalImportConflict
 
 # EPUBs require conversion to CBZ and are excluded from read-only libraries.
@@ -193,6 +194,10 @@ class ReadOnlyLibraries:
     def _forbidden_roots(self) -> list[tuple[str, Path]]:
         candidates: list[tuple[str, Path | None]] = [
             ("the managed library", self.settings.library_dir),
+            *(
+                (f"the library folder {root.label}", root.path)
+                for root in LibraryRoots(self.settings, self.database).additional()
+            ),
             ("the data folder", self.settings.data_dir),
             ("the torrent download folder", self.settings.torrent_download_dir),
             ("the Usenet download folder", self.settings.usenet_download_dir),

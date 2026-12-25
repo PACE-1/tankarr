@@ -227,7 +227,7 @@ class SeriesAudit:
                 "chapter_count": len(index.get("out_of_edition_chapters", {})),
                 "release_count": sum(index.get("out_of_edition_chapters", {}).values()),
             }
-        root = self.service._library_root()
+        root = self.service._series_root(str(manga_id))
         fingerprints = {}
         for release in releases:
             try:
@@ -656,7 +656,7 @@ class SeriesAudit:
         release = await asyncio.to_thread(self.database.get_chapter, release_id)
         if release["manga_id"] != manga_id:
             raise KeyError(release_id)
-        root = await asyncio.to_thread(self.service._library_root)
+        root = await asyncio.to_thread(self.service._series_root, manga_id)
         path, fingerprint, key = await asyncio.to_thread(self._file, release, root)
         if key != revision:
             raise StaleAudit("Library file changed; reload the audit")

@@ -15,6 +15,7 @@ import {
   navigate,
   useApp,
 } from "../components";
+import { LibraryFolderChoice } from "../components/SeriesFolder";
 import type { MangaPreview, MangaSummary, MonitorMode, SeriesUnitChoice } from "../types";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
@@ -206,6 +207,7 @@ export function AddModal({
   const [mode, setMode] = useState<MonitorMode>("all");
   const [searchNow, setSearchNow] = useState(true);
   const [seriesUnit, setSeriesUnit] = useState<SeriesUnitChoice>("automatic");
+  const [libraryRoot, setLibraryRoot] = useState("");
   const [preview, setPreview] = useState<MangaPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -233,7 +235,7 @@ export function AddModal({
   const save = async () => {
     setSaving(true);
     try {
-      const added = await api.addManga(work.id, CATALOGUE, language, mode, { searchNow, seriesUnit });
+      const added = await api.addManga(work.id, CATALOGUE, language, mode, { searchNow, seriesUnit, libraryRoot });
       notify("success", t("{title} added. Metadata and download sources are being fetched in the background.", { title: work.title }));
       await onAdded(added.id);
     } catch (caught) {
@@ -334,6 +336,7 @@ export function AddModal({
           {t("Extras, omakes and side stories are left out of the index; find them through the manual release search.")}
         </p>
       </div>
+      <LibraryFolderChoice value={libraryRoot} onChange={setLibraryRoot} />
       <div className="form-row add-options">
         <label className="checkbox-row">
           <input

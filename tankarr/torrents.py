@@ -17,6 +17,7 @@ from tankarr.database import Database, local_release_identity
 from tankarr.failures import (
     LOCAL,
     SERVICE,
+    LibraryRootUnavailable,
     failure_scope,
     pauses_downloads,
     sabnzbd_local_fault,
@@ -28,6 +29,7 @@ from tankarr.importer import (
 )
 from tankarr.internet_archive import PROTOCOL as DIRECT_PROTOCOL
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
+from tankarr.library_roots import LibraryRoots
 from tankarr.metadata.service import MetadataService
 from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
@@ -297,8 +299,14 @@ class TorrentManager:
             if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
                 raise ValueError("The payload is outside its configured download mount")
             library = getattr(self.settings, "library_dir", None)
+            folders = [
+                root.path
+                for root in LibraryRoots(self.settings, self.database).additional()
+            ]
             if library is not None:
-                library = Path(library).resolve()
+                folders.append(Path(library))
+            for folder in folders:
+                library = folder.resolve()
                 if resolved.is_relative_to(library) or library.is_relative_to(resolved):
                     raise ValueError("A download payload cannot contain library files")
             with self.database.connect() as connection:
@@ -1754,6 +1762,20 @@ class TorrentManager:
             selected_paths = set(job["selected_paths"])
         if assigned is None:
             assigned = job.get("assigned")
+        try:
+            folder = LibraryRoots(self.settings, self.database).of_series(
+                str(job["manga_id"])
+            )
+            if folder is not None:
+                self.service._additional_root(folder)
+        except LibraryRootUnavailable as exc:
+            # The download is fine and so are the other folders: wait here.
+            return self.database.update_torrent_download(
+                job["id"],
+                status="completed",
+                message=f"Waiting for the library folder: {exc}",
+                failure_scope=LOCAL,
+            )
         if selected_paths is None and assigned is None:
             conflict = self._edition_conflict(job)
             if conflict:
@@ -1801,7 +1823,7 @@ class TorrentManager:
                 job, content, f"No useful books could be imported: {exc}"
             )
         except Exception as exc:
-            held = pauses_downloads(exc)
+            held = pauses_downloads(exc) or isinstance(exc, LibraryRootUnavailable)
             self.database.update_torrent_download(
                 job["id"],
                 # The download itself is fine: import it once this host is.

@@ -1,3 +1,4 @@
+import type { SeriesCategory } from "./seriesCategory";
 export type MonitorMode = "all" | "future" | "existing" | "on_completion" | "none";
 export type VolumeMonitorState = "automatic" | "monitored" | "ignored";
 export type PublicationStatusOverride = "automatic" | "continuing" | "hiatus" | "ended";
@@ -613,6 +614,8 @@ export type AuthorCredit = {
 };
 
 export type Manga = MangaSummary & {
+  /** The library folder; null is the main library. */
+  library_root_id?: string | null;
   last_library_update?: string | null;
   last_library_update_estimated?: boolean;
   preferred_source_key?: string | null;
@@ -1107,6 +1110,37 @@ export type KomgaRefreshStatus = {
   }) | null;
 };
 
+/** A catalogue title offered by discovery; `al:` ids are not matched yet. */
+export type DiscoverTitle = Omit<MangaSummary, "external_id"> & {
+  external_id: string | null;
+  next_volume?: { number: string; language: string; release_date: string };
+  relation?: string;
+};
+
+export type DiscoverList = {
+  results: DiscoverTitle[];
+  /** Catalogues that did not answer; the rest of the list is still good. */
+  unavailable: string[];
+};
+
+export type TitleVolume = {
+  language: string;
+  /** "" for the standard edition. */
+  edition: string;
+  publisher: string;
+  number: string;
+  release_date: string | null;
+};
+
+export type TitleDetails = DiscoverTitle & {
+  creators: { name: string; role: string }[];
+  publishers: { name: string; type: string }[];
+  external_sources: { source: string; label: string; url: string; rating: number | null }[];
+  /** null: the catalogue did not answer. */
+  volumes: TitleVolume[] | null;
+  relations: DiscoverTitle[] | null;
+};
+
 export type Health = {
   status: string;
   version: string;
@@ -1114,6 +1148,7 @@ export type Health = {
   providers: ProviderInfo[];
   default_language: string;
   search_languages: string[];
+  discovery_enabled?: boolean;
   library_dir: string;
   library_alignment: LibraryAlignment | null;
   komga_refresh: KomgaRefreshStatus;
@@ -1539,6 +1574,22 @@ export type ImportScan = {
   skipped: { path: string; reason: string }[];
   rar_supported: boolean;
   pdf_supported?: boolean;
+};
+
+/** A library folder; the main one has the id "default". */
+export type LibraryRoot = {
+  id: string;
+  path: string;
+  label: string;
+  main: boolean;
+  categories: SeriesCategory[];
+  /** How the reader sees it: a path, or a library ID for Komga. */
+  reader_library: string;
+  series: number;
+  available: boolean;
+  reason: string | null;
+  free_bytes: number | null;
+  total_bytes: number | null;
 };
 
 export type ReadOnlyLibraryRoot = {
