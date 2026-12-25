@@ -615,6 +615,7 @@ export type Manga = MangaSummary & {
   last_library_update?: string | null;
   last_library_update_estimated?: boolean;
   preferred_source_key?: string | null;
+  quality_profile_id?: number | null;
   created_at: string;
   monitor_mode: MonitorMode;
   series_unit_override?: SeriesUnit | null;
@@ -879,6 +880,16 @@ export type TorrentRelease = {
   blocklisted?: { reason: string; created_at: string } | null;
   decision?: ReleaseDecision;
 };
+
+export type SourceKind = "usenet" | "torrent" | "direct" | "official" | "origin" | "scan_hq" | "aggregator" | "unknown";
+
+export type QualityProfileInput = {
+  name: string;
+  sources: { kind: SourceKind; temporary: boolean }[];
+  terms: { term: string; score: number }[];
+};
+
+export type QualityProfile = QualityProfileInput & { id: number; series_count: number };
 
 /** One entry in the history of a book or chapter, newest first. */
 export type SlotEvent = {

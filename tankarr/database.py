@@ -10,6 +10,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -45,6 +46,7 @@ from tankarr.monitoring import (
     ON_COMPLETION_MONITOR_MODE,
 )
 from tankarr.numbering_reconciliation import reconcile_numbering
+from tankarr.quality_profile import QUALITY_PROFILE_TABLE, QualityProfile
 from tankarr.redaction import redact_secrets
 from tankarr.release_slots import VolumeGate
 from tankarr.series_category import known_category
@@ -1178,7 +1180,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1362,6 +1364,7 @@ class Database:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
             connection.executescript(SLOT_EVENT_TABLE)
+            connection.executescript(QUALITY_PROFILE_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "
@@ -1407,6 +1410,7 @@ class Database:
             # stores {"operator": true} so a later pass does not undo it.
             self._ensure_column(connection, "manga", "series_unit_strategy", "TEXT")
             self._ensure_column(connection, "manga", "preferred_source_key", "TEXT")
+            self._ensure_column(connection, "manga", "quality_profile_id", "INTEGER")
             # A part of a split chapter remembers the chapter it belongs to,
             # so the parts are replaced by the whole and retired together.
             self._ensure_column(
@@ -2472,6 +2476,94 @@ class Database:
                 (json.dumps(metadata, ensure_ascii=False), utc_now(), manga_id),
             )
 
+    def quality_profile(self, profile_id: int) -> QualityProfile:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT config FROM quality_profile WHERE id=?", (int(profile_id),)
+            ).fetchone()
+        if row is None:
+            raise KeyError(profile_id)
+        return QualityProfile.model_validate_json(row["config"])
+
+    def profile_for(self, manga: dict[str, Any]) -> QualityProfile | None:
+        """The quality profile of a series; most have none."""
+
+        profile_id = manga.get("quality_profile_id")
+        return None if profile_id is None else self.quality_profile(profile_id)
+
+    def ranking_for(self, manga: dict[str, Any]) -> SourceRanking:
+        """The source preferences that hold for one series."""
+
+        profile = self.profile_for(manga)
+        if profile is None:
+            return self.source_ranking
+        return replace(self.source_ranking, profile=profile)
+
+    def list_quality_profiles(self) -> list[dict[str, Any]]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.id, p.config,
+                       (SELECT COUNT(*) FROM manga WHERE quality_profile_id=p.id)
+                           AS series_count
+                FROM quality_profile p ORDER BY p.name
+                """
+            ).fetchall()
+        return [
+            {
+                "id": int(row["id"]),
+                "series_count": int(row["series_count"]),
+                **json.loads(row["config"]),
+            }
+            for row in rows
+        ]
+
+    def save_quality_profile(
+        self, profile: QualityProfile, profile_id: int | None = None
+    ) -> int:
+        """Create a profile, or change one for every series that uses it."""
+
+        values = (profile.name, profile.model_dump_json(), utc_now())
+        try:
+            with self.connect() as connection:
+                if profile_id is None:
+                    return int(
+                        connection.execute(
+                            "INSERT INTO quality_profile(name, config, updated_at) "
+                            "VALUES (?, ?, ?)",
+                            values,
+                        ).lastrowid
+                        or 0
+                    )
+                if not connection.execute(
+                    "UPDATE quality_profile SET name=?, config=?, updated_at=? "
+                    "WHERE id=?",
+                    (*values, profile_id),
+                ).rowcount:
+                    raise KeyError(profile_id)
+                # What these series want was worked out with the old profile.
+                connection.execute(
+                    "UPDATE manga SET updated_at=? WHERE quality_profile_id=?",
+                    (utc_now(), profile_id),
+                )
+                return profile_id
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Another quality profile has this name") from exc
+
+    def delete_quality_profile(self, profile_id: int) -> None:
+        """Remove a profile; its series follow the global settings again."""
+
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE manga SET quality_profile_id=NULL, updated_at=? "
+                "WHERE quality_profile_id=?",
+                (utc_now(), profile_id),
+            )
+            if not connection.execute(
+                "DELETE FROM quality_profile WHERE id=?", (profile_id,)
+            ).rowcount:
+                raise KeyError(profile_id)
+
     def update_manga(self, manga_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         allowed = {
             "preferred_language",
@@ -2480,6 +2572,7 @@ class Database:
             "series_unit_override",
             "series_unit_strategy",
             "preferred_source_key",
+            "quality_profile_id",
             "reader_mode_override",
             "reader_direction_override",
             "auto_download",
@@ -2502,6 +2595,11 @@ class Database:
                 selected["category_override"] = known_category(category)
             else:
                 raise ValueError(f"Unsupported series category: {category}")
+        if selected.get("quality_profile_id") is not None:
+            try:
+                self.quality_profile(selected["quality_profile_id"])
+            except KeyError as exc:
+                raise ValueError("That quality profile does not exist") from exc
         if "series_unit_strategy" in selected:
             raw = selected["series_unit_strategy"]
             if raw is None:
@@ -4561,6 +4659,7 @@ class Database:
                         rejected(release, reason)
 
         manga = self.get_manga(manga_id)
+        ranking = self.ranking_for(manga)
         if manga.get("library_status_override") == "up_to_date":
             if explain is not None:
                 for release in self.list_all_chapters(manga_id):
@@ -4720,20 +4819,21 @@ class Database:
             # Source books are a fallback too, not just indexer results.
             # One offered chapter must not hide the rest of a volume-only
             # backlog. Estimates are never used to prove coverage here.
-            blocked = self.blocked_releases(manga_id)
             chapter_hosts = official_hosts(
                 metadata.get("official_links"),
                 language=str(manga.get("preferred_language") or ""),
             )
+            blocked = {
+                **ranking.refusals(all_chapters, chapter_hosts),
+                **self.blocked_releases(manga_id),
+            }
             available_labels = {
                 label
                 for release in chapters
                 if release.get("downloaded")
                 or (
                     str(release["id"]) not in blocked
-                    and self.source_ranking.best(
-                        [release], official_hosts=chapter_hosts
-                    )
+                    and ranking.best([release], official_hosts=chapter_hosts)
                     is not None
                 )
                 if (label := canonical_number(release.get("chapter"))) is not None
@@ -4946,7 +5046,10 @@ class Database:
                 continue
             grouped.setdefault(key, []).append(chapter)
 
-        blocked = self.blocked_releases(manga_id)
+        blocked = {
+            **ranking.refusals(chapters, hosts),
+            **self.blocked_releases(manga_id),
+        }
         demoted = self.demoted_sources(manga_id)
         health = self.source_health_components()
         preferred: list[dict[str, Any]] = []
@@ -4982,7 +5085,7 @@ class Database:
                 "This release is blocked; review the previous failure before retrying",
             )
             if unblocked:
-                chosen = self.source_ranking.best(
+                chosen = ranking.best(
                     unblocked,
                     preferred_source=manga.get("preferred_source_key"),
                     official_hosts=hosts,
@@ -5003,7 +5106,7 @@ class Database:
                 # Every candidate for this slot failed before. Keep the slot
                 # visible in Wanted without letting automation re-grab a
                 # blocked release; History retry unblocks it explicitly.
-                chosen = self.source_ranking.best(
+                chosen = ranking.best(
                     monitored_releases,
                     official_hosts=hosts,
                     health=health,

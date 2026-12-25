@@ -152,6 +152,7 @@ from tankarr.providers import build_providers, replace_configurable_providers
 from tankarr.providers.suwayomi import SuwayomiProvider, suwayomi_id_is_current
 from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
+from tankarr.quality_profile import QualityProfile
 from tankarr.read_model_cache import (
     SnapshotValidators,
     cache_now,
@@ -199,6 +200,7 @@ from tankarr.settings_store import (
 )
 from tankarr.source_alerts import challenged_source_names, source_outages
 from tankarr.source_circuit import source_gate_key
+from tankarr.source_ranking import official_hosts
 from tankarr.status_snapshot import read_status_updates
 from tankarr.stump import StumpLibraryClient
 from tankarr.suwayomi_bootstrap import (
@@ -1692,6 +1694,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         blocked = database.blocked_releases(manga_id)
         quality = database.page_quality(manga_id)
+        enriched = database.get_series_metadata(manga_id)
+        links = ((enriched or {}).get("data") or {}).get("official_links")
+        blocked = {
+            **database.ranking_for(manga).refusals(
+                manga["chapters"],
+                official_hosts(links, language=manga["preferred_language"]),
+            ),
+            **blocked,
+        }
         for chapter in manga["chapters"]:
             block = blocked.get(str(chapter["id"]))
             chapter["blocked"] = block is not None
@@ -1706,7 +1717,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if measured
                 else None
             )
-        enriched = database.get_series_metadata(manga_id)
         if enriched is not None:
             manga["metadata"] = enriched["data"]
             manga["metadata_last_enriched_at"] = enriched["last_enriched_at"]
@@ -3696,6 +3706,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 if key in updates
             }
+            if "quality_profile_id" in request.model_fields_set:
+                direct_updates["quality_profile_id"] = request.quality_profile_id
             if "category_override" in request.model_fields_set:
                 chosen = request.category_override
                 direct_updates["category_override"] = (
@@ -4621,6 +4633,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=500, detail=f"Torrent import failed: {exc}"
             ) from exc
+
+    @app.get("/api/quality-profiles")
+    async def list_quality_profiles():
+        return database.list_quality_profiles()
+
+    def store_quality_profile(profile: QualityProfile, profile_id: int | None = None):
+        try:
+            service.assert_mutations_allowed()
+            saved = database.save_quality_profile(profile, profile_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Quality profile not found") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except RecoveryBlocked as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return {"id": saved, **profile.model_dump()}
+
+    @app.post("/api/quality-profiles", status_code=201)
+    async def create_quality_profile(profile: QualityProfile):
+        return store_quality_profile(profile)
+
+    @app.put("/api/quality-profiles/{profile_id}")
+    async def update_quality_profile(profile_id: int, profile: QualityProfile):
+        return store_quality_profile(profile, profile_id)
+
+    @app.delete("/api/quality-profiles/{profile_id}", status_code=204)
+    async def delete_quality_profile(profile_id: int):
+        try:
+            service.assert_mutations_allowed()
+            database.delete_quality_profile(profile_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Quality profile not found") from exc
+        except RecoveryBlocked as exc:
+            raise HTTPException(503, str(exc)) from exc
 
     @app.get("/api/release-blocklist")
     async def list_release_blocklist():
