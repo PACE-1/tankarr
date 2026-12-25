@@ -22,7 +22,7 @@ from tankarr.reader_index import indexes, navigation
 logger = logging.getLogger(__name__)
 _writer = threading.Lock()
 _heading = re.compile(
-    r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
+    r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?|section|sec\.?|sezione|episode|ep\.?|episodio)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
     re.I,
 )
 
