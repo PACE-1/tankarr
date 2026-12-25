@@ -90,3 +90,4 @@ nav:
           - Translation scripts: code-map/translation.md
       - Releasing: releases.md
       - "Design: mixed series": design-mixed-series.md
+      - "Design: quality profiles": design-quality-profiles.md

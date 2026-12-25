@@ -1,6 +1,8 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  QualityProfile,
+  QualityProfileInput,
   SlotEvent,
   SystemLogs,
   SystemTask,
@@ -411,7 +413,7 @@ export const api = {
     request(`/api/manga/${encodeURIComponent(mangaId)}/release-source-preference`, { method: "DELETE" }),
   updateManga: (
     id: string,
-    changes: Partial<Pick<Manga, "preferred_language" | "monitor_mode">> & {
+    changes: Partial<Pick<Manga, "preferred_language" | "monitor_mode" | "quality_profile_id">> & {
       status_override?: PublicationStatusOverride;
       library_status_override?: "automatic" | "up_to_date";
       expected_count_override?: number | "automatic";
@@ -609,6 +611,14 @@ export const api = {
     if (state) parameters.set("state", state);
     return request<HistoryPayload>(`/api/history?${parameters}`, { signal });
   },
+  qualityProfiles: () => request<QualityProfile[]>("/api/quality-profiles"),
+  saveQualityProfile: (profile: QualityProfileInput, id: number | null) =>
+    request<{ id: number }>(id === null ? "/api/quality-profiles" : `/api/quality-profiles/${id}`, {
+      method: id === null ? "POST" : "PUT",
+      body: JSON.stringify(profile),
+    }),
+  deleteQualityProfile: (id: number) =>
+    request<void>(`/api/quality-profiles/${id}`, { method: "DELETE" }),
   releaseBlocklist: () => request<ReleaseBlock[]>("/api/release-blocklist"),
   unblockRelease: (infoHash: string) =>
     request<void>(`/api/release-blocklist/${encodeURIComponent(infoHash)}`, { method: "DELETE" }),

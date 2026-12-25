@@ -35,7 +35,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tankarr.catalogue_consensus import count_is_reliable
+from tankarr.quality_profile import QualityProfile
 from tankarr.source_health import NEUTRAL_COMPONENT
+from tankarr.torrent_sources import EXTERNAL_IMPORT_PROVIDERS
 
 FRESH_WINDOW_DAYS = 21
 SUSPECT_PAGE_COUNT = 5
@@ -217,6 +219,32 @@ def is_official_release(
     )
 
 
+def class_for_work(
+    release: dict[str, Any], official_hosts: frozenset[str] = frozenset()
+) -> str:
+    """The source class of a release, seen from the work it belongs to."""
+
+    klass = source_class(
+        provider=release.get("provider"),
+        source_key=release.get("source_key"),
+        source_name=release.get("source_name"),
+    )
+    if official_hosts:
+        # The catalogue knows which platforms publish *this* work: a
+        # release from one of them is official, an "official" platform
+        # that does not carry the work is just another mirror.
+        host = release_host(release)
+        if host and any(host == h or host.endswith("." + h) for h in official_hosts):
+            return "official"
+        if klass == "official":
+            return "aggregator"
+    return klass
+
+
+#: Not a source anybody chooses: the operator's own files and Tankarr's work.
+OWN_PROVIDERS = EXTERNAL_IMPORT_PROVIDERS | {"local", "adopted"}
+
+
 ENDED_STATUSES = frozenset(
     {"ended", "completed", "finished", "complete", "cancelled", "canceled"}
 )
@@ -331,6 +359,8 @@ class SourceRanking:
     fresh: tuple[str, ...] = ()
     backfill: tuple[str, ...] = ()
     preference_profile: str = "balanced"
+    #: The quality profile of the series being ranked, if it has one.
+    profile: QualityProfile | None = None
 
     @classmethod
     def from_settings(
@@ -356,6 +386,8 @@ class SourceRanking:
         )
 
     def class_order(self, default: str) -> tuple[str, ...]:
+        if self.profile is not None:
+            return tuple(sorted(PHASE_CLASS_ORDER["fresh"], key=self.profile.position))
         if self.preference_profile == "official":
             return PHASE_CLASS_ORDER["fresh"]
         if self.preference_profile == "curated":
@@ -379,6 +411,24 @@ class SourceRanking:
         return self.explicit_rank(release, "backfill"), self.class_order(order).index(
             klass
         )
+
+    def refusals(
+        self,
+        releases: Iterable[dict[str, Any]],
+        official_hosts: frozenset[str] = frozenset(),
+    ) -> dict[str, dict[str, str]]:
+        """Releases the quality profile does not allow, as release blocks."""
+
+        if self.profile is None:
+            return {}
+        return {
+            str(release["id"]): {"reason": reason, "created_at": ""}
+            for release in releases
+            if release.get("provider") not in OWN_PROVIDERS
+            and (
+                reason := self.profile.refusal(class_for_work(release, official_hosts))
+            )
+        }
 
     def explicit_rank(self, release: dict[str, Any], phase: str) -> int:
         order = self.fresh if phase == "fresh" else self.backfill
@@ -414,22 +464,7 @@ class SourceRanking:
         them as their behaviour changes over time.
         """
 
-        klass = source_class(
-            provider=release.get("provider"),
-            source_key=release.get("source_key"),
-            source_name=release.get("source_name"),
-        )
-        if official_hosts:
-            # The catalogue knows which platforms publish *this* work: a
-            # release from one of them is official, an "official" platform
-            # that does not carry the work is just another mirror.
-            host = release_host(release)
-            if host and any(
-                host == h or host.endswith("." + h) for h in official_hosts
-            ):
-                klass = "official"
-            elif klass == "official":
-                klass = "aggregator"
+        klass = class_for_work(release, official_hosts)
         order_name = phase
         class_rank = self.class_order(order_name).index(klass)
         is_volume = str(release.get("release_unit") or "chapter") == "volume" or (

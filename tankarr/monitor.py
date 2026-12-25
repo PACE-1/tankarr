@@ -2090,7 +2090,9 @@ class ReleaseMonitor:
                 continue
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
             for release in automatic_candidates(
-                result.get("results") or [], self.settings
+                result.get("results") or [],
+                self.settings,
+                self.database.profile_for(manga),
             ):
                 pooled.setdefault(str(release.get("id")), release)
             chosen, _reason = pick()
@@ -2315,6 +2317,7 @@ class ReleaseMonitor:
             creators=tuple(self._creators_for(manga_id)),
             volume_count=self._volume_count_for(manga_id),
             volumes_only=volumes_only,
+            profile=self.database.profile_for(manga),
             comic=comic,
             year=year,
         )

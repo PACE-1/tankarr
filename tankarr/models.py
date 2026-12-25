@@ -89,6 +89,8 @@ class UpdateMangaRequest(BaseModel):
     # The kind of work chosen by hand when the catalogue gets it wrong.
     # ``null`` or "automatic" clears it and the catalogue decides again.
     category_override: SeriesCategory | Literal["automatic"] | None = None
+    # Sent as ``null``: the series follows the global settings again.
+    quality_profile_id: int | None = None
 
 
 class ChapterMapBoundaryRequest(BaseModel):

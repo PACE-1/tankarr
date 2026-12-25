@@ -54,6 +54,7 @@ import type {
   Job,
   LibraryStatusOverride,
   Manga,
+  QualityProfile,
   MangaDeletionPreview,
   MangaSummary,
   MetadataCorrelationSource,
@@ -2216,6 +2217,12 @@ export function EditModal({
   const [bookCount, setBookCount] = useState(
     String(Math.max(1, manga.edition_book_count ?? counts.volume_progress?.expected ?? 1)),
   );
+  const [qualityProfile, setQualityProfile] = useState(manga.quality_profile_id ?? null);
+  const [profiles, setProfiles] = useState<QualityProfile[]>([]);
+  useEffect(() => {
+    // Without the list the field stays hidden and the choice unchanged.
+    api.qualityProfiles().then(setProfiles, () => undefined);
+  }, []);
   const [saving, setSaving] = useState(false);
   const [customTitleMode, setCustomTitleMode] = useState(false);
   const automaticAuthors = (manga.metadata?.authors ?? manga.source_authors ?? []).join(", ");
@@ -2314,7 +2321,7 @@ export function EditModal({
         );
         warning = renamed.warnings.length > 0;
       }
-      const changes: Partial<Pick<Manga, "preferred_language" | "monitor_mode">> & {
+      const changes: Partial<Pick<Manga, "preferred_language" | "monitor_mode" | "quality_profile_id">> & {
         status_override?: PublicationStatusOverride;
         library_status_override?: LibraryStatusOverride;
         expected_count_override?: number | "automatic";
@@ -2333,6 +2340,9 @@ export function EditModal({
       }
       if (language !== manga.preferred_language) changes.preferred_language = language;
       if (mode !== manga.monitor_mode) changes.monitor_mode = mode;
+      if (qualityProfile !== (manga.quality_profile_id ?? null)) {
+        changes.quality_profile_id = qualityProfile;
+      }
       if (readerMode !== (manga.reader_mode_override ?? "automatic")) {
         changes.reader_mode = readerMode;
       }
@@ -2453,6 +2463,23 @@ export function EditModal({
           </button>
         </div>
       </div>
+      {profiles.length ? (
+        <div className="form-row">
+          <label htmlFor="series-quality-profile">{t("Quality profile")}</label>
+          <select
+            id="series-quality-profile"
+            className="input"
+            value={qualityProfile ?? ""}
+            disabled={saving}
+            onChange={(event) => setQualityProfile(event.target.value ? Number(event.target.value) : null)}
+          >
+            <option value="">{t("None (general settings)")}</option>
+            {profiles.map((profile) => (
+              <option key={profile.id} value={profile.id}>{profile.name}</option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <div className="form-row">
         <label htmlFor="series-reader-mode">{t("Reading mode")}</label>
         <select

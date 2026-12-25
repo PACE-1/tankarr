@@ -43,6 +43,7 @@ type DownloadProvider = "suwayomi";
 type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | "notifications" | "security" | "data" | "translation";
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
+const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
 
 /** The interface language is a browser preference, not a server setting: each
  * browser keeps its own choice and the page reloads so every module sees one
@@ -1667,6 +1668,7 @@ export default function SettingsPage() {
         </nav>
         <div className="settings-content">
         {activeTab === "general" ? <InterfaceLanguageSection /> : null}
+        {activeTab === "indexers" ? <Suspense fallback={<Spinner />}><QualityProfiles /></Suspense> : null}
         {activeTab === "data" ? <Suspense fallback={<Spinner />}><BackupPanel /></Suspense> : null}
         {SECTIONS.filter((section) => section.group === activeTab).map((section) => (
           <section key={section.title} className="panel settings-section">
