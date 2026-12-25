@@ -271,12 +271,19 @@ class FeedSync:
         self, releases: list[dict[str, Any]], entries: dict[str, dict[str, Any]]
     ) -> dict[str, Any]:
         index = await asyncio.to_thread(self._index, entries)
-        rules = TitleRules.from_settings(self.monitor.settings)
         matches: dict[str, list[dict[str, Any]]] = {}
+        rules: dict[str, TitleRules] = {}
         for release in releases:
-            if rules.refusal(release) is None:
-                for manga_id in index.lookup(str(release["title"])):
-                    matches.setdefault(manga_id, []).append(rules.apply(release))
+            for manga_id in index.lookup(str(release["title"])):
+                if manga_id not in rules:
+                    rules[manga_id] = TitleRules.from_settings(
+                        self.monitor.settings,
+                        self.database.profile_for(entries[manga_id]["manga"]),
+                    )
+                if rules[manga_id].refusal(release) is None:
+                    matches.setdefault(manga_id, []).append(
+                        rules[manga_id].apply(release)
+                    )
 
         accepted: dict[str, list[tuple[Decision, dict[str, Any]]]] = {}
         wanted: dict[str, SeriesWanted] = {}

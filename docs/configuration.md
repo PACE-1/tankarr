@@ -172,6 +172,8 @@ yourself ignores it.
 | `TANKARR_WANTED_SEARCH_BUDGET` | `25` | Most series one Wanted pass looks at, most overdue first; the others wait for the next pass. Also applies to passes you start yourself. 1 to 500. Restart required. |
 | `TANKARR_FEED_SYNC_ENABLED` | `false` | Read the newest releases of the Prowlarr indexers and grab the ones Wanted is missing, without waiting for the Wanted search. Needs the release monitor and Prowlarr. Settings → General. |
 | `TANKARR_FEED_SYNC_INTERVAL_SECONDS` | `900` | Time between two reads of the feed, in seconds: 900 to 21600 (900 is 15 minutes). After a failure the pause doubles, up to 6 hours. Settings → General (advanced). |
+| `TANKARR_FAILED_DOWNLOAD_RETRY_ENABLED` | `false` | Search for another release as soon as an indexer download fails, instead of at the next Wanted search. After three failed releases of the same book or chapter within a day it is left to the Wanted search. A full disk, an unreachable client or a download you removed yourself starts no search. Settings → General. |
+| `TANKARR_TORRENT_STALLED_TIMEOUT_MINUTES` | `0` | Give up a torrent that qBittorrent reports as stalled and that has made no progress for this long, in minutes: 0 to 43200. The torrent and its unfinished files are removed from qBittorrent and the release is blocklisted. `0` waits forever. Settings → General (advanced). |
 
 ## Sources and acquisition preferences
 

@@ -1,5 +1,7 @@
 """Opt-in replacement by a strictly preferred configured source."""
 
+from dataclasses import replace
+
 from tankarr.chapter_mapping import canonical_number
 from tankarr.source_numbering import is_not_yet_released, is_stub
 
@@ -83,7 +85,13 @@ def series_upgrade_candidates(database, settings, manga):
     # a source Tankarr no longer trusts, is not an upgrade: replacing
     # a file that works with one that cannot be fetched only costs a
     # failed download every cycle.
-    blocked = database.blocked_releases(manga_id)
+    ranking = replace(settings.source_ranking, profile=database.profile_for(manga))
+    hosts = official_hosts(metadata.get("official_links"), language=language)
+    releases = database.list_chapters(manga_id, language)
+    blocked = {
+        **ranking.refusals(releases, hosts),
+        **database.blocked_releases(manga_id),
+    }
     demoted = database.demoted_sources(manga_id)
     frontier = completed_chapter_limit(
         status=str(manga.get("status") or ""), metadata=metadata
@@ -97,10 +105,10 @@ def series_upgrade_candidates(database, settings, manga):
                     "blocked": str(release["id"]) in blocked
                     or bool(set(release_source_keys(release)) & demoted),
                 }
-                for release in database.list_chapters(manga_id, language)
+                for release in releases
             ],
-            settings.source_ranking,
-            official_hosts(metadata.get("official_links"), language=language),
+            ranking,
+            hosts,
         )
         if not beyond_chapter_limit(release, frontier)
     ]

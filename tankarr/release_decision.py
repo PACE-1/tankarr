@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from tankarr.quality_profile import QualityProfile, indexer_kind, term_pattern
 from tankarr.release_kind import (
     BOOK_MIN_PAGES,
     ReleaseKind,
@@ -52,31 +53,36 @@ def decimal_number(value: object) -> Decimal | None:
 
 @dataclass(frozen=True)
 class TitleRules:
-    """The operator's title rules, which bind automatic Prowlarr grabs only."""
+    """What the operator asks of an automatic grab, beyond the right book.
+
+    The global title rules bind Prowlarr releases only; the quality profile of
+    a series binds everything that is grabbed for it.
+    """
 
     required: tuple[re.Pattern[str], ...] = ()
     blocked: tuple[re.Pattern[str], ...] = ()
     preferred: tuple[re.Pattern[str], ...] = ()
+    profile: QualityProfile | None = None
 
     @classmethod
-    def from_settings(cls, settings: Any) -> TitleRules:
-        # Match whole literal phrases. Treat underscores as separators, like spaces.
+    def from_settings(
+        cls, settings: Any, profile: QualityProfile | None = None
+    ) -> TitleRules:
         def patterns(key: str) -> tuple[re.Pattern[str], ...]:
             raw = getattr(settings, key, "") or ""
             terms = dict.fromkeys(term.strip().casefold() for term in raw.split(","))
-            return tuple(
-                re.compile(r"(?<![^\W_])" + re.escape(term) + r"(?![^\W_])")
-                for term in terms
-                if term
-            )
+            return tuple(term_pattern(term) for term in terms if term)
 
         return cls(
             patterns("prowlarr_required_terms"),
             patterns("prowlarr_blocked_terms"),
             patterns("prowlarr_preferred_terms"),
+            profile,
         )
 
     def refusal(self, release: dict[str, Any]) -> str | None:
+        if self.profile and (refusal := self.profile.refusal(indexer_kind(release))):
+            return refusal
         if release.get("provider") != "prowlarr":
             return None
         title = str(release.get("title") or "").casefold()
@@ -87,23 +93,34 @@ class TitleRules:
         return None
 
     def apply(self, release: dict[str, Any]) -> dict[str, Any]:
-        """The release with its preferred-term score, which the ranking reads."""
+        """The release with the scores that the ranking reads."""
 
-        if release.get("provider") != "prowlarr" or not (
+        scores: dict[str, int] = {}
+        if release.get("provider") == "prowlarr" and (
             self.required or self.blocked or self.preferred
         ):
-            return release
-        title = str(release.get("title") or "").casefold()
-        score = sum(bool(term.search(title)) for term in self.preferred)
-        return {**release, "_preferred_terms": score}
+            title = str(release.get("title") or "").casefold()
+            scores["_preferred_terms"] = sum(
+                bool(term.search(title)) for term in self.preferred
+            )
+        if self.profile:
+            scores["_source_rank"] = len(self.profile.sources) - self.profile.position(
+                indexer_kind(release)
+            )
+            scores["_preferred_terms"] = scores.get(
+                "_preferred_terms", 0
+            ) + self.profile.term_score(release.get("title"))
+        return {**release, **scores} if scores else release
 
 
 def automatic_candidates(
-    results: list[dict[str, Any]], settings: Any
+    results: list[dict[str, Any]],
+    settings: Any,
+    profile: QualityProfile | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Apply operator title rules only to automatic Prowlarr grabs."""
+    """The results an automatic grab may choose from, with their scores."""
 
-    rules = TitleRules.from_settings(settings)
+    rules = TitleRules.from_settings(settings, profile)
     for release in results:
         if rules.refusal(release) is None:
             yield rules.apply(release)
@@ -123,7 +140,8 @@ def rank_release(
         return (-1, 0, 0, 0, 0)  # a dead torrent is never a candidate
     indexer_priority = int(release.get("indexer_priority") or 50)
     return (
-        2 if usenet else 1,
+        # A quality profile replaces the built-in preference for Usenet.
+        int(release.get("_source_rank", 2 if usenet else 1)),
         int(release.get("_preferred_terms", 0)),
         int(digital) + int(from_publisher),
         -indexer_priority,
@@ -580,6 +598,7 @@ class SeriesWanted:
     volume_count: int | None = None
     #: The Complete volumes only setting: no chapter is taken on its own.
     volumes_only: bool = False
+    profile: QualityProfile | None = None
     comic: bool = False
     year: int | None = None
 
@@ -770,7 +789,7 @@ def explain_results(
     otherwise for everything the series is missing.
     """
 
-    rules = TitleRules.from_settings(settings)
+    rules = TitleRules.from_settings(settings, series.profile)
     book: int | None = None
     if chapter is None and volume is not None:
         number = decimal_number(volume)

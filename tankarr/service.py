@@ -2922,19 +2922,22 @@ class TankarrService:
         manga: dict[str, Any],
         candidates: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
-        if not candidates:
-            return None
         metadata_row = self.database.get_series_metadata(manga_id)
         metadata = (metadata_row or {}).get("data") or {}
         hosts = official_hosts(
             metadata.get("official_links"),
             language=str(manga.get("preferred_language") or ""),
         )
+        ranking = self.database.ranking_for(manga)
+        refused = ranking.refusals(candidates, hosts)
+        candidates = [item for item in candidates if str(item["id"]) not in refused]
+        if not candidates:
+            return None
         demoted = (
             self.database.demoted_sources(manga_id)
             | self.database.global_demoted_sources()
         )
-        return self.database.source_ranking.best(
+        return ranking.best(
             candidates,
             preferred_source=manga.get("preferred_source_key"),
             official_hosts=hosts,
@@ -2971,6 +2974,8 @@ class TankarrService:
                 manga_id, str(manga["preferred_language"])
             )
         }
+        ranking = self.database.ranking_for(manga)
+        blocked |= ranking.refusals(by_id.values(), hosts)
         siblings = [
             release
             for release_id in self.database.slot_release_ids(manga_id, chapter_id)
@@ -2982,7 +2987,7 @@ class TankarrService:
         ]
         if not siblings:
             return None
-        return self.database.source_ranking.best(
+        return ranking.best(
             siblings,
             preferred_source=manga.get("preferred_source_key"),
             official_hosts=hosts,
@@ -3758,6 +3763,7 @@ class TankarrService:
             chapter_map = inputs["chapter_maps"].get(manga_id, [])
             active_by_slot = active_by_manga.get(manga_id, {})
 
+            ranking = self.database.ranking_for(manga)
             blocked = inputs["blocked"].get(manga_id, {})
             demoted = inputs["demoted_sources"].get(manga_id, frozenset()) | inputs.get(
                 "demoted_global", frozenset()
@@ -3772,7 +3778,7 @@ class TankarrService:
             unobtainable_volumes = _unobtainable_volumes(attempts_by_slot)
             static_revision = (
                 str(self.settings.preferred_unit),
-                repr(self.database.source_ranking),
+                repr(ranking),
                 str(manga.get("updated_at") or ""),
                 release_count,
                 downloaded_count,
@@ -3852,6 +3858,7 @@ class TankarrService:
                 (metadata or {}).get("official_links"),
                 language=str(manga.get("preferred_language") or ""),
             )
+            blocked = {**ranking.refusals(releases, hosts), **blocked}
             candidates: list[dict[str, Any]] = []
             synthetic: list[dict[str, Any]] = []
             # Only completed works have a final catalogue boundary.
@@ -3917,7 +3924,7 @@ class TankarrService:
                         if str(release["id"]) not in blocked
                     ]
                     if unblocked:
-                        chosen = self.database.source_ranking.best(
+                        chosen = ranking.best(
                             unblocked,
                             preferred_source=manga.get("preferred_source_key"),
                             official_hosts=hosts,
@@ -3925,7 +3932,7 @@ class TankarrService:
                             health=health,
                         )
                     else:
-                        chosen = self.database.source_ranking.best(
+                        chosen = ranking.best(
                             monitored_releases,
                             official_hosts=hosts,
                             health=health,

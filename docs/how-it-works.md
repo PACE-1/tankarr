@@ -445,7 +445,11 @@ missing slot is taken down a ladder of channels, in increasing cost:
    asked for the way comics are named: `Series 012`. Annuals are a series of
    their own (`Series Annual`), as Metron catalogues them.
 3. **Indexer, book**: Prowlarr is asked for the book that contains it, because
-   a chapter nobody released on its own is often inside a volume.
+   a chapter nobody released on its own is often inside a volume. A chapter
+   that no published book holds yet starts no book search: the publisher lists
+   it as uncollected, or it comes after the last chapter of a chapter map that
+   reaches the newest book. When neither is known, every book not on disk is
+   asked for.
 
 Every rung records what it answered in a per-slot ledger, so Wanted can tell
 the slots apart: a release is on its way; the indexers offer something that

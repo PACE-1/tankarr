@@ -43,6 +43,7 @@ type DownloadProvider = "suwayomi";
 type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | "notifications" | "security" | "data" | "translation";
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
+const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
 
 /** The interface language is a browser preference, not a server setting: each
  * browser keeps its own choice and the page reloads so every module sees one
@@ -382,6 +383,19 @@ const SECTIONS: SectionDef[] = [
         advanced: true,
         label: msg("Feed sync interval (seconds)"),
         hint: msg("One request per read, whatever the size of the library. Default 900 means every 15 minutes (min 900)."),
+        kind: "number",
+      },
+      {
+        key: "failed_download_retry_enabled",
+        label: msg("Replace failed downloads at once"),
+        hint: msg("Search for another release as soon as an indexer download fails, up to three per day for each book or chapter. Off: the next Wanted search does it."),
+        kind: "boolean",
+      },
+      {
+        key: "torrent_stalled_timeout_minutes",
+        advanced: true,
+        label: msg("Give up stalled torrents after (minutes)"),
+        hint: msg("A torrent without progress for this long is removed from qBittorrent with its unfinished files, and the release is blocklisted. 0 waits forever."),
         kind: "number",
       },
       {
@@ -1654,6 +1668,7 @@ export default function SettingsPage() {
         </nav>
         <div className="settings-content">
         {activeTab === "general" ? <InterfaceLanguageSection /> : null}
+        {activeTab === "indexers" ? <Suspense fallback={<Spinner />}><QualityProfiles /></Suspense> : null}
         {activeTab === "data" ? <Suspense fallback={<Spinner />}><BackupPanel /></Suspense> : null}
         {SECTIONS.filter((section) => section.group === activeTab).map((section) => (
           <section key={section.title} className="panel settings-section">

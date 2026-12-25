@@ -1921,6 +1921,54 @@ async def test_a_magnet_without_metadata_is_abandoned_after_the_timeout(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("minutes", "progress", "state", "abandoned"),
+    [
+        (60, 0.4, "stalledDL", True),
+        (0, 0.4, "stalledDL", False),  # off, as it is by default
+        (60, 0.5, "stalledDL", False),  # moved since the last look
+        (60, 0.4, "downloading", False),
+        (60, 1.0, "stalledUP", False),
+    ],
+)
+async def test_a_torrent_without_progress_is_given_up_only_when_asked_for(
+    tmp_path: Path, minutes, progress, state, abandoned
+):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    seed(database)
+    job = database.create_torrent_download("kamui", release())
+    database.update_torrent_download(
+        job["id"],
+        status="downloading",
+        progress=0.4,
+        stalled_since="2026-01-01T00:00:00+00:00",
+    )
+    qbit = FakeQBitTorrent(tmp_path / "download")
+    qbit.current = {
+        "hash": job["info_hash"],
+        "category": "tankarr",
+        "state": state,
+        "progress": progress,
+    }
+    service = FakeService(tmp_path)
+    service.settings.torrent_stalled_timeout_minutes = minutes
+    service.settings.torrent_auto_import = False
+    manager = TorrentManager(
+        database, service, ReviewingImporter(), FakeMetadata(), FakeProwlarr(), qbit
+    )
+
+    await manager.poll_once()
+    after = database.get_torrent_download(job["id"])
+
+    assert (after["status"] == "failed") is abandoned
+    assert bool(qbit.deleted) is abandoned
+    if abandoned:
+        assert "No progress for 60 minutes" in after["message"]
+        assert database.failed_release_blocks([release()])
+
+
+@pytest.mark.asyncio
 async def test_a_fresh_magnet_still_fetching_metadata_is_left_alone(tmp_path: Path):
     database = Database(tmp_path / "tankarr.sqlite3")
     database.initialize()
