@@ -1,0 +1,50 @@
+# Code map: users and access
+
+Four small modules decide who a request is from and what it may do.
+
+| Module | Holds |
+|---|---|
+| `auth.py` | Checks credentials: login, session, API key, local address, trusted proxy. Produces a `Principal`. |
+| `access.py` | `Principal`, `Role`, `Policy`, `CurrentUser`, `AccessMiddleware`. |
+| `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
+| `content_limit.py` | The optional highest content rating of a user. |
+| `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
+
+## The path of a request
+
+1. `AuthenticationMiddleware` calls `AuthenticationManager.identify`. No user: 401, except for the public paths listed in `auth.py`.
+2. The user is stored in the request scope (`set_principal`).
+3. `AccessMiddleware` finds the route and its policy. No policy, or not allowed: 403.
+4. For a user with a content limit it checks the path parameters `manga_id`, `release_id` and `chapter_id`. Outside the limit: 404, the same answer as for a series that does not exist.
+5. The route runs.
+
+An installation without a required login has one user, the first administrator (`OWNER_ID`), and so has every request that is let in by its local address, by the trusted proxy or by the API key.
+
+## Adding a route
+
+1. Add its line to `ROUTE_POLICIES`: `ADMIN`, or `REQUESTER` when a requester needs it. `tests/test_access.py` fails without it.
+2. Ask for the user with a parameter `user: CurrentUser`; `user.user_id` is the key for everything personal.
+3. A `REQUESTER` route returns no file paths, sources, job or error texts. Check `user.is_admin` before adding any of these, and prefer an allow-list. Its validator (`ETag`) must differ from the administrator's when the body does.
+4. Name path parameters `manga_id` or `release_id`, so that the content limit applies by itself. A route that lists series filters with `visible_series`; one that lists catalogue works uses `rating_allowed(user.content_limit, ratings)`.
+
+## Adding a limited key
+
+A limited key belongs to a user and carries scopes, for example `reading`. It opens a route only when the route names that scope **and** the user's role is enough.
+
+1. Write a function `(scope) -> Principal | None` that recognises the key in a request and returns its user with `scopes` set. It returns None quickly for every other request, and it runs before the login checks.
+2. Append it to `AuthenticationManager.limited_credentials`.
+3. Name the scope in the policies: `Policy(Access.REQUESTER, scope="reading")`.
+
+A refused key counts as a failed sign-in when it came in the `Authorization` or `X-Api-Key` header. A key in the address needs its own throttle; the calendar feed shows how.
+
+`Principal.is_admin` is false for every limited key, also for a key of an administrator, so such a key gets the requester's view.
+
+## Rules that must hold
+
+| Rule | Test |
+|---|---|
+| Every route has a policy, every policy a route. | `test_every_route_has_a_policy_and_every_policy_a_route` |
+| A requester reaches only the routes marked `REQUESTER`. | `test_the_matrix_holds_for_every_route` |
+| The release push key and the calendar key each open one route. | `test_the_installation_keys_open_exactly_one_route` |
+| No paths or operational data for a requester. | `test_a_requester_reads_the_library_without_paths_or_operational_data` |
+| A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |

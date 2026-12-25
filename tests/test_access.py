@@ -1,0 +1,271 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_native_reader import seed_reader
+
+from tankarr.access import Access, Policy, Principal, Role, route_key
+from tankarr.app import create_app
+from tankarr.auth import CALENDAR_FEED_PATH, RELEASE_PUSH_PATH
+from tankarr.config import Settings
+from tankarr.content_limit import rating_allowed
+from tankarr.route_policies import ROUTE_POLICIES
+
+LOGIN = ("owner", "fixture-password")
+
+
+def route_keys(app) -> set[str]:
+    return {
+        route_key(route, method)
+        for route in app.router.routes
+        for method in getattr(route, "methods", None) or ("WEBSOCKET",)
+    }
+
+
+def build(tmp_path: Path, **overrides):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("page")
+    return create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            library_dir=tmp_path / "library",
+            frontend_dir=dist,
+            monitor_enabled=False,
+            metadata_enabled=False,
+            suwayomi_enabled=False,
+            **overrides,
+        )
+    )
+
+
+def as_user(app, **fields) -> Principal:
+    """Every request comes from this user, whatever it presents."""
+
+    settings = app.state.settings
+    settings.auth_username, settings.auth_password = LOGIN
+    user = Principal(
+        **{"user_id": 2, "username": "reader", "role": Role.REQUESTER, **fields}
+    )
+    app.state.authentication.signed_in_user = lambda _scope: user
+    return user
+
+
+def test_every_route_has_a_policy_and_every_policy_a_route(tmp_path: Path):
+    assert route_keys(build(tmp_path)) == set(ROUTE_POLICIES)
+
+
+def test_a_route_without_a_policy_is_refused_even_for_an_administrator(tmp_path: Path):
+    app = build(tmp_path)
+
+    @app.get("/api/forgotten")
+    def forgotten():
+        return {"secret": True}
+
+    # Ahead of the page's catch-all route, like every other API route.
+    app.router.routes.insert(0, app.router.routes.pop())
+    assert TestClient(app).get("/api/forgotten").status_code == 403
+
+
+def test_the_matrix_holds_for_every_route(tmp_path: Path):
+    app = build(tmp_path)
+    as_user(app)
+    signed_in = TestClient(app, raise_server_exceptions=False)
+    allowed = set()
+    for key in ROUTE_POLICIES:
+        method, path = key.split(" ")
+        if method == "MOUNT" or ROUTE_POLICIES[key].access is Access.PUBLIC:
+            continue
+        address = re.sub(r"\{[^}]+\}", "1", path)
+        if signed_in.request(method, address).status_code == 403:
+            assert ROUTE_POLICIES[key].access is Access.ADMIN, key
+        else:
+            allowed.add(key)
+    assert allowed == {
+        key
+        for key, policy in ROUTE_POLICIES.items()
+        if policy.access is Access.REQUESTER
+    }
+    # Whoever adds a route for requesters should see it in review.
+    assert len(allowed) == 14
+
+    app.state.authentication.signed_in_user = lambda _scope: None
+    for key, policy in ROUTE_POLICIES.items():
+        method, path = key.split(" ")
+        if policy.access is not Access.PUBLIC:
+            address = re.sub(r"\{[^}]+\}", "1", path)
+            assert signed_in.request(method, address).status_code == 401, key
+
+
+def test_a_limited_key_narrows_its_user_and_never_widens():
+    requester = Principal(2, "reader", Role.REQUESTER, scopes=frozenset({"reading"}))
+    admin = Principal(1, "owner", Role.ADMIN, scopes=frozenset({"reading"}))
+    reading = Policy(Access.REQUESTER, scope="reading")
+    assert reading.allows(requester) and reading.allows(admin)
+    assert not Policy(Access.REQUESTER).allows(admin)
+    assert not Policy(Access.REQUESTER, scope="requests").allows(admin)
+    assert not Policy(Access.ADMIN, scope="reading").allows(requester)
+    assert not admin.is_admin
+
+
+def test_the_installation_keys_open_exactly_one_route(tmp_path: Path):
+    app = build(tmp_path, auth_username=LOGIN[0], auth_password=LOGIN[1])
+    client = TestClient(app, raise_server_exceptions=False)
+    push = client.post("/api/auth/release-push-key", auth=LOGIN).json()["api_key"]
+    calendar = client.post("/api/calendar/feed", auth=LOGIN).json()["key"]
+    manager = app.state.authentication
+
+    class Unlimited:
+        retry_after = staticmethod(lambda _client: 0)
+        failed = succeeded = staticmethod(lambda _client: None)
+
+    manager.throttle = manager.calendar_throttle = Unlimited()
+    opened: dict[str, set[str]] = {"push": set(), "calendar": set()}
+    for key, policy in ROUTE_POLICIES.items():
+        method, path = key.split(" ")
+        if method == "MOUNT" or policy.access is Access.PUBLIC:
+            continue
+        address = re.sub(r"\{[^}]+\}", "1", path)
+        for name, answer in (
+            ("push", client.request(method, address, headers={"X-Api-Key": push})),
+            ("calendar", client.request(method, address, params={"key": calendar})),
+        ):
+            if answer.status_code != 401:
+                opened[name].add(key)
+    assert opened == {
+        "push": {f"POST {RELEASE_PUSH_PATH}"},
+        "calendar": {f"GET {CALENDAR_FEED_PATH}"},
+    }
+
+
+@pytest.fixture
+def library(tmp_path: Path):
+    app, _database = seed_reader(tmp_path)
+    app.state.settings.reader_kind = "komga"
+    return app
+
+
+def test_a_requester_reads_the_library_without_paths_or_operational_data(library):
+    client = TestClient(library)
+    admin = client.get("/api/manga?fresh=true")
+    page = client.get("/api/manga/series-1?compact=true")
+    assert "library_path" in page.text
+
+    as_user(library)
+    answers = [
+        client.get("/api/manga?fresh=true"),
+        client.get("/api/manga/series-1"),
+        client.get("/api/manga/series-1/reader-link"),
+        client.get("/api/reader/books/book-1"),
+        client.put(
+            "/api/reader/series/series-1/bookmark",
+            json={"release_id": "book-1", "page_index": 1},
+        ),
+        client.get("/api/reader/bookmarks"),
+    ]
+    assert [answer.status_code for answer in answers] == [200] * len(answers)
+    hidden = ("library_path", "last_check", "source_", "provider", "sha256", "monitor")
+    root = str(library.state.settings.library_dir)
+    for answer in answers:
+        assert root not in answer.text
+        for word in hidden:
+            assert f'"{word}' not in answer.text.replace("artwork_sha256", ""), word
+    assert answers[0].json()[0]["title"] == "Reader Example"
+    books = answers[2].json()["books"]
+    assert [book["label"] for book in books] == ["Volume 1", "Volume 2"]
+    picture = client.get("/api/reader/books/book-1/pages/0")
+    assert picture.headers["content-type"] == "image/jpeg"
+
+    # A browser that an administrator used before gets the requester's page.
+    for path, earlier in (("/api/manga", admin), ("/api/manga/series-1", page)):
+        etag = {"If-None-Match": earlier.headers["etag"]}
+        assert client.get(path, headers=etag).status_code == 200
+
+
+def rate(app, manga_id: str, source: str, rating: str | None) -> None:
+    app.state.database.save_metadata_source_record(
+        manga_id=manga_id,
+        entity_type="work",
+        entity_key="",
+        source=source,
+        external_id="1",
+        match_confidence=1.0,
+        match_reason="",
+        data={"title": "Reader Example", "content_rating": rating},
+        raw={},
+    )
+
+
+def test_a_content_limit_hides_a_series_everywhere(library):
+    client = TestClient(library)
+    as_user(library, content_limit="suggestive")
+    paths = [
+        "/api/manga/series-1",
+        "/api/manga/series-1/reader-link",
+        "/api/metadata/artwork/series-1/series",
+        "/api/metadata/artwork/series-1/volumes/1/thumbnail/320",
+        "/api/covers/local/series-1/cover.jpg",
+        "/api/reader/books/book-1",
+        "/api/reader/books/book-1/pages/0",
+        "/api/manga/no-such-series",
+    ]
+
+    def seen() -> list[int]:
+        library_list = client.get("/api/manga?fresh=true").json()
+        return [len(library_list), *(client.get(path).status_code for path in paths)]
+
+    # Nobody rated it, so nobody can say that it is within the limit.
+    assert seen() == [0] + [404] * len(paths)
+    hidden = {client.get(path).text for path in paths}
+    assert len(hidden) == 1
+
+    rate(library, "series-1", "mangabaka", "suggestive")
+    assert seen()[:3] == [1, 200, 200]
+    assert client.get("/api/reader/books/book-1/pages/0").status_code == 200
+    bookmark = "/api/reader/series/series-1/bookmark"
+    saved = client.put(bookmark, json={"release_id": "book-1", "page_index": 1})
+    assert saved.status_code == 200
+    assert len(client.get("/api/reader/bookmarks").json()) == 1
+
+    # The strictest catalogue decides.
+    rate(library, "series-1", "anilist", "nsfw")
+    assert seen() == [0] + [404] * len(paths)
+    assert client.get("/api/reader/bookmarks").json() == []
+    assert client.delete(bookmark).status_code == 404
+
+
+def test_catalogue_search_follows_the_content_limit(library, monkeypatch):
+    class Catalogue:
+        name = "mangabaka"
+
+        async def search_series(self, _query, limit):
+            return [
+                {"external_id": str(index), "title": rating, "content_rating": rating}
+                for index, rating in enumerate(("safe", "erotica", None))
+            ]
+
+    monkeypatch.setattr(library.state.metadata, "sources", [Catalogue()])
+    client = TestClient(library)
+    for limit, titles in ((None, 3), ("safe", 1), ("erotica", 2)):
+        as_user(library, content_limit=limit)
+        answer = client.get("/api/search", params={"q": "example"})
+        assert len(answer.json()["results"]) == titles, answer.text
+
+
+@pytest.mark.parametrize(
+    ("limit", "ratings", "allowed"),
+    [
+        (None, [], True),
+        ("safe", ["safe"], True),
+        ("safe", ["safe", "suggestive"], False),
+        ("erotica", ["Erotica", None], True),
+        ("erotica", ["pornographic"], False),
+        ("erotica", ["something new"], False),
+        ("erotica", [None, ""], False),
+    ],
+)
+def test_rating_allowed(limit, ratings, allowed):
+    assert rating_allowed(limit, ratings) is allowed
