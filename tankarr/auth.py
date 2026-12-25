@@ -54,6 +54,8 @@ _SIGNING_SECRET_BYTES = 32
 # Other applications authenticate with this header instead of the login.
 API_KEY_HEADER = "x-api-key"
 _API_KEY_BYTES = 32
+#: The one request that the release push key allows.
+RELEASE_PUSH_PATH = "/api/release/push"
 _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -346,6 +348,37 @@ def _write_secret(path: Path, secret: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+class LimitedKey:
+    """A key for one purpose, stored like the API key; none until it is created.
+
+    It opens nothing by itself: the caller checks which request it is for.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def read(self) -> str | None:
+        stored = _read_secret(self.path, 2 * _API_KEY_BYTES)
+        key = stored.decode("ascii", "replace").strip() if stored else ""
+        return key if _API_KEY_PATTERN.match(key) else None
+
+    def renew(self) -> str:
+        """Create or replace the key; a previous one stops working at once."""
+
+        key = secrets.token_hex(_API_KEY_BYTES)
+        _write_secret(self.path, f"{key}\n".encode("ascii"))
+        return key
+
+    def delete(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+    def valid(self, presented: str | None) -> bool:
+        key = self.read() if presented else None
+        if not presented or key is None:
+            return False
+        return compare_digest(presented.strip().encode("utf-8"), key.encode("ascii"))
+
+
 def _urlsafe_encode(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
@@ -369,6 +402,7 @@ class AuthenticationManager:
         self.api_key_path = settings.data_dir / "api-key"
         self._api_key: str | None = None
         self._api_key_lock = threading.Lock()
+        self.release_push_key = LimitedKey(settings.data_dir / "release-push-key")
         self.throttle = LoginThrottle()
 
     def _sessions(self) -> sqlite3.Connection:
@@ -542,6 +576,16 @@ class AuthenticationManager:
             presented.strip().encode("utf-8"), self.api_key().encode("ascii")
         )
 
+    def release_push_authenticated(self, scope: Scope) -> bool:
+        """The limited key opens exactly one route, with one method."""
+
+        if scope.get("method") != "POST" or route_path(scope) != RELEASE_PUSH_PATH:
+            return False
+        headers = Headers(scope=scope)
+        return self.release_push_key.valid(
+            headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
+        )
+
     def trusted_proxy(self, address: str) -> bool:
         peer = _ip(address)
         if peer is None:
@@ -710,7 +754,9 @@ class AuthenticationMiddleware:
                 await too_many_attempts(wait)(scope, receive, send)
                 return
 
-        if self.manager.request_authenticated(scope):
+        if self.manager.request_authenticated(
+            scope
+        ) or self.manager.release_push_authenticated(scope):
             await self.app(scope, receive, send)
             return
 

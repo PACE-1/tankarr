@@ -96,7 +96,7 @@ class FeedSync:
         self.prowlarr = prowlarr
         self.task: asyncio.Task | None = None
         self.running = False
-        self._lock = asyncio.Lock()
+        self.lock = asyncio.Lock()
         self._state: dict[str, Any] = {}
         try:
             stored = database.get_setting_overrides().get(FEED_STATE_SETTING)
@@ -162,7 +162,7 @@ class FeedSync:
     async def run_once(self) -> dict[str, Any]:
         """Read what is new, grab what is wanted, make up for what was missed."""
 
-        async with self._lock:
+        async with self.lock:
             self.running = True
             interval = float(self.monitor.settings.feed_sync_interval_seconds)
             try:
@@ -192,12 +192,7 @@ class FeedSync:
     async def _sync(self) -> dict[str, Any]:
         self.monitor.service.assert_mutations_allowed()
         releases, seen, result = await self._read()
-        entries = {
-            str(entry["manga"]["id"]): entry
-            for entry in await asyncio.to_thread(self.monitor.service.list_wanted)
-            if str(entry["manga"].get("preferred_language") or "") == "en"
-            and not automatic_updates_paused(entry["manga"])
-        }
+        entries = await self.wanted_entries()
         result.update(await self._grab_wanted(releases, entries))
         result["upgrades"] = await self._grab_upgrades(
             releases,
@@ -211,6 +206,16 @@ class FeedSync:
         result["gap_searches"] = await self._search_after_gap(entries)
         logger.info("Feed sync: %s", result)
         return result
+
+    async def wanted_entries(self) -> dict[str, dict[str, Any]]:
+        """The Wanted rows an automatic grab may fill, by series."""
+
+        return {
+            str(entry["manga"]["id"]): entry
+            for entry in await asyncio.to_thread(self.monitor.service.list_wanted)
+            if str(entry["manga"].get("preferred_language") or "") == "en"
+            and not automatic_updates_paused(entry["manga"])
+        }
 
     async def _read(
         self,
@@ -277,7 +282,7 @@ class FeedSync:
     async def _grab_wanted(
         self, releases: list[dict[str, Any]], entries: dict[str, dict[str, Any]]
     ) -> dict[str, Any]:
-        index = await asyncio.to_thread(self._index, entries)
+        index = await asyncio.to_thread(self.index, entries)
         matches: dict[str, list[dict[str, Any]]] = {}
         rules: dict[str, TitleRules] = {}
         for release in releases:
@@ -300,7 +305,7 @@ class FeedSync:
             if manga_id in self.monitor.hunting:
                 continue  # its own search is running and sees these too
             wanted[manga_id], offers = await asyncio.to_thread(
-                self._series, manga_id, entries[manga_id]
+                self.series, manga_id, entries[manga_id]
             )
             # A feed page rarely holds a work's whole run of books. What
             # earlier searches found for it counts as evidence too.
@@ -345,7 +350,9 @@ class FeedSync:
                 if not decision.accepted:
                     continue
                 try:
-                    if await self._grab(manga_id, release, books, chapter):
+                    if await self.take(
+                        manga_id, release, books, chapter, origin="from the feed"
+                    ):
                         grabbed.append(str(release["title"])[:200])
                 except Exception as exc:  # noqa: BLE001 - the next one may work
                     errors.append(
@@ -377,7 +384,7 @@ class FeedSync:
         if not replaceable:
             return []
         index = await asyncio.to_thread(
-            self._index, {key: {"manga": manga} for key, manga in replaceable.items()}
+            self.index, {key: {"manga": manga} for key, manga in replaceable.items()}
         )
         revisions = self.monitor.replaces_revisions
         matches: dict[str, list[dict[str, Any]]] = {}
@@ -434,7 +441,7 @@ class FeedSync:
             grabbed.append(str(release["title"])[:200])
         return grabbed
 
-    def _index(self, entries: dict[str, dict[str, Any]]) -> WantedIndex:
+    def index(self, entries: dict[str, dict[str, Any]]) -> WantedIndex:
         return WantedIndex(
             {
                 manga_id: self.monitor._hunt_titles(entry["manga"])
@@ -442,7 +449,7 @@ class FeedSync:
             }
         )
 
-    def _series(
+    def series(
         self, manga_id: str, entry: dict[str, Any]
     ) -> tuple[SeriesWanted, list[dict[str, Any]]]:
         return (
@@ -450,12 +457,14 @@ class FeedSync:
             self.database.list_indexer_offers(manga_id),
         )
 
-    async def _grab(
+    async def take(
         self,
         manga_id: str,
         release: dict[str, Any],
         books: tuple[int, ...],
         chapter: str | None,
+        *,
+        origin: str,
     ) -> bool:
         """Grab the release, or let it wait; says which of the two happened."""
 
@@ -491,7 +500,7 @@ class FeedSync:
                 detail=(
                     f"waiting for a better release: {release['title']}"
                     if job is None
-                    else f"from the feed: {release['title']}"
+                    else f"{origin}: {release['title']}"
                 )[:200],
             )
         return job is not None
