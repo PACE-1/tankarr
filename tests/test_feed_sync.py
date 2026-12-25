@@ -105,7 +105,7 @@ class Installation:
             def _queue_indexer_reviews(self, manga_id, releases):
                 pass
 
-            def replaceable_files(self):
+            def replaceable_series(self):
                 return {}
 
         monitor = Monitor()

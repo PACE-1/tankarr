@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tankarr.database import Database, utc_now
+from tankarr.pending_releases import grab_or_wait
 from tankarr.prowlarr import FEED_PAGE_SIZE, ProwlarrClient
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
@@ -344,13 +345,13 @@ class FeedSync:
                 if not decision.accepted:
                     continue
                 try:
-                    await self._grab(manga_id, release, books, chapter)
+                    if await self._grab(manga_id, release, books, chapter):
+                        grabbed.append(str(release["title"])[:200])
                 except Exception as exc:  # noqa: BLE001 - the next one may work
                     errors.append(
                         redact_secrets(f"{release['title']}: {exc}")[:200],
                     )
                     continue
-                grabbed.append(str(release["title"])[:200])
                 wanted[manga_id] = replace(
                     wanted[manga_id],
                     volumes=wanted[manga_id].volumes - set(books),
@@ -372,27 +373,36 @@ class FeedSync:
         by its name, is not looked at here.
         """
 
-        replaceable = await asyncio.to_thread(self.monitor.replaceable_files)
+        replaceable = await asyncio.to_thread(self.monitor.replaceable_series)
         if not replaceable:
             return []
-        index = WantedIndex({key: item[0].titles for key, item in replaceable.items()})
+        index = await asyncio.to_thread(
+            self._index, {key: {"manga": manga} for key, manga in replaceable.items()}
+        )
+        revisions = self.monitor.replaces_revisions
+        matches: dict[str, list[dict[str, Any]]] = {}
+        for release in releases:
+            if str(release["info_hash"]) not in claimed:
+                for manga_id in index.lookup(str(release["title"])):
+                    matches.setdefault(manga_id, []).append(release)
         accepted: dict[tuple[str, str], list[tuple[Decision, dict, Held]]] = {}
         takers: dict[str, set[str]] = {}
-        for manga_id, (series, held) in replaceable.items():
+        for manga_id, found in matches.items():
             if manga_id in self.monitor.hunting:
                 continue
+            series, held = await asyncio.to_thread(
+                self.monitor.replaceable_files, replaceable[manga_id]
+            )
             rules = TitleRules.from_settings(self.monitor.settings, series.profile)
             candidates = [
                 rules.apply(release)
-                for release in releases
-                if str(release["info_hash"]) not in claimed
-                and manga_id in index.lookup(str(release["title"]))
-                and rules.refusal(release) is None
+                for release in found
+                if rules.refusal(release) is None
             ]
             vouched = corroborated_titles(candidates, series)
             for release in self.torrents.prepare(manga_id, candidates):
                 decision, owned = decide_upgrade(
-                    release, series, held, corroborated=vouched
+                    release, series, held, revisions=revisions, corroborated=vouched
                 )
                 if release["download"] or owned is None:
                     continue
@@ -446,23 +456,27 @@ class FeedSync:
         release: dict[str, Any],
         books: tuple[int, ...],
         chapter: str | None,
-    ) -> None:
+    ) -> bool:
+        """Grab the release, or let it wait; says which of the two happened."""
+
         from tankarr.wanted_recovery import (
             CHANNEL_INDEXER_BOOK,
             CHANNEL_INDEXER_CHAPTER,
             GRABBED,
+            PENDING,
             slot_key_for,
         )
 
-        job = await self.torrents.grab(
-            manga_id, str(release["provider"]), str(release["id"])
+        job = await grab_or_wait(
+            self.torrents, manga_id, release, volumes=books, chapter=chapter
         )
         if chapter is not None:
-            self.database.update_torrent_download(job["id"], chapter_hint=chapter)
+            if job is not None:
+                self.database.update_torrent_download(job["id"], chapter_hint=chapter)
             slots = [slot_key_for({"chapter": chapter})]
             channel = CHANNEL_INDEXER_CHAPTER
         else:
-            if len(books) == 1:
+            if job is not None and len(books) == 1:
                 self.database.update_torrent_download(
                     job["id"], volume_hint=str(books[0])
                 )
@@ -473,9 +487,14 @@ class FeedSync:
                 manga_id,
                 slot,
                 channel=channel,
-                outcome=GRABBED,
-                detail=f"from the feed: {release['title']}"[:200],
+                outcome=PENDING if job is None else GRABBED,
+                detail=(
+                    f"waiting for a better release: {release['title']}"
+                    if job is None
+                    else f"from the feed: {release['title']}"
+                )[:200],
             )
+        return job is not None
 
     async def _search_after_gap(self, entries: dict[str, dict[str, Any]]) -> int:
         """Search for what the feed no longer shows, a few series per cycle."""

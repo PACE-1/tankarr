@@ -8,7 +8,7 @@ import uuid
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -41,6 +41,9 @@ from tankarr.service import ExternalImportConflict, TankarrService
 from tankarr.source_circuit import source_outage
 from tankarr.torrent_sources import ADOPTED_PROVIDER, TORRENT_IMPORT_PROVIDERS
 from tankarr.torrent_utils import cap_per_protocol, release_number_hints
+
+if TYPE_CHECKING:
+    from tankarr.pending_releases import PendingReleases
 
 POLLABLE_STATUSES = (
     "adding",
@@ -140,6 +143,8 @@ class TorrentManager:
         self.last_orphan_sweep: dict[str, Any] | None = None
         self._last_orphan_sweep_at: float | None = None
         self._operation_lock = asyncio.Lock()
+        #: Set by the application: what lets new releases wait for better ones.
+        self.pending: PendingReleases | None = None
         self._release_cache: dict[
             tuple[str, str, str], tuple[float, dict[str, Any]]
         ] = {}

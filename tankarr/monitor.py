@@ -2027,6 +2027,7 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
+        from tankarr.pending_releases import grab_or_wait
         from tankarr.series_summary import publication_summary
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
@@ -2036,6 +2037,7 @@ class ReleaseMonitor:
             ERROR,
             GRABBED,
             NOT_OFFERED,
+            PENDING,
             book_hunt_outcome,
             chapter_queries,
             containing_volumes,
@@ -2113,9 +2115,16 @@ class ReleaseMonitor:
         )
         if chosen is not None:
             try:
-                job = await torrents.grab(
-                    manga_id, str(chosen["provider"]), str(chosen["id"])
-                )
+                job = await grab_or_wait(torrents, manga_id, chosen, chapter=chapter)
+                if job is None:
+                    self.database.record_wanted_attempt(
+                        manga_id,
+                        slot_key,
+                        channel=CHANNEL_INDEXER_CHAPTER,
+                        outcome=PENDING,
+                        detail=f"waiting for a better release: {chosen['title']}"[:200],
+                    )
+                    return {"grabbed": 0}
                 self.database.update_torrent_download(job["id"], chapter_hint=chapter)
                 self.database.record_wanted_attempt(
                     manga_id,
@@ -2336,49 +2345,55 @@ class ReleaseMonitor:
             year=year,
         )
 
+    @property
+    def replaces_revisions(self) -> bool:
+        settings = getattr(self, "settings", None)
+        return bool(getattr(settings, "release_revision_upgrades_enabled", False))
+
     def _profile_upgrades(self) -> bool:
         profiles = self.database.list_quality_profiles()
         return any(profile.get("upgrades") for profile in profiles)
 
-    def replaceable_files(self) -> dict[str, tuple[SeriesWanted, list[Held]]]:
-        """The series whose profile lets a better release replace a file."""
+    def replaceable_series(self) -> dict[str, dict[str, Any]]:
+        """The series in which a better release or a revision may replace a file."""
 
-        from tankarr.release_upgrade import held_files, upgradable
+        revisions = self.replaces_revisions
+        if not revisions and not self._profile_upgrades():
+            return {}
+        known = self.database.series_with_known_releases()
+        return {
+            str(manga["id"]): manga
+            for manga in self.database.list_manga()
+            if str(manga["id"]) in known
+            and manga.get("monitored")
+            and str(manga.get("preferred_language") or "") == "en"
+            and not automatic_updates_paused(manga)
+            and (
+                revisions
+                or ((profile := self.database.profile_for(manga)) and profile.upgrades)
+            )
+        }
 
-        result: dict[str, tuple[SeriesWanted, list[Held]]] = {}
-        if not self._profile_upgrades():
-            return result
-        for manga in self.database.list_manga():
-            manga_id = str(manga["id"])
-            profile = self.database.profile_for(manga)
+    def replaceable_files(
+        self, manga: dict[str, Any]
+    ) -> tuple[SeriesWanted, list[Held]]:
+        """The files of one series, without those already being replaced."""
+
+        from tankarr.release_upgrade import held_files
+
+        manga_id = str(manga["id"])
+        chapters = self.database.pending_chapters(manga_id)
+        volumes = self.database.pending_book_volumes([manga_id]).get(manga_id, set())
+        held = [
+            item
+            for item in held_files(self.database.list_chapters(manga_id, "en"))
             if (
-                profile is None
-                or not profile.upgrades
-                or not manga.get("monitored")
-                or str(manga.get("preferred_language") or "") != "en"
-                or automatic_updates_paused(manga)
-            ):
-                continue
-            held = upgradable(
-                held_files(self.database.list_chapters(manga_id, "en")), profile
+                item.chapter not in chapters
+                if item.chapter
+                else item.volume not in volumes
             )
-            chapters = self.database.pending_chapters(manga_id)
-            volumes = self.database.pending_book_volumes([manga_id]).get(
-                manga_id, set()
-            )
-            held = [
-                item
-                for item in held
-                if (
-                    item.chapter not in chapters
-                    if item.chapter
-                    else item.volume not in volumes
-                )
-            ]
-            if held:
-                nothing = {"manga": manga, "chapters": []}
-                result[manga_id] = (self.series_wanted(manga_id, nothing), held)
-        return result
+        ]
+        return self.series_wanted(manga_id, {"manga": manga, "chapters": []}), held
 
     def _missing_books(
         self,
