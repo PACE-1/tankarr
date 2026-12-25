@@ -6,9 +6,11 @@ attached. Tankarr uses it the way Sonarr uses SkyHook: the title search
 happens here exactly once, and the identifiers it returns let every other
 catalogue be fetched by ID instead of searched again.
 
-The API is public and unauthenticated (``x-api-stability: stable``). It
-publishes no rate limit, so Tankarr identifies itself, paces requests, and
-relies on its own persisted records rather than repeated lookups.
+The API is public and unauthenticated. It allows 180 requests per minute (30
+for searches) and answers cached URLs for free, so Tankarr identifies itself,
+paces requests, keeps the same URLs, and relies on its own persisted records.
+The data is CC BY-NC-SA 4.0: every series links back to its MangaBaka page.
+https://mangabaka.org/developers/concepts/rate-limits-and-caching
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ WORK_TYPES = {
     "oneshot": ("One-shot", "ja"),
     "doujinshi": ("Doujinshi", "ja"),
 }
+# ONE PIECE, the longest list seen, has 270 works on 6 pages.
+MAX_WORK_PAGES = 60
 PUBLICATION_STATUS = {
     "completed": "ended",
     "releasing": "ongoing",
@@ -229,6 +233,28 @@ class MangaBakaMetadataSource(MetadataSource):
             payload = await self.api.get_json(self._url(f"series/{merged}"))
             item = payload.get("data") or {}
         return self._normalize(item)
+
+    async def list_works(self, external_id: str) -> list[dict[str, Any]]:
+        """Every dated edition of one series, in all languages."""
+
+        return await self._work_pages(f"series/{external_id}/works")
+
+    async def list_upcoming_works(self) -> list[dict[str, Any]]:
+        """Editions of any series that go on sale in the next 30 days."""
+
+        return await self._work_pages("works/upcoming")
+
+    async def _work_pages(self, path: str) -> list[dict[str, Any]]:
+        works: list[dict[str, Any]] = []
+        for page in range(1, MAX_WORK_PAGES + 1):
+            payload = await self.api.get_json(
+                self._url(path), params={"limit": 50, "page": page}, priority=40
+            )
+            works.extend(item for item in payload["data"] if isinstance(item, dict))
+            if not (payload.get("pagination") or {}).get("next"):
+                return works
+        # A partial list would look like withdrawn editions.
+        raise ValueError(f"MangaBaka returned more than {MAX_WORK_PAGES} pages")
 
     async def aclose(self) -> None:
         await self.api.aclose()
