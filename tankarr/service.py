@@ -2922,19 +2922,22 @@ class TankarrService:
         manga: dict[str, Any],
         candidates: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
-        if not candidates:
-            return None
         metadata_row = self.database.get_series_metadata(manga_id)
         metadata = (metadata_row or {}).get("data") or {}
         hosts = official_hosts(
             metadata.get("official_links"),
             language=str(manga.get("preferred_language") or ""),
         )
+        ranking = self.database.ranking_for(manga)
+        refused = ranking.refusals(candidates, hosts)
+        candidates = [item for item in candidates if str(item["id"]) not in refused]
+        if not candidates:
+            return None
         demoted = (
             self.database.demoted_sources(manga_id)
             | self.database.global_demoted_sources()
         )
-        return self.database.ranking_for(manga).best(
+        return ranking.best(
             candidates,
             preferred_source=manga.get("preferred_source_key"),
             official_hosts=hosts,
