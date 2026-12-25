@@ -4144,24 +4144,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
+            from tankarr.series_category import is_comic
             from tankarr.torrent_utils import (
                 build_slot_search_queries,
                 cap_per_protocol,
             )
 
             series_metadata = database.get_series_metadata(manga_id) or {}
-            is_comic = (
-                str(manga.get("category_override") or "").casefold() == "comic"
-                or str(
-                    (series_metadata.get("data") or {}).get("content_kind") or ""
-                ).casefold()
-                == "comic"
-            )
             query, fallback_queries = build_slot_search_queries(
                 str(manga["title"]),
                 chapter=request.chapter,
                 volume=request.volume,
-                is_comic=is_comic,
+                is_comic=is_comic(manga, series_metadata.get("data")),
             )
             torrent_result: dict = {
                 "provider": "aggregate",
