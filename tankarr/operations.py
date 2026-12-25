@@ -99,20 +99,29 @@ def local_preflight(
             dict(id=key, label=label, status=status, detail=detail, settings_tab=tab)
         )
 
+    titles = {
+        f"library_{root.id}": f"Library folder {root.label}"
+        for root in service.roots.additional()
+    }
     for name, path, writable in (
         ("data", settings.data_dir, True),
         ("library", settings.library_dir, True),
+        *(
+            (f"library_{root.id}", root.path, True)
+            for root in service.roots.additional()
+        ),
         ("import", settings.import_dir, False),
         ("torrent_download", settings.torrent_download_dir, False),
         ("usenet_download", settings.usenet_download_dir, False),
     ):
         if path is None:
             continue
+        title = titles.get(name) or name.replace("_", " ").title()
         required = os.R_OK | os.X_OK | (os.W_OK if writable else 0)
         accessible = path.is_dir() and os.access(path, required)
         add(
             name,
-            f"{name.replace('_', ' ').title()} directory",
+            f"{title} directory",
             "ok" if accessible else "error",
             "Directory permissions are available"
             if accessible
@@ -132,7 +141,7 @@ def local_preflight(
                     write_ok = False
                 add(
                     f"{name}_write",
-                    f"{name.title()} write check",
+                    f"{title} write check",
                     "ok" if write_ok else "error",
                     "Temporary write and sync verified; probe removed"
                     if write_ok
@@ -142,7 +151,7 @@ def local_preflight(
             minimum = int(getattr(settings, "import_disk_reserve_bytes", 512 * 1024**2))
             add(
                 f"{name}_space",
-                f"{name.title()} free space",
+                f"{title} free space",
                 "ok" if free >= minimum else "error",
                 f"{free // (1024**2):,} MiB free; reserve {minimum // (1024**2):,} MiB",
             )

@@ -68,6 +68,7 @@ from tankarr.failures import (
     RELEASE,
     REVIEW,
     SERVICE,
+    LibraryRootUnavailable,
     LibraryUnavailable,
     UnsafeLibraryPath,
     failure_scope,
@@ -75,6 +76,12 @@ from tankarr.failures import (
     pauses_downloads,
 )
 from tankarr.komga import KomgaClient
+from tankarr.library_roots import (
+    LibraryRoot,
+    LibraryRoots,
+    reader_key,
+    split_reader_key,
+)
 from tankarr.metadata.correlations import CORRELATION_LABELS, correlation_url
 from tankarr.metadata.publications import publication_metadata_key
 from tankarr.monitoring import (
@@ -102,6 +109,8 @@ from tankarr.providers.base import (
 from tankarr.read_model_cache import cache_now, next_publication
 from tankarr.reader_scan import metadata_index_hook
 from tankarr.redaction import redact_secrets
+from tankarr.rooted_reader import RootedReader
+from tankarr.series_category import series_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import normalize_series_unit, resolve_series_unit
 from tankarr.source_circuit import source_gate_key
@@ -470,6 +479,10 @@ class TankarrService:
         ] = {}
         self._wanted_series_cache_lock = Lock()
         self._orphan_summary: tuple[float, dict[str, Any]] | None = None
+        self.roots = LibraryRoots(settings, database)
+        # Additional folders that were gone when deletions were recovered.
+        # Their series stay closed until that recovery has run for them.
+        self._roots_awaiting_recovery: set[str] = set()
 
     @property
     def provider(self) -> Provider:
@@ -582,6 +595,7 @@ class TankarrService:
         provider_name: str | None = None,
         *,
         series_unit: str = "automatic",
+        library_root: str | None = None,
     ) -> dict[str, Any]:
         self.assert_mutations_allowed()
         mode = normalize_monitor_mode(monitor_mode)
@@ -596,7 +610,17 @@ class TankarrService:
             raise FutureMonitoringUnavailable(reason)
         async with self._mutation_lock:
             self.assert_mutations_allowed()
+            folder = None
+            try:
+                self.database.get_manga(str(manga["id"]), include_logical_counts=False)
+            except KeyError:
+                # Only a new series is placed; one with files stays where it is.
+                folder = self.roots.requested(
+                    library_root, lambda: series_category(manga)
+                )
             saved = self.database.upsert_manga(manga, language, mode)
+            if folder is not None:
+                self.roots.place(saved["id"], folder)
             # The operator's unit is saved with the series, before the first
             # search: the add-time backlog must not queue the other unit.
             chosen_unit = normalize_series_unit(series_unit)
@@ -622,6 +646,7 @@ class TankarrService:
         monitor_mode: str,
         *,
         series_unit: str = "automatic",
+        library_root: str | None = None,
     ) -> dict[str, Any]:
         """Add a work by catalogue identity; release sources are mapped later."""
 
@@ -638,7 +663,12 @@ class TankarrService:
                     raise ValueError(f"{existing['title']} is already in the library")
             if mode in FUTURE_MONITOR_MODES and not allowed:
                 raise FutureMonitoringUnavailable(reason)
+            folder = self.roots.requested(
+                library_root, lambda: series_category(manga, record)
+            )
             saved = self.database.upsert_manga(manga, language, mode)
+            if folder is not None:
+                self.roots.place(saved["id"], folder)
             chosen_unit = normalize_series_unit(series_unit)
             if chosen_unit:
                 self.database.update_manga(
@@ -651,7 +681,12 @@ class TankarrService:
             return self.database.get_manga(saved["id"])
 
     async def add_manual_series(
-        self, record: dict[str, Any], language: str, monitor_mode: str
+        self,
+        record: dict[str, Any],
+        language: str,
+        monitor_mode: str,
+        *,
+        library_root: str | None = None,
     ) -> dict[str, Any]:
         """Create an empty local work; expected books are slots, never files."""
         from tankarr.models import AddManualMangaRequest
@@ -690,8 +725,16 @@ class TankarrService:
                 "last_volume": str(request.expected_book_count),
                 "available_languages": [request.language],
             }
+            folder = self.roots.requested(
+                library_root,
+                lambda: series_category(manga, {"content_kind": request.work_type}),
+            )
             self.database.upsert_manga(manga, request.language, request.monitor_mode)
-            self.database.set_manual_metadata(manga_id, request.model_dump())
+            if folder is not None:
+                self.roots.place(manga_id, folder)
+            self.database.set_manual_metadata(
+                manga_id, request.model_dump(exclude={"library_root"})
+            )
             self.database.update_manga(
                 manga_id,
                 {
@@ -759,7 +802,7 @@ class TankarrService:
         from disk, arrive without one; the series page shows the real count
         once it is known."""
 
-        root = self._library_root()
+        root = self._series_root(manga_id)
         updated = 0
         for release in self.database.list_releases_without_pages(manga_id, limit):
             try:
@@ -860,6 +903,10 @@ class TankarrService:
                     )
 
             saved = self.database.upsert_manga(resolved, language, "none")
+            if not matches:
+                folder = self.roots.route(series_category(saved))
+                if folder is not None:
+                    self.roots.place(saved["id"], folder)
             self.database.set_future_monitoring_capability(
                 saved["id"],
                 allowed=False,
@@ -961,7 +1008,7 @@ class TankarrService:
         )
         if not recorded_path or not self._valid_sha256(recorded_sha256):
             return None
-        root = self._library_root()
+        root = self._series_root(manga)
         recorded = self._recorded_library_path(str(recorded_path), root)
         if recorded.is_symlink() or not recorded.is_file():
             return None
@@ -1226,14 +1273,14 @@ class TankarrService:
             and (
                 not existing.get("library_path")
                 or not self._recorded_library_path(
-                    str(existing["library_path"]), self._library_root()
+                    str(existing["library_path"]), self._series_root(manga)
                 ).exists()
             )
             and not self._confined_library_path(
                 final_library_path(
-                    self._library_root(), manga, imported_chapter, self._naming()
+                    self._series_root(manga), manga, imported_chapter, self._naming()
                 ),
-                self._library_root(),
+                self._series_root(manga),
             ).exists()
         )
 
@@ -1258,7 +1305,7 @@ class TankarrService:
             "sha256": archive_sha256,
         }
 
-        root = self._library_root()
+        root = self._series_root(manga)
         destination = self._confined_library_path(
             final_library_path(root, manga, imported_chapter, self._naming()), root
         )
@@ -1427,7 +1474,7 @@ class TankarrService:
             )
         manga_id = str(manga["id"])
         chapter_id = str(existing["id"])
-        root = self._library_root()
+        root = self._series_root(manga)
         destination = self._confined_library_path(
             final_library_path(root, manga, chapter, self._naming()), root
         )
@@ -1652,7 +1699,7 @@ class TankarrService:
             "sha256": archive_sha256,
         }
 
-        root = self._library_root()
+        root = self._series_root(current_manga)
         destination = self._confined_library_path(
             final_library_path(root, current_manga, imported_chapter, self._naming()),
             root,
@@ -1954,7 +2001,7 @@ class TankarrService:
             )
             return self._series_title_result(updated, previous_title, updated=True)
 
-        root = self._library_root()
+        root = self._series_root(current)
         renamed = dict(current)
         renamed["title"] = next_title
         file_pairs = self._series_rename_file_pairs(manga_id, renamed, root)
@@ -2143,6 +2190,17 @@ class TankarrService:
             if source != destination:
                 pairs.append((source, destination))
         return pairs
+
+    def _library_sidecar_pairs(
+        self, file_pairs: list[tuple[Path, Path]], roots: set[Path]
+    ) -> list[tuple[Path, Path]]:
+        return [
+            pair
+            for root in sorted(roots)
+            for pair in self._series_rename_sidecar_pairs(
+                [item for item in file_pairs if item[0].is_relative_to(root)], root
+            )
+        ]
 
     def _series_rename_sidecar_pairs(
         self,
@@ -2577,7 +2635,7 @@ class TankarrService:
         degraded: list[dict[str, Any]] = []
         budget = int(limit or self.QUALITY_AUDIT_PER_PASS)
         try:
-            root = self._library_root()
+            folder_of = self._series_folders()
         except LibraryUnavailable:
             return {"measured": 0, "degraded": [], "library_unavailable": True}
         manga_list = self.database.list_manga()
@@ -2591,6 +2649,9 @@ class TankarrService:
             if wanted_ids is not None and manga_id not in wanted_ids:
                 continue
             last_visited = manga_id
+            root = folder_of(manga_id)
+            if root is None:
+                continue
             known = self.database.page_quality(manga_id)
             releases = [
                 release
@@ -3434,6 +3495,20 @@ class TankarrService:
             return 1
         return int(job.get("retry_count") or 0) + 1
 
+    # How long a download waits for a library folder that is not mounted.
+    FOLDER_RETRY_SECONDS = 300.0
+
+    def _wait_for_folder(self, job_id: int, exc: LibraryRootUnavailable) -> None:
+        """Keep one job queued; downloads into the other folders go on."""
+
+        self.database.update_job(
+            job_id,
+            status="queued",
+            progress=0.0,
+            next_retry_at=datetime.now(UTC).timestamp() + self.FOLDER_RETRY_SECONDS,
+            message=f"Waiting for the library folder: {exc}"[:300],
+        )
+
     def note_local_fault(self, exc: BaseException) -> None:
         """Pause downloads for a fault of this host and report it in System."""
 
@@ -3556,7 +3631,7 @@ class TankarrService:
             await self._relabel_reclassified_books(manga_id)
             return [f"explicit-chapters:{restored}"]
         releases = self.database.list_all_chapters(manga_id)
-        root = self._library_root()
+        root = self._series_root(manga_id)
         page_counts: dict[str, list[int]] = {}
         sampled: dict[str, int] = {}
         for release in releases:
@@ -4296,12 +4371,11 @@ class TankarrService:
         """Commit the removal and its cleanup scope without touching the library."""
         self.assert_mutations_allowed(db_only=True)
         request_id = uuid.uuid4().hex
+        folder = self.roots.folder_of_series(manga_id)
         deleted = await self._finish_import_thread(
             lambda: self.database.delete_manga_record(
                 manga_id,
-                deferred_scope=(request_id, str(self.settings.library_dir))
-                if delete_files
-                else None,
+                deferred_scope=(request_id, str(folder)) if delete_files else None,
             )
         )
         return {
@@ -4345,7 +4419,8 @@ class TankarrService:
 
     def _finish_series_deletion(self, request: dict[str, Any]) -> None:
         scope = request["scope"]
-        if scope["library_root"] != str(self.settings.library_dir):
+        folder = self.roots.folder_of_series(scope["manga"])
+        if scope["library_root"] != str(folder):
             raise UnsafeLibraryPath("Library configuration changed since removal")
         try:
             self.database.get_manga(request["manga_id"], include_logical_counts=False)
@@ -4396,7 +4471,7 @@ class TankarrService:
         """Build a deletion scope and token while the caller holds the mutation lock."""
 
         manga_id = str(manga["id"])
-        root = self._library_root()
+        root = self._series_root(manga)
         paths = self._library_paths_for_chapters(manga, chapters, job_paths=job_paths)
         for directory in {path.parent for path in paths if path.suffix == ".cbz"}:
             for suffix in MANAGED_ARTWORK_SUFFIXES:
@@ -4602,7 +4677,7 @@ class TankarrService:
         summary = {"manga_id": manga_id, "checked": 0, "verdicts": {}}
         if not books or not loose:
             return summary
-        root = self._library_root()
+        root = self._series_root(manga)
         metadata_row = self.database.get_series_metadata(manga_id)
         index = build_chapter_index(
             manga,
@@ -5361,7 +5436,7 @@ class TankarrService:
         page = int(bookmark["page_index"])
         target = 0
         try:
-            root = self._library_root()
+            root = self._series_root(manga)
             chapter_pages = content.page_signatures(
                 self._recorded_library_path(str(source["library_path"]), root)
             )
@@ -5408,7 +5483,7 @@ class TankarrService:
         ]
         if len(books) != 1 or volume in self.suspect_covering_volumes(manga_id):
             return None
-        root = self._library_root()
+        root = self._series_root(manga)
         try:
             book = self._recorded_library_path(str(books[0]["library_path"]), root)
             ordered = sorted(chapters, key=lambda row: Decimal(str(row["chapter"])))
@@ -5559,7 +5634,7 @@ class TankarrService:
             )
         )
         paths: set[Path] = set()
-        root = self._library_root()
+        root = self._series_root(manga)
         for chapter in chapters:
             if chapter.get("provider") == ADOPTED_PROVIDER:
                 # Adopted books live in a read-only library, never in this one.
@@ -5598,12 +5673,22 @@ class TankarrService:
         if not target_paths:
             return
         targets = set(target_paths)
-        root = self._library_root()
-        snapshot = _FileReferenceSnapshot(
-            root, (*LEGACY_LIBRARY_ROOTS, *self.settings.legacy_library_root_paths)
-        )
+        root = self._root_holding(target_paths[0])
+        snapshot = _FileReferenceSnapshot(root, self._legacy_roots(root))
+        folder_id = getattr(self.roots.holding(root), "id", None)
+        prefix = f"{root}{os.sep}"
+
+        def elsewhere(owner: dict[str, Any], paths: Iterable[Any]) -> bool:
+            # Folders never overlap, so a file of a series in another folder
+            # cannot be a target, unless its recorded path says otherwise.
+            return owner.get("library_root_id") != folder_id and not any(
+                str(path or "").startswith(prefix) for path in paths
+            )
+
         for other_manga, chapter, job_paths in self.database.library_file_references():
             if other_manga["id"] == manga_id and chapter["id"] in target_chapter_ids:
+                continue
+            if elsewhere(other_manga, [chapter.get("library_path"), *job_paths]):
                 continue
             managed = snapshot.file(
                 chapter.get("library_path")
@@ -5632,6 +5717,7 @@ class TankarrService:
         # again (with its chapter coverage) turned this guard quadratic.
         manga_cache: dict[str, dict[str, Any]] = {}
         pending_jobs = self.database.list_pending_jobs()
+        elsewhere_series = self.roots.series_outside(folder_id)
         pending_chapters = self.database.chapters_by_ids(
             job["chapter_id"]
             for job in pending_jobs
@@ -5641,6 +5727,10 @@ class TankarrService:
             if job["chapter_id"] in target_chapter_ids:
                 continue
             if job.get("planned_path"):
+                if str(job["manga_id"]) in elsewhere_series and not str(
+                    job["planned_path"]
+                ).startswith(prefix):
+                    continue
                 destination = snapshot.file(str(job["planned_path"]))
             elif job["status"] == "queued":
                 try:
@@ -5657,6 +5747,8 @@ class TankarrService:
                         f"Refusing deletion while pending job {job['id']} has no "
                         "resolvable manga/chapter destination"
                     ) from exc
+                if elsewhere(manga, ()):
+                    continue
                 destination = snapshot.file(
                     final_library_path(root, manga, chapter, self._naming())
                 )
@@ -5676,11 +5768,7 @@ class TankarrService:
         try:
             return self._confined_library_path(recorded, root)
         except UnsafeLibraryPath as original_error:
-            legacy_roots = (
-                *LEGACY_LIBRARY_ROOTS,
-                *self.settings.legacy_library_root_paths,
-            )
-            for legacy_root in legacy_roots:
+            for legacy_root in self._legacy_roots(root):
                 try:
                     relative = recorded.relative_to(legacy_root)
                 except ValueError:
@@ -5689,6 +5777,99 @@ class TankarrService:
                 # Preserve the recorded relative path; never infer from a suffix.
                 return self._confined_library_path(root / relative, root)
             raise original_error
+
+    def _legacy_roots(self, root: Path) -> tuple[Path, ...]:
+        """Earlier locations of the main library; other folders never had one."""
+
+        if self.roots.holding(root) is not None:
+            return ()
+        return (*LEGACY_LIBRARY_ROOTS, *self.settings.legacy_library_root_paths)
+
+    def _series_root(self, manga: dict[str, Any] | str) -> Path:
+        """The verified folder that holds the files of one series."""
+
+        root = self.roots.of_series(manga)
+        return self._library_root() if root is None else self._additional_root(root)
+
+    def _root_holding(self, path: Path) -> Path:
+        """The verified folder a library path lies in."""
+
+        root = self.roots.holding(path)
+        return self._library_root() if root is None else self._additional_root(root)
+
+    def _additional_root(self, root: LibraryRoot) -> Path:
+        path = self.roots.resolve(root)
+        if root.id in self._roots_awaiting_recovery:
+            raise LibraryRootUnavailable(
+                f"Library folder {root.label} is back; its interrupted deletions "
+                "are checked first"
+            )
+        return path
+
+    def _operation_root(self, operation: dict[str, Any]) -> Path:
+        return self._root_holding(Path(str(operation["manifest_path"])))
+
+    def _library_roots(self) -> list[Path]:
+        """The main library and every additional folder that is there now."""
+
+        roots = [self._library_root()]
+        for root in self.roots.additional():
+            try:
+                roots.append(self._additional_root(root))
+            except LibraryRootUnavailable:
+                continue
+        return roots
+
+    def _series_folders(self) -> Callable[[object], Path | None]:
+        """Look up the folder of any series, for passes over the whole library.
+
+        ``None`` means that the folder is not there now. Such a series must be
+        left alone: its files are out of reach, not gone.
+        """
+
+        main = self._library_root()
+        placed = self.roots.placements()
+        folders: dict[str, Path | None] = {}
+        for root in self.roots.additional() if placed else ():
+            try:
+                folders[root.id] = self._additional_root(root)
+            except LibraryRootUnavailable:
+                folders[root.id] = None
+
+        def folder(manga_id: object) -> Path | None:
+            root_id = placed.get(str(manga_id))
+            return main if root_id is None else folders.get(root_id)
+
+        return folder
+
+    def _reader_key(self, path: Path, root: Path) -> str:
+        return reader_key(self.roots.holding(root), path.relative_to(root).as_posix())
+
+    def _reader_key_location(self, key: str) -> tuple[Path, str]:
+        root_id, relative = split_reader_key(key)
+        root = (
+            self._library_root()
+            if root_id is None
+            else self._additional_root(self.roots.get(root_id))
+        )
+        return root, relative
+
+    @property
+    def reader(self) -> Any:
+        """The reader client, one per library folder once there are several."""
+
+        if bool(getattr(self.komga, "standalone", False)):
+            return self.komga
+        if not self.roots.additional():
+            return self.komga
+        return RootedReader(self.komga, self.roots)
+
+    def _folder_name(self, path: Path, root: Path) -> str:
+        """How the cleanup pages name a folder: absolute outside the main library."""
+
+        if self.roots.holding(root) is not None:
+            return str(path)
+        return path.relative_to(root).as_posix() or "."
 
     def _library_root(self) -> Path:
         try:
@@ -5707,7 +5888,15 @@ class TankarrService:
             root = self._library_root()
         except LibraryUnavailable as exc:
             return {"available": False, "reason": str(exc)}
-        return {"available": True, "root": str(root)}
+        status: dict[str, Any] = {"available": True, "root": str(root)}
+        away = [
+            {"label": item.label, "path": str(item.path)}
+            for item in self.roots.additional()
+            if not self.roots.available(item)
+        ]
+        if away:
+            status["folders_away"] = away
+        return status
 
     async def publish_metadata_to_library(self, manga_id: str) -> dict[str, Any]:
         """Write enriched portable metadata into managed CBZ files.
@@ -5778,7 +5967,7 @@ class TankarrService:
 
     def _publish_metadata_to_library_locked(self, manga_id: str) -> dict[str, Any]:
         manga = self.database.get_manga(manga_id)
-        root = self._library_root()
+        root = self._series_root(manga)
         metadata_record = self.database.get_series_metadata(manga_id)
         canonical = (metadata_record or {}).get("data") or {}
         volumes = {
@@ -5968,11 +6157,12 @@ class TankarrService:
 
             try:
                 expected = await asyncio.to_thread(self._tracked_library_relative_paths)
-                force_scan = getattr(self.komga, "force_scan", None)
+                reader = self.reader
+                force_scan = getattr(reader, "force_scan", None)
                 if reason == "manual" and callable(force_scan):
                     scan = await force_scan(expected)
                 else:
-                    scan = await self.komga.scan(expected)
+                    scan = await reader.scan(expected)
                 result = {
                     "ready": True,
                     **scan,
@@ -6087,9 +6277,20 @@ class TankarrService:
 
     def library_folder_cleanup(self) -> dict[str, Any]:
         """Preview top-level folders without inspecting or opening their books."""
-        root = self._library_root()
         empty: list[str] = []
         review: list[str] = []
+        for root in self._library_roots():
+            self._inspect_library_folders(root, empty, review)
+        return {
+            "empty_count": len(empty),
+            "empty_folders": sorted(empty)[:100],
+            "review_count": len(review),
+            "review_folders": sorted(review)[:100],
+        }
+
+    def _inspect_library_folders(
+        self, root: Path, empty: list[str], review: list[str]
+    ) -> None:
         archives = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
         with os.scandir(root) as folders:
             for folder in folders:
@@ -6097,25 +6298,20 @@ class TankarrService:
                     follow_symlinks=False
                 ):
                     continue
+                name = self._folder_name(root / folder.name, root)
                 try:
                     with os.scandir(folder) as items:
                         first = next(items, None)
                         if first is None:
-                            empty.append(folder.name)
+                            empty.append(name)
                         elif not any(
                             Path(item.name).suffix.casefold() in archives
                             and item.is_file(follow_symlinks=False)
                             for item in chain((first,), items)
                         ):
-                            review.append(folder.name)
+                            review.append(name)
                 except OSError:
-                    review.append(folder.name)
-        return {
-            "empty_count": len(empty),
-            "empty_folders": sorted(empty)[:100],
-            "review_count": len(review),
-            "review_folders": sorted(review)[:100],
-        }
+                    review.append(name)
 
     async def delete_empty_library_folders(self, folders: list[str]) -> dict[str, Any]:
         """Remove only named empty folders. rmdir is the final emptiness check."""
@@ -6130,7 +6326,15 @@ class TankarrService:
         self.assert_mutations_allowed()
         root = self._library_root()
         selected = list(dict.fromkeys(folders))
+        others = set(self._library_roots()[1:])
         for name in selected:
+            path = Path(name)
+            if (
+                path.parent in others
+                and str(path) == name
+                and not path.name.startswith(".")
+            ):
+                continue
             if (
                 not name
                 or name.startswith(".")
@@ -6149,6 +6353,7 @@ class TankarrService:
         removed, skipped = [], []
         for name in selected:
             try:
+                # An absolute name is a folder of an additional library folder.
                 (root / name).rmdir()
             except OSError:
                 skipped.append(name)
@@ -6168,7 +6373,7 @@ class TankarrService:
         """
 
         try:
-            root = self._library_root()
+            roots = self._library_roots()
         except LibraryUnavailable as exc:
             self._orphan_summary = None
             return {"available": False, "reason": str(exc), "count": 0, "folders": []}
@@ -6176,10 +6381,14 @@ class TankarrService:
         contents: dict[str, dict[Path, tuple[int, int, int, int]]] = {}
         total = 0
         total_bytes = 0
-        for path, identity in self._untracked_cbz_files(
-            root, set(self.database.list_tracked_library_paths())
-        ).items():
-            folder = path.parent.relative_to(root).as_posix() or "."
+        claims = set(self.database.list_tracked_library_paths())
+        untracked = (
+            (root, path, identity)
+            for root in roots
+            for path, identity in self._untracked_cbz_files(root, claims).items()
+        )
+        for root, path, identity in untracked:
+            folder = self._folder_name(path.parent, root)
             size = identity[2]
             entry = by_folder.setdefault(
                 folder, {"folder": folder, "files": 0, "bytes": 0, "sample": []}
@@ -6228,6 +6437,12 @@ class TankarrService:
     def _untracked_cbz_files(
         self, root: Path, claims: set[str]
     ) -> dict[Path, tuple[int, int, int, int]]:
+        others = [f"{item.path}{os.sep}" for item in self.roots.additional()]
+        prefix = f"{root}{os.sep}"
+        if prefix in others:
+            claims = {claim for claim in claims if claim.startswith(prefix)}
+        elif others:
+            claims = {claim for claim in claims if not claim.startswith(tuple(others))}
         tracked: set[Path] = set()
         for recorded in claims:
             try:
@@ -6299,15 +6514,19 @@ class TankarrService:
     def _recycle_library_orphans_locked(
         self, reviewed: dict[str, str]
     ) -> dict[str, Any]:
-        root = self._library_root()
+        roots = self._library_roots()
         claims = set(self.database.list_tracked_library_paths())
         by_folder: dict[str, dict[Path, tuple[int, int, int, int]]] = {
             folder: {} for folder in reviewed
         }
-        for path, identity in self._untracked_cbz_files(root, claims).items():
-            folder = path.parent.relative_to(root).as_posix() or "."
-            if folder in by_folder:
-                by_folder[folder][path] = identity
+        targets: dict[Path, dict[Path, tuple[int, int, int, int]]] = {}
+        for root in roots:
+            targets[root] = {}
+            for path, identity in self._untracked_cbz_files(root, claims).items():
+                folder = self._folder_name(path.parent, root)
+                if folder in by_folder:
+                    by_folder[folder][path] = identity
+                    targets[root][path] = identity
         if any(
             self._orphan_snapshot(files) != reviewed[folder]
             for folder, files in by_folder.items()
@@ -6316,22 +6535,26 @@ class TankarrService:
                 "The untracked files changed since they were listed. Review the "
                 "new list and try again; nothing was removed."
             )
-        targets = {
-            path: identity
-            for files in by_folder.values()
-            for path, identity in files.items()
+        report: dict[str, Any] = {
+            "recycled": 0,
+            "folders": [],
+            "bytes": 0,
+            "errors": [],
         }
-        result = self._remove_untracked_cbz_files(targets, claims, disposition="retain")
-        parents = {path.parent for path in result["moved"]}
-        self._remove_empty_directories(parents, root)
-        return {
-            "recycled": len(result["moved"]),
-            "folders": sorted(
-                parent.relative_to(root).as_posix() for parent in parents
-            ),
-            "bytes": sum(targets[path][2] for path in result["moved"]),
-            "errors": result["cleanup_errors"],
-        }
+        for root, files in targets.items():
+            result = self._remove_untracked_cbz_files(
+                files, claims, disposition="retain"
+            )
+            parents = {path.parent for path in result["moved"]}
+            self._remove_empty_directories(parents, root)
+            report["recycled"] += len(result["moved"])
+            report["folders"].extend(
+                self._folder_name(parent, root) for parent in parents
+            )
+            report["bytes"] += sum(files[path][2] for path in result["moved"])
+            report["errors"].extend(result["cleanup_errors"])
+        report["folders"].sort()
+        return report
 
     async def automatic_library_cleanup(self, now: datetime) -> dict[str, int]:
         async with self._mutation_lock:
@@ -6345,32 +6568,37 @@ class TankarrService:
         return counts
 
     def _automatic_library_cleanup_locked(self, now: datetime) -> dict[str, int]:
-        root = self._library_root()
+        roots = self._library_roots()
         claims = set(self.database.list_tracked_library_paths())
         records_key = "library_cleanup_archive_observations"
         previous = json.loads(self.database.get_setting(records_key) or "{}")
         observations = {}
-        targets = {}
         cutoff = now - timedelta(days=7)
-        for path, identity in self._untracked_cbz_files(root, claims).items():
-            relative = path.relative_to(root).as_posix()
-            first_seen, recorded = previous.get(relative, (now.timestamp(), None))
-            if recorded != list(identity) or first_seen > now.timestamp():
-                first_seen = now.timestamp()
-            observations[relative] = [first_seen, list(identity)]
-            if first_seen <= cutoff.timestamp() and len(targets) < 100:
-                targets[path] = identity
-        result = self._remove_untracked_cbz_files(targets, claims, disposition="retain")
-        if result["cleanup_errors"]:
-            raise RuntimeError("Unable to finish recycling untracked archives")
-        for path in result["moved"]:
-            observations.pop(path.relative_to(root).as_posix(), None)
+        recycled = 0
+        for root in roots:
+            targets = {}
+            for path, identity in self._untracked_cbz_files(root, claims).items():
+                name = self._reader_key(path, root)
+                first_seen, recorded = previous.get(name, (now.timestamp(), None))
+                if recorded != list(identity) or first_seen > now.timestamp():
+                    first_seen = now.timestamp()
+                observations[name] = [first_seen, list(identity)]
+                if first_seen <= cutoff.timestamp() and len(targets) < 100:
+                    targets[path] = identity
+            result = self._remove_untracked_cbz_files(
+                targets, claims, disposition="retain"
+            )
+            if result["cleanup_errors"]:
+                raise RuntimeError("Unable to finish recycling untracked archives")
+            for path in result["moved"]:
+                observations.pop(self._reader_key(path, root), None)
+            recycled += len(result["moved"])
         self.database.save_setting(records_key, json.dumps(observations))
         folders = self._remove_empty_library_folders(
-            root, self.library_folder_cleanup()["empty_folders"]
+            roots[0], self.library_folder_cleanup()["empty_folders"]
         )
         return {
-            "archives_recycled": len(result["moved"]),
+            "archives_recycled": recycled,
             "archives_observed": len(observations),
             "folders_removed": len(folders["removed"]),
             "series_removed": self.database.delete_unused_local_series(
@@ -6379,9 +6607,13 @@ class TankarrService:
         }
 
     def _tracked_library_relative_paths(self) -> tuple[str, ...]:
-        root = self._library_root()
+        folder_of = self._series_folders()
+        additional = {root.path: root for root in self.roots.additional()}
         relative_paths: list[str] = []
         for chapter in self.database.list_downloaded_chapters():
+            root = folder_of(chapter["manga_id"])
+            if root is None:
+                continue
             recorded = chapter.get("library_path")
             if not recorded:
                 raise UnsafeLibraryPath(
@@ -6390,7 +6622,9 @@ class TankarrService:
             path = self._recorded_library_path(str(recorded), root)
             if path.is_symlink() or not path.is_file():
                 raise FileNotFoundError(f"Tracked library file is missing: {path}")
-            relative_paths.append(path.relative_to(root).as_posix())
+            relative_paths.append(
+                reader_key(additional.get(root), path.relative_to(root).as_posix())
+            )
         return tuple(dict.fromkeys(relative_paths))
 
     @staticmethod
@@ -6513,9 +6747,8 @@ class TankarrService:
     async def _purge_stale_komga_trash(
         self, expected: tuple[str, ...]
     ) -> dict[str, Any]:
-        root = self._library_root()
-
-        def path_exists(relative: str) -> bool:
+        def path_exists(key: str) -> bool:
+            root, relative = self._reader_key_location(key)
             candidate = Path(relative)
             if candidate.is_absolute() or ".." in candidate.parts:
                 return True  # never treat an unsafe path as safely gone
@@ -6528,7 +6761,7 @@ class TankarrService:
             return target.exists()
 
         try:
-            result = await self.komga.purge_stale_trash(
+            result = await self.reader.purge_stale_trash(
                 expected, path_exists=path_exists
             )
         except Exception as exc:  # noqa: BLE001 - trash cleanup is best effort
@@ -6566,7 +6799,7 @@ class TankarrService:
             return alignment
         try:
             expected = await asyncio.to_thread(self._tracked_library_relative_paths)
-            result = await self.komga.ensure_present(expected)
+            result = await self.reader.ensure_present(expected)
             alignment = {"ready": True, **result}
             if hasattr(self.komga, "purge_stale_trash"):
                 # ensure_present proved every tracked file is mounted and
@@ -6626,7 +6859,7 @@ class TankarrService:
                 async with self._mutation_lock:
                     await self._confirm_library_repair_locked(confirmation_snapshot)
             try:
-                komga_prepare = await self.komga.prepare_for_moves()
+                komga_prepare = await self.reader.prepare_for_moves()
             except Exception as exc:  # noqa: BLE001 - fail closed only for moves
                 komga_prepare_error = f"{type(exc).__name__}: {exc}"
         async with self._mutation_lock:
@@ -6746,10 +6979,21 @@ class TankarrService:
         for chapter in self.database.list_downloaded_chapters(manga_ids):
             downloaded_by_manga[str(chapter["manga_id"])].append(chapter)
         job_paths = self.database.chapter_job_paths_by_release()
+        main_root = root
+        folder_of = self._series_folders() if self.roots.additional() else None
+        used_roots = {main_root}
+        out_of_reach: set[str] = set()
         for manga in self.database.list_manga():
             if manga_ids is not None and str(manga["id"]) not in manga_ids:
                 continue
             chapters = downloaded_by_manga.get(str(manga["id"]), [])
+            if folder_of is not None:
+                root = folder_of(manga["id"])
+                if root is None:
+                    if chapters:
+                        out_of_reach.add(str(manga["id"]))
+                    continue
+                used_roots.add(root)
             names_books = self._series_names_books(chapters)
             restarted = self._chapters_numbered_per_volume(chapters)
             for chapter in chapters:
@@ -6778,6 +7022,10 @@ class TankarrService:
                 desired_owners.setdefault(destination, []).append(chapter["id"])
                 candidates.append((manga, chapter, source, destination))
         snapshot_candidates = list(candidates)
+
+        def root_of(owner: dict[str, Any]) -> Path:
+            folder = None if folder_of is None else folder_of(owner["manga_id"])
+            return folder or main_root
 
         if renaming and getattr(self, "_naming_check_shared", True):
             # A template that drops a distinguishing token can send two series
@@ -6825,7 +7073,9 @@ class TankarrService:
             if job.get("planned_path"):
                 try:
                     replacement_paths.add(
-                        self._recorded_library_path(str(job["planned_path"]), root)
+                        self._recorded_library_path(
+                            str(job["planned_path"]), root_of(job)
+                        )
                     )
                 except (UnsafeLibraryPath, ValueError) as exc:
                     warnings.append(f"Replacement job {job['id']}: {exc}")
@@ -6995,7 +7245,7 @@ class TankarrService:
                         chapter["id"],
                         source,
                         destination,
-                        root,
+                        root_of(chapter),
                         jobs=job_paths.get(str(chapter["id"]), []),
                     )
                     if (
@@ -7060,7 +7310,7 @@ class TankarrService:
                         chapter["id"],
                         source,
                         destination,
-                        root,
+                        root_of(chapter),
                         jobs=job_paths.get(str(chapter["id"]), []),
                     )
                 except UnsafeLibraryPath as exc:
@@ -7085,13 +7335,13 @@ class TankarrService:
             # Artwork moves with its books. Its destinations are checked now,
             # so a collision blocks the rename before any book has moved.
             try:
-                sidecar_pairs = self._series_rename_sidecar_pairs(
+                sidecar_pairs = self._library_sidecar_pairs(
                     [
                         (plan.source, plan.destination)
                         for plan in plans
                         if plan.source != plan.destination and not plan.adopt_existing
                     ],
-                    root,
+                    used_roots,
                 )
             except (OSError, UnsafeLibraryPath) as exc:
                 warnings.append(f"Artwork collision: {exc}")
@@ -7147,7 +7397,11 @@ class TankarrService:
                         safe=True,
                     )
                 )
-            paths = {root, root / ".tankarr-library-id"}
+            paths = {
+                path
+                for folder in used_roots
+                for path in (folder, folder / ".tankarr-library-id")
+            }
             for source, destination in sidecar_pairs:
                 paths.update((source, destination))
             for _manga, _chapter, source, destination in snapshot_candidates:
@@ -7170,7 +7424,7 @@ class TankarrService:
             snapshot = hashlib.sha256(
                 json.dumps(
                     {
-                        "root": str(root),
+                        "root": str(main_root),
                         "revision": self.database.library_revision(),
                         "files": files,
                         "actions": actions,
@@ -7209,6 +7463,7 @@ class TankarrService:
                 planned_duplicate_removals=len(removals),
                 hashes_to_record=hashed,
                 proposed_moves=self._proposed_moves(candidates),
+                series_out_of_reach=len(out_of_reach),
             )
 
         duplicates_removed = 0
@@ -7285,7 +7540,7 @@ class TankarrService:
             # moves its own artwork, so its scoped pass leaves it alone.
             try:
                 self._move_series_sidecars(
-                    self._series_rename_sidecar_pairs(moved_pairs, root)
+                    self._library_sidecar_pairs(moved_pairs, used_roots)
                 )
             except (OSError, UnsafeLibraryPath) as exc:
                 execution_warnings.append(f"Unable to move artwork sidecars: {exc}")
@@ -7293,9 +7548,15 @@ class TankarrService:
         directories_removed = 0
         if source_parents:
             try:
-                directories_removed = self._remove_empty_directories(
-                    source_parents, root
-                )
+                for folder in used_roots:
+                    directories_removed += self._remove_empty_directories(
+                        {
+                            parent
+                            for parent in source_parents
+                            if parent.is_relative_to(folder)
+                        },
+                        folder,
+                    )
             except (OSError, UnsafeLibraryPath) as exc:
                 execution_warnings.append(
                     f"Unable to remove empty legacy directories: {exc}"
@@ -7315,9 +7576,11 @@ class TankarrService:
             scan_required=bool(moved or adopted or duplicates_removed),
             warnings=execution_warnings,
             organization_blocked=blocked_by_failure,
+            series_out_of_reach=len(out_of_reach),
         )
         if (
             manga_ids is None
+            and not out_of_reach
             and not dry_run
             and not blocked_by_failure
             and not execution_warnings
@@ -7404,7 +7667,7 @@ class TankarrService:
         if snapshot is not None:
             self.assert_mutations_allowed()
             if bool(getattr(self.komga, "configured", False)):
-                await self.komga.prepare_for_moves()
+                await self.reader.prepare_for_moves()
         async with self._mutation_lock:
             result = await self._finish_import_thread(
                 self._rename_library_locked, snapshot
@@ -7428,6 +7691,11 @@ class TankarrService:
         if not preview.get("snapshot") or preview["snapshot"] != snapshot:
             raise ValueError(
                 "Library rename preview is stale; review a new preview before applying."
+            )
+        if preview["series_out_of_reach"]:
+            raise ValueError(
+                "A library folder is not available; mount it before renaming the "
+                "library. No file was changed."
             )
         if (
             preview.get("organization_blocked")
@@ -7488,12 +7756,14 @@ class TankarrService:
         ):
             return None
         present = 0
+        folder_of = self._series_folders() if self.roots.additional() else None
         for chapter in self.database.list_downloaded_chapters():
             recorded = chapter.get("library_path")
-            if not recorded:
+            folder = root if folder_of is None else folder_of(chapter["manga_id"])
+            if not recorded or folder is None:
                 return None
             try:
-                path = self._recorded_library_path(str(recorded), root)
+                path = self._recorded_library_path(str(recorded), folder)
             except (UnsafeLibraryPath, ValueError):
                 return None
             if not path.is_file():
@@ -7605,9 +7875,9 @@ class TankarrService:
     def _organize_imported_chapter_locked(self, chapter_id: str, digest: str) -> Path:
         """Normalize a recovered or metadata-renamed import before Komga scans it."""
 
-        root = self._library_root()
         chapter = self.database.get_chapter(chapter_id)
         manga = self.database.get_manga(chapter["manga_id"])
+        root = self._series_root(manga)
         recorded = chapter.get("library_path")
         if not recorded:
             raise RuntimeError(
@@ -7839,6 +8109,8 @@ class TankarrService:
             "organization_blocked": False,
             "actions": [],
             "snapshot": None,
+            # Series in a library folder that is not mounted; left untouched.
+            "series_out_of_reach": 0,
         }
         result.update(updates)
         return result
@@ -8021,7 +8293,7 @@ class TankarrService:
             raise ValueError("Invalid deletion disposition")
         if not paths:
             return FileQuarantine(None, None, None, [], 0, set())
-        root = self._library_root()
+        root = self._root_holding(paths[0])
         validated = list(
             dict.fromkeys(self._confined_deletion_path(path, root) for path in paths)
         )
@@ -8092,7 +8364,7 @@ class TankarrService:
             or quarantine.manifest_path is None
         ):
             return
-        root = self._library_root()
+        root = self._root_holding(quarantine.directory)
         payload = {
             "version": 1,
             "operation_id": quarantine.operation_id,
@@ -8183,7 +8455,7 @@ class TankarrService:
         if quarantine.directory is None:
             return
         try:
-            root = self._library_root()
+            root = self._root_holding(quarantine.directory)
             if (
                 quarantine.directory.parent != root
                 or quarantine.directory.is_symlink()
@@ -8373,7 +8645,7 @@ class TankarrService:
             cleanup_errors.append(f"Unable to sync quarantine cleanup: {exc}")
         try:
             directories_removed = self._remove_empty_directories(
-                quarantine.source_parents, self._library_root()
+                quarantine.source_parents, self._root_holding(quarantine.directory)
             )
         except (OSError, UnsafeLibraryPath, LibraryUnavailable) as exc:
             directories_removed = 0
@@ -8478,6 +8750,20 @@ class TankarrService:
         self.last_deletion_recovery = result
         return result
 
+    async def recover_returned_folders(self) -> bool:
+        """Check the deletions of a library folder that was away at startup."""
+
+        returned = [
+            root
+            for root in await asyncio.to_thread(self.roots.additional)
+            if root.id in self._roots_awaiting_recovery
+            and await asyncio.to_thread(self.roots.available, root)
+        ]
+        if not returned:
+            return False
+        await self.recover_file_quarantines()
+        return True
+
     def _recover_file_quarantines_locked(self) -> dict[str, Any]:
         try:
             root = self._library_root()
@@ -8494,13 +8780,26 @@ class TankarrService:
             self.last_deletion_recovery = result
             return result
 
+        roots = [root]
+        awaiting: dict[str, Path] = {}
+        for additional in self.roots.additional():
+            try:
+                roots.append(self.roots.resolve(additional))
+            except LibraryRootUnavailable:
+                awaiting[additional.id] = additional.path
+        self._roots_awaiting_recovery = set(awaiting)
         rolled_back = 0
         purged = 0
         files_deleted = 0
         warnings: list[str] = []
         scan_required = False
         discovered_ids: set[str] = set()
-        for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
+        for directory in (
+            item
+            for folder in roots
+            for item in sorted(folder.glob(".tankarr-delete-*"), key=str)
+        ):
+            root = directory.parent
             if directory.is_symlink() or not directory.is_dir():
                 warnings.append(f"Unsafe deletion quarantine ignored: {directory}")
                 continue
@@ -8612,6 +8911,11 @@ class TankarrService:
             operation_id = str(operation["id"])
             if operation_id in discovered_ids:
                 continue
+            journal = Path(str(operation["manifest_path"])).parent.parent
+            if journal in awaiting.values():
+                # Its folder is not there: neither finished nor lost.
+                continue
+            root = journal if journal in roots else roots[0]
             expected_directory = root / f".tankarr-delete-{operation_id}"
             expected_manifest = expected_directory / "manifest.json"
             if Path(str(operation["manifest_path"])) != expected_manifest:
@@ -8759,8 +9063,12 @@ class TankarrService:
         self, current: datetime, retention: timedelta, result: dict[str, Any]
     ) -> None:
         self.assert_mutations_allowed()
-        root = self._library_root()
-        for directory in sorted(root.glob(".tankarr-delete-*"), key=str):
+        for directory in (
+            item
+            for root in self._library_roots()
+            for item in sorted(root.glob(".tankarr-delete-*"), key=str)
+        ):
+            root = directory.parent
             try:
                 if (directory / "AMBIGUOUS").exists() or (
                     directory / "AMBIGUOUS"
@@ -8854,7 +9162,7 @@ class TankarrService:
                 "reason": "Reader applications scan the shared filesystem independently",
             }
         try:
-            return {"requested": True, **await self.komga.scan()}
+            return {"requested": True, **await self.reader.scan()}
         except Exception as exc:  # noqa: BLE001 - deletion has already committed
             return {
                 "requested": True,
@@ -8863,8 +9171,8 @@ class TankarrService:
             }
 
     async def _sync_imported_path_with_komga(self, path: Path) -> dict[str, Any]:
-        root = self._library_root()
-        relative = self._confined_library_path(path, root).relative_to(root).as_posix()
+        root = self._root_holding(path)
+        relative = self._reader_key(self._confined_library_path(path, root), root)
         if bool(getattr(self.komga, "standalone", False)):
             return {
                 "configured": False,
@@ -8873,11 +9181,12 @@ class TankarrService:
                 "path": relative,
             }
         try:
-            sync_imported_path = getattr(self.komga, "sync_imported_path", None)
+            reader = self.reader
+            sync_imported_path = getattr(reader, "sync_imported_path", None)
             if callable(sync_imported_path):
                 result = await sync_imported_path(relative)
             else:
-                result = await self.komga.scan([relative])
+                result = await reader.scan([relative])
             self.last_komga_library_alignment = {
                 "ready": True,
                 **result,
@@ -8940,7 +9249,7 @@ class TankarrService:
             raise UnsafeLibraryPath(
                 "Replacement book changed before reader reconciliation"
             )
-        root = self._library_root()
+        root = self._series_root(str(chapter["manga_id"]))
         path = self._recorded_library_path(str(chapter["library_path"]), root)
         if not path.is_file() or sha256(path) != expected:
             raise UnsafeLibraryPath(
@@ -8982,7 +9291,7 @@ class TankarrService:
     def _deletion_receipt_paths(self, operation: dict[str, Any]) -> list[str]:
         """The validated library-relative paths one deletion receipt names."""
 
-        root = self._library_root()
+        root = self._operation_root(operation)
         stored_paths = operation.get("library_paths")
         if not isinstance(stored_paths, list) or not stored_paths:
             raise UnsafeLibraryPath(
@@ -9005,7 +9314,7 @@ class TankarrService:
     def _assert_receipt_books_absent(self, operation: dict[str, Any]) -> None:
         """A deleted book must still be gone, unless the library owns the name."""
 
-        root = self._library_root()
+        root = self._operation_root(operation)
         restored = [
             raw
             for raw in self._deletion_receipt_paths(operation)
@@ -9108,14 +9417,13 @@ class TankarrService:
                     }
                     self.last_komga_reconciliation = result
                     return result
-                root = self._library_root()
-                relative_paths = [
-                    path
-                    for operation in deletions
-                    for path in self._deletion_receipt_paths(operation)
-                ]
-
-                unique_relative_paths = tuple(dict.fromkeys(relative_paths))
+                # Reader keys: the same relative name can be in two folders.
+                located: dict[str, str] = {}
+                for operation in deletions:
+                    root = self._operation_root(operation)
+                    for path in self._deletion_receipt_paths(operation):
+                        located[self._reader_key(root / path, root)] = str(root / path)
+                unique_relative_paths = tuple(located)
                 # A receipt is obsolete once the library owns a book at the
                 # name it emptied: the path did not come back, a different
                 # book was filed there. Telling the reader to drop it would
@@ -9123,12 +9431,10 @@ class TankarrService:
                 # over it strands every other receipt with it - one stale
                 # name kept 582 of them unreconciled for a week.
                 owned = self.database.owned_library_paths(
-                    str(root / Path(raw)) for raw in unique_relative_paths
+                    located[raw] for raw in unique_relative_paths
                 )
                 obsolete = {
-                    raw
-                    for raw in unique_relative_paths
-                    if str(root / Path(raw)) in owned
+                    raw for raw in unique_relative_paths if located[raw] in owned
                 }
                 if obsolete:
                     logger.info(
@@ -9150,10 +9456,10 @@ class TankarrService:
                     # sidecar cover next to a book is written by Tankarr
                     # itself and reappears on its own; letting one hold the
                     # queue stranded 641 receipts behind a .jpg.
-                    current_root = self._library_root()
                     for raw in deleted_books:
+                        current_root, relative = self._reader_key_location(raw)
                         candidate = self._confined_deletion_path(
-                            current_root / Path(raw), current_root
+                            current_root / relative, current_root
                         )
                         if candidate.exists():
                             raise UnsafeLibraryPath(
@@ -9172,14 +9478,14 @@ class TankarrService:
                         "purged": False,
                     }
                 elif not legacy_scan_only:
-                    reconciliation = await self.komga.reconcile_deleted(
+                    reconciliation = await self.reader.reconcile_deleted(
                         deleted_books,
                         safety_check=deletion_paths_still_absent,
                     )
                 else:
                     # Simple test doubles and legacy clients still exercise the
                     # deletion transaction through the scan-only contract.
-                    reconciliation = await self.komga.scan()
+                    reconciliation = await self.reader.scan()
 
                 if reconciliation.get("configured") is False and not reader_independent:
                     raise RuntimeError(
@@ -9292,7 +9598,7 @@ class TankarrService:
         if not old.get("downloaded") or not old.get("library_path"):
             return
         path = self._recorded_library_path(
-            str(old["library_path"]), self._library_root()
+            str(old["library_path"]), self._series_root(str(old["manga_id"]))
         )
         expected = self._expected_library_digest(old)
         if expected and path.is_file() and sha256(path) != expected:
@@ -9445,7 +9751,7 @@ class TankarrService:
             or old["language"] != chapter["language"]
             or not old.get("library_path")
             or self._recorded_library_path(
-                str(old["library_path"]), self._library_root()
+                str(old["library_path"]), self._series_root(str(old["manga_id"]))
             )
             != planned_path
             or not planned_path.is_file()
@@ -9515,7 +9821,10 @@ class TankarrService:
             if chapter["manga_id"] != manga["id"]:
                 return
             try:
-                library_root = self._library_root()
+                library_root = self._series_root(manga)
+            except LibraryRootUnavailable as exc:
+                self._wait_for_folder(job_id, exc)
+                return
             except LibraryUnavailable as exc:
                 # The volume is gone for the moment: the job stays queued and
                 # the worker backs off; it is downloaded when the library is
@@ -9599,7 +9908,7 @@ class TankarrService:
                     f"language {job['requested_language']}"
                 )
             destination = self._confined_library_path(
-                Path(job["planned_path"]), self._library_root()
+                Path(job["planned_path"]), self._series_root(manga)
             )
             if destination.exists():
                 await self._complete_recovered_import(job_id, job, chapter, destination)
@@ -9713,7 +10022,7 @@ class TankarrService:
                 language_evidence=evidence,
             )
             destination = self._confined_library_path(
-                Path(job["planned_path"]), self._library_root()
+                Path(job["planned_path"]), self._series_root(manga)
             )
             superseded = str(job.get("supersedes_chapter_id") or "")
             async with self._mutation_lock:
@@ -9804,7 +10113,10 @@ class TankarrService:
                     # Once claimed, a job must always leave an active status.
                     # This operational terminal transition is allowed even when
                     # recovery became blocked while the provider was running.
-                    if scope == LOCAL and pauses_downloads(exc):
+                    if isinstance(exc, LibraryRootUnavailable):
+                        self._wait_for_folder(job_id, exc)
+                        retain_download_pages = True
+                    elif scope == LOCAL and pauses_downloads(exc):
                         # Disk full, library gone, database locked: every job
                         # would fail the same way. Wait for this host instead.
                         self.note_local_fault(exc)
@@ -9975,7 +10287,7 @@ class TankarrService:
         self, job_id: int, destination: Path
     ) -> bool | None:
         try:
-            root = self._library_root()
+            root = self._root_holding(destination)
         except LibraryUnavailable:
             return None
         try:

@@ -224,7 +224,7 @@ class BookAssembler:
             or release.get("source_chapter") is None
         ):
             raise AssemblyConflict("This volume is already owned")
-        root = self.service._library_root()
+        root = self.service._series_root(manga)
         selected = []
         missing = []
         problems = []
@@ -710,7 +710,7 @@ class BookAssembler:
             raise AssemblyConflict(
                 "The imported book has no committed assembly proof; chapters were kept"
             )
-        root = self.service._library_root()
+        root = self.service._series_root(plan["manga"])
         installed = self.service._recorded_library_path(str(book["library_path"]), root)
         if _file_snapshot(installed, root)["sha256"] != book["library_sha256"]:
             raise AssemblyConflict("The imported book changed; chapter files were kept")

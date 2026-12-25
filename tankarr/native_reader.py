@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from tankarr.archive import is_junk_name
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
+from tankarr.library_roots import LibraryRoots
 from tankarr.reader_index import (
     alternate_ids,
     indexes,
@@ -141,10 +142,10 @@ def _book_path(
     source = Path(str(raw))
     root = settings.library_dir.resolve()
     path = source.resolve()
-    try:
-        path.relative_to(root)
-    except ValueError as exc:
-        raise HTTPException(status_code=403, detail="Unsafe library path") from exc
+    if not path.is_relative_to(root) and (
+        database is None or LibraryRoots(settings, database).holding(path) is None
+    ):
+        raise HTTPException(status_code=403, detail="Unsafe library path")
     if source.is_symlink() or not path.is_file():
         raise HTTPException(status_code=404, detail="The library file is unavailable")
     if path.suffix.casefold() != ".cbz":

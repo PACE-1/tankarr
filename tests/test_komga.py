@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -533,6 +534,7 @@ async def test_a_reader_that_cannot_empty_its_trash_says_so(caplog, tmp_path):
 
     service = TankarrService.__new__(TankarrService)
     service.komga = RefusingReader()
+    service.roots = SimpleNamespace(additional=lambda: [])
     service._library_root = lambda: tmp_path
 
     with caplog.at_level(logging.WARNING, logger="tankarr.service"):

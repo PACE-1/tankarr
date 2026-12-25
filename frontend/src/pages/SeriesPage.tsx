@@ -8,6 +8,7 @@ import { Description } from "../components/Description";
 import { LoadError } from "../components/LoadError";
 import ChapterRecoveryDialog from "../components/ChapterRecoveryDialog";
 import ChapterMapEditor from "../components/ChapterMapEditor";
+import { SeriesFolder } from "../components/SeriesFolder";
 import SeriesUnitGroups from "../components/SeriesUnitGroups";
 import VolumeCoverDialog from "../components/VolumeCoverDialog";
 import SeriesAuditDialog from "../components/SeriesAuditDialog";
@@ -654,6 +655,7 @@ export default function SeriesPage({ id }: { id: string }) {
                 <StatusPill kind="muted">{humanize(enriched.work_type)}</StatusPill>
               ) : null}
               <StatusPill kind="muted">{languageName(manga.preferred_language)}</StatusPill>
+              <SeriesFolder rootId={manga.library_root_id} />
               <StatusPill kind={manga.monitored ? "success" : "muted"}>
                 {t("Monitoring: {mode}", { mode: monitorLabel(manga.monitor_mode) })}
               </StatusPill>
