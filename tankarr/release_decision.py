@@ -1,0 +1,743 @@
+"""One decision path: may this release fill this missing item, and why not?
+
+The volume hunt, the chapter search and Interactive Search used to answer
+that with rules of their own. ``decide`` is the single answer: accepted or
+refused, a score to rank the accepted ones by, and the reason in words.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from tankarr.release_kind import (
+    BOOK_MIN_PAGES,
+    ReleaseKind,
+    classify_release,
+    title_matches_release,
+)
+from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, release_match_score
+
+DIGITAL_MARKER = re.compile(r"\(digital\)|\bdigital\b", re.I)
+IDENTITY_WORD = re.compile(r"[a-z0-9]+", re.I)
+GENERIC_PUBLISHER_WORDS = frozenset(
+    {"comic", "comics", "edition", "media", "press", "publishing", "usa"}
+)
+PUBLISHER_TAG_WORDS = frozenset(
+    {"comics", "press", "publishing", "publisher", "studios", "books"}
+)
+RELEASE_TAG = re.compile(r"\[([^\]]+)\]|\(([^)]+)\)")
+UNVERIFIED_PUBLISHER = "release names an unverified publisher"
+_KIND_NAMES = {
+    "chapter": "a chapter",
+    "volume": "a book",
+    "pack": "a pack of books",
+    "unknown": "an unnumbered file",
+}
+
+
+def decimal_number(value: object) -> Decimal | None:
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return None
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+@dataclass(frozen=True)
+class TitleRules:
+    """The operator's title rules, which bind automatic Prowlarr grabs only."""
+
+    required: tuple[re.Pattern[str], ...] = ()
+    blocked: tuple[re.Pattern[str], ...] = ()
+    preferred: tuple[re.Pattern[str], ...] = ()
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> TitleRules:
+        # Match whole literal phrases. Treat underscores as separators, like spaces.
+        def patterns(key: str) -> tuple[re.Pattern[str], ...]:
+            raw = getattr(settings, key, "") or ""
+            terms = dict.fromkeys(term.strip().casefold() for term in raw.split(","))
+            return tuple(
+                re.compile(r"(?<![^\W_])" + re.escape(term) + r"(?![^\W_])")
+                for term in terms
+                if term
+            )
+
+        return cls(
+            patterns("prowlarr_required_terms"),
+            patterns("prowlarr_blocked_terms"),
+            patterns("prowlarr_preferred_terms"),
+        )
+
+    def refusal(self, release: dict[str, Any]) -> str | None:
+        if release.get("provider") != "prowlarr":
+            return None
+        title = str(release.get("title") or "").casefold()
+        if any(term.search(title) for term in self.blocked):
+            return "the name contains a blocked term"
+        if not all(term.search(title) for term in self.required):
+            return "the name lacks a required term"
+        return None
+
+    def apply(self, release: dict[str, Any]) -> dict[str, Any]:
+        """The release with its preferred-term score, which the ranking reads."""
+
+        if release.get("provider") != "prowlarr" or not (
+            self.required or self.blocked or self.preferred
+        ):
+            return release
+        title = str(release.get("title") or "").casefold()
+        score = sum(bool(term.search(title)) for term in self.preferred)
+        return {**release, "_preferred_terms": score}
+
+
+def automatic_candidates(
+    results: list[dict[str, Any]], settings: Any
+) -> Iterator[dict[str, Any]]:
+    """Apply operator title rules only to automatic Prowlarr grabs."""
+
+    rules = TitleRules.from_settings(settings)
+    for release in results:
+        if rules.refusal(release) is None:
+            yield rules.apply(release)
+
+
+def rank_release(
+    release: dict[str, Any], publisher: str | None
+) -> tuple[int, int, int, int, int]:
+    title = str(release.get("title") or "")
+    protocol = str(release.get("protocol") or "torrent")
+    usenet = protocol == "usenet"
+    direct = protocol == "http"
+    digital = bool(DIGITAL_MARKER.search(title))
+    from_publisher = bool(publisher and publisher.casefold() in title.casefold())
+    seeders = int(release.get("seeders") or 0)
+    if not usenet and not direct and seeders <= 0:
+        return (-1, 0, 0, 0, 0)  # a dead torrent is never a candidate
+    indexer_priority = int(release.get("indexer_priority") or 50)
+    return (
+        2 if usenet else 1,
+        int(release.get("_preferred_terms", 0)),
+        int(digital) + int(from_publisher),
+        -indexer_priority,
+        seeders,
+    )
+
+
+def _undownloadable(release: dict[str, Any]) -> bool:
+    """A torrent nobody seeds cannot be grabbed, so it is not a question."""
+
+    if str(release.get("protocol") or "torrent") in {"usenet", "http"}:
+        return False
+    return int(release.get("seeders") or 0) <= 0
+
+
+def _publisher_conflict_reason(release_title: str, publishers: list[str]) -> str | None:
+    if not publishers:
+        return None
+    known_words = {
+        word
+        for publisher in publishers
+        for word in IDENTITY_WORD.findall(publisher.casefold())
+        if len(word) > 2 and word not in GENERIC_PUBLISHER_WORDS
+    }
+    for match in RELEASE_TAG.finditer(release_title):
+        tag_words = set(IDENTITY_WORD.findall((match[1] or match[2]).casefold()))
+        distinctive = tag_words - PUBLISHER_TAG_WORDS - GENERIC_PUBLISHER_WORDS
+        if (
+            tag_words & PUBLISHER_TAG_WORDS
+            and distinctive
+            and not tag_words & known_words
+        ):
+            return UNVERIFIED_PUBLISHER
+    return None
+
+
+def _identity_review_reason(
+    title: str,
+    release_title: str,
+    publishers: list[str],
+    creators: tuple[str, ...] | list[str] = (),
+) -> str | None:
+    words = IDENTITY_WORD.findall(title.casefold())
+    if not words:
+        return "missing work title"
+    # A book can lead with the correct title and still be a different work.
+    # Bracketed publisher names are explicit edition evidence; a conflicting
+    # one must not be overridden by a title match or a numbered family.
+    conflict = _publisher_conflict_reason(release_title, publishers)
+    if conflict:
+        return conflict
+    # A multiword title inside a different work's name can be a subtitle:
+    # "The Witcher v08 - Wild Animals" is not the two-book Wild Animals.
+    if len(words) > 1 and _title_leads(title, release_title):
+        return None
+    original = "".join(character for character in title if character.isalnum())
+    if len(words) == 1 and original.isupper() and len(original) <= 5:
+        return None
+    release_words = set(IDENTITY_WORD.findall(release_title.casefold()))
+    # The author's name in the release is as good as the publisher's:
+    # "Dominion Tank Police masamune shirow" is Shirow's Dominion.
+    for creator in creators:
+        evidence = {
+            word
+            for word in IDENTITY_WORD.findall(str(creator).casefold())
+            if len(word) > 3
+        }
+        if evidence and evidence & release_words:
+            return None
+    for publisher in publishers:
+        evidence = {
+            word
+            for word in IDENTITY_WORD.findall(publisher.casefold())
+            if len(word) > 2 and word not in GENERIC_PUBLISHER_WORDS
+        }
+        if evidence & release_words:
+            return None
+    return (
+        "single-word title without publisher corroboration"
+        if len(words) == 1
+        else "title occurs within another work without publisher or creator corroboration"
+    )
+
+
+def family_corroborates(
+    title: str,
+    results: list[dict[str, Any]],
+    volume_count: int | None,
+    publishers: list[str],
+) -> bool:
+    """Whether the indexers' own run of books vouches for a one-word title.
+
+    "Mars v01 [2019] [Digital]" alone could be any Mars. Fifteen releases
+    "Mars v01".."Mars v15" for a fifteen-volume work are the work: no other
+    title produces a numbered family that fits the edition. Anything that
+    merely contains the word never leads with it and is not counted.
+    """
+
+    if not volume_count or volume_count < 3:
+        return False
+    numbers: set[int] = set()
+    for release in results:
+        name = str(release.get("title") or "")
+        if _publisher_conflict_reason(name, publishers):
+            continue
+        if not _title_leads(title, name) or not title_matches_release(title, name):
+            continue
+        kind = classify_release(title=name, size_bytes=release.get("size_bytes"))
+        if kind.kind == "pack":
+            numbers.update(int(value) for value in kind.volumes)
+        elif kind.kind == "volume" and str(kind.volume or "").isdigit():
+            numbers.add(int(str(kind.volume)))
+    numbers = {number for number in numbers if 1 <= number <= volume_count}
+    return len(numbers) >= max(3, -(-volume_count * 6 // 10))
+
+
+def _title_leads(title: str, release_title: str) -> bool:
+    """Whether the release title begins with the work's title as a word."""
+
+    words = IDENTITY_WORD.findall(title.casefold())
+    if not words:
+        return False
+    text = release_title.casefold()
+    # Release names often open with a group tag: "[Group] And v01".
+    text = re.sub(r"^\s*(\[[^\]]*\]\s*|\([^)]*\)\s*)+", "", text)
+    lead = IDENTITY_WORD.findall(text)[: len(words)]
+    return lead == words
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """One missing book or chapter of a work, and what is known of the work."""
+
+    title: str
+    volume: int | None = None
+    chapter: str | None = None
+    publishers: tuple[str, ...] = ()
+    creators: tuple[str, ...] = ()
+    single_volume: bool = False
+    volume_count: int | None = None
+    #: Every missing book, which is what tells a useful pack from a wasteful one.
+    wanted_volumes: frozenset[int] = frozenset()
+    #: Whether the pool this release came from vouches for the title.
+    family_corroborated: bool = False
+    #: A comic is numbered by issue, and the year the run began tells it from
+    #: the other runs of the same title.
+    comic: bool = False
+    year: int | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What the rules say of one release for one wanted item, and why."""
+
+    accepted: bool
+    reasons: tuple[str, ...]
+    score: tuple[int, ...] = ()
+    #: A near-miss: the note to file for it, and its answer when the rules
+    #: already settle it.
+    review: str | None = None
+    resolution: str | None = None
+
+
+def _reject(reason: str) -> Decision:
+    return Decision(False, (reason,))
+
+
+def _review(release: dict[str, Any], reason: str) -> Decision:
+    """A near-miss, answered here when it cannot be acted on."""
+
+    if _undownloadable(release):
+        reason = f"{reason}; no seeders"
+        return Decision(False, (reason,), review=reason, resolution="rejected")
+    return Decision(False, (reason,), review=reason)
+
+
+def decide(release: dict[str, Any], wanted: Wanted) -> Decision:
+    """The one answer to "may this release be taken for this slot?"
+
+    Every automatic path asks here, so a release is accepted or refused for
+    the same reasons wherever it came from. Nothing is changed or recorded.
+    """
+
+    job = release.get("download")
+    if job and not job.get("retryable"):
+        return _reject("already grabbed or being grabbed")
+    if release.get("blocklisted"):
+        # Failed before; only the operator grabs it again.
+        return _reject("blocklisted after an earlier failure")
+    if wanted.chapter is not None:
+        if wanted.comic:
+            return _decide_issue(release, wanted)
+        return _decide_chapter(release, wanted)
+    return _decide_volume(release, wanted)
+
+
+def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
+    number = decimal_number(wanted.chapter)
+    if number is None:
+        return _reject("the slot has no chapter number to search for")
+    name = str(release.get("title") or "")
+    kind = classify_release(
+        title=name,
+        pages=release.get("pages"),
+        size_bytes=release.get("size_bytes"),
+    )
+    if kind.kind != "chapter":
+        return _reject(_kind_refusal(kind, "a chapter"))
+    offered = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
+    if offered != number:
+        return _reject(
+            f"chapter {offered}, not chapter {number}"
+            if offered is not None
+            else "names no chapter number"
+        )
+    if not _names_the_work(wanted.title, name):
+        return _reject("another work's name")
+    identity = _identity_review_reason(wanted.title, name, list(wanted.publishers))
+    if identity:
+        return Decision(False, (identity,), review=identity)
+    return _ranked(release, wanted, f"chapter {number}")
+
+
+# What may follow the title in the name of a single issue: the year or volume
+# of the run, then the number. A range or a second number is a pack, or a
+# title that ends in a number ("Spider-Man 2099 001").
+_ISSUE_AFTER_TITLE = re.compile(
+    r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
+    r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
+    r"(?:\#|issue[\s._]*\#?|no\.)?[\s._]*"
+    r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
+    r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)"
+    r"(?![\s._]+(?!(?:19|20)\d{2}(?!\d))\d)(?![a-z])",
+    re.IGNORECASE,
+)
+_LEADING_TAGS = re.compile(r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\))\s*)+")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+# An issue is far smaller than this; a collected edition is not.
+_MAX_ISSUE_BYTES = 160 * 1024 * 1024
+
+
+def _issue_of_release(
+    title: str, name: str
+) -> tuple[Decimal, int | None, int | None] | None:
+    """(number, year of the run, year of the issue) named by a release.
+
+    The title must open the name: "Absolute Batman 012" is not Batman, and
+    "Batman Beyond 012" and "Batman Annual 001" are not either, because no
+    number follows "Batman".
+    """
+
+    words = re.findall(r"[^\W_]+", title.casefold())
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    if not words:
+        return None
+    lead = re.compile(
+        r"\s*(?:the[\s._-]+)?" + r"[\W_]*".join(map(re.escape, words)) + r"(?![^\W_])",
+        re.IGNORECASE,
+    )
+    name = _LEADING_TAGS.sub("", name)
+    opening = lead.match(name)
+    found = _ISSUE_AFTER_TITLE.match(name, opening.end()) if opening else None
+    if found is None:
+        return None
+    dated = _YEAR.search(name, found.end())
+    return (
+        Decimal(found["number"]),
+        int(found["run"]) if found["run"] else None,
+        int(dated.group()) if dated else None,
+    )
+
+
+def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
+    """Whether a release is this issue of this run of a comic.
+
+    Runs restart: Batman #12 exists for 1942, 2012 and 2016 under one title.
+    The year in the release name tells them apart. A year before the run began
+    is another run. No year, or one long after a monthly comic would have
+    reached this number (a later run, or a slow one), is a question.
+    """
+
+    number = decimal_number(wanted.chapter)
+    if number is None:
+        return _reject("the slot has no issue number to search for")
+    name = str(release.get("title") or "")
+    kind = classify_release(title=name)
+    if kind.kind in {"rejected", "pack"}:
+        return _reject(_kind_refusal(kind, "an issue"))
+    full_title = " ".join(wanted.title.split())
+    title = TRAILING_YEAR_PATTERN.sub("", full_title)
+    found = _issue_of_release(title, name)
+    if found is None:
+        return _reject("does not name one issue of this work")
+    offered, run, dated = found
+    if offered != number:
+        return _reject(f"issue {offered}, not issue {number}")
+    if (
+        int(release.get("pages") or 0) >= BOOK_MIN_PAGES
+        or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
+    ):
+        return _reject("not an issue: book-sized")
+    named_year = _YEAR.search(full_title[len(title) :])
+    began = int(named_year.group()) if named_year else wanted.year
+    review: str | None
+    if began is None:
+        review = _identity_review_reason(title, name, list(wanted.publishers))
+    elif run is None and dated is None:
+        review = "release does not say which run of the title it belongs to"
+    elif (run or began) != began or (dated or began) < began:
+        return _reject(f"another run of the title, not the one of {began}")
+    else:
+        # A year of a monthly is twelve numbers; a year of an annual is one.
+        per_year = 1 if title.casefold().endswith(" annual") else 12
+        if (dated or began) > began + 1 + int(number) // per_year:
+            review = "release is dated long after this issue was due"
+        else:
+            review = _publisher_conflict_reason(name, list(wanted.publishers))
+    if review:
+        return _review(release, review)
+    return _ranked(release, wanted, f"issue {number}")
+
+
+def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
+    volume = wanted.volume
+    name = str(release.get("title") or "")
+    identity = _identity_review_reason(
+        wanted.title, name, list(wanted.publishers), wanted.creators
+    )
+    if identity and not _title_leads(wanted.title, name):
+        # "And": every release on earth contains the word. Without the
+        # publisher, only a release that *starts* with the title can be
+        # the work; the rest ("Queen of Mars", "Biker Mice from Mars")
+        # are other works and not even a question, family or no family.
+        return _reject(identity)
+    kind = classify_release(title=name, size_bytes=release.get("size_bytes"))
+    if kind.kind in {"rejected", "chapter"}:
+        return _reject(_kind_refusal(kind, "a book"))
+    if kind.kind == "pack":
+        if volume not in kind.volumes:
+            return _reject(
+                f"volumes {kind.volumes[0]}-{kind.volumes[-1]}, not volume {volume}"
+            )
+        # A pack is safe when it stays inside the work and is mostly what
+        # the library is missing. One that runs past the work's last
+        # volume, or that would mostly re-download owned books, is a
+        # human's call.
+        covered = set(kind.volumes)
+        if wanted.volume_count is not None and any(
+            number > wanted.volume_count for number in covered
+        ):
+            # Books past the work's last volume mean this is another work
+            # (or several bundled together), not a doubtful match. Keep it
+            # as history and never spend the operator's attention on it.
+            reason = (
+                f"pack of {len(covered)} volumes beyond the work's "
+                f"{wanted.volume_count}"
+            )
+            return Decision(False, (reason,), review=reason, resolution="rejected")
+        if not wanted.wanted_volumes:
+            reason = f"pack of {len(covered)} volumes, none of them missing"
+            return Decision(False, (reason,), review=reason, resolution="rejected")
+        missing = covered & wanted.wanted_volumes
+        if len(missing) / len(covered) < 0.5:
+            # Inside the work, but mostly books already owned: whether that
+            # is worth the download is a judgement, so it is offered.
+            return _review(
+                release,
+                f"pack of {len(covered)} volumes, {len(missing)} of them missing",
+            )
+    else:
+        hinted = str(kind.volume or release.get("volume") or "")
+        # A one-book work is released without a volume number
+        # ("Grass (2019) (Drawn&Quarterly) (Digital)"): no hint is fine
+        # for volume 1, any other number is not.
+        if hinted != str(volume) and not (
+            wanted.single_volume
+            and volume == 1
+            and not hinted
+            and not release.get("chapter")
+        ):
+            return _reject(
+                f"volume {hinted}, not volume {volume}"
+                if hinted
+                else "names no volume number"
+            )
+    if not _names_the_work(wanted.title, name, wanted.creators):
+        return _reject("another work's name")
+    if identity and not (
+        wanted.family_corroborated and identity != UNVERIFIED_PUBLISHER
+    ):
+        return _review(release, identity)
+    # A single book beats a pack that happens to contain it.
+    return _ranked(
+        release,
+        wanted,
+        kind.evidence[0] if kind.kind == "pack" else f"volume {volume}",
+        lead=(0 if kind.kind == "pack" else 1,),
+    )
+
+
+def _names_the_work(title: str, name: str, creators: tuple[str, ...] = ()) -> bool:
+    return release_match_score(title, name) >= 100 and title_matches_release(
+        title, name, creators
+    )
+
+
+def _kind_refusal(kind: ReleaseKind, expected: str) -> str:
+    evidence = f" ({kind.evidence[0]})" if kind.evidence else ""
+    if kind.kind == "rejected":
+        return kind.evidence[0]
+    return f"not {expected}: looks like {_KIND_NAMES[kind.kind]}{evidence}"
+
+
+def _ranked(
+    release: dict[str, Any], wanted: Wanted, match: str, *, lead: tuple[int, ...] = ()
+) -> Decision:
+    score = max(
+        (rank_release(release, name) for name in wanted.publishers),
+        default=rank_release(release, None),
+    )
+    if score[0] < 0:
+        return _reject("no seeders")
+    return Decision(True, (f"matches {match}",), score=(*lead, *score))
+
+
+def best_release(
+    results: list[dict[str, Any]], wanted: Wanted
+) -> tuple[dict[str, Any] | None, list[Decision]]:
+    """The best accepted release; near-misses are noted on the results."""
+
+    decisions = [decide(release, wanted) for release in results]
+    best: tuple[tuple[int, ...], dict[str, Any]] | None = None
+    for release, decision in zip(results, decisions, strict=True):
+        if decision.review is not None:
+            release["_review"] = decision.review
+            if decision.resolution is not None:
+                release["_review_resolution"] = decision.resolution
+        if decision.accepted and (best is None or decision.score > best[0]):
+            best = (decision.score, release)
+    return (best[1] if best else None), decisions
+
+
+@dataclass(frozen=True)
+class SeriesWanted:
+    """Everything one series is missing, in the terms a release is judged by."""
+
+    manga_id: str
+    titles: tuple[str, ...]
+    volumes: frozenset[int] = frozenset()
+    chapters: frozenset[str] = frozenset()
+    publishers: tuple[str, ...] = ()
+    creators: tuple[str, ...] = ()
+    volume_count: int | None = None
+    #: The Complete volumes only setting: no chapter is taken on its own.
+    volumes_only: bool = False
+    comic: bool = False
+    year: int | None = None
+
+
+def corroborated_titles(
+    results: list[dict[str, Any]], series: SeriesWanted
+) -> frozenset[str]:
+    """The titles for which these results hold the work's own run of books."""
+
+    return frozenset(
+        title
+        for title in series.titles
+        if family_corroborates(
+            title, results, series.volume_count, list(series.publishers)
+        )
+    )
+
+
+def decide_slot(
+    release: dict[str, Any],
+    series: SeriesWanted,
+    *,
+    volume: int | None = None,
+    chapter: str | None = None,
+    corroborated: frozenset[str] = frozenset(),
+) -> Decision:
+    """Judge a release for one slot, by every title the series goes by."""
+
+    if chapter is not None and series.volumes_only:
+        return _reject("only complete volumes are downloaded")
+    refusal: Decision | None = None
+    for title in series.titles:
+        decision = decide(
+            release,
+            Wanted(
+                title=title,
+                volume=volume,
+                chapter=chapter,
+                publishers=series.publishers,
+                creators=series.creators,
+                single_volume=series.volume_count == 1,
+                volume_count=series.volume_count,
+                wanted_volumes=series.volumes,
+                family_corroborated=title in corroborated,
+                comic=series.comic,
+                year=series.year,
+            ),
+        )
+        if decision.accepted:
+            return decision
+        # The first title is the catalogue's own: its refusal reads best,
+        # unless another name got as far as a near-miss.
+        if refusal is None or (decision.review and not refusal.review):
+            refusal = decision
+    return refusal or _reject("the series has no title")
+
+
+def decide_for_series(
+    release: dict[str, Any],
+    series: SeriesWanted,
+    *,
+    corroborated: frozenset[str] = frozenset(),
+) -> tuple[Decision, tuple[int, ...], str | None]:
+    """Judge a release against every missing item of a series.
+
+    Returns the decision, and the books or the chapter it was accepted for.
+    """
+
+    kind = classify_release(
+        title=str(release.get("title") or ""),
+        pages=release.get("pages"),
+        size_bytes=release.get("size_bytes"),
+    )
+    if series.comic:
+        # An issue names no unit, so its kind cannot be read from the name.
+        near_miss: Decision | None = None
+        for chapter in series.chapters:
+            decision = decide_slot(release, series, chapter=chapter)
+            if decision.accepted:
+                return decision, (), chapter
+            near_miss = decision if decision.review else near_miss
+        if near_miss is not None:
+            return near_miss, (), None
+    if kind.kind == "chapter":
+        offered = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
+        if offered is None:
+            return _reject("names no chapter number"), (), None
+        for chapter in series.chapters:
+            if decimal_number(chapter) == offered:
+                decision = decide_slot(
+                    release, series, chapter=chapter, corroborated=corroborated
+                )
+                return decision, (), chapter if decision.accepted else None
+        return _reject(f"chapter {offered} is not missing"), (), None
+    hinted = str(kind.volume or release.get("volume") or "")
+    if kind.kind == "pack":
+        volumes = sorted(series.volumes.intersection(kind.volumes))
+    elif hinted and kind.kind != "rejected":
+        volumes = [volume for volume in series.volumes if str(volume) == hinted]
+    else:
+        # Nothing names a book: any missing one gives the same answer.
+        volumes = sorted(series.volumes)[:1]
+    if not volumes:
+        return _reject("holds no missing volume"), (), None
+    decisions = [
+        decide_slot(release, series, volume=volume, corroborated=corroborated)
+        for volume in volumes
+    ]
+    books = tuple(
+        volume
+        for volume, decision in zip(volumes, decisions, strict=True)
+        if decision.accepted
+    )
+    best = next((item for item in decisions if item.accepted), decisions[0])
+    return best, books, None
+
+
+def explain_results(
+    results: list[dict[str, Any]],
+    series: SeriesWanted,
+    settings: Any,
+    *,
+    chapter: str | None = None,
+    volume: str | None = None,
+) -> None:
+    """Attach to each search result what an automatic search makes of it.
+
+    With a ``chapter`` or ``volume`` the results are judged for that slot,
+    otherwise for everything the series is missing.
+    """
+
+    rules = TitleRules.from_settings(settings)
+    book: int | None = None
+    if chapter is None and volume is not None:
+        number = decimal_number(volume)
+        if number is not None and number == number.to_integral_value():
+            book = int(number)
+            series = replace(series, volumes=series.volumes | {book})
+    corroborated = corroborated_titles(results, series)
+    for release in results:
+        candidate = rules.apply(release)
+        if refusal := rules.refusal(release):
+            decision = _reject(refusal)
+        elif chapter is None and volume is None:
+            decision = decide_for_series(candidate, series, corroborated=corroborated)[
+                0
+            ]
+        elif chapter is None and book is None:
+            decision = _reject("automatic search only asks for whole volume numbers")
+        else:
+            decision = decide_slot(
+                candidate,
+                series,
+                volume=book,
+                chapter=chapter,
+                corroborated=corroborated,
+            )
+        release["decision"] = {
+            "accepted": decision.accepted,
+            "reasons": list(decision.reasons),
+        }

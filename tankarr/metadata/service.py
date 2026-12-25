@@ -82,6 +82,13 @@ from tankarr.readonly_libraries import (
     AdoptedBookUnavailable,
     adopted_book_location_with_root,
 )
+from tankarr.release_slots import (
+    list_slots,
+    refresh_volume_releases,
+    sync_slots,
+    today_utc,
+    volume_releases,
+)
 from tankarr.series_summary import automatic_updates_paused
 
 logger = logging.getLogger(__name__)
@@ -1104,6 +1111,7 @@ class MetadataService:
                 checked += 1
             self.current_manga_id = None
             await self.refresh_upcoming_works()
+            refresh_volume_releases(self.database)
             result = {
                 "enabled": True,
                 "force": force,
@@ -1348,13 +1356,15 @@ class MetadataService:
         except Exception as exc:  # noqa: BLE001 - the weekly refresh still covers it
             logger.info("Upcoming editions not refreshed: %s", exc)
             return
-        add_upcoming_works(self.database, works)
+        for manga_id in add_upcoming_works(self.database, works):
+            sync_slots(self.database, manga_id)
         for manga_id, external_id in series_without_works(self.database):
             await self._refresh_published_works(
                 manga_id,
                 [{"source": "mangabaka", "external_id": external_id}],
                 force=True,
             )
+            sync_slots(self.database, manga_id)
 
     async def _refresh_chapter_map(
         self,
@@ -2137,6 +2147,12 @@ class MetadataService:
             canonical["english_volume_count"] = max(
                 published, canonical.get("english_volume_count") or 0
             )
+        sync_slots(self.database, manga_id, canonical)
+        canonical["volume_releases"] = volume_releases(
+            list_slots(self.database, manga_id),
+            str(manga.get("preferred_language") or ""),
+            today_utc(),
+        )
         title_result = await self._apply_canonical_title(manga_id, canonical)
         manga = self.database.get_manga(manga_id)
         previous = self.database.get_series_metadata(manga_id)

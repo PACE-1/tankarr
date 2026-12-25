@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { LibraryDate } from "./LibraryDate";
-import { Cover, Icon, StatusPill } from "../components";
+import { Cover, formatDay, Icon, StatusPill } from "../components";
 import type { ReaderLink, SeriesBookGroup, SeriesUnitChapter, SeriesUnits, VolumeMonitorState } from "../types";
 import { msg, t, tn } from "../i18n";
 
@@ -34,7 +34,7 @@ function planOf(book: SeriesBookGroup): PlanState {
 }
 function isProblem(book: SeriesBookGroup): boolean {
   const plan = planOf(book);
-  return !book.ignored && plan !== "book" && plan !== "assemble";
+  return !book.ignored && !book.announced && plan !== "book" && plan !== "assemble";
 }
 function matchesChapter(chapter: SeriesUnitChapter, filter: UnitFilter): boolean {
   if (filter === "missing") return chapter.missing || Boolean(chapter.catalogue_only && !chapter.downloaded && !chapter.covered_by_volume && !chapter.ignored);
@@ -93,12 +93,13 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
   const bookDetails = book.pages ? tn(book.pages, "{count} page", "{count} pages") : t("On disk");
   const description = book.owned
     ? bookDetails
+    : book.announced && book.release_date ? t("On sale {date}", { date: formatDay(book.release_date) })
     : book.plan_text
       ?? (plan === "book" ? bookDetails
       : plan === "assemble" ? t("All chapters on disk")
         : plan === "partial" ? t("{downloaded} of {total} chapters", { downloaded: book.downloaded_chapter_count, total: book.chapter_count })
           : t("Search the book, then chapters"));
-  const primary = plan === "missing" || plan === "partial"
+  const primary = !book.announced && (plan === "missing" || plan === "partial")
       ? <button type="button" className="btn btn-small" disabled={actions.busy} aria-label={t("Automatically search book {volume}", { volume: book.volume })} onClick={() => actions.onAutomaticSearchBook(book)}>{t("Search")}</button>
       : null;
   return <section className={`book-row${book.estimated && !book.owned ? " is-estimated" : ""}${book.ignored ? " is-ignored" : ""}`} aria-label={t("Book {volume}", { volume: book.volume })}>
@@ -112,7 +113,7 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
       </h3>
       <div className="book-row-mid">
         {degraded ? <StatusPill kind="warn"><span title={degraded.reason}>{t("Degraded pages")}</span></StatusPill>
-          : <StatusPill kind={book.ignored ? "muted" : book.catalogue_only && !book.owned ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>}
+          : <StatusPill kind={book.ignored ? "muted" : book.announced || (book.catalogue_only && !book.owned) ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.announced ? t("Announced") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>}
         {containsBookmark ? <a className="bookmark-location" href={bookmark.url} target="_blank" rel="noreferrer">
           <Icon name="bookmark" size={14} /> {t("{label} · page {page} · Continue", { label: bookmark.label, page: bookmark.page_index + 1 })}
         </a> : null}

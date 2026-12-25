@@ -1,0 +1,234 @@
+"""The one decision path: same choices as the pickers it replaced, with reasons."""
+
+import copy
+import itertools
+import random
+from types import SimpleNamespace
+
+import pytest
+
+from tankarr.release_decision import (
+    SeriesWanted,
+    Wanted,
+    decide,
+    decide_for_series,
+    explain_results,
+)
+from tankarr.volume_hunt import pick_release
+from tankarr.wanted_recovery import pick_chapter_release
+from tests import legacy_release_pickers as legacy
+
+NAMES = [
+    "Mars v01 (2019) (Digital)",
+    "Mars v02 [2019] [Digital]",
+    "Mars v03 (Kodansha Comics USA) (Digital)",
+    "Mars v04",
+    "Mars Attacks v03 (Digital)",
+    "Warlord of Mars v03",
+    "Mars v01-05 (Digital)",
+    "Mars v03-20 (Digital)",
+    "Mars v03 (2020) (Seven Seas Press)",
+    "Mars Omnibus Edition v03",
+    "Mars v03 [French]",
+    "Mars c003",
+    "Mars Chapter 3",
+    "Mars c003.5 (Kodansha)",
+    "Mars v01 c003",
+    "Mars (2019) (Digital)",
+    "Mars by Fuyumi Soryo v03",
+    "Mars",
+    "River Birds v03 (Digital)",
+    "River Birds c003",
+    "The Song of River Birds v03",
+    "The Song of River Birds c003",
+    "River Birds v01-03",
+    "River Birds (2020) (Digital)",
+]
+
+
+def _corpus() -> list[dict]:
+    rows = []
+    for name, (protocol, seeders), size in itertools.product(
+        NAMES,
+        [("usenet", 0), ("torrent", 0), ("torrent", 7), ("http", 0)],
+        [0, 300_000_000],
+    ):
+        rows.append(
+            {
+                "id": f"r{len(rows)}",
+                "title": name,
+                "protocol": protocol,
+                "seeders": seeders,
+                "size_bytes": size,
+                "indexer_priority": 25 + len(rows) % 3,
+            }
+        )
+    for extra in (
+        {"blocklisted": {"reason": "bad"}},
+        {"download": {"retryable": False}},
+        {"download": {"retryable": True}},
+        {"_preferred_terms": 2},
+        {"volume": "3"},
+        {"chapter": "3"},
+        {"pages": 20},
+        {"pages": 200},
+    ):
+        rows.extend(
+            {**row, **extra, "id": f"{row['id']}-{next(iter(extra))}"}
+            for row in rows[::5]
+            if not extra.keys() & {"download"} or "download" not in row
+        )
+    return rows
+
+
+VOLUME_CASES = [
+    {
+        "title": title,
+        "volume": volume,
+        "publisher": publisher,
+        "single_volume": single,
+        "volume_count": count,
+        "wanted_volumes": wanted,
+        "creators": creators,
+        "family_corroborated": family,
+    }
+    for title, volume, publisher, (single, count), wanted, creators, family in (
+        itertools.product(
+            ["Mars", "River Birds", "The River Birds", ""],
+            [1, 3],
+            [None, "Kodansha", ["Kodansha USA", "Seven Seas"]],
+            [(False, None), (False, 5), (True, 1)],
+            [None, {3}, {1, 2, 3, 4}],
+            [(), ("Fuyumi Soryo",)],
+            [None, True, False],
+        )
+    )
+]
+
+
+def test_volume_choice_and_review_notes_are_those_of_the_old_picker():
+    """Each release alone, and shuffled pools: same pick, same side notes."""
+
+    corpus = _corpus()
+    shuffle = random.Random(73)
+    picked = noted = 0
+    for case in VOLUME_CASES:
+        pools = [[row] for row in shuffle.sample(corpus, 12)]
+        pools.append(shuffle.sample(corpus, 40))
+        for pool in pools:
+            before, after = copy.deepcopy(pool), copy.deepcopy(pool)
+            old = legacy.pick_release(before, **case)
+            assert pick_release(after, **case) == old, (case, pool)
+            assert after == before, (case, pool)
+            picked += old is not None
+            noted += any("_review" in row for row in after)
+    # The comparison means something only if both outcomes are common.
+    assert picked > 200 and noted > 200
+
+
+def test_chapter_choice_and_answer_are_those_of_the_old_picker():
+    corpus = _corpus()
+    shuffle = random.Random(37)
+    picked = noted = 0
+    for title, chapter, publisher in itertools.product(
+        ["Mars", "River Birds", ""],
+        ["3", "003", "3.5", "9", "", "x"],
+        [None, "Kodansha", ["Kodansha USA", "Seven Seas"]],
+    ):
+        case = {"title": title, "chapter": chapter, "publisher": publisher}
+        pools = [[row] for row in corpus]
+        pools += [shuffle.sample(corpus, 40) for _ in range(5)]
+        for pool in pools:
+            before, after = copy.deepcopy(pool), copy.deepcopy(pool)
+            old = legacy.pick_chapter_release(before, **case)
+            assert pick_chapter_release(after, **case) == old, (case, pool)
+            assert after == before, (case, pool)
+            picked += old[0] is not None
+            noted += any("_review" in row for row in after)
+    assert picked > 50 and noted > 50
+
+
+@pytest.mark.parametrize(
+    ("release", "reason"),
+    [
+        ({"title": "River Birds v04"}, "volume 4, not volume 3"),
+        ({"title": "River Birds v05-06"}, "volumes 5-6, not volume 3"),
+        ({"title": "River Birds v03 [French]"}, "non-English tag in the name"),
+        ({"title": "River Birds v03", "seeders": 0}, "no seeders"),
+        (
+            {"title": "River Birds v03", "blocklisted": {"reason": "x"}},
+            "blocklisted after an earlier failure",
+        ),
+        (
+            {"title": "River Birds v03", "download": {"retryable": False}},
+            "already grabbed or being grabbed",
+        ),
+        ({"title": "River Birds c003"}, "not a book: looks like a chapter"),
+        ({"title": "River Birds"}, "names no volume number"),
+    ],
+)
+def test_every_refusal_says_why_and_changes_nothing(release, reason):
+    release = {"protocol": "torrent", "seeders": 5, **release}
+    before = copy.deepcopy(release)
+    decision = decide(release, Wanted(title="River Birds", volume=3))
+    assert not decision.accepted
+    assert decision.reasons[0].startswith(reason)
+    assert release == before
+
+
+def _usenet(title: str, **extra) -> dict:
+    return {"title": title, "protocol": "usenet", "provider": "prowlarr", **extra}
+
+
+SERIES = SeriesWanted(
+    manga_id="m1",
+    titles=("River Birds", "Kawa no Tori"),
+    volumes=frozenset({2, 3}),
+    chapters=frozenset({"40"}),
+    volume_count=5,
+)
+
+
+def test_a_release_is_matched_to_whatever_the_series_misses():
+    def answer(title):
+        decision, books, chapter = decide_for_series(_usenet(title), SERIES)
+        return decision.accepted, books, chapter
+
+    assert answer("River Birds v03 (Digital)") == (True, (3,), None)
+    assert answer("Kawa no Tori v02 (Digital)") == (True, (2,), None)
+    assert answer("River Birds v02-03 (Digital)") == (True, (2, 3), None)
+    assert answer("River Birds c040") == (True, (), "40")
+    assert answer("River Birds v01 (Digital)") == (False, (), None)
+    assert answer("River Birds c041") == (False, (), None)
+
+
+def test_interactive_results_carry_the_decision_for_the_slot_asked():
+    settings = SimpleNamespace(
+        prowlarr_required_terms="",
+        prowlarr_blocked_terms="scan",
+        prowlarr_preferred_terms="",
+    )
+    results = [
+        _usenet("River Birds v01 (Digital)"),
+        _usenet("River Birds v01 (Scan)"),
+        _usenet("River Birds v03 (Digital)"),
+    ]
+    # Volume 1 is owned: looking for another copy is what the search is for.
+    explain_results(results, SERIES, settings, volume="1")
+    assert [row["decision"] for row in results] == [
+        {"accepted": True, "reasons": ["matches volume 1"]},
+        {"accepted": False, "reasons": ["the name contains a blocked term"]},
+        {"accepted": False, "reasons": ["volume 3, not volume 1"]},
+    ]
+    explain_results(results, SERIES, settings)
+    assert [row["decision"]["accepted"] for row in results] == [False, False, True]
+
+
+def test_complete_volumes_only_refuses_a_chapter_by_that_name():
+    from dataclasses import replace
+
+    decision, _books, chapter = decide_for_series(
+        _usenet("River Birds c040"), replace(SERIES, volumes_only=True)
+    )
+    assert not decision.accepted and chapter is None
+    assert decision.reasons == ("only complete volumes are downloaded",)

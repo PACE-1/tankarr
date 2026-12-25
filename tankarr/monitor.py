@@ -39,6 +39,7 @@ from tankarr.suwayomi_runtime import SuwayomiDeferred
 from tankarr.worker import DownloadWorker
 
 if TYPE_CHECKING:
+    from tankarr.release_decision import SeriesWanted
     from tankarr.release_sources import ReleaseSourceManager
 
 logger = logging.getLogger(__name__)
@@ -1056,6 +1057,17 @@ class ReleaseMonitor:
             single = False
         return publishers, single
 
+    @staticmethod
+    def _comic_run(
+        manga: dict[str, Any], metadata: dict[str, Any] | None
+    ) -> tuple[bool, int | None]:
+        """Whether the series is a comic, and the year its run began."""
+
+        from tankarr.series_category import is_comic
+
+        year = int((metadata or {}).get("year") or manga.get("year") or 0) or None
+        return is_comic(manga, metadata), year
+
     def _creators_for(self, manga_id: str) -> list[str]:
         """The work's authors, as the catalogue names them: a release that
         carries the name ("Black Magic by Masamune Shirow") is corroborated
@@ -1944,7 +1956,6 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
-        from tankarr.series_category import is_comic
         from tankarr.series_summary import publication_summary
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
@@ -1960,7 +1971,6 @@ class ReleaseMonitor:
             issue_queries,
             merge_book_hunts,
             pick_chapter_release,
-            pick_issue_release,
             slot_key_for,
         )
 
@@ -1978,17 +1988,16 @@ class ReleaseMonitor:
         # itself; go straight to the book that holds it.
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
         title = str(manga["title"])
-        comic = is_comic(manga, metadata)
-        year = int((metadata or {}).get("year") or manga.get("year") or 0) or None
+        comic, year = self._comic_run(manga, metadata)
 
         def pick() -> tuple[dict[str, Any] | None, str]:
-            offers = list(pooled.values())
-            if comic:
-                return pick_issue_release(
-                    offers, title=title, issue=chapter, year=year, publisher=publishers
-                )
             return pick_chapter_release(
-                offers, title=title, chapter=chapter, publisher=publishers
+                list(pooled.values()),
+                title=title,
+                chapter=chapter,
+                publisher=publishers,
+                comic=comic,
+                year=year,
             )
 
         if volumes_only:
@@ -2178,27 +2187,58 @@ class ReleaseMonitor:
             except Exception:  # noqa: BLE001 - reviews are best effort
                 logger.debug("Could not queue a release review", exc_info=True)
 
-    async def _hunt_missing_volumes(
-        self, entry: dict[str, Any], *, chapter_fallback: bool = False
-    ) -> dict[str, Any]:
-        """Ask the indexers and the archive for the books that would fill the gaps.
+    def series_wanted(
+        self, manga_id: str, entry: dict[str, Any] | None = None
+    ) -> SeriesWanted:
+        """What one series is missing, as the release rules judge it.
 
-        Every series is asked by book, whatever unit it follows: a chapter no
-        source offers may sit inside a volume an indexer or archive.org
-        holds, and the release that completes the work is the one kept. The
-        catalogue's chapter↔volume map says which book holds a missing
-        chapter; without a map, every book not on disk is a candidate.
+        ``entry`` is its Wanted row; without one the Wanted list is read. This
+        is the only place that turns Wanted rows into slots for releases that
+        were not searched for: a manual search, a feed, a push.
         """
 
-        torrents = self.torrents
-        if torrents is None or not (
-            (torrents.prowlarr.enabled and torrents.prowlarr.configured)
-            or getattr(torrents, "direct_available", False)
-        ):
-            return {"grabbed": [], "errors": [], "searched_volumes": []}
-        manga = self.database.get_manga(str(entry["manga"]["id"]))
-        if str(manga.get("preferred_language") or "") != "en":
-            return {"grabbed": [], "errors": [], "searched_volumes": []}
+        from tankarr.release_decision import SeriesWanted
+
+        manga = self.database.get_manga(manga_id)
+        if entry is None:
+            entry = next(
+                (
+                    item
+                    for item in self.service.list_wanted()
+                    if str(item["manga"]["id"]) == manga_id
+                ),
+                {"manga": manga, "chapters": []},
+            )
+        volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
+        publishers, _single = self._publishers_for(manga_id)
+        metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
+        comic, year = self._comic_run(manga, metadata)
+        return SeriesWanted(
+            manga_id=manga_id,
+            titles=tuple(self._hunt_titles(manga)),
+            volumes=frozenset(self._missing_books(entry, manga)[0]),
+            chapters=frozenset(
+                str(row["chapter"])
+                for row in entry.get("chapters") or []
+                if row.get("chapter") and not row.get("queue_status")
+            ),
+            publishers=tuple(publishers),
+            creators=tuple(self._creators_for(manga_id)),
+            volume_count=self._volume_count_for(manga_id),
+            volumes_only=volumes_only,
+            comic=comic,
+            year=year,
+        )
+
+    def _missing_books(
+        self,
+        entry: dict[str, Any],
+        manga: dict[str, Any],
+        *,
+        chapter_fallback: bool = False,
+    ) -> tuple[list[int], list[int]]:
+        """The books to look for, and those already on their way."""
+
         from tankarr.series_summary import publication_summary
 
         metadata_row = self.database.get_series_metadata(str(manga["id"]))
@@ -2222,8 +2262,8 @@ class ReleaseMonitor:
                 if (
                     continuing
                     and not chapter_fallback
-                    and torrents.prowlarr.enabled
-                    and torrents.prowlarr.configured
+                    and self.torrents.prowlarr.enabled
+                    and self.torrents.prowlarr.configured
                 ):
                     # _recover_one_chapter tries the numbered release first.
                     continue
@@ -2244,12 +2284,38 @@ class ReleaseMonitor:
             missing.extend(self._books_holding(manga, []))
         missing = sorted(set(missing))
         if not missing:
-            return {"grabbed": [], "errors": [], "searched_volumes": []}
+            return [], []
         taken = books_in_progress(
             self.database, self.settings, str(manga["id"]), current
         )
         pending = [volume for volume in missing if str(volume) in taken]
         missing = [volume for volume in missing if str(volume) not in taken]
+        return missing, pending
+
+    async def _hunt_missing_volumes(
+        self, entry: dict[str, Any], *, chapter_fallback: bool = False
+    ) -> dict[str, Any]:
+        """Ask the indexers and the archive for the books that would fill the gaps.
+
+        Every series is asked by book, whatever unit it follows: a chapter no
+        source offers may sit inside a volume an indexer or archive.org
+        holds, and the release that completes the work is the one kept. The
+        catalogue's chapter↔volume map says which book holds a missing
+        chapter; without a map, every book not on disk is a candidate.
+        """
+
+        torrents = self.torrents
+        if torrents is None or not (
+            (torrents.prowlarr.enabled and torrents.prowlarr.configured)
+            or getattr(torrents, "direct_available", False)
+        ):
+            return {"grabbed": [], "errors": [], "searched_volumes": []}
+        manga = self.database.get_manga(str(entry["manga"]["id"]))
+        if str(manga.get("preferred_language") or "") != "en":
+            return {"grabbed": [], "errors": [], "searched_volumes": []}
+        missing, pending = self._missing_books(
+            entry, manga, chapter_fallback=chapter_fallback
+        )
         if not missing:
             return {
                 "grabbed": [],
@@ -2257,7 +2323,12 @@ class ReleaseMonitor:
                 "searched_volumes": [],
                 "pending_volumes": pending,
             }
-        hunted = await self._hunt_books(manga, data, missing)
+        hunted = await self._hunt_books(
+            manga,
+            (self.database.get_series_metadata(str(manga["id"])) or {}).get("data")
+            or {},
+            missing,
+        )
         hunted["pending_volumes"] = pending
         return hunted
 

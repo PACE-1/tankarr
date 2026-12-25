@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -2144,3 +2145,106 @@ async def test_volume_hunt_skips_old_failure_and_picks_alternative(tmp_path, pro
         "message": "broken archive",
     }
     assert results[1]["download"] is None
+
+
+@pytest.mark.parametrize("protocol", ["torrent", "usenet"])
+def test_contents_can_be_listed_and_picked_with_automatic_import_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol: str
+):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+        auth_required=False,
+        torrent_auto_import=False,
+    )
+    settings.ensure_directories()
+    provision_library_identity(settings)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    content = tmp_path / "download"
+    for name in ("Series v01.cbz", "Series v02.cbz"):
+        make_volume_zip(content / name)
+    if protocol == "usenet":
+        finished = {"where": "history", "status": "Completed", "cat": "tankarr"}
+        running = {"where": "queue", "status": "Downloading", "cat": "tankarr"}
+    else:
+        finished = {"category": "tankarr", "state": "stalledUP", "progress": 1}
+        running = {"category": "tankarr", "state": "downloading", "progress": 0.5}
+    monkeypatch.setattr(
+        "tankarr.importer.audit_english_pages",
+        lambda _pages, **_options: {"verdict": "confirmed"},
+    )
+
+    with TestClient(create_app(settings)) as client:
+        manager = client.app.state.torrents
+        manager.sabnzbd = sab = FakeSAB(content)
+        manager.qbittorrent = qbit = FakeQBitTorrent(content)
+        # Added after start-up, whose first poll has no download client yet.
+        job = database.create_torrent_download("kamui", release())
+        if protocol == "usenet":
+            database.set_torrent_download_protocol(job["id"], "usenet")
+            database.update_torrent_download(job["id"], client_id="SABnzbd_nzo_1")
+        contents = f"/api/torrents/{job['id']}/contents"
+
+        sab.state = qbit.current = running
+        client.portal.call(manager.poll_once)
+        unfinished = client.get(contents)
+        assert unfinished.status_code == 409
+        assert "no completed content yet" in unfinished.json()["detail"]
+
+        sab.state = qbit.current = finished
+        client.portal.call(manager.poll_once)
+        assert database.get_torrent_download(job["id"])["content_path"] is None
+        listed = client.get(contents)
+        assert listed.status_code == 200, listed.text
+        assert [(book["path"], book["volume"]) for book in listed.json()["files"]] == [
+            ("Series v01.cbz", "1"),
+            ("Series v02.cbz", "2"),
+        ]
+
+        imported = client.post(
+            f"/api/torrents/{job['id']}/import",
+            json={"confirm_language": True, "selected_paths": ["Series v02.cbz"]},
+        )
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["status"] == "imported"
+    owned = [
+        book["volume"]
+        for book in database.list_all_chapters("kamui")
+        if book["downloaded"]
+    ]
+    assert owned == ["2"]
+
+
+def test_contents_report_a_missing_download_and_an_unreachable_client(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+        auth_required=False,
+    )
+    provision_library_identity(settings)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+
+    class UnreachableQBitTorrent(FakeQBitTorrent):
+        async def torrent_info(self, _info_hash):
+            raise httpx.ConnectError("connection refused")
+
+    with TestClient(create_app(settings)) as client:
+        manager = client.app.state.torrents
+        job = database.create_torrent_download("kamui", release())
+        database.update_torrent_download(job["id"], status="completed")
+        manager.qbittorrent = FakeQBitTorrent(tmp_path)
+        missing = client.get(f"/api/torrents/{job['id']}/contents")
+        manager.qbittorrent = UnreachableQBitTorrent(tmp_path)
+        unreachable = client.get(f"/api/torrents/{job['id']}/contents")
+
+    assert missing.status_code == 409
+    assert "missing from qBittorrent" in missing.json()["detail"]
+    assert unreachable.status_code == 502

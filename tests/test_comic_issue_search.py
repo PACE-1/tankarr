@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import pytest
 
+from tankarr.release_decision import SeriesWanted, decide_for_series
 from tankarr.torrent_utils import (
     build_slot_search_queries,
     release_match_score,
     release_number_hints,
 )
-from tankarr.wanted_recovery import issue_queries, pick_issue_release
+from tankarr.wanted_recovery import issue_queries, pick_chapter_release
 from tests.test_acquisition_defects import Indexers
 from tests.test_acquisition_defects import monitor as monitor  # noqa: F401
 
@@ -111,8 +112,13 @@ def offer(name: str, **changes) -> dict:
     ],
 )
 def test_an_issue_or_annual_is_taken(title, issue, name):
-    chosen, reason = pick_issue_release(
-        [offer(name)], title=title, issue=issue, year=2016, publisher=["DC Comics"]
+    chosen, reason = pick_chapter_release(
+        [offer(name)],
+        title=title,
+        chapter=issue,
+        comic=True,
+        year=2016,
+        publisher=["DC Comics"],
     )
     assert chosen is not None, reason
 
@@ -145,8 +151,13 @@ def test_an_issue_or_annual_is_taken(title, issue, name):
 )
 def test_another_book_is_neither_taken_nor_asked_about(title, issue, name):
     release = offer(name)
-    chosen, _reason = pick_issue_release(
-        [release], title=title, issue=issue, year=2016, publisher=["DC Comics"]
+    chosen, _reason = pick_chapter_release(
+        [release],
+        title=title,
+        chapter=issue,
+        comic=True,
+        year=2016,
+        publisher=["DC Comics"],
     )
     assert chosen is None
     assert "_review" not in release
@@ -154,16 +165,18 @@ def test_another_book_is_neither_taken_nor_asked_about(title, issue, name):
 
 def test_a_collected_size_is_not_an_issue_and_an_unclear_run_is_a_question():
     omnibus = offer("Batman 001 (2016)", size_bytes=900_000_000)
-    assert pick_issue_release([omnibus], title="Batman", issue="1", year=2016)[0] is (
-        None
-    )
+    assert pick_chapter_release(
+        [omnibus], title="Batman", chapter="1", comic=True, year=2016
+    )[0] is (None)
     for name, reason in (
         ("Batman 001 (Digital)", "which run"),
         # A later run, or a slow one: only a person can tell.
         ("Batman 001 (2026) (Digital)", "long after"),
     ):
         unclear = offer(name)
-        chosen, _ = pick_issue_release([unclear], title="Batman", issue="1", year=2016)
+        chosen, _ = pick_chapter_release(
+            [unclear], title="Batman", chapter="1", comic=True, year=2016
+        )
         assert chosen is None
         assert reason in unclear["_review"]
 
@@ -200,3 +213,20 @@ async def test_the_wanted_ladder_finds_issues_and_annuals(
     assert hints == [slot]
     (attempt,) = database.wanted_attempts("m")[f"chapter:{slot}"]
     assert attempt["outcome"] == "grabbed"
+
+
+def test_a_search_of_the_whole_series_judges_issues_by_the_same_rules():
+    series = SeriesWanted(
+        manga_id="m",
+        titles=("Batman",),
+        chapters=frozenset({"3", "4"}),
+        comic=True,
+        year=2016,
+    )
+    # "(of 08)" names look like an unnumbered book to the general rules.
+    taken = decide_for_series(offer("Batman 03 (of 08) (2016)"), series)
+    assert taken[0].accepted and taken[2] == "3"
+    unclear = decide_for_series(offer("Batman 004 (Digital)"), series)
+    assert unclear[2] is None and "which run" in unclear[0].reasons[0]
+    owned = decide_for_series(offer("Batman 005 (2016)"), series)
+    assert not owned[0].accepted
