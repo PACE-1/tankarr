@@ -144,6 +144,8 @@ class ReleaseMonitor:
         self._wanted_scheduler_task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._wanted_search_lock = asyncio.Lock()
+        # Series whose indexer search is under way: the feed leaves them to it.
+        self.hunting: set[str] = set()
         self._unqueued_new: dict[str, list[str]] = {}
         self._wanted_search_task: asyncio.Task[dict[str, Any]] | None = None
         self.last_cycle_at: str | None = None
@@ -645,6 +647,10 @@ class ReleaseMonitor:
         task.add_done_callback(clear)
         return dict(await asyncio.shield(task))
 
+    @property
+    def wanted_search_running(self) -> bool:
+        return self._wanted_search_lock.locked()
+
     async def _apply_unit_strategy(self, manga_id: str) -> dict[str, Any] | None:
         """Settle the download unit when the service implements it.
 
@@ -659,7 +665,11 @@ class ReleaseMonitor:
 
     @remembers_searches
     async def search_wanted_series(
-        self, manga_id: str, *, trigger: str = "add"
+        self,
+        manga_id: str,
+        *,
+        trigger: str = "add",
+        asked_since: datetime | None = None,
     ) -> dict[str, Any]:
         """Climb the recovery ladder for one series right away.
 
@@ -669,6 +679,9 @@ class ReleaseMonitor:
         asked of the indexers by chapter and by book, and of the direct
         archives, so the operator sees within minutes what is obtainable and
         what is not - instead of waiting for the six-hourly Wanted pass.
+
+        ``asked_since``: an indexer answer older than this no longer counts,
+        so a slot found empty last week is asked for again.
         """
 
         async with self._wanted_search_lock:
@@ -693,7 +706,9 @@ class ReleaseMonitor:
             hunted = await self._hunt_missing_volumes(entry)
             self._last_book_hunt[manga_id] = hunted
             queued += len(hunted.get("grabbed") or [])
-            recovered = await self.recover_wanted_slots(entry, hunted)
+            recovered = await self.recover_wanted_slots(
+                entry, hunted, asked_since=asked_since
+            )
             queued += int(recovered.get("grabbed") or 0)
             if self.settings.assemble_books_automatically:
                 queued += await self.queue_missing(manga_id)
@@ -1556,7 +1571,11 @@ class ReleaseMonitor:
     CHAPTER_RECOVERY_PER_SERIES = 40
 
     async def recover_wanted_slots(
-        self, entry: dict[str, Any], hunted: dict[str, Any] | None = None
+        self,
+        entry: dict[str, Any],
+        hunted: dict[str, Any] | None = None,
+        *,
+        asked_since: datetime | None = None,
     ) -> dict[str, Any]:
         """Walk every wanted slot of one series down the recovery ladder.
 
@@ -1569,6 +1588,7 @@ class ReleaseMonitor:
         entries is obtainable is not a list of work, it is a list of noise.
         """
 
+        from tankarr.chapter_mapping import canonical_number
         from tankarr.wanted_recovery import (
             CHANNEL_INDEXER_BOOK,
             CHANNEL_INDEXER_CHAPTER,
@@ -1582,7 +1602,9 @@ class ReleaseMonitor:
 
         manga_id = str(entry["manga"]["id"])
         if entry.get("no_sources"):
-            return await self._recover_series_without_sources(manga_id)
+            return await self._recover_series_without_sources(
+                manga_id, asked_since=asked_since
+            )
         rows = list(entry.get("chapters") or [])
         # The Wanted snapshot predates queue_missing. A configured provider
         # is not proof that acquisition succeeded: check the resulting jobs.
@@ -1717,7 +1739,9 @@ class ReleaseMonitor:
             row
             for row in chapter_slots
             if not recently_answered(
-                ledger.get(slot_key_for(row), []), CHANNEL_INDEXER_CHAPTER
+                ledger.get(slot_key_for(row), []),
+                CHANNEL_INDEXER_CHAPTER,
+                asked_since=asked_since,
             )
         ]
 
@@ -1740,12 +1764,31 @@ class ReleaseMonitor:
         ]:
             if memo is not None and memo.spent:
                 break  # the rest go first in the next pass
-            outcome = await self._recover_one_chapter(manga, row)
+            # Asked per chapter: a feed or a person may have grabbed this one
+            # since the Wanted list was read.
+            if canonical_number(row.get("chapter")) in self.database.pending_chapters(
+                manga_id
+            ):
+                self.database.record_wanted_attempt(
+                    manga_id,
+                    slot_key_for(row),
+                    channel=CHANNEL_INDEXER_CHAPTER,
+                    outcome=PENDING,
+                    detail="already downloading",
+                )
+                continue
+            self.hunting.add(manga_id)
+            try:
+                outcome = await self._recover_one_chapter(manga, row)
+            finally:
+                self.hunting.discard(manga_id)
             searched += 1
             grabbed += int(outcome.get("grabbed") or 0)
         return {"grabbed": grabbed, "searched": searched}
 
-    async def _recover_series_without_sources(self, manga_id: str) -> dict[str, Any]:
+    async def _recover_series_without_sources(
+        self, manga_id: str, *, asked_since: datetime | None = None
+    ) -> dict[str, Any]:
         """Ask the indexers for a work no installed source lists at all.
 
         There is no slot to fill, so nothing is ever grabbed from here: a
@@ -1795,7 +1838,9 @@ class ReleaseMonitor:
             )
             return {"grabbed": 0, "searched": 0}
         ledger = self.database.wanted_attempts(manga_id)
-        if recently_answered(ledger.get(SERIES_SLOT, []), CHANNEL_INDEXER_BOOK):
+        if recently_answered(
+            ledger.get(SERIES_SLOT, []), CHANNEL_INDEXER_BOOK, asked_since=asked_since
+        ):
             return {"grabbed": 0, "searched": 0}
         publishers, _single = self._publishers_for(manga_id)
         pooled: dict[str, dict[str, Any]] = {}
@@ -2181,6 +2226,7 @@ class ReleaseMonitor:
         were not searched for: a manual search, a feed, a push.
         """
 
+        from tankarr.chapter_mapping import canonical_number
         from tankarr.release_decision import SeriesWanted
 
         manga = self.database.get_manga(manga_id)
@@ -2194,6 +2240,7 @@ class ReleaseMonitor:
                 {"manga": manga, "chapters": []},
             )
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
+        pending = self.database.pending_chapters(manga_id)
         publishers, _single = self._publishers_for(manga_id)
         return SeriesWanted(
             manga_id=manga_id,
@@ -2202,7 +2249,9 @@ class ReleaseMonitor:
             chapters=frozenset(
                 str(row["chapter"])
                 for row in entry.get("chapters") or []
-                if row.get("chapter") and not row.get("queue_status")
+                if row.get("chapter")
+                and not row.get("queue_status")
+                and canonical_number(row["chapter"]) not in pending
             ),
             publishers=tuple(publishers),
             creators=tuple(self._creators_for(manga_id)),
@@ -2303,12 +2352,12 @@ class ReleaseMonitor:
                 "searched_volumes": [],
                 "pending_volumes": pending,
             }
-        hunted = await self._hunt_books(
-            manga,
-            (self.database.get_series_metadata(str(manga["id"])) or {}).get("data")
-            or {},
-            missing,
-        )
+        data = (self.database.get_series_metadata(str(manga["id"])) or {}).get("data")
+        self.hunting.add(str(manga["id"]))
+        try:
+            hunted = await self._hunt_books(manga, data or {}, missing)
+        finally:
+            self.hunting.discard(str(manga["id"]))
         hunted["pending_volumes"] = pending
         return hunted
 

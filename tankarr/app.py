@@ -1177,6 +1177,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internet_archive=internet_archive,
     )
     monitor.torrents = torrents  # automatic volume search in the Wanted cycle
+    from tankarr.feed_sync import FeedSync
+
+    feed_sync = FeedSync(database, monitor, torrents, prowlarr)
     from tankarr.translation_acquisition import TranslationAcquisition
 
     translations.acquisition = TranslationAcquisition(translations, torrents)
@@ -2280,6 +2283,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             await worker.start()
                             await translations.start()
                             await monitor.start()
+                            await feed_sync.start()
                             await metadata.start()
                             await torrents.start()
                             await importer.resume_pending()
@@ -2413,6 +2417,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         await finish(reader_vision.stop)
         await finish(monitor.stop)
+        await finish(feed_sync.stop)
         await finish(translations.stop)
         await finish(torrents.stop)
         await finish(metadata.stop)
@@ -5407,6 +5412,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await monitor.stop()
             if settings.monitor_enabled:
                 await monitor.start()
+        if any(
+            field.startswith(("feed_sync_", "prowlarr_")) or field == "monitor_enabled"
+            for field in applied
+        ):
+            await feed_sync.stop()
+            await feed_sync.start()
         provider_fields = {
             "suwayomi_enabled",
             "suwayomi_url",
@@ -6743,6 +6754,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         service.assert_mutations_allowed()
         return await import_list.sync()
 
+    async def _feed_sync_now() -> dict[str, Any]:
+        if not feed_sync.enabled:
+            raise RuntimeError("Feed sync is off, or Prowlarr is not configured")
+        return await feed_sync.run_once()
+
     async def _metadata_refresh_now() -> dict[str, Any]:
         return metadata.start_bulk_refresh(force=True)
 
@@ -6767,6 +6783,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status=_wanted_search_status,
             run=lambda: monitor.search_wanted(trigger="manual"),
             interval_seconds=lambda: settings.wanted_search_interval_seconds,
+        ),
+        ScheduledTask(
+            "feed_sync",
+            "Feed sync",
+            "Reads the newest releases of the indexers and grabs the wanted ones.",
+            status=feed_sync.status,
+            run=_feed_sync_now,
+            interval_seconds=lambda: settings.feed_sync_interval_seconds,
         ),
         ScheduledTask(
             "metadata_refresh",

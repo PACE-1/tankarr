@@ -134,6 +134,12 @@ ALLOWED_AFTER_TITLE = re.compile(
 )
 
 
+def title_tokens(value: str) -> list[str]:
+    """A name as the words a title is compared by."""
+
+    return [token for token in re.split(r"[^a-z0-9]+", value.casefold()) if token]
+
+
 def title_matches_release(
     title: str, release_name: str, creators: tuple[str, ...] | list[str] = ()
 ) -> bool:
@@ -144,16 +150,16 @@ def title_matches_release(
     Hatsukoi" (for *Akira*) and "Monster War v01" (for *Monster*) do not.
     A leading "The" in the catalogue title is optional: releases drop it."""
 
-    def tokens(value: str) -> list[str]:
-        return [t for t in re.split(r"[^a-z0-9]+", value.casefold()) if t]
-
     creator_tokens = {
-        token for name in creators for token in tokens(str(name)) if len(token) >= 3
+        token
+        for name in creators
+        for token in title_tokens(str(name))
+        if len(token) >= 3
     }
-    forms = [tokens(title)]
+    forms = [title_tokens(title)]
     if forms[0][:1] == ["the"] and len(forms[0]) > 1:
         forms.append(forms[0][1:])
-    found = tokens(release_name)
+    found = title_tokens(release_name)
     for wanted in forms:
         if not wanted or len(found) < len(wanted):
             continue
@@ -184,4 +190,10 @@ def _looks_like_book_number(value: str | None) -> bool:
         return False
 
 
-__all__ = ["ReleaseKind", "classify_release", "title_matches_release", "BOOK_MIN_PAGES"]
+__all__ = [
+    "BOOK_MIN_PAGES",
+    "ReleaseKind",
+    "classify_release",
+    "title_matches_release",
+    "title_tokens",
+]

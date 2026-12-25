@@ -261,6 +261,7 @@ def recently_answered(
     *,
     now: datetime | None = None,
     days: int = RETRY_AFTER_DAYS,
+    asked_since: datetime | None = None,
 ) -> bool:
     """Whether ``channel`` gave this slot a real answer within the window.
 
@@ -276,6 +277,8 @@ def recently_answered(
         if str(item.get("outcome")) not in {NOT_OFFERED, AMBIGUOUS}:
             continue
         stamp = _timestamp(item.get("attempted_at"))
+        if stamp is not None and asked_since is not None and stamp < asked_since:
+            continue
         if stamp is not None and moment - stamp < timedelta(days=days):
             return True
     return False
