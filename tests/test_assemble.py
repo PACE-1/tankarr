@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import threading
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -11,11 +13,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tankarr import archive as archive_module
+from tankarr import service as service_module
 from tankarr.archive import sha256, validate_cbz
 from tankarr.assemble import AssemblyConflict, BookAssembler, register_assemble_routes
 from tankarr.chapter_map import MapEntry
 from tankarr.comicinfo import build_comic_info
-from tankarr.service import UnsafeLibraryPath
+from tankarr.service import ExternalImportConflict, UnsafeLibraryPath
 from tests.test_deletion import chapter, make_service, manga
 
 
@@ -669,3 +673,99 @@ def test_a_whole_mapped_beside_its_own_parts_is_covered_by_them(complete_book):
         "55.2",
         "56",
     ]
+
+
+@pytest.fixture
+def write_transactions(complete_book, monkeypatch):
+    """Count open write transactions and refuse any file hash inside one."""
+    database, *_ = complete_book
+    depth = []
+    original = database.write_snapshot
+
+    @contextmanager
+    def tracked():
+        with original():
+            depth.append(True)
+            try:
+                yield
+            finally:
+                depth.pop()
+
+    def outside(function):
+        def checked(*args, **kwargs):
+            # Other writers would wait while a large file is hashed.
+            assert not depth, "a file was hashed inside the write transaction"
+            return function(*args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(database, "write_snapshot", tracked)
+    monkeypatch.setattr(hashlib, "file_digest", outside(hashlib.file_digest))
+    for module, name in (
+        (archive_module, "sha256"),
+        (archive_module, "validate_cbz"),
+        (service_module, "sha256"),
+        (service_module, "validate_cbz"),
+        (service_module, "install_atomically"),
+    ):
+        monkeypatch.setattr(module, name, outside(getattr(module, name)))
+    return depth
+
+
+@pytest.mark.parametrize("orphan", [False, True])
+async def test_assembly_hashes_no_file_inside_the_write_transaction(
+    complete_book, write_transactions, tmp_path, orphan
+):
+    database, _service, assembler, paths = complete_book
+    if orphan:
+        with database.read_snapshot():
+            plan = assembler._plan("manga-1", "12")
+        packaged, _info, _content = assembler._package(plan, tmp_path)
+        destination = Path(plan["destination"])
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(packaged.read_bytes())
+    preview = assembler.preview("manga-1", "12")
+
+    result = await assembler.assemble("manga-1", "12", preview["confirmation_snapshot"])
+
+    assert result["reused"] is orphan
+    assert result["chapter"]["library_sha256"] == sha256(Path(result["path"]))
+    assert result["retirement"]["chapters_reset"] == 3
+    assert not any(path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("changed", ["chapter", "book", "map"])
+async def test_change_after_the_hash_is_refused_inside_the_transaction(
+    complete_book, write_transactions, monkeypatch, changed
+):
+    database, service, assembler, paths = complete_book
+    preview = assembler.preview("manga-1", "12")
+    publication = service._external_publication
+
+    def change_then_publish(manga_id, chapter, path, *args):
+        if changed == "map":
+            database.replace_chapter_map(
+                "manga-1",
+                "operator",
+                [MapEntry(("12",), ("55", "56"), True, source="operator")],
+            )
+        else:
+            target = paths[0] if changed == "chapter" else path
+            before = target.stat()
+            # The book was installed moments ago, perhaps within one clock tick
+            # of the filesystem, so only its size is sure to differ.
+            size = before.st_size + (changed == "book")
+            target.write_bytes(b"x" * size)
+            os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+        return publication(manga_id, chapter, path, *args)
+
+    monkeypatch.setattr(service, "_external_publication", change_then_publish)
+
+    with pytest.raises((AssemblyConflict, ExternalImportConflict), match="change"):
+        await assembler.assemble("manga-1", "12", preview["confirmation_snapshot"])
+
+    assert all(path.exists() for path in paths)
+    assert not any(
+        row["provider"] == "assembled" for row in database.list_all_chapters("manga-1")
+    )
+    assert not list(service.settings.library_dir.rglob("Example - v012 [en].cbz"))
