@@ -37,11 +37,13 @@ Row = Literal["trending", "popular", "upcoming"]
 LIST_TTL = 6 * 3600.0
 SIMILAR_TTL = 24 * 3600.0
 TITLE_TTL = 7 * 24 * 3600.0
-RETRY_AFTER = 300.0
+RETRY_AFTER = 60.0
 # A source that needs longer keeps loading for the next visit.
 LIST_WAIT = 15.0
 MATCH_WAIT = 8.0
 ROW_LIMIT = 60
+# Ahead of background refreshes and of matching AniList titles.
+WAITED_FOR = 20
 
 MANGABAKA_SORT = {"trending": "trending_7d", "popular": "popularity_asc"}
 ANILIST_SORT = {
@@ -135,6 +137,8 @@ def _card(record: dict[str, Any]) -> Card:
         **catalogue_card(record),
         "content_rating": record.get("content_rating"),
         "anilist_id": (record.get("external_ids") or {}).get("anilist"),
+        "creators": list(record.get("creators") or []),
+        "publishers": list(record.get("publishers") or []),
     }
 
 
@@ -171,6 +175,38 @@ def _visible(card: Card, highest: str) -> bool:
     ) in allowed_ratings(highest)
 
 
+def _volumes(
+    works: list[dict[str, Any]], languages: frozenset[str]
+) -> list[dict[str, Any]]:
+    """Each volume of each edition once, printed or digital, by its first date."""
+
+    volumes: dict[tuple[str, ...], dict[str, Any]] = {}
+    for book in (row for work in works for row in rows_from_work(work)):
+        if book["unit"] != "volume" or book["language"] not in languages:
+            continue
+        name = book["edition_name"] if book["edition"] != "single" else ""
+        key = (book["language"], name, book["publisher"], book["number"])
+        released = book["release_date"]
+        known = volumes.get(key)
+        if known is None or (released and (known["release_date"] or "9999") > released):
+            volumes[key] = {
+                "language": book["language"],
+                "edition": name,
+                "publisher": book["publisher"],
+                "number": book["number"],
+                "release_date": released,
+            }
+    return sorted(volumes.values(), key=_volume_order)
+
+
+def _volume_order(book: dict[str, Any]) -> tuple[Any, ...]:
+    try:
+        number = float(book["number"])
+    except ValueError:
+        number = float("inf")
+    return (book["language"], book["edition"], book["publisher"], number)
+
+
 def _alternate(first: list[Card], second: list[Card]) -> list[Card]:
     merged: list[Card] = []
     for index in range(max(len(first), len(second))):
@@ -187,6 +223,7 @@ class Discovery:
         self.mangabaka = mangabaka
         self.anilist = anilist
         self._lists = Remembered(64)
+        self._details = Remembered(200)
         self._titles = Remembered(2_000)
 
     async def row(self, row: Row) -> dict[str, Any]:
@@ -267,6 +304,7 @@ class Discovery:
             ("similar", title["id"], highest),
             from_mangabaka,
             from_anilist,
+            kept=self._details,
             ttl=SIMILAR_TTL,
             merge=lambda baka, anilist: _alternate(anilist, baka),
         )
@@ -274,6 +312,59 @@ class Discovery:
             card for card in found["results"] if card["id"] != title["id"]
         ]
         return found
+
+    async def title(self, identifier: str) -> dict[str, Any]:
+        """One title with its volumes and relations. ``LookupError`` as for
+        ``similar``; ``SourceUnavailable`` when MangaBaka does not answer."""
+
+        card = await self.title_card(identifier)
+        external_id = card["external_id"]
+        highest = self.settings.discovery_max_rating
+        languages = frozenset(
+            {*self.settings.search_language_codes, card["original_language"]}
+        )
+
+        async def volumes() -> list[dict[str, Any]]:
+            return _volumes(
+                await self.mangabaka.list_works(external_id, priority=WAITED_FOR),
+                languages,
+            )
+
+        async def relations() -> list[Card]:
+            related = await self.mangabaka.related_series(
+                external_id, ratings=allowed_ratings(highest)
+            )
+            return [
+                {**work, "relation": relation}
+                for (relation, _), work in zip(
+                    related,
+                    self._remember([record for _, record in related]),
+                    strict=True,
+                )
+                if _visible(work, highest)
+            ]
+
+        async def ask(name: str, key: Any, load: Callable[[], Awaitable[Any]]) -> Any:
+            try:
+                answer, _ = await self._details.get(
+                    (name, external_id, key), load, SIMILAR_TTL, LIST_WAIT
+                )
+            except SourceUnavailable:
+                return None
+            return answer
+
+        books, related = await asyncio.gather(
+            ask("volumes", languages, volumes), ask("relations", highest, relations)
+        )
+        owners, anilist_owners = await asyncio.to_thread(self._owners)
+        return {
+            **mark_title_state([card], owners, anilist_owners)[0],
+            # None: MangaBaka did not say. An empty list: there are none.
+            "volumes": books,
+            "relations": related
+            if related is None
+            else mark_title_state(related, owners, anilist_owners),
+        }
 
     async def title_card(self, identifier: str) -> Card:
         """One title by ``mb:123`` or ``al:123``."""
@@ -308,12 +399,13 @@ class Discovery:
         *,
         ttl: float,
         merge: Callable[[list[Card], list[Card]], list[Card]],
+        kept: Remembered | None = None,
     ) -> dict[str, Any]:
         unavailable: list[str] = []
 
         async def ask(source: Any, load: Callable[[], Awaitable[Any]]) -> list[Card]:
             try:
-                cards, current = await self._lists.get(
+                cards, current = await (kept or self._lists).get(
                     (source.name, *key), load, ttl, LIST_WAIT
                 )
             except SourceUnavailable:
@@ -380,7 +472,7 @@ class Discovery:
 
         today = datetime.now(UTC).date().isoformat()
         books: dict[str, dict[str, Any]] = {}
-        for work in await self.mangabaka.list_upcoming_works():
+        for work in await self.mangabaka.list_upcoming_works(priority=WAITED_FOR):
             series_id = str(work.get("series_id") or "")
             for book in rows_from_work(work):
                 released = book["release_date"]
@@ -445,6 +537,18 @@ def register_discovery_routes(
         if genre not in GENRES:
             raise HTTPException(status_code=404, detail="Unknown genre")
         return await discovery.genre(genre)
+
+    @app.get("/api/discover/titles/{identifier}")
+    async def discover_title(identifier: str):
+        require_enabled()
+        try:
+            return await discovery.title(identifier)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="Title not found") from exc
+        except SourceUnavailable as exc:
+            raise HTTPException(
+                status_code=502, detail="MangaBaka did not answer"
+            ) from exc
 
     @app.get("/api/discover/titles/{identifier}/similar")
     async def discover_similar(identifier: str):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -285,6 +286,91 @@ async def test_similar_titles_from_both_sources(discovery):
     assert ids(await discovery.similar("mb:1")) == ["mb:3", "mb:2"]
 
 
+@respx.mock
+async def test_a_title_has_its_volumes_and_relations(discovery):
+    discovery.settings.search_languages = "en"
+    respx.get(f"{BAKA}/series/377").mock(
+        return_value=httpx.Response(
+            200, json={"data": series(377, authors=["Example Author"])}
+        )
+    )
+    works = respx.get(f"{BAKA}/series/377/works").mock(
+        return_value=data(
+            work("10", "2005-01-01"),
+            work("2", "2004-02-01", medium="digital"),
+            work("2", "2004-01-01"),
+            work("1", None),
+            work("1", "2010-01-01", edition="Omnibus Edition"),
+            work("1", "2001-01-01", language="fr"),
+        )
+    )
+    related = respx.get(f"{BAKA}/series/377/relationships").mock(
+        return_value=data(
+            {"relation_type": "sequel", "series": series(8)},
+            {"relation_type": "side_story", "series": series(9, rating="erotica")},
+        )
+    )
+    title = await discovery.title("mb:377")
+    assert title["creators"] == [{"name": "Example Author", "role": "writer"}]
+    assert [
+        (book["edition"], book["number"], book["release_date"])
+        for book in title["volumes"]
+    ] == [
+        ("", "1", None),
+        ("", "2", "2004-01-01"),
+        ("", "10", "2005-01-01"),
+        ("Omnibus Edition", "1", "2010-01-01"),
+    ]
+    assert [(work["id"], work["relation"]) for work in title["relations"]] == [
+        ("mb:8", "sequel")
+    ]
+    assert title["in_library"] is False
+    assert related.call_count == works.call_count == 1
+
+    await discovery.title("mb:377")
+    assert related.call_count == works.call_count == 1
+
+
+@respx.mock
+async def test_a_title_above_the_age_rating_does_not_exist(discovery):
+    respx.get(f"{BAKA}/series/5").mock(
+        return_value=httpx.Response(200, json={"data": series(5, rating="erotica")})
+    )
+    for ask in (discovery.title, discovery.similar):
+        with pytest.raises(LookupError):
+            await ask("mb:5")
+
+
+@respx.mock
+async def test_a_title_without_its_volumes_is_still_a_title(discovery):
+    respx.get(f"{BAKA}/series/1").mock(
+        return_value=httpx.Response(200, json={"data": series(1)})
+    )
+    respx.get(f"{BAKA}/series/1/works").mock(return_value=httpx.Response(503))
+    respx.get(f"{BAKA}/series/1/relationships").mock(return_value=data())
+    title = await discovery.title("mb:1")
+    assert title["volumes"] is None
+    assert title["relations"] == []
+
+
+@respx.mock
+async def test_a_title_found_on_anilist_opens_as_its_mangabaka_work(discovery):
+    respx.get(f"{BAKA}/source/anilist/103").mock(
+        return_value=httpx.Response(
+            200, json={"data": {"series": [series(3, anilist=103)]}}
+        )
+    )
+    respx.get(url__regex=rf"{BAKA}/series/3/.*").mock(return_value=data())
+    assert (await discovery.title("al:103"))["id"] == "mb:3"
+
+
+def test_the_page_offers_the_genres_the_server_knows():
+    page = Path(__file__).parents[1] / "frontend/src/pages/DiscoverPage.tsx"
+    table = page.read_text(encoding="utf-8").split("const GENRES")[1].split("};")[0]
+    offered = re.findall(r'^\s*"?([a-z_-]+)"?: msg\("([^"]+)"\)', table, re.M)
+    assert dict(offered) == discovery_module.GENRES
+
+
 def test_switch_and_library_state(tmp_path: Path):
     settings = Settings(
         data_dir=tmp_path / "data",
@@ -298,10 +384,11 @@ def test_switch_and_library_state(tmp_path: Path):
     paths = (
         "/api/discover/trending",
         "/api/discover/genres/action",
+        "/api/discover/titles/mb:1",
         "/api/discover/titles/mb:1/similar",
     )
     with respx.mock:  # Off: nothing may be asked.
-        assert [client.get(path).status_code for path in paths] == [404] * 3
+        assert [client.get(path).status_code for path in paths] == [404] * 4
 
     settings.discovery_enabled = True
     no_wait(app.state.discovery.mangabaka, app.state.discovery.anilist)
@@ -330,6 +417,9 @@ def test_switch_and_library_state(tmp_path: Path):
             (card["id"], card["in_library"], card["library_manga_id"])
             for card in results
         ] == [("mb:1", True, "one"), ("mb:2", False, None), ("mb:3", True, "three")]
+        assert client.get("/api/system/health").json()["discovery_enabled"] is True
+        respx.get(f"{BAKA}/series/7").mock(return_value=httpx.Response(503))
+        assert client.get("/api/discover/titles/mb:7").status_code == 502
         assert client.get("/api/discover/everything").status_code == 422
         assert client.get("/api/discover/genres/unknown").status_code == 404
         assert client.get("/api/discover/titles/work-1/similar").status_code == 404
