@@ -50,6 +50,7 @@ from tankarr.release_slots import VolumeGate
 from tankarr.series_category import known_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import is_volume_release, select_releases
+from tankarr.slot_history import SLOT_EVENT_TABLE, install_slot_history
 from tankarr.source_circuit import circuit_delay_seconds
 from tankarr.source_numbering import numbered_prologue
 from tankarr.source_ranking import (
@@ -1177,7 +1178,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1360,6 +1361,7 @@ class Database:
                     ).create()
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            connection.executescript(SLOT_EVENT_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "
@@ -1842,6 +1844,7 @@ class Database:
                      WHERE id=NEW.id;
                    END"""
             )
+            install_slot_history(connection, own=("local", ADOPTED_PROVIDER))
             install_revision_triggers(connection)
             install_status_revision_triggers(connection)
             if previous_version < SCHEMA_VERSION:

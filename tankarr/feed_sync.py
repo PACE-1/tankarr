@@ -30,9 +30,11 @@ from tankarr.release_decision import (
     TitleRules,
     corroborated_titles,
     decide_for_series,
+    judge_slots,
 )
 from tankarr.release_kind import title_tokens
 from tankarr.series_summary import automatic_updates_paused
+from tankarr.slot_history import record_judgements
 
 if TYPE_CHECKING:
     from tankarr.monitor import ReleaseMonitor
@@ -305,6 +307,12 @@ class FeedSync:
                     release["_review"] = decision.review
                     release["_review_resolution"] = decision.resolution
             self.monitor._queue_indexer_reviews(manga_id, candidates)
+            await asyncio.to_thread(
+                record_judgements,
+                self.database,
+                manga_id,
+                judge_slots(candidates, wanted[manga_id]),
+            )
 
         grabbed: list[str] = []
         errors: list[str] = []

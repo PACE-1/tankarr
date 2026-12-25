@@ -14,11 +14,12 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from tankarr.release_kind import (
+    BOOK_MIN_PAGES,
     ReleaseKind,
     classify_release,
     title_matches_release,
 )
-from tankarr.torrent_utils import release_match_score
+from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, release_match_score
 
 DIGITAL_MARKER = re.compile(r"\(digital\)|\bdigital\b", re.I)
 IDENTITY_WORD = re.compile(r"[a-z0-9]+", re.I)
@@ -267,6 +268,10 @@ class Wanted:
     wanted_volumes: frozenset[int] = frozenset()
     #: Whether the pool this release came from vouches for the title.
     family_corroborated: bool = False
+    #: A comic is numbered by issue, and the year the run began tells it from
+    #: the other runs of the same title.
+    comic: bool = False
+    year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -309,6 +314,8 @@ def decide(release: dict[str, Any], wanted: Wanted) -> Decision:
         # Failed before; only the operator grabs it again.
         return _reject("blocklisted after an earlier failure")
     if wanted.chapter is not None:
+        if wanted.comic:
+            return _decide_issue(release, wanted)
         return _decide_chapter(release, wanted)
     return _decide_volume(release, wanted)
 
@@ -338,6 +345,106 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
     if identity:
         return Decision(False, (identity,), review=identity)
     return _ranked(release, wanted, f"chapter {number}")
+
+
+# What may follow the title in the name of a single issue: the year or volume
+# of the run, then the number. A range or a second number is a pack, or a
+# title that ends in a number ("Spider-Man 2099 001").
+_ISSUE_AFTER_TITLE = re.compile(
+    r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
+    r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
+    r"(?:\#|issue[\s._]*\#?|no\.)?[\s._]*"
+    r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
+    r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)"
+    r"(?![\s._]+(?!(?:19|20)\d{2}(?!\d))\d)(?![a-z])",
+    re.IGNORECASE,
+)
+_LEADING_TAGS = re.compile(r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\))\s*)+")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+# An issue is far smaller than this; a collected edition is not.
+_MAX_ISSUE_BYTES = 160 * 1024 * 1024
+
+
+def _issue_of_release(
+    title: str, name: str
+) -> tuple[Decimal, int | None, int | None] | None:
+    """(number, year of the run, year of the issue) named by a release.
+
+    The title must open the name: "Absolute Batman 012" is not Batman, and
+    "Batman Beyond 012" and "Batman Annual 001" are not either, because no
+    number follows "Batman".
+    """
+
+    words = re.findall(r"[^\W_]+", title.casefold())
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    if not words:
+        return None
+    lead = re.compile(
+        r"\s*(?:the[\s._-]+)?" + r"[\W_]*".join(map(re.escape, words)) + r"(?![^\W_])",
+        re.IGNORECASE,
+    )
+    name = _LEADING_TAGS.sub("", name)
+    opening = lead.match(name)
+    found = _ISSUE_AFTER_TITLE.match(name, opening.end()) if opening else None
+    if found is None:
+        return None
+    dated = _YEAR.search(name, found.end())
+    return (
+        Decimal(found["number"]),
+        int(found["run"]) if found["run"] else None,
+        int(dated.group()) if dated else None,
+    )
+
+
+def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
+    """Whether a release is this issue of this run of a comic.
+
+    Runs restart: Batman #12 exists for 1942, 2012 and 2016 under one title.
+    The year in the release name tells them apart. A year before the run began
+    is another run. No year, or one long after a monthly comic would have
+    reached this number (a later run, or a slow one), is a question.
+    """
+
+    number = decimal_number(wanted.chapter)
+    if number is None:
+        return _reject("the slot has no issue number to search for")
+    name = str(release.get("title") or "")
+    kind = classify_release(title=name)
+    if kind.kind in {"rejected", "pack"}:
+        return _reject(_kind_refusal(kind, "an issue"))
+    full_title = " ".join(wanted.title.split())
+    title = TRAILING_YEAR_PATTERN.sub("", full_title)
+    found = _issue_of_release(title, name)
+    if found is None:
+        return _reject("does not name one issue of this work")
+    offered, run, dated = found
+    if offered != number:
+        return _reject(f"issue {offered}, not issue {number}")
+    if (
+        int(release.get("pages") or 0) >= BOOK_MIN_PAGES
+        or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
+    ):
+        return _reject("not an issue: book-sized")
+    named_year = _YEAR.search(full_title[len(title) :])
+    began = int(named_year.group()) if named_year else wanted.year
+    review: str | None
+    if began is None:
+        review = _identity_review_reason(title, name, list(wanted.publishers))
+    elif run is None and dated is None:
+        review = "release does not say which run of the title it belongs to"
+    elif (run or began) != began or (dated or began) < began:
+        return _reject(f"another run of the title, not the one of {began}")
+    else:
+        # A year of a monthly is twelve numbers; a year of an annual is one.
+        per_year = 1 if title.casefold().endswith(" annual") else 12
+        if (dated or began) > began + 1 + int(number) // per_year:
+            review = "release is dated long after this issue was due"
+        else:
+            review = _publisher_conflict_reason(name, list(wanted.publishers))
+    if review:
+        return _review(release, review)
+    return _ranked(release, wanted, f"issue {number}")
 
 
 def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
@@ -473,6 +580,8 @@ class SeriesWanted:
     volume_count: int | None = None
     #: The Complete volumes only setting: no chapter is taken on its own.
     volumes_only: bool = False
+    comic: bool = False
+    year: int | None = None
 
 
 def corroborated_titles(
@@ -515,6 +624,8 @@ def decide_slot(
                 volume_count=series.volume_count,
                 wanted_volumes=series.volumes,
                 family_corroborated=title in corroborated,
+                comic=series.comic,
+                year=series.year,
             ),
         )
         if decision.accepted:
@@ -542,6 +653,16 @@ def decide_for_series(
         pages=release.get("pages"),
         size_bytes=release.get("size_bytes"),
     )
+    if series.comic:
+        # An issue names no unit, so its kind cannot be read from the name.
+        near_miss: Decision | None = None
+        for chapter in series.chapters:
+            decision = decide_slot(release, series, chapter=chapter)
+            if decision.accepted:
+                return decision, (), chapter
+            near_miss = decision if decision.review else near_miss
+        if near_miss is not None:
+            return near_miss, (), None
     if kind.kind == "chapter":
         offered = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
         if offered is None:
@@ -574,6 +695,65 @@ def decide_for_series(
     )
     best = next((item for item in decisions if item.accepted), decisions[0])
     return best, books, None
+
+
+def judge_slots(
+    releases: list[dict[str, Any]], series: SeriesWanted
+) -> list[dict[str, Any]]:
+    """What the rules make of each release for each missing slot it names.
+
+    Only releases of this work: a list of everything else an indexer returned
+    says nothing about the slot.
+    """
+
+    corroborated = corroborated_titles(releases, series)
+    rows: list[dict[str, Any]] = []
+    for release in releases:
+        name = str(release.get("title") or "")
+        if not any(
+            _names_the_work(title, name, series.creators) for title in series.titles
+        ):
+            continue
+        for volume, chapter in _missing_slots(release, series):
+            decision = decide_slot(
+                release,
+                series,
+                volume=volume,
+                chapter=chapter,
+                corroborated=corroborated,
+            )
+            rows.append(
+                {
+                    "volume": None if volume is None else str(volume),
+                    "chapter": chapter,
+                    "title": name,
+                    "source": release.get("indexer") or release.get("provider") or "",
+                    "accepted": decision.accepted,
+                    "reason": decision.reasons[0],
+                }
+            )
+    return rows
+
+
+def _missing_slots(
+    release: dict[str, Any], series: SeriesWanted
+) -> list[tuple[int | None, str | None]]:
+    """The missing books, or the missing chapter, this release says it is."""
+
+    kind = classify_release(
+        title=str(release.get("title") or ""),
+        pages=release.get("pages"),
+        size_bytes=release.get("size_bytes"),
+    )
+    if kind.kind == "pack":
+        return [(item, None) for item in sorted(series.volumes & set(kind.volumes))]
+    number = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
+    if number is not None:
+        return [
+            (None, item) for item in series.chapters if decimal_number(item) == number
+        ]
+    hinted = str(kind.volume or release.get("volume") or "")
+    return [(item, None) for item in series.volumes if str(item) == hinted]
 
 
 def explain_results(

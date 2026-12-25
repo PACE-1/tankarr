@@ -13,12 +13,14 @@ from tankarr.comic_editions import (
     canonical_issue_key,
 )
 from tankarr.config import Settings
+from tankarr.database import Database
 from tankarr.metadata.correlations import correlation_url, normalize_correlation
 from tankarr.metadata.metron import (
     MetronMetadataSource,
     metron_issues_to_edition_inputs,
 )
 from tankarr.metadata.service import MetadataService
+from tests.test_metadata import FakeKomga, fake_record, seed
 
 
 def test_overlapping_tpbs_and_omnibus_with_annual_counts_each_issue_once():
@@ -280,3 +282,125 @@ def test_metron_correlation_normalization():
     assert normalized["external_id"] == "42"
     assert normalized["url"] == "https://metron.cloud/series/42/"
     assert correlation_url("metron", "42") == "https://metron.cloud/series/42/"
+
+
+def _comic_service(tmp_path, sources):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        metron_username="reader",
+        metron_password="fixture-password",
+    )
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+    return MetadataService(settings, database, FakeKomga(), {}, sources(settings))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_one_metron_listing_serves_every_issue(tmp_path, monkeypatch, fails):
+    service = _comic_service(tmp_path, lambda s: [MetronMetadataSource(s)])
+    (source,) = service.sources
+    source.api.limiter.interval = 0
+    numbers = [str(n) for n in range(1, 13)]
+    monkeypatch.setattr(
+        service.database,
+        "list_all_chapters",
+        lambda _manga_id: [{"chapter": n, "volume": None} for n in numbers],
+    )
+
+    async def no_artwork(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(service, "_select_volume_artwork", no_artwork)
+    listing = "https://metron.cloud/api/series/42/issue_list/"
+
+    def page(request: httpx.Request) -> httpx.Response:
+        if fails:
+            return httpx.Response(404)
+        second = request.url.params.get("page") == "2"
+        return httpx.Response(
+            200,
+            json={
+                "next": None if second else f"{listing}?page=2",
+                "results": [
+                    {"id": 100 + int(n), "number": n, "issue": f"Example Story #{n}"}
+                    for n in (numbers[6:] if second else numbers[:6])
+                ],
+            },
+        )
+
+    with respx.mock:
+        route = respx.get(url__startswith=listing).mock(side_effect=page)
+        saved = await service._enrich_volumes(
+            service.database.get_manga("manga-1"),
+            {
+                "title": "Example Story",
+                "content_kind": "comic",
+                "external_ids": {"metron": "42"},
+            },
+            force=True,
+        )
+    await source.aclose()
+
+    assert route.call_count == (1 if fails else 2)
+    assert len(saved) == 12
+    states = {item["data"]["source_status"]["metron"]["state"] for item in saved}
+    assert states == ({"error"} if fails else {"matched"})
+
+
+def test_metron_record_outranks_the_local_one(tmp_path):
+    service = _comic_service(tmp_path, lambda _settings: [])
+    manga = {
+        **service.database.get_manga("manga-1"),
+        "category_override": "comic",
+        "original_language": "en",
+        "description": "A file name.",
+        "year": 1999,
+    }
+    canonical = service._merge_series(
+        manga,
+        [
+            service._origin_record(manga),
+            fake_record(
+                source="metron",
+                description="The catalogue text.",
+                year=2005,
+                status="ended",
+                work_type="Comic",
+                content_kind="comic",
+                catalogue_scope="publication",
+            ),
+        ],
+    )
+    assert canonical["year"] == 2005
+    assert canonical["description"] == "The catalogue text."
+    assert canonical["status"] == "ended"
+
+
+@pytest.mark.asyncio
+async def test_a_metron_series_of_annuals_is_numbered_like_its_wanted_slots():
+    source = MetronMetadataSource(
+        Settings(metron_username="reader", metron_password="fixture-password")
+    )
+    with respx.mock:
+        respx.get("https://metron.cloud/api/series/7/issue_list/").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "next": None,
+                    "results": [
+                        {"id": n, "number": str(n), "issue": f"Harbor Annual #{n}"}
+                        for n in (1, 2)
+                    ],
+                },
+            )
+        )
+        issues = await source.list_volumes(
+            {"title": "Harbor Annual", "external_ids": {"metron": "7"}}
+        )
+    await source.aclose()
+    assert [item["issue_number"] for item in issues] == ["1", "2"]
+    refs, _editions = metron_issues_to_edition_inputs("Harbor Annual", issues)
+    assert [ref.kind for ref in refs] == [ANNUAL_KIND, ANNUAL_KIND]

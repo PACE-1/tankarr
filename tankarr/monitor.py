@@ -1072,6 +1072,17 @@ class ReleaseMonitor:
             single = False
         return publishers, single
 
+    @staticmethod
+    def _comic_run(
+        manga: dict[str, Any], metadata: dict[str, Any] | None
+    ) -> tuple[bool, int | None]:
+        """Whether the series is a comic, and the year its run began."""
+
+        from tankarr.series_category import is_comic
+
+        year = int((metadata or {}).get("year") or manga.get("year") or 0) or None
+        return is_comic(manga, metadata), year
+
     def _creators_for(self, manga_id: str) -> list[str]:
         """The work's authors, as the catalogue names them: a release that
         carries the name ("Black Magic by Masamune Shirow") is corroborated
@@ -2002,6 +2013,7 @@ class ReleaseMonitor:
             book_hunt_outcome,
             chapter_queries,
             containing_volumes,
+            issue_queries,
             merge_book_hunts,
             pick_chapter_release,
             slot_key_for,
@@ -2020,11 +2032,25 @@ class ReleaseMonitor:
         # Complete volumes only: never ask the indexers for the chapter
         # itself; go straight to the book that holds it.
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
-        queries = (
-            []
-            if volumes_only
-            else chapter_queries(str(manga["title"]), chapter, publishers)
-        )
+        title = str(manga["title"])
+        comic, year = self._comic_run(manga, metadata)
+
+        def pick() -> tuple[dict[str, Any] | None, str]:
+            return pick_chapter_release(
+                list(pooled.values()),
+                title=title,
+                chapter=chapter,
+                publisher=publishers,
+                comic=comic,
+                year=year,
+            )
+
+        if volumes_only:
+            queries = []
+        elif comic:
+            queries = issue_queries(title, chapter)
+        else:
+            queries = chapter_queries(title, chapter, publishers)
         for query in queries:
             try:
                 # Indexers only: archive.org holds whole books and is asked
@@ -2044,21 +2070,18 @@ class ReleaseMonitor:
                 result.get("results") or [], self.settings
             ):
                 pooled.setdefault(str(release.get("id")), release)
-            chosen, _reason = pick_chapter_release(
-                list(pooled.values()),
-                title=str(manga["title"]),
-                chapter=chapter,
-                publisher=publishers,
-            )
+            chosen, _reason = pick()
             if chosen is not None:
                 break
-        chosen, reason = pick_chapter_release(
-            list(pooled.values()),
-            title=str(manga["title"]),
-            chapter=chapter,
-            publisher=publishers,
-        )
+        chosen, reason = pick()
         self._queue_indexer_reviews(manga_id, pooled.values())
+        self._record_judgements(
+            list(pooled.values()),
+            manga_id=manga_id,
+            titles=(str(manga["title"]),),
+            chapters=frozenset({chapter}),
+            publishers=tuple(publishers),
+        )
         if chosen is not None:
             try:
                 job = await torrents.grab(
@@ -2186,6 +2209,16 @@ class ReleaseMonitor:
         )
         return {"grabbed": newly_grabbed}
 
+    def _record_judgements(self, releases: list[dict[str, Any]], **wanted: Any) -> None:
+        from tankarr.release_decision import SeriesWanted, judge_slots
+        from tankarr.slot_history import record_judgements
+
+        record_judgements(
+            self.database,
+            wanted["manga_id"],
+            judge_slots(releases, SeriesWanted(**wanted)),
+        )
+
     def _queue_indexer_reviews(
         self, manga_id: str, releases: Iterable[dict[str, Any]]
     ) -> None:
@@ -2242,6 +2275,8 @@ class ReleaseMonitor:
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
         pending = self.database.pending_chapters(manga_id)
         publishers, _single = self._publishers_for(manga_id)
+        metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
+        comic, year = self._comic_run(manga, metadata)
         return SeriesWanted(
             manga_id=manga_id,
             titles=tuple(self._hunt_titles(manga)),
@@ -2257,6 +2292,8 @@ class ReleaseMonitor:
             creators=tuple(self._creators_for(manga_id)),
             volume_count=self._volume_count_for(manga_id),
             volumes_only=volumes_only,
+            comic=comic,
+            year=year,
         )
 
     def _missing_books(

@@ -399,6 +399,22 @@ def catalogue_work(**changes: Any) -> dict[str, Any]:
             (None, "1"),
             id="comic-issue",
         ),
+        pytest.param(
+            {"status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} 02 (of 05) (2021) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-limited-series-issue",
+        ),
+        pytest.param(
+            {"title": f"{TITLE} Annual", "status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} Annual 002 (2022) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-annual",
+        ),
     ],
 )
 def test_a_new_release_travels_from_the_indexer_to_the_reader(
@@ -436,6 +452,17 @@ def test_a_failed_grab_is_followed_by_the_next_candidate(tmp_path: Path):
         chain.wait_until_wanted()
         assert chain.network.grabs == [favourite, runner_up]
         assert chain.downloads()[favourite]["status"] == "failed"
+        history = chain.get(f"/api/manga/{chain.manga_id}/slot-history?volume=1")
+        told = [(item["event"], item["release_title"]) for item in history["events"]]
+        assert told[0][0] == "imported"
+        assert [
+            item for item in reversed(told) if item[0] in ("grabbed", "failed")
+        ] == [
+            ("grabbed", favourite),
+            ("failed", favourite),
+            ("grabbed", runner_up),
+        ]
+        assert ("found", runner_up) in told
 
 
 def test_a_restart_during_a_download_loses_and_repeats_nothing(tmp_path: Path):
