@@ -310,3 +310,16 @@ def test_the_index_finds_a_title_anywhere_in_a_release_name():
 def test_the_feed_is_off_by_default(tmp_path):
     settings = Settings(data_dir=tmp_path, library_dir=tmp_path)
     assert settings.feed_sync_enabled is False
+
+
+def test_an_older_database_gains_the_table_and_keeps_its_data(tmp_path):
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
+    database.save_setting("kept", "yes")
+    with database.connect() as connection:
+        connection.execute("DROP TABLE seen_release")
+        connection.execute("PRAGMA user_version=16")
+    database.initialize()
+    database.record_feed_releases({7: ["a"]})
+    assert database.known_feed_keys({7: ["a", "b"], 8: ["a"]}) == {(7, "a")}
+    assert database.get_setting_overrides()["kept"] == "yes"

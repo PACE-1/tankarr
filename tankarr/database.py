@@ -716,6 +716,36 @@ CREATE TABLE IF NOT EXISTS import_list_item (
     PRIMARY KEY (provider, account, external_id)
 );
 
+-- Books a publisher has on sale or has announced, one row per edition and
+-- medium. The date is the publisher's; an unknown date stays NULL.
+CREATE TABLE IF NOT EXISTS published_work (
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    collection_id TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    number TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    edition_name TEXT NOT NULL,
+    medium TEXT NOT NULL,
+    language TEXT NOT NULL,
+    title TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    release_date TEXT,
+    isbn TEXT,
+    url TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (manga_id, source, work_id, collection_id)
+);
+
+CREATE TABLE IF NOT EXISTS published_work_check (
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (manga_id, source)
+);
+
 CREATE INDEX IF NOT EXISTS idx_metadata_source_manga
     ON metadata_source_record(manga_id, entity_type, entity_key);
 
@@ -1128,7 +1158,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 class DatabaseTooNew(RuntimeError):

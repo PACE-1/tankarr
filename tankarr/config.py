@@ -390,6 +390,8 @@ class Settings(BaseSettings):
     # Opt-in: write ComicInfo AgeRating for works every rated catalogue marks
     # as adult. Turning it on retags the affected books on their next refresh.
     comicinfo_age_rating: bool = False
+    # VIZ publishes no API: its chapter pages are read as a secondary check.
+    viz_enabled: bool = True
     metadata_refresh_interval_hours: int = Field(default=168, ge=1, le=8760)
     author_refresh_interval_hours: int = Field(default=24, ge=1, le=720)
     mangabaka_api_url: str = "https://api.mangabaka.org/v1"
