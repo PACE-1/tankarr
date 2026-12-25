@@ -29,7 +29,8 @@ from tankarr.config import Settings
 from tankarr.metadata.base import MetadataSource, clean_text
 from tankarr.providers.base import ProviderHTTP
 
-MAX_ISSUE_PAGES = 5
+# A bound on a runaway listing, far above the longest real run.
+MAX_ISSUE_PAGES = 50
 
 
 def _positive_integer(value: object) -> int | None:
@@ -422,22 +423,12 @@ class MetronMetadataSource(MetadataSource):
                     )
             next_candidate = payload.get("next")
             next_url = str(next_candidate) if next_candidate else None
+        if all(item["issue_kind"] == ANNUAL_KIND for item in items):
+            # A series of annuals numbers them like issues: nothing collides.
+            for item in items:
+                number = item["issue_number"].removeprefix("Annual ")
+                item["issue_number"] = item["volume_number"] = number
         return items
-
-    async def search_volume(
-        self,
-        series: dict[str, Any],
-        volume: str,
-        limit: int = 10,
-    ) -> list[dict[str, Any]]:
-        issues = await self.list_volumes(series)
-        target = normalize_issue_number(volume).casefold()
-        raw_target = clean_text(volume).casefold()
-        return [
-            item
-            for item in issues
-            if str(item.get("issue_number") or "").casefold() in {target, raw_target}
-        ][: max(1, limit)]
 
     async def get_issue(self, issue_id: str) -> dict[str, Any]:
         if not self.configured:

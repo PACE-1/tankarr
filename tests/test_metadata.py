@@ -113,17 +113,15 @@ class ComicVineFakeMetadataSource(FakeMetadataSource):
         super().__init__(records)
         self.issues = issues or {}
         self.search_calls = 0
-        self.issue_queries: list[str] = []
+        self.listings = 0
 
     async def search_series(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         self.search_calls += 1
         return await super().search_series(query, limit)
 
-    async def search_volume(
-        self, series: dict[str, Any], volume: str, limit: int = 10
-    ) -> list[dict[str, Any]]:
-        self.issue_queries.append(volume)
-        return self.issues.get(volume, [])[:limit]
+    async def list_volumes(self, series: dict[str, Any]) -> list[dict[str, Any]]:
+        self.listings += 1
+        return [item for items in self.issues.values() for item in items]
 
 
 class FakeKomga:

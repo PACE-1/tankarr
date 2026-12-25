@@ -51,6 +51,15 @@ def _text(value: object) -> str:
     return str(value or "").strip().casefold()
 
 
+def is_comic(manga: dict[str, Any], metadata: dict[str, Any] | None = None) -> bool:
+    """Whether the series is numbered by issue, as Western comics are."""
+
+    return "comic" in {
+        _text(manga.get("category_override")),
+        _text((metadata or {}).get("content_kind")),
+    }
+
+
 def series_category(
     manga: dict[str, Any], metadata: dict[str, Any] | None = None
 ) -> str:

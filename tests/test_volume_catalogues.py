@@ -477,3 +477,24 @@ async def test_enrich_volumes_prefers_mangadex_cover_while_merging_openlibrary_m
     assert (
         cached_volumes[0]["data"]["source_status"]["openlibrary"]["state"] == "cached"
     )
+
+
+@pytest.mark.parametrize(
+    ("title", "catalogued", "matches"),
+    [
+        ("Dragon Ball", "Dragon Ball Z, Vol. 1", False),
+        ("Dragon Ball Z", "Dragon Ball, Vol. 1", False),
+        ("Dragon Ball", "Dragon Ball, Vol. 1", True),
+        # Spelling variants of the same title.
+        ("SPY×FAMILY", "Spy x Family, Vol. 1", True),
+        ("The Apothecary Diaries", "Apothecary diaries 1", True),
+    ],
+)
+def test_openlibrary_takes_only_books_with_exactly_this_title(
+    title, catalogued, matches
+):
+    volumes = normalize_openlibrary_volumes(
+        [{"key": "/works/OL1W", "title": catalogued, "isbn": ["9781974709939"]}],
+        {"title": title},
+    )
+    assert bool(volumes) is matches
