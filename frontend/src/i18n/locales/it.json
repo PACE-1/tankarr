@@ -1,20 +1,10 @@
 {
-<<<<<<< HEAD
-=======
-<<<<<<< HEAD
-  "Catalogues last checked {date}": "Cataloghi controllati l'ultima volta: {date}",
-=======
->>>>>>> feat/68-refresh-schedule
   "Found": "Trovata",
   "Rejected": "Rifiutata",
   "Grabbed": "Presa",
   "Upgraded": "Sostituita",
   "Nothing has happened to this item yet.": "Per questo elemento non è ancora successo nulla.",
   "seen {count} times": "vista {count} volte",
-<<<<<<< HEAD
-=======
->>>>>>> origin/main
->>>>>>> feat/68-refresh-schedule
   "One request per read, whatever the size of the library. Default 900 means every 15 minutes (min 900).": "Una richiesta per lettura, qualunque sia la dimensione della libreria. Il valore predefinito 900 significa ogni 15 minuti (min 900).",
   "Feed sync interval (seconds)": "Intervallo di sincronizzazione feed (secondi)",
   "Read the newest releases of the Prowlarr indexers and grab the ones that are missing, minutes after they are posted.": "Legge le uscite più recenti degli indexer di Prowlarr e scarica quelle mancanti, pochi minuti dopo la pubblicazione.",
@@ -2109,6 +2099,7 @@
   "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
   "Find": "Trova",
   "Catalogue:": "Catalogo:",
+  "Catalogues last checked {date}": "Cataloghi controllati l'ultima volta: {date}",
   "{count} in owned books": "{count} nei volumi posseduti",
   "{count} series failed: {reason}": {
     "one": "{count} serie non riuscita: {reason}",
