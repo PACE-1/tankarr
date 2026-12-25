@@ -323,10 +323,12 @@ async def test_the_event_switches_gate_every_channel():
             ntfy_on_chapter_imported=False,
             ntfy_on_decision_needed=False,
             ntfy_on_series_completed=False,
+            ntfy_on_volume_released=False,
         )
     )
     assert await notifier.job_failed("Example", "boom") is False
     assert await notifier.series_completed({"title": "Example"}) is False
+    assert await notifier.volume_released({"title": "Example"}, ["5"]) is False
     assert (
         await notifier.chapter_imported({"title": "Example"}, {"chapter": "1"}) is False
     )

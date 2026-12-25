@@ -47,12 +47,12 @@ Does not belong here: catalogue HTTP clients (`tankarr/metadata/<source>.py`), m
 
 **Scheduled refresh**
 1. `_run` waits 30 s, then calls `run_cycle(force=False)` every 300 s (`service.py:921`).
-2. `run_cycle` takes `_refresh_lock` and lists series that are new, stale or carry an error (`service.py:1015`).
+2. `run_cycle` takes `_refresh_lock` and lists series that are new, stale or carry an error (`service.py:1015`). Stale means older than the configured interval for a finished work, 24 h for others, 12 h within two days of a book's date.
 3. Each series goes through `enrich_series`, one at a time. A failure is recorded and the loop continues.
 
 **Enrich one series** (`service.py:1746`)
 1. Build the origin record and exact correlations.
-2. Drop cached records from an older match policy; drop all of them when forced.
+2. Drop cached records from an older match policy. Others stay until their catalogue has answered.
 3. For each applicable catalogue: fetch by exact ID, or use `_match_source`. Each accepted record can supply exact IDs for later ones.
 4. `_merge_series`, then `_refresh_chapter_map`, then the title.
 5. Choose the series cover, save, then `_enrich_volumes`.
@@ -96,9 +96,8 @@ Does not belong here: catalogue HTTP clients (`tankarr/metadata/<source>.py`), m
 Raise `MATCH_POLICY_VERSION` when matching rules change. Startup then forces a full refresh until one finishes without errors.
 
 ## 6. Traps
-- `force` on `_select_series_artwork` and `_select_volume_artwork` is unused. Every refresh downloads every candidate; the stored signature is never compared.
-- `force=False` reuses an exact-ID record of any age.
-- A forced refresh deletes cached records before fetching their replacements.
+- A series cover candidate is downloaded once per address; a book's covers are compared again only when the list of candidates changes. Raise `ARTWORK_SELECTION_VERSION` when the scoring changes. A download source keeps one address for its cover, so only `force` reads that one again.
+- `force=False` reuses an exact-ID record younger than `FRESH_RECORD` (6 h). An older one is replaced only after the catalogue has answered.
 - A series with a saved error returns every cycle, not every refresh interval.
 - `_refresh_chapter_map` changes `canonical` in place, so it must run before the save. The save then reconciles chapter numbering.
 - `comicvine` in `_enrich_volumes` can hold the Metron client.
