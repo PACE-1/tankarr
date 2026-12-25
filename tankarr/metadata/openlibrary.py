@@ -8,7 +8,6 @@ so box sets, packs, spin-offs, and mismatched formats are excluded.
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
 from typing import Any
 
 from tankarr import USER_AGENT
@@ -83,21 +82,16 @@ def _extract_volume_info(title: str) -> tuple[str, str, bool] | None:
     return None
 
 
-def _best_title_similarity(base_title: str, series_titles: list[str]) -> float:
-    norm_base = normalized_title(base_title)
-    if not norm_base:
-        return 0.0
-    best = 0.0
-    for candidate in series_titles:
-        norm_candidate = normalized_title(candidate)
-        if not norm_candidate:
-            continue
-        if norm_base == norm_candidate:
-            return 1.0
-        ratio = SequenceMatcher(None, norm_base, norm_candidate).ratio()
-        if ratio > best:
-            best = ratio
-    return best
+def _title_key(title: str) -> str:
+    """The title without its spelling variants: case, punctuation, spacing and
+    a leading article. Two titles are one work only when these are equal:
+    "Dragon Ball Z" is one letter away from "Dragon Ball" and another work."""
+
+    # "SPY×FAMILY" is catalogued as "Spy x Family".
+    words = normalized_title(title.replace("×", " x ")).split()
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    return "".join(words)
 
 
 def _pick_isbn(raw_isbns: object) -> str | None:
@@ -139,7 +133,8 @@ def normalize_openlibrary_volumes(
         ]
         if clean_text(t)
     ]
-    if not series_titles:
+    series_keys = {key for title in series_titles if (key := _title_key(title))}
+    if not series_keys:
         return []
     series_authors = [
         clean_text(a) for a in (series.get("authors") or []) if clean_text(a)
@@ -147,9 +142,7 @@ def normalize_openlibrary_volumes(
     work_type = clean_text(series.get("work_type")).casefold()
     allow_novels = work_type in {"novel", "light novel", "light_novel", "book"}
 
-    best_by_volume: dict[
-        str, tuple[tuple[int, int, int, int, float], dict[str, Any]]
-    ] = {}
+    best_by_volume: dict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
     for doc in docs:
         if not isinstance(doc, dict):
             continue
@@ -162,8 +155,7 @@ def normalize_openlibrary_volumes(
         if parsed is None:
             continue
         base_title, volume_number, is_english_marker = parsed
-        similarity = _best_title_similarity(base_title, series_titles)
-        if similarity < 0.88:
+        if _title_key(base_title) not in series_keys:
             continue
         doc_authors = [
             clean_text(a) for a in (doc.get("author_name") or []) if clean_text(a)
@@ -205,7 +197,6 @@ def normalize_openlibrary_volumes(
             1 if is_english_marker else 0,
             1 if isbn else 0,
             1 if page_count else 0,
-            round(similarity, 3),
         )
         current = best_by_volume.get(volume_number)
         if current is None or rank > current[0]:

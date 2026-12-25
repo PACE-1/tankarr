@@ -95,7 +95,7 @@ logger = logging.getLogger(__name__)
 
 AUTO_MATCH_THRESHOLD = 0.86
 AUTO_MATCH_MIN_MARGIN = 0.06
-MATCH_POLICY_VERSION = 17
+MATCH_POLICY_VERSION = 18
 MATCH_POLICY_SETTING_KEY = "_metadata_match_policy_version"
 KOMGA_SYNC_POLICY_SETTING_KEY = "_komga_sync_policy_version"
 KOMGA_SYNC_POLICY_VERSION = 1
@@ -2782,6 +2782,18 @@ class MetadataService:
             ),
         )
 
+        # One listing of the run answers for every issue, and one failure too.
+        issue_listing: list[dict[str, Any]] = []
+        issue_listing_error: Exception | None = None
+        if comicvine is not None and any(
+            force or publication["key"] not in cached_comicvine
+            for publication in ordered_publications
+        ):
+            try:
+                issue_listing = await comicvine.list_volumes(canonical)
+            except Exception as exc:  # noqa: BLE001 - cached data stays usable
+                issue_listing_error = exc
+
         output: list[dict[str, Any]] = []
         for publication in ordered_publications:
             key = publication["key"]
@@ -2793,46 +2805,44 @@ class MetadataService:
             reason = str(cached["match_reason"]) if cached else ""
             source_state = "cached" if cached else "unavailable"
             source_error: str | None = None
-            if comicvine is not None and (force or cached is None):
-                try:
-                    candidates = await comicvine.search_volume(
-                        canonical, number, limit=10
+            if comicvine is None or not (force or cached is None):
+                pass
+            elif issue_listing_error is not None:
+                source_state = "cached" if cached else "error"
+                source_error = (
+                    f"{type(issue_listing_error).__name__}: {issue_listing_error}"
+                )[:500]
+            else:
+                exact_issues = [
+                    item
+                    for item in issue_listing
+                    if str(item.get("issue_number") or "").casefold()
+                    == number.casefold()
+                ]
+                if len(exact_issues) == 1:
+                    matched = exact_issues[0]
+                    confidence = 1.0
+                    reason = (
+                        f"verified {comicvine.label} series ID and exact issue "
+                        f"number {number}"
                     )
-                    exact_issues = [
-                        item
-                        for item in candidates
-                        if str(item.get("issue_number") or "").casefold()
-                        == number.casefold()
-                    ]
-                    if len(exact_issues) == 1:
-                        matched = exact_issues[0]
-                        confidence = 1.0
-                        reason = (
-                            "verified Comic Vine volume ID and exact issue "
-                            f"number {number}"
-                        )
-                        source_state = "matched"
-                        self._persist_source_match(
-                            manga["id"],
-                            matched,
-                            confidence,
-                            reason,
-                            entity_type=entity_kind,
-                            entity_key=key,
-                        )
-                    else:
-                        self.database.delete_metadata_source_records(
-                            manga["id"], source=comic_source_name, entity_key=key
-                        )
-                        matched = None
-                        confidence = 0.0
-                        reason = ""
-                        source_state = (
-                            "ambiguous" if len(exact_issues) > 1 else "no_match"
-                        )
-                except Exception as exc:  # noqa: BLE001 - cached data stays usable
-                    source_state = "cached" if cached else "error"
-                    source_error = f"{type(exc).__name__}: {exc}"[:500]
+                    source_state = "matched"
+                    self._persist_source_match(
+                        manga["id"],
+                        matched,
+                        confidence,
+                        reason,
+                        entity_type=entity_kind,
+                        entity_key=key,
+                    )
+                else:
+                    self.database.delete_metadata_source_records(
+                        manga["id"], source=comic_source_name, entity_key=key
+                    )
+                    matched = None
+                    confidence = 0.0
+                    reason = ""
+                    source_state = "ambiguous" if exact_issues else "no_match"
 
             bulk_matches = list(bulk_matches_by_key.get(key, []))
             all_matches: list[dict[str, Any]] = [
@@ -6111,6 +6121,7 @@ class MetadataService:
         is_comic = str(work_type or record.get("work_type") or "").casefold() == "comic"
         if is_comic:
             return {
+                "metron": 125,
                 "comicvine": 120,
                 "google_books": 110,
                 "local": 95,
