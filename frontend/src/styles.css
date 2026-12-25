@@ -5441,6 +5441,16 @@ select.input option {
   list-style: none;
 }
 
+/* Space is always reserved: the hint appears only for keyboard users. */
+.arrow-row-hint {
+  margin: 0;
+  visibility: hidden;
+}
+
+.discover-strip:has(:focus-visible) + .arrow-row-hint {
+  visibility: visible;
+}
+
 .discover-card {
   display: flex;
   flex-direction: column;

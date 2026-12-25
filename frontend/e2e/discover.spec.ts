@@ -35,15 +35,30 @@ test("discover on a phone: rows scroll inside the page and a title opens from th
   await fits();
   await page.screenshot({ path: test.info().outputPath("discover-phone.png") });
 
-  await trending.getByRole("link").nth(1).focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
-  await expect(trending.getByRole("link").first()).toBeFocused();
+  // Tab reaches the row once; the arrow keys move along it.
+  await trending.getByRole("link").first().focus();
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
+  await expect(trending.getByRole("link").nth(8)).toBeFocused();
+  await expect(page.getByText("Left and right arrow keys move along the row.").first()).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(trending.locator(":focus")).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Genre" }).selectOption("horror");
+  await trending.getByRole("link").nth(8).focus();
+  const place = () => page.locator(".content").evaluate(element => [element.scrollTop, element.querySelector(".discover-strip")!.scrollLeft]);
+  const before = await place();
+  expect(before[1]).toBeGreaterThan(300);
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#\/discover\/mb%3A100$/);
+  await expect(page).toHaveURL(/#\/discover\/mb%3A108$/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("100");
   await expect(page.getByText("Volume 30", { exact: true })).toBeVisible();
   await expect(page.getByRole("list", { name: "Similar titles" })).toBeVisible();
   await fits();
   await page.screenshot({ path: test.info().outputPath("title-phone.png") });
+
+  await expect(page.getByRole("link", { name: "Discover", exact: true })).toHaveAttribute("href", "#/discover?genre=horror");
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/discover\?genre=horror$/);
+  await expect(trending.getByRole("link").nth(8)).toBeFocused();
+  await expect.poll(place).toEqual(before);
 });

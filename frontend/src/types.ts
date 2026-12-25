@@ -1162,6 +1162,8 @@ export type DiscoverList = {
   results: DiscoverTitle[];
   /** Catalogues that did not answer; the rest of the list is still good. */
   unavailable: string[];
+  /** Titles left out until their content rating is known. */
+  unrated?: number;
 };
 
 export type TitleVolume = {
