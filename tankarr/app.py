@@ -3028,8 +3028,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "release_matches": {},
         }
 
-    register_api_v1_routes(app, search=search)
-
     @app.get("/api/authors")
     async def list_authors():
         records = await run_api_blocking(database.list_author_identities)
@@ -6982,7 +6980,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.discovery = register_discovery_routes(
         app, settings, database, metadata.sources, mark=requests.mark
     )
-    register_request_routes(app, settings, requests, enabled_search_language)
+    own_requests = register_request_routes(
+        app, settings, requests, enabled_search_language
+    )
+    register_api_v1_routes(app, search=search, requests=own_requests)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)

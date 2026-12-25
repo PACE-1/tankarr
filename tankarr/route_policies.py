@@ -19,6 +19,7 @@ REQUESTER = Policy(Access.REQUESTER)
 ADMIN = Policy(Access.ADMIN)
 #: Also open to a key for reading; the route shows it what a requester sees.
 READING = Policy(Access.REQUESTER, scope="reading")
+REQUESTING = Policy(Access.REQUESTER, scope="requests")
 
 ROUTE_POLICIES: dict[str, Policy] = {
     # Pages, API documentation, metrics
@@ -312,5 +313,8 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/wanted/search": ADMIN,
     # /api/v1
     "GET /api/v1/status": Policy(Access.REQUESTER, scope="status"),
-    "GET /api/v1/search": Policy(Access.REQUESTER, scope="requests"),
+    "GET /api/v1/search": REQUESTING,
+    "GET /api/v1/requests": REQUESTING,
+    "POST /api/v1/requests": REQUESTING,
+    "DELETE /api/v1/requests/{request_id}": REQUESTING,
 }

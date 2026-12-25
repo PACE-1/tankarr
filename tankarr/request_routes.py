@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -79,6 +80,15 @@ class Refusal(BaseModel):
     reason: str = Field(default="", max_length=NOTE_LENGTH)
 
 
+@dataclass(frozen=True, slots=True)
+class OwnRequests:
+    """What a user does with their own requests; ``/api/v1`` offers the same."""
+
+    list: Callable[[Principal], list[dict[str, Any]]]
+    create: Callable[[NewRequest, Principal], Awaitable[dict[str, Any]]]
+    withdraw: Callable[[int, Principal], None]
+
+
 def _public(row: Mapping[str, Any]) -> dict[str, Any]:
     """A request as its own user sees it."""
 
@@ -111,7 +121,7 @@ def register_request_routes(
     settings: Settings,
     requests: Requests,
     enabled_language: Callable[[str | None], str],
-) -> None:
+) -> OwnRequests:
     store = requests.store
 
     def refused(exc: Exception, user: Principal) -> HTTPException:
@@ -249,3 +259,5 @@ def register_request_routes(
             raise refused(exc, admin) from exc
         logger.info("Request for mb:%s declined by %r", external_id, admin.username)
         return {"declined": len(declined)}
+
+    return OwnRequests(own, request_title, withdraw_request)

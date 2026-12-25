@@ -430,7 +430,7 @@ account may do at that moment:
 | A key for | Opens | Who can create it |
 | --- | --- | --- |
 | Reading | The library, covers, the built-in reader and your own bookmarks, as a requester sees them | everybody |
-| Requests | Catalogue search of the [versioned API](integrations.md#versioned-api) | everybody |
+| Requests | Catalogue search and your own requests in the [versioned API](integrations.md#versioned-api) | everybody |
 | Metrics | `GET /metrics` | administrators |
 | Release push | `POST /api/release/push` | administrators |
 
