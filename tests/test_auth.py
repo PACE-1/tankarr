@@ -349,6 +349,40 @@ def test_wrong_api_keys_are_throttled_like_wrong_passwords(tmp_path: Path):
     client.close()
 
 
+@pytest.mark.parametrize("method", ["basic", "forms"])
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"X-Api-Key": "f" * 64},
+        {"Authorization": "Bearer " + "f" * 64},
+        {"Authorization": _basic("fixture-user", "wrong")},
+    ],
+)
+def test_the_status_page_counts_wrong_credentials(
+    tmp_path: Path, method: str, wrong: dict[str, str]
+):
+    settings = _settings(
+        tmp_path,
+        auth_method=method,
+        auth_username="fixture-user",
+        auth_password="correct horse battery staple",
+    )
+    app = create_app(settings)
+    client = TestClient(app)
+    for _ in range(5):
+        response = client.get("/api/auth/status", headers=wrong)
+        assert response.status_code == 200
+        assert response.json()["authenticated"] is False
+    assert client.get("/api/auth/status", headers=wrong).status_code == 429
+    # The right key waits as well, or the answer would still tell them apart.
+    right = {"X-Api-Key": app.state.authentication.api_key()}
+    assert client.get("/api/auth/status", headers=right).status_code == 429
+    # The sign-in page sends no credentials and keeps working.
+    for _ in range(10):
+        assert client.get("/api/auth/status").status_code == 200
+    client.close()
+
+
 def test_local_addresses_may_skip_the_login_when_the_operator_allows_it(
     tmp_path: Path,
 ):

@@ -32,9 +32,10 @@ logger = logging.getLogger(__name__)
 
 PUBLIC_HEALTHCHECK_PATHS = frozenset({"/api/health", "/api/ready"})
 LOGIN_PATH = "/api/auth/login"
+STATUS_PATH = "/api/auth/status"
 PUBLIC_AUTH_PATHS = frozenset(
     {
-        "/api/auth/status",
+        STATUS_PATH,
         LOGIN_PATH,
         "/api/auth/logout",
         "/api/auth/oidc/login",
@@ -756,7 +757,7 @@ class AuthenticationMiddleware:
             scope["type"] != "http"
             or not self.manager.configured
             or path in PUBLIC_HEALTHCHECK_PATHS
-            or path in PUBLIC_AUTH_PATHS
+            or (path in PUBLIC_AUTH_PATHS and path != STATUS_PATH)
             or (
                 self.manager.method in {"forms", "external"}
                 and scope.get("method") in {"GET", "HEAD"}
@@ -776,9 +777,13 @@ class AuthenticationMiddleware:
                 await too_many_attempts(wait)(scope, receive, send)
                 return
 
-        if self.manager.request_authenticated(
-            scope
-        ) or self.manager.release_push_authenticated(scope):
+        # The status page answers everybody, but a password or key sent to it
+        # is throttled and counted like anywhere else.
+        if (
+            self.manager.request_authenticated(scope)
+            or self.manager.release_push_authenticated(scope)
+            or (path == STATUS_PATH and not (authorization or presented_key))
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -808,6 +813,9 @@ class AuthenticationMiddleware:
             # A wrong key is guessed like a wrong password: same backoff.
             self.manager.throttle.failed(client)
             logger.warning("Authentication failed with an API key from %s", client)
+        if path == STATUS_PATH:
+            await self.app(scope, receive, send)
+            return
 
         headers = {"Cache-Control": "no-store"}
         if self.manager.method == "basic":
