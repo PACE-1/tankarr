@@ -3778,6 +3778,8 @@ class TankarrService:
                 downloaded_count,
                 release_updated_at,
                 str((metadata_row or {}).get("last_enriched_at") or ""),
+                # Dates arrive between two metadata refreshes.
+                repr((metadata or {}).get("volume_releases")),
                 tuple(sorted(volume_overrides.items())),
                 tuple(
                     (

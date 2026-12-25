@@ -358,6 +358,23 @@ it("surfaces catalogue-only unowned books with 1-click interactive search and qu
 });
 
 
+it("shows a coming book as announced with its day, not as missing", () => {
+  const coming = book("23", [], { expected: false, announced: true, release_date: "2027-02-02", status: "announced", plan_state: "missing" });
+  const actions = {
+    busy: false, readerLabel: "Komga", readerUrl: () => undefined,
+    onSetBookMonitoring: vi.fn(), onAutomaticSearchBook: vi.fn(), onSearchBook: vi.fn(),
+    onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
+    renderChapterRows: () => null,
+  };
+  render(<SeriesUnitGroups data={data([coming])} {...actions} />);
+  const row = screen.getByRole("region", { name: "Book 23" });
+  expect(within(row).getByText("Announced")).toBeTruthy();
+  expect(within(row).getByText("On sale Feb 2, 2027")).toBeTruthy();
+  expect(within(row).queryByRole("button", { name: "Automatically search book 23" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Filter series units"), { target: { value: "missing" } });
+  expect(screen.queryByRole("region", { name: "Book 23" })).toBeNull();
+});
+
 it("shows official English volume and latest chapter tracking and owned-book coverage in chapter form", () => {
   const ownedBook = book("111", [chapter("1133", { downloaded: false, missing: false, covered_by_volume: "111" })], {
     owned: true,
