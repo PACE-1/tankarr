@@ -85,6 +85,32 @@ def catalogue_card(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def mark_title_state(
+    cards: list[dict[str, Any]],
+    owners: dict[str, str],
+    anilist_owners: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """What this installation already knows about each title, by catalogue ID.
+
+    Every list of catalogue titles (Add New and discovery) gets its state here:
+    the state of a request belongs here too.
+    """
+
+    marked = []
+    for card in cards:
+        existing = owners.get(str(card.get("external_id") or "")) or (
+            anilist_owners or {}
+        ).get(str(card.get("anilist_id") or ""))
+        marked.append(
+            {
+                **card,
+                "in_library": existing is not None,
+                "library_manga_id": existing,
+            }
+        )
+    return marked
+
+
 def manga_from_record(
     record: dict[str, Any], *, language: str, manga_id: str | None = None
 ) -> dict[str, Any]:
@@ -123,5 +149,6 @@ __all__ = [
     "catalogue_card",
     "catalogue_id",
     "manga_from_record",
+    "mark_title_state",
     "parse_catalogue_id",
 ]

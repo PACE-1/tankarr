@@ -68,6 +68,7 @@ from tankarr.catalogue import (
     CATALOGUE_PROVIDER,
     CATALOGUE_SOURCE,
     catalogue_card,
+    mark_title_state,
     parse_catalogue_id,
 )
 from tankarr.chapter_mapping import build_chapter_index, canonical_number
@@ -78,6 +79,7 @@ from tankarr.database import (
     Database,
     ReleaseSourceOwned,
 )
+from tankarr.discovery import register_discovery_routes
 from tankarr.grimmory import GrimmoryLibraryClient
 from tankarr.http import async_client
 from tankarr.import_lists import (
@@ -2916,16 +2918,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=502, detail=f"MangaBaka search failed: {exc}"
             ) from exc
-        cards = [
-            catalogue_card(record) for record in records if record.get("external_id")
-        ]
         # A work already in the library must not be offered again: Add would
         # either duplicate it or fail on the identity conflict.
-        in_library = database.catalogue_identity_owners()
-        for card in cards:
-            existing = in_library.get(str(card.get("external_id") or ""))
-            card["in_library"] = existing is not None
-            card["library_manga_id"] = existing
+        cards = mark_title_state(
+            [catalogue_card(record) for record in records if record.get("external_id")],
+            database.catalogue_identity_owners(),
+        )
         return {
             "results": cards,
             "works": cards,
@@ -6825,6 +6823,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     monitor.book_assembly = assembly_batch
     app.state.book_assembly = assembly_batch
     app.state.series_audit = register_audit_routes(app, database, service)
+    app.state.discovery = register_discovery_routes(
+        app, settings, database, metadata.sources
+    )
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)
