@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from tankarr.app import create_app
 from tankarr.config import Settings
+from tankarr.maintenance import MaintenanceWorker
 
 
 def provision_library_identity(settings: Settings) -> None:
@@ -22,7 +23,12 @@ def provision_library_identity(settings: Settings) -> None:
     )
 
 
-def test_backup_endpoint_snapshots_the_database(tmp_path: Path):
+def test_backup_endpoint_snapshots_the_database(tmp_path: Path, monkeypatch):
+    # Between 03:00 and 06:00 the nightly run would add a backup of its own.
+    async def no_nightly_run(self):
+        return None
+
+    monkeypatch.setattr(MaintenanceWorker, "run", no_nightly_run)
     settings = Settings(
         data_dir=tmp_path / "data",
         library_dir=tmp_path / "library",
