@@ -483,6 +483,8 @@ class TankarrService:
         # Additional folders that were gone when deletions were recovered.
         # Their series stay closed until that recovery has run for them.
         self._roots_awaiting_recovery: set[str] = set()
+        # Two first uses at once would each mint an identity for the library.
+        self._library_identity_lock = Lock()
 
     @property
     def provider(self) -> Provider:
@@ -5884,7 +5886,8 @@ class TankarrService:
             ) from exc
         if not root.is_dir():
             raise LibraryUnavailable(f"Library root is not a directory: {root}")
-        self._validate_library_identity(root)
+        with self._library_identity_lock:
+            self._validate_library_identity(root)
         return root
 
     def library_status(self) -> dict[str, Any]:
