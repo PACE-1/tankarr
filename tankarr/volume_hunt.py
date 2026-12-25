@@ -340,6 +340,8 @@ async def hunt_volumes(
 ) -> dict[str, Any]:
     """Grab one release per missing volume when an unambiguous one exists."""
 
+    from tankarr.pending_releases import grab_or_wait
+
     settings = getattr(torrents, "settings", None)
     _prune_conflicting_stored_offers(torrents, manga, publisher)
     grabbed: list[dict[str, Any]] = []
@@ -537,9 +539,11 @@ async def hunt_volumes(
     )
     for chosen, coverage in planned:
         try:
-            job = await torrents.grab(
-                str(manga["id"]), str(chosen["provider"]), str(chosen["id"])
+            job = await grab_or_wait(
+                torrents, str(manga["id"]), chosen, volumes=coverage
             )
+            waiting = job is None
+            job = job or {}
             # The hunt knows which book this is even when the release name
             # carries no number (one-book works): tell the importer.
             setter = getattr(
@@ -554,6 +558,8 @@ async def hunt_volumes(
                     "title": chosen.get("title"),
                     "protocol": chosen.get("protocol"),
                     "job_id": job.get("id"),
+                    # Chosen, but its delay is not over: a slot taken care of.
+                    **({"waiting": True} if waiting else {}),
                 }
             )
         except Exception as exc:  # noqa: BLE001
