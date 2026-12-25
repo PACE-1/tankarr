@@ -400,6 +400,15 @@ tuned in **Settings → General**:
   finding a new source, a chapter or book that has only now become missing, or
   searching by hand resets that series to the start. A pass whose searches
   failed is repeated within a day.
+- **Feed sync** (`TANKARR_FEED_SYNC_ENABLED`, off by default; every 15
+  minutes when on): asks Prowlarr once for the newest releases of every
+  indexer, whatever the size of the library, and grabs what Wanted is missing
+  by the same rules as a Wanted search. Each indexer is read back to the last
+  release seen before, over at most five requests. When an indexer has moved
+  on further than that, or was away, releases were missed: the wanted series
+  are then searched by name, three per cycle, until all have been. An indexer
+  that Prowlarr has suspended is left alone and named under **System → Tasks**.
+  A release that two wanted series could claim is not taken.
 
 
 ## Wanted recovery

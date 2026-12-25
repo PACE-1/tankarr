@@ -99,6 +99,8 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "monitor_enabled": SettingSpec("bool"),
     "wanted_search_enabled": SettingSpec("bool"),
     "wanted_search_interval_seconds": SettingSpec("float", minimum=900, maximum=604800),
+    "feed_sync_enabled": SettingSpec("bool"),
+    "feed_sync_interval_seconds": SettingSpec("float", minimum=900, maximum=21600),
     "download_concurrency": SettingSpec("int", minimum=1, maximum=12),
     "download_pipeline_max": SettingSpec("int", minimum=0, maximum=64),
     "downloads_paused": SettingSpec("bool"),
