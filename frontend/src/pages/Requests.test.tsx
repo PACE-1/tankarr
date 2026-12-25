@@ -161,7 +161,7 @@ it("offers a requester only their pages, with a menu on a phone", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   const menu = within(screen.getByRole("navigation", { name: "Mobile navigation" }));
   await menu.findByRole("link", { name: "Discover" });
-  expect(menu.getAllByRole("link").map((link) => link.textContent)).toEqual(["Comics", "Find a title", "Discover", "My requests", "Bookmarks"]);
+  expect(menu.getAllByRole("link").map((link) => link.textContent)).toEqual(["Comics", "Find a title", "Discover", "My requests", "Bookmarks", "App keys"]);
   expect(menu.getByRole("link", { name: "My requests" }).getAttribute("aria-current")).toBe("page");
   act(() => { window.location.hash = "#/users"; });
   await waitFor(() => expect(screen.queryByText("No requests yet")).toBeNull());
