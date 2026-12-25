@@ -1487,6 +1487,7 @@ class TorrentManager:
             self.importer.scan_torrent_content,
             Path(content),
             release_title=str(job.get("title") or ""),
+            manga_id=str(job["manga_id"]),
         )
         language = str(job["language"])
         owned = {
@@ -1765,8 +1766,18 @@ class TorrentManager:
             for decision in result.get("skip_decisions", [])
             if decision.get("path") not in owned_paths
         ]
-        if extra_decisions:
-            import_message += f"; skipped {len(extra_decisions)} other file(s)"
+        unnumbered = sum(
+            decision.get("reason") == "unnumbered" for decision in extra_decisions
+        )
+        if unnumbered:
+            import_message += (
+                f"; {unnumbered} file(s) need a volume or chapter number and "
+                "were not imported"
+            )
+        if len(extra_decisions) > unnumbered:
+            import_message += (
+                f"; skipped {len(extra_decisions) - unnumbered} other file(s)"
+            )
         evidence = dict(result["language_evidence"])
         evidence["import_decisions"] = {
             "imported_paths": result["paths"],
