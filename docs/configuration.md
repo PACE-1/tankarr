@@ -455,6 +455,8 @@ page:
 | --- | --- | --- |
 | See the library and search the catalogue | yes | yes, without file paths and sources |
 | Read, with own bookmarks and reading view | yes | yes |
+| Request titles, see and withdraw own requests | adds them directly | yes |
+| Approve or decline requests | yes | no |
 | Add, delete, import, queue | yes | no |
 | Own [app keys](#app-keys) | yes | for reading and requests |
 | Settings, API key, backups, logs, users | yes | no |
