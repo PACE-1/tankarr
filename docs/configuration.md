@@ -420,6 +420,31 @@ anything or change a setting. There is none until you create it under
 in `release-push-key` in the data directory (mode 0600). See
 [Release push](integrations.md#release-push).
 
+### App keys
+
+The API key above can do everything. For one application, create an **app key**
+instead: administrators under **Settings → Security**, requesters on their
+**App keys** page. A key does only what you tick, and never more than your own
+account may do at that moment:
+
+| A key for | Opens | Who can create it |
+| --- | --- | --- |
+| Reading | The library, covers, the built-in reader and your own bookmarks, as a requester sees them | everybody |
+| Requests | Catalogue search of the [versioned API](integrations.md#versioned-api) | everybody |
+| Metrics | `GET /metrics` | administrators |
+| Release push | `POST /api/release/push` | administrators |
+
+- The key is shown once, when you create it. Tankarr stores only a digest.
+- It is sent like the API key: in the `X-Api-Key` header or as a bearer token,
+  never in an address.
+- Deleting it stops it at once. So does blocking or deleting its user; another
+  role or content limit applies to the next request. A new password does not
+  change keys.
+- An administrator sees and can delete everybody's keys, without the key itself.
+- A wrong or deleted key is refused even where
+  `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` needs no login, and it counts as a
+  failed sign-in: delete it in the application too.
+
 ### Users and roles
 
 The login above is the first administrator. It cannot be deleted, blocked or
@@ -431,6 +456,7 @@ page:
 | See the library and search the catalogue | yes | yes, without file paths and sources |
 | Read, with own bookmarks and reading view | yes | yes |
 | Add, delete, import, queue | yes | no |
+| Own [app keys](#app-keys) | yes | for reading and requests |
 | Settings, API key, backups, logs, users | yes | no |
 
 - Everybody has their own bookmarks, reading view per series and dismissed
@@ -447,8 +473,9 @@ page:
   administrators.
 - An administrator knows the API key. Regenerate it, and the release push key,
   after you demote or delete one.
-- A backup holds the users of its day. After restoring an old one, look at the
-  **Users** page: a deleted user or an old password may be back.
+- A backup holds the users and app keys of its day. After restoring an old one,
+  look at the **Users** page and the app keys: a deleted user, an old password or
+  a deleted key may be back.
 
 ### Settings for the login
 

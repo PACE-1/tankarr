@@ -9,6 +9,8 @@ These small modules decide who a request is from and what it may do.
 | `users.py` | `UserStore`: accounts, password hashes, session stamps. The first administrator is row 1 without a password; its login stays in the settings. |
 | `user_routes.py` | `/api/users`, for administrators. |
 | `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
+| `api_keys.py` | `ApiKeyStore` and `/api/auth/keys`: a user's limited keys. |
+| `api_v1.py` | `/api/v1`: typed routes for other applications. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
 
@@ -48,13 +50,16 @@ The `Database` methods for them require `user_id`. A new personal table referenc
 3. A `REQUESTER` route returns no file paths, sources, job or error texts. Check `user.is_admin` before adding any of these, and prefer an allow-list. Its validator (`ETag`) must differ from the administrator's when the body does.
 4. Name path parameters `manga_id` or `release_id`, so that the content limit applies by itself. A route that lists series filters with `visible_series`; one that lists catalogue titles returns `visible_titles(database, user, titles)`, as search and discovery do.
 
-## Adding a limited key
+## Limited keys
 
 A limited key belongs to a user and carries scopes, for example `reading`. It opens a route only when the route names that scope **and** the user's role is enough.
 
-1. Write a function `(scope) -> Principal | None` that recognises the key in a request and returns its user with `scopes` set. It returns None quickly for every other request, and it runs before the login checks.
-2. Append it to `AuthenticationManager.limited_credentials`.
-3. Name the scope in the policies: `Policy(Access.REQUESTER, scope="reading")`.
+- `ApiKeyStore` keeps one row per key in `api_key`: user, name, scopes and the SHA-256 digest. The key itself (`tk_` and 32 letters) is only in the answer that creates it.
+- `ApiKeyStore.principal` reads the account on every request, so its role, content limit and `disabled` apply at once.
+- Something that starts like such a key and is not valid raises `RefusedCredential`: neither a session nor a local address lets the request in then.
+- To open a route to an existing scope, name it in the policy: `Policy(Access.REQUESTER, scope="reading")`. For a new scope add it to `KeyScope`, and to `ADMIN_SCOPES` when its routes are for administrators.
+
+Another kind of credential is a function `(scope) -> Principal | None` in `AuthenticationManager.limited_credentials`. It returns None quickly for every other request, and it runs before the login checks. The release push key is one.
 
 A refused key counts as a failed sign-in when it came in the `Authorization` or `X-Api-Key` header. A key in the address needs its own throttle; the calendar feed shows how.
 
@@ -71,3 +76,10 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A changed or deleted user is signed out at once. | `tests/test_users.py` |
 | The first administrator keeps bookmarks after an upgrade from schema 16 and 24, and after a restore. | `tests/test_users.py` |
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |
+| A key opens the routes of its scope only, and nothing its user may not do now. | `tests/test_api_keys.py` |
+| No key in the database, a list or the log. | `test_a_key_is_shown_once_and_stored_as_a_digest` |
+| The schema of `/api/v1` changes only on purpose. | `test_the_published_schema_only_changes_on_purpose` |
+
+## The versioned API
+
+Register its routes with `@app.get("/api/v1/...")`, not with an `APIRouter`: `AccessMiddleware` reads the routes of the application. Give every route a response model. Never rename or remove a field, a parameter or a path, and never make a parameter required. After an intended addition run `UPDATE_API_V1=1 pytest tests/test_api_v1.py` and read the difference in `tests/fixtures/api-v1.json`.

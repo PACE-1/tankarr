@@ -1218,7 +1218,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 
 class DatabaseTooNew(RuntimeError):

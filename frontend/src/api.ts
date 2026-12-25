@@ -1,4 +1,7 @@
 import type {
+  AppKey,
+  AppKeyList,
+  AppKeyScope,
   ChapterRecoveryPreview,
   NewUser,
   ReaderPreference,
@@ -347,6 +350,10 @@ export const api = {
     request<{ api_key: string }>("/api/auth/release-push-key", { method: "POST" }),
   deleteReleasePushKey: () =>
     request<void>("/api/auth/release-push-key", { method: "DELETE" }),
+  appKeys: () => request<AppKeyList>("/api/auth/keys"),
+  createAppKey: (name: string, scopes: AppKeyScope[]) =>
+    request<AppKey & { key: string }>("/api/auth/keys", { method: "POST", body: JSON.stringify({ name, scopes }) }),
+  deleteAppKey: (id: number) => request<void>(`/api/auth/keys/${id}`, { method: "DELETE" }),
   login: (username: string, password: string, rememberMe: boolean) =>
     request<AuthStatus>("/api/auth/login", {
       method: "POST",

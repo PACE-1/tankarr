@@ -6,6 +6,7 @@ import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { t } from "./i18n";
 import type { AuthStatus } from "./types";
 
+const AppKeys = lazy(() => import("./components/AppKeys"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
 const LibraryPage = lazy(() => import("./pages/LibraryPage"));
 const ReaderPage = lazy(() => import("./pages/ReaderPage"));
@@ -21,6 +22,8 @@ function page(route: Route) {
       return <ReaderPage key={route.id} id={route.id} initialPage={route.initialPage} />;
     case "bookmarks":
       return <BookmarksPage />;
+    case "keys":
+      return <div className="page"><h1 className="page-title">{t("App keys")}</h1><AppKeys /></div>;
     default:
       return <LibraryPage manage={false} />;
   }
@@ -42,8 +45,9 @@ export default function RequesterApp({ authentication, onLogout }: {
   }, []);
   const state = useMemo(() => ({ health: null, refreshJobs: nothing, refreshHealth: nothing, notify }), [notify]);
   const links: { path: string; label: string; icon: IconName; active: boolean }[] = [
-    { path: "#/", label: t("Comics"), icon: "comics", active: route.page !== "bookmarks" },
+    { path: "#/", label: t("Comics"), icon: "comics", active: route.page !== "bookmarks" && route.page !== "keys" },
     { path: "#/bookmarks", label: t("Bookmarks"), icon: "bookmark", active: route.page === "bookmarks" },
+    { path: "#/keys", label: t("App keys"), icon: "settings", active: route.page === "keys" },
   ];
   const signedInHere = authentication.configured && authentication.method === "forms";
 
@@ -77,7 +81,7 @@ export default function RequesterApp({ authentication, onLogout }: {
 
         <div className="main">
           <header className="topbar">
-            {/* The sidebar is hidden on a phone, and two links need no menu. */}
+            {/* The sidebar is hidden on a phone, and three links need no menu. */}
             {links.map((item) => (
               <a key={item.path} href={item.path} className="btn btn-ghost btn-icon mobile-navigation-toggle" aria-label={item.label}>
                 <Icon name={item.icon} />

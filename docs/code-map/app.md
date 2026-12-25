@@ -195,7 +195,7 @@ One-off tasks: author refresh 696, add-time discovery 758, library 1571, series 
 ## 6. Traps
 
 - Middleware runs in reverse order of `add_middleware` (2408-2422). The last one added is outermost.
-- The SPA catch-all (6761) must stay the last GET route. It exists only if the frontend build exists.
+- The SPA catch-all (6761) must stay the last GET route. It exists only if the frontend build exists. Its `page` convertor leaves out `/api`, so an unknown API path is a 404.
 - `/api/jobs/summary` must stay above `/api/jobs/{job_id}`.
 - `suwayomi_runtime` (766) is used by closures defined earlier. Do not call `bind_suwayomi_hooks` before 775.
 - Every route needs a line in `route_policies.py`. Without one `AccessMiddleware` answers 403, also to an administrator.

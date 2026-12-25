@@ -34,6 +34,7 @@ from tankarr.access import (
     set_principal,
 )
 from tankarr.config import Settings
+from tankarr.redaction import redact_secrets
 from tankarr.url_base import route_path
 from tankarr.users import User, UserStore
 
@@ -70,6 +71,10 @@ _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 # Calendar applications can send neither a header nor a login, so this one
 # read-only path accepts its own key in the address. The key opens nothing else.
 CALENDAR_FEED_PATH = "/api/calendar.ics"
+
+
+class RefusedCredential(Exception):
+    """A limited key that is wrong or revoked; nothing else lets the request in."""
 
 
 def authenticate_basic_header(
@@ -438,7 +443,8 @@ class AuthenticationManager:
         self.throttle = LoginThrottle()
         # Credentials for part of what a user may do. Each entry recognises
         # its own credential in a request and returns the user with
-        # ``Principal.scopes`` set, or None quickly for any other request.
+        # ``Principal.scopes`` set, or None quickly for any other request. It
+        # raises ``RefusedCredential`` for one of its own that is not valid.
         # Which routes accept a scope is decided in ``route_policies.py``.
         self.limited_credentials: list[Callable[[Scope], Principal | None]] = [
             self._release_push_principal
@@ -726,10 +732,13 @@ class AuthenticationManager:
         """The user behind a request, or None when it needs a sign-in."""
 
         if self.configured:
-            for recognise in self.limited_credentials:
-                principal = recognise(scope)
-                if principal is not None:
-                    return principal
+            try:
+                for recognise in self.limited_credentials:
+                    principal = recognise(scope)
+                    if principal is not None:
+                        return principal
+            except RefusedCredential:
+                return None
         return self.signed_in_user(scope)
 
     def signed_in_user(self, scope: Scope) -> Principal | None:
@@ -937,7 +946,10 @@ class AuthenticationMiddleware:
         if claimed is not None:
             self.manager.throttle.failed(client)
             logger.warning(
-                "Authentication failed for user %r from %s", claimed[:64], client
+                "Authentication failed for user %r from %s",
+                # People put a key in the wrong field.
+                redact_secrets(claimed)[:64],
+                client,
             )
         elif presented_key or bearer_token(authorization):
             # A wrong key is guessed like a wrong password: same backoff.
