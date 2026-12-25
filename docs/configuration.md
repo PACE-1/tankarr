@@ -617,7 +617,11 @@ the reason, and passes through that service.
 | `TANKARR_NTFY_ON_SERIES_COMPLETED` | `true` | Notify when the catalogue marks a series monitored as **When completed** as completed and Tankarr adds it to Wanted. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_VOLUME_RELEASED` | `true` | Notify once when a volume of a monitored series goes on sale in its language and becomes Wanted. The date comes from the publisher; nothing is sent for the books that were already out when a series is first looked up. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_REQUEST_CREATED` | `false` | Notify when a user requests a title, and when a request that is approved automatically needs an administrator after all. At most 30 an hour for each user. Applies to every channel. Settings → Notifications, once there is a requester. |
-| `TANKARR_NTFY_SKIP_EVENTS`, `TANKARR_WEBHOOK_SKIP_EVENTS`, `TANKARR_DISCORD_SKIP_EVENTS`, `TANKARR_TELEGRAM_SKIP_EVENTS`, `TANKARR_APPRISE_SKIP_EVENTS` | *empty* | Comma-separated events that this one channel leaves out: `chapter_imported`, `download_failed`, `decision_needed`, `series_completed`, `volume_released`, `request_created`. Settings → Notifications (advanced). |
+| `TANKARR_NTFY_SKIP_EVENTS` | *empty* | Comma-separated events that ntfy leaves out: `chapter_imported`, `download_failed`, `decision_needed`, `series_completed`, `volume_released`, `request_created`. Settings → Notifications (advanced). |
+| `TANKARR_WEBHOOK_SKIP_EVENTS` | *empty* | The same for the webhook. |
+| `TANKARR_DISCORD_SKIP_EVENTS` | *empty* | The same for Discord. |
+| `TANKARR_TELEGRAM_SKIP_EVENTS` | *empty* | The same for Telegram. |
+| `TANKARR_APPRISE_SKIP_EVENTS` | *empty* | The same for Apprise. |
 | `TANKARR_PERSONAL_NOTIFICATIONS` | `false` | Let every user set an ntfy topic or a Discord webhook of their own for news about their requests. While it is off nothing is sent and stored addresses are not used. Settings → Notifications, once there is a requester. |
 | `TANKARR_PERSONAL_NTFY_URL` | `https://ntfy.sh` | The ntfy server for the topics of users. Users are shown this address and cannot choose another. Settings → Notifications. |
 | `TANKARR_NTFY_URL` | *unset* | Root address of the ntfy server, for example `https://ntfy.sh` or `http://nas.local:8081`. On iOS it must match the default server of the ntfy app exactly. Settings → Notifications. |
