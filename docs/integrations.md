@@ -404,12 +404,13 @@ curl -X POST http://localhost:8787/api/release/push \
 | --- | --- |
 | `title` | The release name. Required. |
 | `protocol` | `torrent` (default) or `usenet`. |
-| `magnet_url` | A magnet link. With it a torrent is grabbed directly. |
 | `indexer`, `size_bytes`, `seeders`, `publish_at` | What is known of it; used to judge it. |
 
-Tankarr does not open addresses that a push contains, so a download link is
-ignored. Without a magnet link it looks the release up in Prowlarr by its exact
-name, and only when a wanted series accepts it.
+Tankarr ignores every link in a push, magnet links included. It looks the
+release up in Prowlarr by its exact name, and only when a wanted series accepts
+it. A leaked key can therefore start a wanted download from your own indexers,
+but cannot supply a torrent of its own. A release that no indexer lists yet is
+rejected; send it again later.
 
 The answer holds `accepted`, `status`, `reasons` and the series (`manga_id`):
 

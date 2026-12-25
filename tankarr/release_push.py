@@ -1,9 +1,9 @@
 """Releases announced by another tool, judged like any other release.
 
-A push names a release; it is not told what to download from where. Only a
-magnet link is taken from it. Anything else is looked up in Prowlarr by its
-name, so the key of the pushing tool cannot make Tankarr or a download client
-fetch an address of its choice.
+A push names a release; it cannot say what to download from where. The release
+is looked up in Prowlarr by its name, and links in the push are ignored, magnet
+links included. So whoever holds the key of the pushing tool cannot hand a
+torrent of their own to the download client under the name of a wanted book.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
@@ -24,7 +24,6 @@ from tankarr.release_decision import (
     judge_slots,
 )
 from tankarr.slot_history import record_judgements
-from tankarr.torrent_utils import magnet_info_hash
 
 if TYPE_CHECKING:
     from tankarr.feed_sync import FeedSync
@@ -42,19 +41,11 @@ class PushedRelease(BaseModel):
 
     title: str = Field(min_length=1, max_length=500)
     protocol: Literal["torrent", "usenet"] = "torrent"
-    magnet_url: str | None = Field(default=None, max_length=8192)
     indexer: str = Field(default="", max_length=200)
     size_bytes: int = Field(default=0, ge=0)
     #: Whoever announces a torrent is seeding it.
     seeders: int = Field(default=1, ge=0)
     publish_at: str | None = Field(default=None, max_length=100)
-
-    @field_validator("magnet_url")
-    @classmethod
-    def only_a_magnet(cls, value: str | None) -> str | None:
-        if value:
-            magnet_info_hash(value)
-        return value or None
 
     def as_release(self) -> dict[str, Any]:
         return {
@@ -168,20 +159,8 @@ class ReleasePush:
     async def _obtain(
         self, manga_id: str, pushed: PushedRelease
     ) -> dict[str, Any] | None:
-        """The release in a form that can be grabbed."""
+        """The release as an indexer in Prowlarr offers it."""
 
-        if pushed.magnet_url:
-            info_hash = magnet_info_hash(pushed.magnet_url)
-            release = {
-                **pushed.as_release(),
-                "id": f"push-{info_hash}",
-                "info_hash": info_hash,
-                "download_ref": pushed.magnet_url,
-                "language": "en",
-                "category": "Pushed release",
-                "source_url": "",
-            }
-            return self.torrents.prepare(manga_id, [release])[0]
         found = await self.torrents.search(
             manga_id,
             _BRACKETS.sub(" ", pushed.title).strip() or pushed.title,

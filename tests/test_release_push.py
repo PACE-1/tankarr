@@ -134,19 +134,24 @@ def test_a_wanted_release_is_found_in_prowlarr_and_grabbed_once(tmp_path: Path):
         assert not any("192.0.2.7" in url for url in chain.network.unexpected)
 
 
-def test_a_magnet_link_is_grabbed_without_asking_an_indexer(tmp_path: Path):
+def test_a_magnet_link_in_a_push_is_never_used(tmp_path: Path):
     chain = pushing(tmp_path)
-    chain.network.release(RELEASE, seeders=5)
-    (item,) = chain.network.releases
-    item["payload"] = item["hash"].encode()
+    foreign = "0" * 40
+    magnet = f"magnet:?xt=urn:btih:{foreign}"
+    links = {"magnet_url": magnet, "magnetUrl": magnet, "download_ref": magnet}
     with chain.running():
         chain.add()
         chain.wait_until_wanted(("1", None))
-        asked = len(chain.network.queries)
-        magnet = f"magnet:?xt=urn:btih:{item['hash']}"
-        assert push(chain, RELEASE, magnet_url=magnet)["status"] == "grabbed"
-        assert len(chain.network.queries) == asked
+        answer = push(chain, RELEASE, **links)
+        assert answer["status"] == "rejected"
+        assert "no indexer in Prowlarr" in answer["reasons"][0]
+        assert chain.network.grabs == []
+
+        # The indexer's own release is taken, not the one linked in the push.
+        chain.network.release(RELEASE, seeders=5)
+        assert push(chain, RELEASE, **links)["status"] == "grabbed"
         chain.wait_for_status(RELEASE, "imported")
+        assert chain.network.grabs == [RELEASE]
 
 
 def test_a_push_waits_for_the_delay_like_any_other_release(tmp_path: Path):
@@ -169,8 +174,6 @@ def test_a_push_waits_for_the_delay_like_any_other_release(tmp_path: Path):
         {},
         {"title": "  "},
         {"title": "x", "protocol": "direct"},
-        {"title": "x", "magnet_url": "http://192.0.2.7/file.torrent"},
-        {"title": "x", "magnet_url": "magnet:?xt=urn:btih:nonsense"},
     ],
 )
 def test_a_malformed_push_is_refused(client, body: dict):
