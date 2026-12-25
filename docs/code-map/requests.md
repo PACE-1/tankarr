@@ -21,6 +21,16 @@ Add New, an approval, an import list and the adoption of files all call `Catalog
 - Any other add of the title settles its open requests. `sync` does so for a series that got its catalogue identity later.
 - `sync` runs every 30 seconds and writes `progress` from the counts of the library page, or per volume from `load_series_units`.
 
+## Screens
+
+| File in `frontend/src` | Holds |
+|---|---|
+| `components/RequestDialog.tsx` | What a requester sends, and `RequestOptionsContext`: set for a requester, null for an administrator. |
+| `components/DiscoverTitles.tsx` | `TitleAction`: the one button of a title. The server's `title_state` decides what a requester sees. |
+| `pages/MyRequestsPage.tsx`, `pages/RequestsPage.tsx` | A user's own requests; the queue. The queue approves through `AddModal`. |
+
+`RequesterApp` has Find a title (`AddPage`), Discover (when on), My requests. The administrator's menu shows Requests only when there is a requester or a request (`health.requests.used`).
+
 ## Rules that must hold
 
 | Rule | Test in `tests/test_requests.py` |
