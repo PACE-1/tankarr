@@ -50,7 +50,13 @@ higher term score. An equal release never replaces anything, so two similar
 releases cannot replace each other in turn.
 
 Where a file came from is read from what Tankarr recorded when it imported the
-file. A file without that record, or one a person added by hand, is final.
+file. A file without that record (imported before this version, or added by
+hand) is final. A file from a source that the profile no longer allows is not.
+
+Pages of configured sources are replaced by such pages, and indexer releases
+by indexer releases. Between pages only the tier counts, because they have no
+release name to score. A whole book that replaces its loose chapters is a
+separate, existing setting. A pack never replaces a single book.
 
 The owned file is never touched before its replacement is there. The new
 release is downloaded, checked and packaged like any other import. Only then

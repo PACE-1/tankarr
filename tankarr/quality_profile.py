@@ -65,6 +65,10 @@ class QualityProfile(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     sources: tuple[ProfileSource, ...] = Field(min_length=1, max_length=8)
     terms: tuple[ProfileTerm, ...] = Field(default=(), max_length=50)
+    #: Whether a better release may replace a file that is not final.
+    upgrades: bool = False
+    #: The term score from which a file from a permanent source is final.
+    cutoff: int = Field(default=0, ge=-50_000, le=50_000)
 
     @field_validator("sources")
     @classmethod
@@ -95,6 +99,20 @@ class QualityProfile(BaseModel):
         """Lower is better; a kind that is not listed comes last."""
 
         return self._positions.get(kind, len(self.sources))
+
+    def tier(self, kind: str) -> int:
+        """2 for a permanent source, 1 for a temporary one, 0 if not allowed."""
+
+        for item in self.sources:
+            if item.kind == kind:
+                return 1 if item.temporary else 2
+        return 0
+
+    def quality(self, kind: str, title: object) -> tuple[int, int]:
+        return self.tier(kind), self.term_score(title)
+
+    def is_final(self, kind: str, title: object) -> bool:
+        return self.tier(kind) == 2 and self.term_score(title) >= self.cutoff
 
     def term_score(self, title: object) -> int:
         text = str(title or "").casefold()

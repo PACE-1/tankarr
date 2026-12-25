@@ -1188,7 +1188,20 @@ class TankarrService:
             and imported_chapter.get("chapter") in (None, "")
             and self._hand_built_book_off_edition(manga_id, existing)
         )
-        if replacing_assembly or replacing_hand_built:
+        # A better release of a book or chapter that was itself imported from
+        # one: only the exact file the grab was decided against.
+        replaces = imported_chapter.get("replaces")
+        if replaces and not (
+            existing is not None
+            and existing.get("downloaded")
+            and existing.get("provider") in TORRENT_IMPORT_PROVIDERS
+            and existing.get("local_import_sha256") == replaces
+        ):
+            raise ExternalImportConflict(
+                "The file this release was meant to replace has changed"
+            )
+        same_pages = replaces == content_sha256
+        if replacing_assembly or replacing_hand_built or (replaces and not same_pages):
             return self._replace_assembled_import_locked(
                 manga,
                 existing,

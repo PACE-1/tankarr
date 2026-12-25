@@ -398,6 +398,11 @@ class SourceRanking:
         self, release: dict[str, Any], hosts: frozenset[str]
     ) -> tuple[int, int]:
         """Stable preferences only: age, size and transient health cannot cause churn."""
+        if self.profile is not None:
+            # Only the tier: the order inside one is no reason to download twice.
+            if release.get("provider") in OWN_PROVIDERS:
+                return 0, 0
+            return 2 - self.profile.tier(class_for_work(release, hosts)), 0
         klass = (
             "official"
             if is_official_release(release, hosts)
