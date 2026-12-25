@@ -84,7 +84,11 @@ from tankarr.import_lists import (
     ImportListError,
     ImportListSkip,
 )
-from tankarr.importer import LanguageReviewRequired, LibraryImporter
+from tankarr.importer import (
+    LanguageReviewRequired,
+    LibraryImporter,
+    TorrentImportAmbiguous,
+)
 from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
 from tankarr.languages import normalize_language_code
@@ -168,7 +172,7 @@ from tankarr.readonly_libraries import (
 from tankarr.redaction import redact_secrets
 from tankarr.release_sources import ReleaseSourceManager
 from tankarr.response_snapshots import ResponseSnapshots
-from tankarr.sabnzbd import SABnzbdClient
+from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
 from tankarr.series_summary import decorate_series_summary
 from tankarr.series_units import load_series_units
 from tankarr.service import (
@@ -4621,8 +4625,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=404, detail="Torrent job not found"
             ) from exc
-        except (ValueError, FileNotFoundError) as exc:
+        except (ValueError, FileNotFoundError, TorrentImportAmbiguous) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (QBitTorrentError, SABnzbdError, httpx.HTTPError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=redact_secrets(f"Unable to read the download client: {exc}"),
+            ) from exc
 
     @app.delete("/api/torrents/{download_id}")
     async def discard_torrent_download(

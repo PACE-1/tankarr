@@ -1451,6 +1451,28 @@ class TorrentManager:
             failure_scope=LOCAL,
         )
 
+    async def _completed_content(self, job: dict[str, Any]) -> Path:
+        """Where the client stored a finished download that no import has read.
+
+        The path is saved on the job only when an import starts, so with
+        automatic import off it has to come from the client.
+        """
+
+        if job["status"] not in {"completed", "review"} or self._is_direct(job):
+            raise FileNotFoundError("This release has no completed content yet")
+        if str(job.get("protocol") or "torrent") == "usenet":
+            client, name = self.sabnzbd, "SABnzbd"
+            if client is None:
+                raise FileNotFoundError("SABnzbd is not configured")
+            nzo_id = str(job.get("client_id") or "")
+            current = await client.job_state(nzo_id) if nzo_id else None
+        else:
+            client, name = self.qbittorrent, "qBittorrent"
+            current = await client.torrent_info(job["info_hash"])
+        if current is None:
+            raise FileNotFoundError(f"This download is missing from {name}")
+        return client.local_content_path(current)
+
     async def contents(self, download_id: int) -> dict[str, Any]:
         """What the completed release actually holds, so a human can choose.
 
@@ -1460,9 +1482,7 @@ class TorrentManager:
         """
 
         job = self.database.get_torrent_download(download_id)
-        content = job.get("content_path")
-        if not content:
-            raise FileNotFoundError("This release has no completed content yet")
+        content = job.get("content_path") or await self._completed_content(job)
         scan = await asyncio.to_thread(
             self.importer.scan_torrent_content,
             Path(content),
