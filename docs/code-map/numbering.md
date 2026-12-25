@@ -38,6 +38,8 @@
 3. Set the end: manual total, final chapter or catalogue total for ended works. Running works follow available releases.
 4. Mark coverage. A trusted owned book covers its mapped chapters. A book is satisfied when all its mapped chapters are on disk.
 5. Apply ignore and monitor overrides.
+   `release_slots.VolumeGate` then takes out books that are not on sale yet in
+   the managed language (`volume_releases` in the series metadata).
 6. Missing means expected, not on disk, not covered, not "covered but unmapped". Ignored slots are counted apart.
 
 Queueing uses this result with the numbering and candidate queries in `database.py` (4339-4438). Change both together.

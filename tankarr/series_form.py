@@ -206,6 +206,8 @@ def plan_text(book: dict[str, Any], preference: str, kind: str) -> str:
         if preference == "chapters":
             return f"{downloaded} of {count} chapters · search chapters, the book only if they fall short"
         return f"{downloaded} of {count} chapters · search the book, then the missing chapters"
+    if book.get("announced"):
+        return f"Announced for {book.get('release_date')}"
     if book.get("catalogue_only"):
         return "Listed in catalogue · interactive search available"
     if preference == "chapters":
@@ -1059,6 +1061,7 @@ def apply_series_form(
             or book.get("owned")
             or book.get("exact")
             or book.get("catalogue_only")
+            or book.get("announced")
             or int(book.get("downloaded_chapter_count") or 0) > 0
         ]
         # Reject legacy catalogue shapes that repeat book numbers as

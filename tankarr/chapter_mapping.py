@@ -17,6 +17,7 @@ from tankarr.chapter_map import (
     coverage_by_chapter,
     effective_entries,
 )
+from tankarr.release_slots import VolumeGate
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import (
     is_volume_release,
@@ -804,6 +805,13 @@ def _slot(
     }
 
 
+def released_volume_total(total: int | None, unreleased: Iterable[str]) -> int | None:
+    if not total:
+        return total
+    held = sum(1 for volume in unreleased if volume.isdigit() and int(volume) <= total)
+    return (total - held) or None
+
+
 def effective_edition_book_count(manga: dict[str, Any]) -> int | None:
     """How many books the edition on disk has, when the operator said so.
 
@@ -1065,6 +1073,19 @@ def build_chapter_index(
         """
 
         if Decimal(label) <= future_begins_after:
+            return monitor_mode
+        return {"future": "all", "existing": "none"}.get(monitor_mode, monitor_mode)
+
+    def volume_monitor_mode(number: int) -> str:
+        """The mode a book without a release follows, by its date.
+
+        A book that came out after the series was added is new: ``future``
+        asks for it and ``existing`` does not.
+        """
+
+        released = gate.dates.get(str(number))
+        added = str(manga.get("created_at") or "")[:10]
+        if not released or not added or released <= added:
             return monitor_mode
         return {"future": "all", "existing": "none"}.get(monitor_mode, monitor_mode)
 
@@ -1521,6 +1542,10 @@ def build_chapter_index(
         )
         for volume, grouped in volume_groups.items()
     ]
+    gate = VolumeGate(manga, metadata)
+    for slot in volume_slots:
+        if not slot["downloaded"] and gate.is_announced(slot["volume"]):
+            slot["expected"] = False
     expected_volume_total = _positive_integer(metadata.get("volume_count"))
     expected_volume_source = (
         str((metadata.get("provenance") or {}).get("volume_count") or "").strip()
@@ -1564,6 +1589,11 @@ def build_chapter_index(
             default=None,
         )
         expected_volume_source = "available sources" if expected_volume_total else None
+        if gate.listed_through > (expected_volume_total or 0):
+            # The publisher has this many books on sale in the managed
+            # language, whether or not a source lists them yet.
+            expected_volume_total = gate.listed_through
+            expected_volume_source = "publisher releases"
     # A volumes series counts books even before any source offers one: the
     # catalogue's volume total materialises the expected books so Wanted and
     # the indexer search know what to look for.
@@ -1602,9 +1632,29 @@ def build_chapter_index(
                 number <= expected_volume_total for number in observed_volume_numbers
             )
         ):
+            listed = {_positive_integer(slot.get("volume")) for slot in volume_slots}
             for number in sorted(
                 set(range(1, expected_volume_total + 1)) - observed_volume_numbers
             ):
+                # An operator's own total asks for every book that is not
+                # still to come; the catalogue's asks for what is on sale.
+                if gate.is_announced(number) or (
+                    not pinned_edition and gate.withheld(number)
+                ):
+                    if number not in listed:
+                        volume_slots.append(
+                            _slot(
+                                key=f"volume:{number}",
+                                chapter=None,
+                                volume=str(number),
+                                releases=[],
+                                expected=False,
+                                special=False,
+                                evidence="not_released",
+                                monitor_mode=monitor_mode,
+                            )
+                        )
+                    continue
                 volume_slots.append(
                     _slot(
                         key=f"volume:{number}",
@@ -1614,7 +1664,7 @@ def build_chapter_index(
                         expected=True,
                         special=False,
                         evidence="metadata_volume_total",
-                        monitor_mode=monitor_mode,
+                        monitor_mode=volume_monitor_mode(number),
                     )
                 )
     slots = [
@@ -1945,8 +1995,20 @@ def build_chapter_index(
         )
         expected_chapter_source = "available sources"
 
+    unreleased_volumes = sorted(
+        {
+            str(slot["volume"])
+            for slot in volume_slots
+            if slot["evidence"] == "not_released"
+            or (not slot["downloaded"] and gate.is_announced(slot["volume"]))
+        },
+        key=_number_sort_key,
+    )
     expected_total = (
-        expected_volume_total if volume_sequence_mode else expected_chapter_total
+        # The count the library is measured against holds only books on sale.
+        released_volume_total(expected_volume_total, unreleased_volumes)
+        if volume_sequence_mode
+        else expected_chapter_total
     )
     expected_source = (
         expected_volume_source if volume_sequence_mode else expected_chapter_source
@@ -2139,6 +2201,8 @@ def build_chapter_index(
         "unit_coverage": unit_info["coverage"],
         "dropped_releases": unit_info["dropped"],
         "expected_volume_count": expected_volume_total,
+        # Books of the total that are not out yet in the managed language.
+        "unreleased_volumes": unreleased_volumes,
         "owned_volume_count": len(owned_volumes),
         "edition_split": None,
         "unit": "volume" if volume_sequence_mode else "chapter",

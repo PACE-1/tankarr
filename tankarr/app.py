@@ -170,6 +170,7 @@ from tankarr.readonly_libraries import (
     ReadOnlyLibraryError,
 )
 from tankarr.redaction import redact_secrets
+from tankarr.release_slots import refresh_volume_releases
 from tankarr.release_sources import ReleaseSourceManager
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
@@ -3742,6 +3743,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # reach the series page and the reader's library at once.
                 await metadata.enrich_series(manga_id, force=False)
             if "preferred_language" in updates:
+                refresh_volume_releases(database, manga_id=manga_id)
                 await monitor.refresh_one(manga_id)
             if "monitor_mode" in updates:
                 configured = await monitor.configure_monitor_mode(

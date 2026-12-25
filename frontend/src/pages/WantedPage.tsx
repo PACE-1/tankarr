@@ -671,7 +671,7 @@ export default function WantedPage() {
             >
               <option value="series">{t("Sort: Series and item")}</option>
               <option value="item">{t("Sort: Item number")}</option>
-              <option value="published">{t("Sort: Published")}</option>
+              <option value="published">{t("Sort: Uploaded")}</option>
               <option value="state">{t("Sort: State")}</option>
             </select>
             <button
@@ -712,7 +712,7 @@ export default function WantedPage() {
                   <th>{t("Series")}</th>
                   <th className="col-wanted-item">{t("Item")}</th>
                   <th>{t("Release")}</th>
-                  <th className="col-date">{t("Published")}</th>
+                  <th className="col-date">{t("Uploaded")}</th>
                   <th className="col-status">{t("Status")}</th>
                   <th className="col-actions" aria-label={t("Actions")} />
                 </tr>
@@ -754,7 +754,7 @@ export default function WantedPage() {
                               : t("Catalogue count only")}
                         </span>
                       </td>
-                      <td className="col-date muted" data-label={t("Published")}>
+                      <td className="col-date muted" data-label={t("Uploaded")}>
                         {chapter?.publish_at ? formatDate(chapter.publish_at) : "—"}
                       </td>
                       <td className="col-status" data-label={t("Status")}>
