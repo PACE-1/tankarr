@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { anilistApi } from "../anilistApi";
 import { api } from "../api";
 import type { ReaderBook } from "../types";
 import ReaderPage from "./ReaderPage";
@@ -280,7 +281,7 @@ it("reports a finished book only for a reader who sends progress, after a stay o
       display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 2, page_index: 0,
       bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
     } as ReaderBook;
-    const finished = vi.spyOn(api, "finishedReaderBook").mockResolvedValue(undefined);
+    const finished = vi.spyOn(anilistApi, "finishedReaderBook").mockResolvedValue(undefined);
     const read = vi.spyOn(api, "readerBook").mockResolvedValue(book);
     render(<ReaderPage id="book-1" initialPage={null} />);
     fireEvent.click(await screen.findByRole("button", { name: "Next page" }));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { api } from "../api";
+import { anilistApi } from "../anilistApi";
 import { msg, t, tn } from "../i18n";
 import type { AniListPreview, AniListStatus } from "../types";
 import { Icon, formatDate } from "../components";
@@ -26,7 +26,7 @@ export function AniListProgress() {
 
   useEffect(() => {
     let cancelled = false;
-    api.anilistProgress().then((result) => { if (!cancelled) setStatus(result); }).catch(() => undefined);
+    anilistApi.anilistProgress().then((result) => { if (!cancelled) setStatus(result); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
 
@@ -40,7 +40,7 @@ export function AniListProgress() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
       // A preview may have found out that the connection has ended.
-      await api.anilistProgress().then(setStatus).catch(() => undefined);
+      await anilistApi.anilistProgress().then(setStatus).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -52,7 +52,7 @@ export function AniListProgress() {
   const connect = (event: FormEvent) => {
     event.preventDefault();
     void update(async () => {
-      const next = await api.connectAniList(code.trim());
+      const next = await anilistApi.connectAniList(code.trim());
       setCode("");
       return next;
     });
@@ -125,11 +125,11 @@ export function AniListProgress() {
         <div className="anilist-actions">
           {ready && !status.enabled ? (
             preview && status.available
-              ? <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void update(() => api.switchAniList(true))}>{t("Start sending")}</button>
-              : <button type="button" className="btn btn-primary" disabled={busy || !status.available} onClick={() => void run(async () => setPreview(await api.previewAniList()))}>{t("Show what would change")}</button>
+              ? <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void update(() => anilistApi.switchAniList(true))}>{t("Start sending")}</button>
+              : <button type="button" className="btn btn-primary" disabled={busy || !status.available} onClick={() => void run(async () => setPreview(await anilistApi.previewAniList()))}>{t("Show what would change")}</button>
           ) : null}
-          {status.enabled ? <button type="button" className="btn" disabled={busy} onClick={() => void update(() => api.switchAniList(false))}>{t("Turn off")}</button> : null}
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void update(api.disconnectAniList)}>{t("Disconnect")}</button>
+          {status.enabled ? <button type="button" className="btn" disabled={busy} onClick={() => void update(() => anilistApi.switchAniList(false))}>{t("Turn off")}</button> : null}
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void update(anilistApi.disconnectAniList)}>{t("Disconnect")}</button>
         </div>
       ) : null}
       {status.connected ? <p className="muted small">{t("Disconnecting deletes the access Tankarr stores. To withdraw the permission itself, also remove the application in your AniList settings.")}</p> : null}

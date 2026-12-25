@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { anilistApi } from "../anilistApi";
 import { api } from "../api";
 import { Icon, Spinner, navigate } from "../components";
 import { serverUrl } from "../serverUrl";
@@ -226,7 +227,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
   const sendsProgress = Boolean(book?.anilist_progress);
   useEffect(() => {
     if (!lastPage || !sendsProgress) return;
-    const timer = window.setTimeout(() => { void api.finishedReaderBook(id).catch(() => undefined); }, 2000);
+    const timer = window.setTimeout(() => { void anilistApi.finishedReaderBook(id).catch(() => undefined); }, 2000);
     return () => window.clearTimeout(timer);
   }, [id, lastPage, sendsProgress]);
 
