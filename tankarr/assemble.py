@@ -104,7 +104,19 @@ def _image_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return entries
 
 
-def _file_snapshot(path: Path, root: Path) -> dict[str, Any]:
+def _file_state(info: os.stat_result) -> tuple[int, ...]:
+    """Any write moves the change time, which no program can set back."""
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _hashed_file(path: Path, root: Path) -> tuple[dict[str, Any], tuple[int, ...]]:
+    """Return the reviewed facts of one file and its state before the hash."""
     with _open_library_file(path, root) as handle:
         before = os.fstat(handle.fileno())
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
@@ -127,7 +139,30 @@ def _file_snapshot(path: Path, root: Path) -> dict[str, Any]:
         "identity": identity(after),
         "pages": pages,
         "expanded_bytes": expanded,
-    }
+    }, _file_state(before)
+
+
+def _file_snapshot(path: Path, root: Path) -> dict[str, Any]:
+    return _hashed_file(path, root)[0]
+
+
+class _HashedFiles:
+    """Hashes taken before a write transaction and compared again inside it."""
+
+    def __init__(self) -> None:
+        self._files: dict[Path, tuple[dict[str, Any], tuple[int, ...]]] = {}
+
+    def read(self, path: Path, root: Path) -> dict[str, Any]:
+        self._files[path] = _hashed_file(path, root)
+        return self._files[path][0]
+
+    def recall(self, path: Path, root: Path) -> dict[str, Any]:
+        if path in self._files:
+            snapshot, state = self._files[path]
+            with _open_library_file(path, root) as handle:
+                if _file_state(os.fstat(handle.fileno())) == state:
+                    return snapshot
+        raise AssemblyConflict("A chapter file changed after it was checked")
 
 
 class BookAssembler:
@@ -158,7 +193,9 @@ class BookAssembler:
             self._confirmation_key, payload.encode(), hashlib.sha256
         ).hexdigest()
 
-    def _plan(self, manga_id: str, volume: str) -> dict[str, Any]:
+    def _plan(
+        self, manga_id: str, volume: str, inspect=_file_snapshot, *, space=True
+    ) -> dict[str, Any]:
         label = canonical_label(volume)
         if label is None or Decimal(label) < 1:
             raise AssemblyConflict("Volume must be a positive number")
@@ -234,7 +271,7 @@ class BookAssembler:
             for groups in alternatives:
                 files = []
                 for candidates in groups:
-                    item, failures = self._select_file(candidates, root)
+                    item, failures = self._select_file(candidates, root, inspect)
                     errors.extend(failures)
                     if item is None:
                         break
@@ -268,7 +305,9 @@ class BookAssembler:
         limits = ImportLimits.from_settings(self.service.settings)
         expanded = sum(item["file"]["expanded_bytes"] for item in selected)
         pages = sum(item["file"]["pages"] for item in selected)
-        limits.check(expanded, pages, self.service.settings.data_dir)
+        limits.check(
+            expanded, pages, self.service.settings.data_dir, reserve_output=space
+        )
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
         volume_metadata = next(
             (
@@ -337,7 +376,7 @@ class BookAssembler:
             "book": book,
             "root": str(root),
             "destination": str(destination),
-            "destination_file": _file_snapshot(destination, root)
+            "destination_file": inspect(destination, root)
             if destination.exists()
             else None,
         }
@@ -385,7 +424,7 @@ class BookAssembler:
                 alternatives.append([sources[source][part] for part in parts])
         return alternatives
 
-    def _select_file(self, candidates, root):
+    def _select_file(self, candidates, root, inspect):
         errors = []
         for release in sorted(
             candidates,
@@ -408,7 +447,7 @@ class BookAssembler:
                 if not recorded:
                     raise AssemblyConflict("No recorded library file")
                 path = self.service._recorded_library_path(str(recorded), root)
-                snapshot = _file_snapshot(path, root)
+                snapshot = inspect(path, root)
                 expected = self.service._expected_library_digest(release)
                 if expected and not hmac.compare_digest(expected, snapshot["sha256"]):
                     raise AssemblyConflict(
@@ -625,21 +664,42 @@ class BookAssembler:
 
     def _publish_and_retire(self, plan, packaged, confirmation):
         path, archive_info, content_sha256 = packaged
-        # The file and its provenance are published through the ordinary import
-        # path. This transaction commits before any source can enter the bin.
-        with self.database.write_snapshot():
-            current = self._plan(plan["manga"]["id"], plan["volume"])
+        # Hashing and copying can take minutes, and every other database writer
+        # would wait for it. Do both first, then compare only sizes and change
+        # times in the transaction that records the book.
+        hashed = _HashedFiles()
+
+        def check(inspect, *, space=True):
+            current = self._plan(
+                plan["manga"]["id"], plan["volume"], inspect, space=space
+            )
             if not hmac.compare_digest(self._confirmation(current), confirmation):
                 raise AssemblyConflict(
                     "Series or files changed. Preview and confirm again"
                 )
-            result = self.service._publish_external_import_locked(
-                plan["manga"]["id"],
-                plan["book"],
-                path,
-                archive_info["sha256"],
-                content_sha256,
-            )
+            return current
+
+        with self.database.read_snapshot():
+            reviewed = check(hashed.read)
+        destination = Path(reviewed["destination"])
+
+        def recall(file_path, root):
+            # The new book is installed by now, and the import itself checks it.
+            if file_path == destination:
+                return reviewed["destination_file"]
+            return hashed.recall(file_path, root)
+
+        # The file and its provenance are published through the ordinary import
+        # path. Its transaction commits before any source can enter the bin.
+        result = self.service._publish_external_import_locked(
+            plan["manga"]["id"],
+            plan["book"],
+            path,
+            archive_info["sha256"],
+            content_sha256,
+            # The book is written already: do not ask for its space again.
+            revalidate=lambda: check(recall, space=False),
+        )
         book = self.database.get_chapter(result["chapter"]["id"])
         if (
             not book.get("downloaded")

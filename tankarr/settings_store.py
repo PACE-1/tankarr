@@ -20,6 +20,7 @@ from tankarr.auth import forget_generated_login, generated_login_active
 from tankarr.config import (
     Settings,
     normalize_anilist_statuses,
+    normalize_catalogue_rating,
     normalize_setup_completed_at,
     validate_extension_store_url,
 )
@@ -186,6 +187,8 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "import_list_anilist_statuses": SettingSpec("str", min_length=1, max_length=100),
     "import_list_monitor_mode": SettingSpec("str", min_length=3, max_length=8),
     "import_list_interval_hours": SettingSpec("int", minimum=1, maximum=168),
+    "discovery_enabled": SettingSpec("bool"),
+    "discovery_max_rating": SettingSpec("str", max_length=20),
     "ntfy_url": SettingSpec("optional_str", max_length=300),
     "ntfy_topic": SettingSpec("str", min_length=1, max_length=100),
     "ntfy_on_chapter_imported": SettingSpec("bool"),
@@ -239,6 +242,8 @@ def coerce_setting(name: str, raw: str) -> Any:
             from tankarr.monitoring import normalize_monitor_mode
 
             return normalize_monitor_mode(value)
+        if name == "discovery_max_rating":
+            return normalize_catalogue_rating(value)
         if name == "search_languages":
             return normalize_language_list(value)
         if name == "translation_source_languages":

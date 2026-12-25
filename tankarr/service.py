@@ -1129,7 +1129,11 @@ class TankarrService:
         staged_cbz: Path,
         archive_sha256: str,
         content_sha256: str,
+        *,
+        revalidate: Callable[[], Any] | None = None,
     ) -> dict[str, Any]:
+        """Publish a staged book; ``revalidate`` runs in the commit transaction."""
+
         self.assert_mutations_allowed()
         if chapter.get("provider") not in EXTERNAL_IMPORT_PROVIDERS:
             raise ValueError("Unsupported external import provider")
@@ -1198,6 +1202,10 @@ class TankarrService:
             and existing.get("provider") == "translated"
             and imported_chapter.get("provider") != "translated"
         ):
+            if revalidate is not None:
+                raise ExternalImportConflict(
+                    "Assembly upgrades require their own transaction"
+                )
             return self._replace_assembled_import_locked(
                 manga,
                 existing,
@@ -1312,13 +1320,16 @@ class TankarrService:
                 )
             recorded = self._recorded_library_path(str(recorded_path), root)
             if recorded.exists():
+                state = recorded.lstat()
                 archive_info = self._validate_matching_local_import(
                     recorded,
                     content_sha256,
                     stored_archive_sha256=existing.get("library_sha256"),
                     stored_content_sha256=stored_content_sha256 or None,
                 )
-                with self._book_publication(manga_id, imported_chapter):
+                with self._external_publication(
+                    manga_id, imported_chapter, recorded, state, revalidate
+                ):
                     self.database.publish_external_chapter(
                         manga_id,
                         imported_chapter,
@@ -1349,6 +1360,7 @@ class TankarrService:
                     imported_chapter,
                     content_sha256,
                 )
+            state = destination.lstat()
             published_info = self._validate_matching_local_import(
                 destination,
                 content_sha256,
@@ -1357,8 +1369,11 @@ class TankarrService:
         else:
             install_atomically(staged_cbz, destination, expected_sha256=archive_sha256)
             published_info = staged_info
+            state = destination.lstat()
         try:
-            with self._book_publication(manga_id, imported_chapter):
+            with self._external_publication(
+                manga_id, imported_chapter, destination, state, revalidate
+            ):
                 self.database.publish_external_chapter(
                     manga_id,
                     imported_chapter,
@@ -1386,6 +1401,41 @@ class TankarrService:
             "reused": destination_preexisted,
             "_already_imported": False,
         }
+
+    @contextmanager
+    def _external_publication(
+        self,
+        manga_id: str,
+        chapter: dict[str, Any],
+        path: Path,
+        checked: os.stat_result,
+        revalidate: Callable[[], Any] | None,
+    ):
+        """Record a checked file, with the caller's last check in one commit."""
+
+        if revalidate is None:
+            with self._book_publication(manga_id, chapter):
+                yield
+            return
+        with self.database.write_snapshot():
+            revalidate()
+            current = path.lstat()
+            # Any write since the check moves the change time.
+            if any(
+                getattr(current, field) != getattr(checked, field)
+                for field in (
+                    "st_dev",
+                    "st_ino",
+                    "st_size",
+                    "st_mtime_ns",
+                    "st_ctime_ns",
+                )
+            ):
+                raise ExternalImportConflict(
+                    "The imported book changed after it was checked"
+                )
+            with self._book_publication(manga_id, chapter):
+                yield
 
     def _hand_built_book_off_edition(
         self, manga_id: str, existing: dict[str, Any]
