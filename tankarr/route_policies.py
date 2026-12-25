@@ -190,6 +190,10 @@ ROUTE_POLICIES: dict[str, Policy] = {
     # /api/monitor
     "GET /api/monitor/status": ADMIN,
     "POST /api/monitor/run": ADMIN,
+    # /api/notifications
+    "GET /api/notifications": REQUESTER,
+    "PUT /api/notifications/{channel}": REQUESTER,
+    "POST /api/notifications/{channel}/test": REQUESTER,
     # /api/pending-releases
     "GET /api/pending-releases": ADMIN,
     "POST /api/pending-releases/{pending_id}/grab": ADMIN,
@@ -239,6 +243,8 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/requests/options": REQUESTER,
     "POST /api/requests": REQUESTER,
     "DELETE /api/requests/{request_id}": REQUESTER,
+    "GET /api/requests/rules": ADMIN,
+    "PUT /api/requests/rules/{user_id}": ADMIN,
     "GET /api/requests/queue": ADMIN,
     "POST /api/requests/queue/{external_id}/approve": ADMIN,
     "POST /api/requests/queue/{external_id}/decline": ADMIN,

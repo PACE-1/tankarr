@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { api } from "../api";
 import { Icon, Spinner, formatDate, useAppActions } from "../components";
 import { LoadError } from "../components/LoadError";
-import type { User, UserChange, UserList, UserRole } from "../types";
+import type { RequestRule, User, UserChange, UserList, UserRole } from "../types";
 import { t } from "../i18n";
 
 function RoleSelect({ value, disabled, onChange }: { value: UserRole; disabled?: boolean; onChange: (role: UserRole) => void }) {
@@ -40,7 +40,51 @@ function LimitSelect({ value, limits, disabled, onChange }: {
   );
 }
 
-function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean; limits: string[]; onChanged: () => Promise<void> }) {
+/** How much a requester may ask for, and whether somebody has to approve it. */
+function RuleForm({ rule, busy, onSave }: { rule: RequestRule; busy: boolean; onSave: (rule: RequestRule) => void }) {
+  const [quota, setQuota] = useState(rule.quota === null ? "" : String(rule.quota));
+  const [unit, setUnit] = useState(rule.quota_unit);
+  const [days, setDays] = useState(String(rule.quota_days));
+  const [trusted, setTrusted] = useState(rule.auto_approve);
+  return (
+    <form
+      className="user-rule"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave({ quota: quota === "" ? null : Number(quota), quota_unit: unit, quota_days: Number(days), auto_approve: trusted });
+      }}
+    >
+      <div className="user-fields">
+        <label>
+          {t("Request limit (empty: none)")}
+          <input className="input" type="number" min={0} max={100000} step={1} value={quota} onChange={(event) => setQuota(event.target.value)} />
+        </label>
+        <label>
+          {t("Counted in")}
+          <select className="input" value={unit} onChange={(event) => setUnit(event.target.value as RequestRule["quota_unit"])}>
+            <option value="titles">{t("Titles")}</option>
+            <option value="volumes">{t("Volumes")}</option>
+          </select>
+        </label>
+        <label>
+          {t("Within days")}
+          <input className="input" type="number" min={1} max={365} step={1} required value={days} onChange={(event) => setDays(event.target.value)} />
+        </label>
+      </div>
+      <div className="user-actions">
+        <label className="setting-toggle">
+          <input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} />
+          <span>{t("Approve requests automatically")}</span>
+        </label>
+        <button type="submit" className="btn" disabled={busy}>{t("Save request rules")}</button>
+      </div>
+    </form>
+  );
+}
+
+function UserCard({ user, rule, self, limits, onChanged }: {
+  user: User; rule?: RequestRule; self: boolean; limits: string[]; onChanged: () => Promise<void>;
+}) {
   const { notify } = useAppActions();
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
@@ -102,6 +146,7 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
               </form>
             ) : null}
           </div>
+          {rule ? <RuleForm rule={rule} busy={busy} onSave={(next) => void run(() => api.setRequestRule(user.id, next), t("User saved"))} /> : null}
           {user.role_managed ? <p className="muted small">{t("The groups of the identity provider set this role.")}</p> : null}
           <div className="user-actions">
             <button type="button" className="btn" disabled={busy} onClick={() => void change({ disabled: !user.disabled })}>
@@ -177,13 +222,16 @@ function AddUser({ limits, onAdded }: { limits: string[]; onAdded: () => Promise
 
 export default function UsersPage() {
   const [list, setList] = useState<UserList | null>(null);
+  const [rules, setRules] = useState<Record<string, RequestRule>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setList(await api.users());
+      const [users, requests] = await Promise.all([api.users(), api.requestRules()]);
+      setList(users);
+      setRules(requests.rules);
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -199,7 +247,7 @@ export default function UsersPage() {
       <div className="toolbar">
         <div className="page-heading">
           <h1 className="page-title">{t("Users")}</h1>
-          <span className="muted small">{t("A requester can search, read and keep bookmarks, and cannot change the library or the settings.")}</span>
+          <span className="muted small">{t("A requester can search, read, keep bookmarks and request titles, and cannot change the library or the settings.")}</span>
         </div>
       </div>
       {error ? <LoadError message={error} retryLabel={t("Retry users")} retry={() => void load()} loading={loading} hasData={list !== null} /> : null}
@@ -211,7 +259,7 @@ export default function UsersPage() {
       {list ? (
         <>
           {list.users.map((user) => (
-            <UserCard key={user.id} user={user} self={user.id === list.current_user_id} limits={list.content_limits} onChanged={load} />
+            <UserCard key={user.id} user={user} rule={rules[user.id]} self={user.id === list.current_user_id} limits={list.content_limits} onChanged={load} />
           ))}
           <AddUser limits={list.content_limits} onAdded={load} />
         </>

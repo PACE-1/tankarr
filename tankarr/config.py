@@ -86,6 +86,37 @@ def normalize_anilist_statuses(value: str) -> str:
 CATALOGUE_RATINGS = ("safe", "suggestive", "erotica", "pornographic")
 
 
+NOTIFICATION_EVENTS = (
+    "chapter_imported",
+    "download_failed",
+    "decision_needed",
+    "series_completed",
+    "volume_released",
+    "request_created",
+)
+SKIP_EVENTS_SETTINGS = tuple(
+    f"{channel}_skip_events"
+    for channel in ("ntfy", "webhook", "discord", "telegram", "apprise")
+)
+
+
+def normalize_notification_events(value: str) -> str:
+    chosen = {item.strip().casefold() for item in value.split(",")} - {""}
+    if unknown := chosen - set(NOTIFICATION_EVENTS):
+        raise ValueError(f"Unknown notification events: {', '.join(sorted(unknown))}")
+    return ",".join(event for event in NOTIFICATION_EVENTS if event in chosen)
+
+
+def normalize_personal_ntfy_url(value: str) -> str:
+    parts = urlparse(value.strip())
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError("personal_ntfy_url must be an http or https address")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        # Every requester is shown this address.
+        raise ValueError("personal_ntfy_url must not hold a login or a query")
+    return value.strip().rstrip("/")
+
+
 def normalize_catalogue_rating(value: str) -> str:
     rating = str(value or "").strip().casefold()
     if rating not in CATALOGUE_RATINGS:
@@ -363,6 +394,17 @@ class Settings(BaseSettings):
     # A series followed until its ending was marked completed.
     ntfy_on_series_completed: bool = True
     ntfy_on_volume_released: bool = True
+    # Off: with one account there is nobody who requests anything.
+    ntfy_on_request_created: bool = False
+    # Events one channel leaves out, separated by commas.
+    ntfy_skip_events: str = ""
+    webhook_skip_events: str = ""
+    discord_skip_events: str = ""
+    telegram_skip_events: str = ""
+    apprise_skip_events: str = ""
+    # Users may name an ntfy topic or a Discord webhook of their own.
+    personal_notifications: bool = False
+    personal_ntfy_url: str = "https://ntfy.sh"
     # More notification channels; the ntfy_on_* switches gate them all.
     webhook_url: str | None = None
     webhook_token: str | None = Field(default=None, repr=False)
@@ -519,6 +561,16 @@ class Settings(BaseSettings):
         from tankarr.monitoring import normalize_monitor_mode
 
         return normalize_monitor_mode(value)
+
+    @field_validator(*SKIP_EVENTS_SETTINGS)
+    @classmethod
+    def validate_skip_events(cls, value: str) -> str:
+        return normalize_notification_events(value)
+
+    @field_validator("personal_ntfy_url")
+    @classmethod
+    def validate_personal_ntfy_url(cls, value: str) -> str:
+        return normalize_personal_ntfy_url(value)
 
     @field_validator("discovery_max_rating")
     @classmethod

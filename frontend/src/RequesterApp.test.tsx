@@ -6,6 +6,7 @@ import AuthGate from "./AuthGate";
 const series = payloads.requesterLibrary[0];
 const replies: Record<string, unknown> = {
   "/api/auth/status": { ...payloads.authStatus, username: "reader", role: "requester" },
+  "/api/requests/options": { languages: ["en"], default_language: "en", discovery_enabled: false, quota: null },
   "/api/manga": payloads.requesterLibrary,
   [`/api/manga/${series.id}`]: series,
   [`/api/manga/${series.id}/reader-link`]: {

@@ -18,9 +18,12 @@ from urllib.parse import urlsplit
 
 from tankarr.auth import forget_generated_login, generated_login_active
 from tankarr.config import (
+    SKIP_EVENTS_SETTINGS,
     Settings,
     normalize_anilist_statuses,
     normalize_catalogue_rating,
+    normalize_notification_events,
+    normalize_personal_ntfy_url,
     normalize_setup_completed_at,
     validate_extension_store_url,
 )
@@ -200,6 +203,10 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "ntfy_on_decision_needed": SettingSpec("bool"),
     "ntfy_on_series_completed": SettingSpec("bool"),
     "ntfy_on_volume_released": SettingSpec("bool"),
+    "ntfy_on_request_created": SettingSpec("bool"),
+    **{name: SettingSpec("str", max_length=200) for name in SKIP_EVENTS_SETTINGS},
+    "personal_notifications": SettingSpec("bool"),
+    "personal_ntfy_url": SettingSpec("str", min_length=1, max_length=300),
     "webhook_url": SettingSpec("optional_str", max_length=500),
     "webhook_token": SettingSpec("optional_str", secret=True, max_length=500),
     "discord_webhook_url": SettingSpec("optional_str", secret=True, max_length=500),
@@ -246,6 +253,10 @@ def coerce_setting(name: str, raw: str) -> Any:
             from tankarr.monitoring import normalize_monitor_mode
 
             return normalize_monitor_mode(value)
+        if name in SKIP_EVENTS_SETTINGS:
+            return normalize_notification_events(value)
+        if name == "personal_ntfy_url":
+            return normalize_personal_ntfy_url(value)
         if name == "discovery_max_rating":
             return normalize_catalogue_rating(value)
         if name == "search_languages":

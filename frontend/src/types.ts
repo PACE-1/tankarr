@@ -583,6 +583,8 @@ export type MangaSummary = {
   external_id?: string;
   in_library?: boolean;
   library_manga_id?: string | null;
+  /** Only for a requester: the one state of this title for them. */
+  title_state?: RequestState | null;
   /** Library state of the matching series, present when in_library. */
   library?: {
     publication?: PublicationSummary | null;
@@ -1152,6 +1154,100 @@ export type DiscoverList = {
   unrated?: number;
 };
 
+export type RequestScope = "all" | "volumes" | "future";
+export type RequestState = "pending" | "approved" | "declined" | "partly_available" | "available" | "failed";
+
+/** What the interface of a requester needs to know about the installation. */
+export type RequestOptions = {
+  languages: string[];
+  default_language: string;
+  discovery_enabled: boolean;
+  /** The user's limit; null without one. */
+  quota: RequestQuota | null;
+};
+
+export type RequestQuota = { limit: number; unit: "titles" | "volumes"; days: number; left: number };
+
+/** What an administrator allows one requester. */
+export type RequestRule = {
+  /** Null is no limit. */
+  quota: number | null;
+  quota_unit: RequestQuota["unit"];
+  quota_days: number;
+  auto_approve: boolean;
+};
+
+export type PersonalEvent = "approved" | "declined" | "available";
+export type PersonalChannel = {
+  channel: "ntfy" | "discord";
+  configured: boolean;
+  /** The end of the stored address, which itself is never sent. */
+  hint: string | null;
+  events: PersonalEvent[];
+};
+export type PersonalNotifications = {
+  enabled: boolean;
+  ntfy_server: string | null;
+  channels: PersonalChannel[];
+};
+
+export type NewTitleRequest = {
+  title_id: string;
+  scope: RequestScope;
+  volumes: number[];
+  language: string;
+  note: string;
+};
+
+export type TitleRequest = Omit<NewTitleRequest, "note"> & {
+  id: number;
+  title: string;
+  cover_url: string | null;
+  authors: string[];
+  work_type: string | null;
+  year: number | null;
+  note: string;
+  state: RequestState;
+  /** Approved once, and the series has left the library since. */
+  removed: boolean;
+  /** Waits for an answer. */
+  open: boolean;
+  reason: string;
+  library_manga_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+};
+
+type RequestOfUser = TitleRequest & { username: string };
+
+/** The open requests for one title, and what serves them all. */
+export type RequestGroup = {
+  title_id: string;
+  external_id: string;
+  title: string;
+  cover_url: string | null;
+  authors: string[];
+  work_type: string | null;
+  year: number | null;
+  volume_count: number | null;
+  library_manga_id: string | null;
+  monitor_mode: MonitorMode;
+  volumes: number[];
+  requests: RequestOfUser[];
+};
+
+export type RequestQueue = { open: RequestGroup[]; answered: RequestOfUser[] };
+
+export type RequestApproval = {
+  request_ids: number[];
+  language?: string;
+  monitor_mode?: MonitorMode;
+  volumes?: number[];
+  series_unit?: SeriesUnitChoice;
+  quality_profile_id?: number | null;
+  library_root?: string | null;
+};
+
 export type TitleVolume = {
   language: string;
   /** "" for the standard edition. */
@@ -1229,6 +1325,8 @@ export type Health = {
   monitor: MonitorStatus;
   metadata: MetadataStatus;
   torrents: TorrentStatus;
+  /** used: there is somebody who can ask for titles, or a request. */
+  requests?: { used: boolean; open: number };
 };
 
 export type MonitorStatus = {

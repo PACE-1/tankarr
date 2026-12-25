@@ -9,7 +9,16 @@ import type {
 import { serverUrl } from "./serverUrl";
 import type {
   DiscoverList,
+  NewTitleRequest,
+  RequestApproval,
+  RequestOptions,
+  RequestQueue,
+  RequestRule,
+  PersonalChannel,
+  PersonalEvent,
+  PersonalNotifications,
   TitleDetails,
+  TitleRequest,
   PendingRelease,
   QualityProfile,
   QualityProfileInput,
@@ -368,6 +377,30 @@ export const api = {
     request<DiscoverList>(`/api/discover/${row}`, signal ? { signal } : undefined),
   discoverTitle: (id: string, signal?: AbortSignal) =>
     request<TitleDetails>(`/api/discover/titles/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
+  myRequests: () => request<{ requests: TitleRequest[] }>("/api/requests"),
+  requestOptions: () => request<RequestOptions>("/api/requests/options"),
+  createRequest: (wish: NewTitleRequest) =>
+    request<TitleRequest>("/api/requests", { method: "POST", body: JSON.stringify(wish) }),
+  withdrawRequest: (id: number) => request<void>(`/api/requests/${id}`, { method: "DELETE" }),
+  requestRules: () => request<{ rules: Record<string, RequestRule> }>("/api/requests/rules"),
+  setRequestRule: (userId: number, rule: RequestRule) =>
+    request<RequestRule>(`/api/requests/rules/${userId}`, { method: "PUT", body: JSON.stringify(rule) }),
+  personalNotifications: () => request<PersonalNotifications>("/api/notifications"),
+  setPersonalChannel: (channel: PersonalChannel["channel"], address: string | null, events: PersonalEvent[]) =>
+    request<PersonalNotifications>(`/api/notifications/${channel}`, { method: "PUT", body: JSON.stringify({ address, events }) }),
+  testPersonalChannel: (channel: PersonalChannel["channel"]) =>
+    request<{ ok: boolean }>(`/api/notifications/${channel}/test`, { method: "POST" }),
+  requestQueue: () => request<RequestQueue>("/api/requests/queue"),
+  approveRequests: (externalId: string, approval: RequestApproval) =>
+    request<{ library_manga_id: string }>(`/api/requests/queue/${encodeURIComponent(externalId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify(approval),
+    }),
+  declineRequests: (externalId: string, requestIds: number[], reason: string) =>
+    request<{ declined: number }>(`/api/requests/queue/${encodeURIComponent(externalId)}/decline`, {
+      method: "POST",
+      body: JSON.stringify({ request_ids: requestIds, reason }),
+    }),
   library: loadLibrary,
   manga: (id: string, fresh = false, signal?: AbortSignal) => {
     const path = `/api/manga/${encodeURIComponent(id)}?compact=true`;
