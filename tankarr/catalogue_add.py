@@ -1,0 +1,179 @@
+"""The one way a catalogue work joins the library.
+
+Add New, an approved request, an import list and the adoption of existing files
+all add a work here. The series, what was chosen for it, the requests it
+answers and the note that its first search is still due (``series_setup``) are
+written in one transaction. Whatever interrupts Tankarr afterwards, the work is
+there once, and the start-up picks up the searches that did not finish.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+from typing import TYPE_CHECKING, Any
+
+from tankarr.monitoring import BACKLOG_MONITOR_MODES
+
+if TYPE_CHECKING:
+    from tankarr.authors import AuthorRegistry
+    from tankarr.database import Database
+    from tankarr.requests import RequestStore
+    from tankarr.service import TankarrService
+
+logger = logging.getLogger(__name__)
+
+SERIES_SETUP_TABLE = """
+-- A series whose first source discovery and search did not finish yet.
+CREATE TABLE IF NOT EXISTS series_setup (
+    manga_id TEXT PRIMARY KEY REFERENCES manga(id) ON DELETE CASCADE,
+    -- The catalogue identity to pin first; null when the series has one.
+    catalogue_id TEXT,
+    monitor_new INTEGER NOT NULL,
+    search INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+#: Runs the discovery and the first search of one ``series_setup`` row.
+Setup = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+class CatalogueAdds:
+    def __init__(
+        self,
+        service: TankarrService,
+        requests: RequestStore,
+        authors: AuthorRegistry,
+        *,
+        refresh_authors: Callable[[list[str]], None],
+        set_up: Setup,
+        tasks: set[asyncio.Task],
+    ) -> None:
+        self.service = service
+        self.database: Database = service.database
+        self.requests = requests
+        self.authors = authors
+        self.refresh_authors = refresh_authors
+        self.set_up = set_up
+        #: Cancelled at shutdown, which leaves their rows for the next start.
+        self.tasks = tasks
+
+    async def add(
+        self,
+        record: dict[str, Any],
+        language: str,
+        monitor_mode: str,
+        *,
+        series_unit: str = "automatic",
+        search_now: bool = False,
+        library_root: str | None = None,
+        quality_profile_id: int | None = None,
+        volumes: Iterable[int] = (),
+        settle: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Add a work and start its set-up in the background.
+
+        ``volumes`` are followed one by one, whatever the monitor mode says.
+        ``settle`` answers requests inside the transaction and may raise to
+        undo it all; without one every open request for the work is answered.
+        """
+
+        catalogue_id = str(record["external_id"])
+        volumes = tuple(volumes)
+
+        def together(manga_id: str) -> None:
+            if quality_profile_id is not None:
+                self.database.update_manga(
+                    manga_id, {"quality_profile_id": quality_profile_id}
+                )
+            self.follow(manga_id, volumes)
+            self.note_setup(
+                manga_id,
+                catalogue_id=catalogue_id,
+                monitor_new=monitor_mode in BACKLOG_MONITOR_MODES,
+                search=search_now
+                and (bool(volumes) or monitor_mode in BACKLOG_MONITOR_MODES),
+            )
+            if settle is None:
+                self.requests.settle(manga_id, catalogue_id)
+            else:
+                settle(manga_id)
+
+        manga = await self.service.add_catalogue_series(
+            record,
+            language,
+            monitor_mode,
+            series_unit=series_unit,
+            library_root=library_root,
+            together=together,
+        )
+        manga_id = str(manga["id"])
+        self.refresh_authors(self.authors.register_catalogue_series(manga_id, record))
+        self.start([manga_id])
+        return manga
+
+    def follow(self, manga_id: str, volumes: Iterable[int]) -> None:
+        for volume in volumes:
+            self.database.set_volume_monitor_override(manga_id, volume, "monitored")
+
+    def note_setup(
+        self,
+        manga_id: str,
+        *,
+        catalogue_id: str | None = None,
+        monitor_new: bool,
+        search: bool,
+    ) -> None:
+        from tankarr.database import utc_now
+
+        with self.database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO series_setup
+                    (manga_id, catalogue_id, monitor_new, search, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(manga_id) DO UPDATE SET
+                    catalogue_id=COALESCE(excluded.catalogue_id, catalogue_id),
+                    monitor_new=MAX(excluded.monitor_new, monitor_new),
+                    search=MAX(excluded.search, search),
+                    created_at=excluded.created_at
+                """,
+                (manga_id, catalogue_id, int(monitor_new), int(search), utc_now()),
+            )
+
+    def start(self, manga_ids: list[str] | None = None) -> None:
+        """Set up these series in the background, one after another; without
+        ids, every series an earlier run of Tankarr left unfinished."""
+
+        if self.service.settings.restored_safe_mode:
+            return
+        task = asyncio.create_task(self._run(manga_ids), name="tankarr-series-setup")
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _run(self, manga_ids: list[str] | None) -> None:
+        if manga_ids is None:
+            with self.database.connect() as connection:
+                rows = connection.execute(
+                    "SELECT manga_id FROM series_setup ORDER BY created_at"
+                ).fetchall()
+            manga_ids = [str(row["manga_id"]) for row in rows]
+        for manga_id in manga_ids:
+            with self.database.connect() as connection:
+                row = connection.execute(
+                    "SELECT * FROM series_setup WHERE manga_id=?", (manga_id,)
+                ).fetchone()
+            if row is None:
+                continue
+            try:
+                await self.set_up(dict(row))
+            except Exception:  # noqa: BLE001 - the periodic passes repeat it
+                logger.warning("Setting up series %s failed", manga_id, exc_info=True)
+            with self.database.connect() as connection:
+                # A request approved meanwhile renewed the row and runs again.
+                connection.execute(
+                    "DELETE FROM series_setup WHERE manga_id=? AND created_at=?",
+                    (manga_id, row["created_at"]),
+                )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from tankarr.app import create_app
 from tankarr.auth import CALENDAR_FEED_PATH, RELEASE_PUSH_PATH
 from tankarr.config import Settings
 from tankarr.content_limit import rating_allowed
+from tankarr.library_move import LibraryMoves
 from tankarr.reader_page_cache import ReaderPageCache
 from tankarr.route_policies import ROUTE_POLICIES
 
@@ -92,7 +94,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 24
+    assert len(allowed) == 28
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():
@@ -185,6 +187,70 @@ def test_a_requester_reads_the_library_without_paths_or_operational_data(library
     for path, earlier in (("/api/manga", admin), ("/api/manga/series-1", page)):
         etag = {"If-None-Match": earlier.headers["etag"]}
         assert client.get(path, headers=etag).status_code == 200
+
+
+def test_a_requester_keeps_reading_while_the_series_moves(library, monkeypatch):
+    service = library.state.service
+    comics = service.settings.data_dir.parent / "comics-disk"
+    comics.mkdir()
+    root_id = service.roots.add(str(comics), label="Comics disk")["id"]
+    moves = LibraryMoves(service)
+    as_user(library)
+    client = TestClient(library)
+    seen = []
+
+    def read() -> None:
+        for path in (
+            "/api/manga?fresh=true",
+            "/api/manga/series-1",
+            "/api/manga/series-1/reader-link",
+            "/api/reader/books/book-1",
+            "/api/reader/books/book-1/pages/0",
+            "/api/reader/books/book-1/pages/1",
+            "/api/reader/bookmarks",
+        ):
+            answer = client.get(path)
+            assert answer.status_code == 200, (path, answer.text)
+            if "image" not in answer.headers["content-type"]:
+                for private in (root_id, "comics-disk", "Comics disk", "library_root"):
+                    assert private not in answer.text, path
+            seen.append(answer.content)
+        page = {"release_id": "book-1", "page_index": len(seen) % 2}
+        saved = client.put("/api/reader/series/series-1/bookmark", json=page)
+        assert saved.status_code == 200, saved.text
+
+    # Before and after the copy, the new names, the new records, the clean-up.
+    for name in ("_copy_files", "_publish", "_commit", "_clean"):
+        step = getattr(moves, name)
+
+        def watched(*arguments, _step=step, **options):
+            read()
+            result = _step(*arguments, **options)
+            read()
+            return result
+
+        monkeypatch.setattr(moves, name, watched)
+    book = Path(library.state.database.get_chapter("book-1")["library_path"])
+    moves.request("series-1", root_id)
+    asyncio.run(moves.run_pending())
+    assert moves.listing() == []
+    assert not book.exists()
+    moved = library.state.database.get_chapter("book-1")["library_path"]
+    assert Path(moved).is_relative_to(comics)
+    assert len(seen) == 8 * 7
+    # The same page all the way through.
+    assert len(set(seen[4::7])) == 1
+
+    for method, path in (
+        ("GET", "/api/jobs"),
+        ("GET", "/api/library/moves"),
+        ("DELETE", "/api/library/moves/1"),
+        ("GET", "/api/library/roots"),
+        ("POST", "/api/manga/series-1/move"),
+        ("GET", "/api/system/status"),
+        ("GET", "/api/history"),
+    ):
+        assert client.request(method, path, json={}).status_code == 403
 
 
 def rate(app, manga_id: str, source: str, rating: str | None) -> None:
@@ -311,13 +377,17 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
     as_user(library)
     for path in paths:
         assert client.get(f"/api/discover/{path}").json() == {
-            "results": list(titles.values()),
+            "results": [
+                {**title, "title_state": "available" if title["in_library"] else None}
+                for title in titles.values()
+            ],
             "unavailable": [],
         }
     as_user(library, content_limit="safe")
     for path in paths:
         assert client.get(f"/api/discover/{path}").json()["results"] == [
             {**titles["mb:1"], "in_library": False, "library_manga_id": None}
+            | {"title_state": None}
         ]
     page = client.get("/api/discover/titles/mb:1").json()
     assert page["library_manga_id"] is None

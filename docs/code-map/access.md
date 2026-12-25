@@ -74,7 +74,7 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | The release push key and the calendar key each open one route. | `test_the_installation_keys_open_exactly_one_route` |
 | No paths or operational data for a requester. | `test_a_requester_reads_the_library_without_paths_or_operational_data` |
 | A changed or deleted user is signed out at once. | `tests/test_users.py` |
-| The first administrator keeps bookmarks after an upgrade from schema 16 and 24, and after a restore. | `tests/test_users.py` |
+| The first administrator keeps bookmarks after an upgrade from schema 16 and 25, and after a restore. | `tests/test_users.py` |
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |
 | A key opens the routes of its scope only, and nothing its user may not do now. | `tests/test_api_keys.py` |
 | No key in the database, a list or the log. | `test_a_key_is_shown_once_and_stored_as_a_digest` |

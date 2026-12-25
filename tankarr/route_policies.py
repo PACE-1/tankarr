@@ -112,6 +112,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "DELETE /api/library/roots/{root_id}": ADMIN,
     "GET /api/library/moves": ADMIN,
     "DELETE /api/library/moves/{move_id}": ADMIN,
+    "POST /api/manga/{manga_id}/move": ADMIN,
     # /api/manga
     "GET /api/manga": READING,
     "GET /api/manga/{manga_id}/preview": ADMIN,
@@ -140,7 +141,6 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "DELETE /api/manga/{manga_id}/duplicates/files": ADMIN,
     "PATCH /api/manga/{manga_id}": ADMIN,
     "POST /api/manga/{manga_id}/rename": ADMIN,
-    "POST /api/manga/{manga_id}/move": ADMIN,
     "POST /api/manga/{manga_id}/search": ADMIN,
     "DELETE /api/manga/{manga_id}/release-sources/{provider}/{provider_manga_id:path}": ADMIN,
     "POST /api/manga/{manga_id}/release-sources": ADMIN,
@@ -232,6 +232,14 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/release-blocklist": ADMIN,
     "DELETE /api/release-blocklist": ADMIN,
     "DELETE /api/release-blocklist/{info_hash}": ADMIN,
+    # /api/requests
+    "GET /api/requests": REQUESTER,
+    "GET /api/requests/options": REQUESTER,
+    "POST /api/requests": REQUESTER,
+    "DELETE /api/requests/{request_id}": REQUESTER,
+    "GET /api/requests/queue": ADMIN,
+    "POST /api/requests/queue/{external_id}/approve": ADMIN,
+    "POST /api/requests/queue/{external_id}/decline": ADMIN,
     # /api/reviews
     "GET /api/reviews": ADMIN,
     "POST /api/reviews/{review_id}/accept": ADMIN,
