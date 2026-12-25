@@ -3248,6 +3248,34 @@ def test_komga_reading_positions_leave_single_kind_series_alone(books):
     assert MetadataService._komga_reading_positions(books) == {}
 
 
+def test_komga_reading_positions_take_a_missing_volume_from_the_chapter_map():
+    books = [
+        _book("v20", "20", None),
+        _book("c008", None, "8"),
+        _book("v01", "1", None),
+        _book("c187", None, "187"),
+        _book("c016", None, "16"),
+        _book("v03", "3", None),
+        _book("c231", None, "231"),
+    ]
+    chapter_map = {"2": {"8", "16"}, "21": {"187"}}
+
+    positions = MetadataService._komga_reading_positions(books, chapter_map)
+
+    ordered = sorted(positions, key=positions.__getitem__)
+    assert ordered == ["v01", "c008", "c016", "v03", "v20", "c187", "c231"]
+
+
+def test_komga_reading_positions_ignore_a_chapter_the_map_puts_in_two_volumes():
+    books = [_book("c009", None, "9"), _book("v03", "3", None)]
+
+    positions = MetadataService._komga_reading_positions(
+        books, {"1": {"9"}, "2": {"9"}}
+    )
+
+    assert sorted(positions, key=positions.__getitem__) == ["v03", "c009"]
+
+
 def test_komga_book_payload_uses_reading_position_for_number_sort():
     chapter = _book("c231", None, "231")
 
