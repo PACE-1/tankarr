@@ -125,7 +125,7 @@ def test_numbering_migration_preserves_owned_content_correspondence():
     assert result["numbering_method"] == "content_sequence_alignment"
 
 
-def test_calendar_and_official_alignment_endpoints_are_removed(tmp_path):
+def test_predicted_calendar_and_official_alignment_are_removed(tmp_path):
     app = create_app(
         Settings(
             _env_file=None,
@@ -139,9 +139,9 @@ def test_calendar_and_official_alignment_endpoints_are_removed(tmp_path):
     )
     try:
         paths = {route.path for route in app.routes}
-        assert not any(
-            "calendar" in path or "official-alignment" in path for path in paths
-        )
+        assert not any("official-alignment" in path for path in paths)
+        # /api/calendar lists publisher dates (test_release_calendar.py); the
+        # calendar that predicted dates and capped the sources stays removed.
         assert not hasattr(app.state, "render_calendar")
     finally:
         app.state.api_executor.shutdown(wait=True, cancel_futures=True)

@@ -331,9 +331,9 @@ from its configured sources. When the publisher's page lists newer chapters in
 the series' language than any source or file has, those chapters are missing too:
 with **all** or **future** monitoring they appear in Wanted and the indexers are
 asked for them. A decimal number counts unless the whole chapter is numbered too. The original edition's newest
-chapter never counts for this. There is no official-edition ceiling, publisher
-release calendar or automatic removal of files beyond a publisher's latest
-chapter. Numbered titles and content evidence still reconcile different source
+chapter never counts for this. There is no official-edition ceiling and no
+automatic removal of files beyond a publisher's latest chapter; the calendar of
+volume dates never limits which chapters are followed. Numbered titles and content evidence still reconcile different source
 indexes; extras, duplicate content, unavailable listings and blocked sources
 remain subject to the usual checks.
 
