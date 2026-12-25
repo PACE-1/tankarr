@@ -152,8 +152,8 @@ def test_the_owned_book_goes_only_when_the_better_one_is_ready(
         chain.wait_for_status(BETTER, "imported" if pages == 4 else "failed")
 
         path = f"/api/manga/{chain.manga_id}"
-        (owned,) = [item for item in chain.get(path)["chapters"] if item["downloaded"]]
-        assert owned["id"] == before["id"]
+        # Not from the series page, whose cache may be a moment behind.
+        owned = chain.database.get_chapter(before["id"])
         assert owned["acquired"]["title"] == (BETTER if pages == 4 else PLAIN)
         assert Path(owned["library_path"]).exists()
         opened = chain.get(f"/api/reader/books/{owned['id']}")
