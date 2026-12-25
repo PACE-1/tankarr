@@ -259,6 +259,11 @@ class Settings(BaseSettings):
     # usenet book for instance, gets its turn instead of the slot waiting on
     # a dead swarm forever.
     torrent_metadata_timeout_minutes: int = Field(default=30, ge=5, le=1440)
+    # Give up a torrent that has made no progress for this long. 0 waits
+    # forever, as qBittorrent does.
+    torrent_stalled_timeout_minutes: int = Field(default=0, ge=0, le=43200)
+    # Search for another release as soon as one fails, not at the next pass.
+    failed_download_retry_enabled: bool = False
     request_timeout_seconds: float = 30.0
     download_concurrency: int = Field(default=12, ge=1, le=12)
     # Drain active chapters, retaining pending jobs across restarts. Local
