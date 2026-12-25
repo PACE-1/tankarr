@@ -24,10 +24,13 @@ from fastapi.testclient import TestClient
 from httpx import Request, Response
 from PIL import Image, ImageDraw
 
+from tankarr import failed_retry
 from tankarr.app import create_app
 from tankarr.config import Settings
 from tankarr.database import Database
 from tankarr.maintenance import MaintenanceWorker
+from tankarr.slot_history import release_failures
+from tankarr.torrents import REMOVED_EXTERNALLY
 
 CATALOGUE = "https://mb.test"
 PROWLARR = "http://prowlarr.test:9696"
@@ -539,3 +542,47 @@ def test_a_chapter_still_downloading_is_not_grabbed_from_another_group(tmp_path:
         chain.network.queries.clear()
         chain.wait("a later read", lambda: chain.network.queries.count("") > 1)
         assert chain.network.grabs == [first]
+
+
+def test_failed_releases_are_replaced_at_once_but_not_without_end(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(failed_retry, "CHECK_SECONDS", 0.1)
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    chain.settings = {"failed_download_retry_enabled": True}
+    bad = [f"{TITLE} v01 (2021) (Digital) (Bad {n})" for n in range(4)]
+    for seeders, name in enumerate(bad):
+        chain.network.release(name, seeders=50 - seeders, content=not_a_book)
+    broken, good = (f"{TITLE} v02 (2021) (Digital) ({n})" for n in ("Broken", "Good"))
+    chain.network.release(broken, seeders=50, content=not_a_book)
+    chain.network.release(good, seeders=5)
+    with chain.running():
+        chain.add()
+        # Nobody lets time pass here: no later Wanted search takes part.
+        chain.wait_for_status(good, "imported")
+        chain.wait_for_status(bad[2], "failed")
+        chain.wait_until_wanted(("1", None))
+        time.sleep(1)
+        assert bad[3] not in chain.network.grabs
+        assert sorted(chain.network.grabs) == sorted([*bad[:3], broken, good])
+
+
+def test_a_failure_of_this_host_starts_no_search(tmp_path: Path):
+    chain = Chain(tmp_path, catalogue_work(final_volume=1))
+    chain.network.release(f"{TITLE} v01 (2021) (Digital)", seeders=5)
+    chain.network.finish_downloads = False
+    with chain.running():
+        chain.add()
+        job = chain.wait("a grab", lambda: list(chain.downloads().values()))[0]
+        update = chain.database.update_torrent_download
+        update(job["id"], status="failed", message="disk", failure_scope="local")
+        assert release_failures(chain.database) == []
+        update(job["id"], status="queued")
+        update(job["id"], status="failed", message=REMOVED_EXTERNALLY)
+        assert release_failures(chain.database) == []
+        update(job["id"], status="queued")
+        update(job["id"], status="failed", message="No peers")
+        (failure,) = release_failures(chain.database, volume="1")
+        assert failure["release_title"] == job["title"]
+        assert release_failures(chain.database, volume="2") == []
+        assert release_failures(chain.database, after=failure["id"]) == []

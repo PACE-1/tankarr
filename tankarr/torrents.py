@@ -386,32 +386,57 @@ class TorrentManager:
         )
         return datetime.now(UTC) - started >= timedelta(minutes=minutes)
 
+    def _stalled_out(self, job: dict[str, Any], current: dict[str, Any]) -> bool:
+        """Whether a started torrent has gone without progress for too long."""
+
+        minutes = int(getattr(self.settings, "torrent_stalled_timeout_minutes", 0) or 0)
+        stalled = str(current.get("state") or "").casefold() == "stalleddl"
+        if not stalled or float(current.get("progress") or 0) > float(
+            job.get("progress") or 0
+        ):
+            if job.get("stalled_since"):
+                self.database.update_torrent_download(job["id"], stalled_since="")
+            return False
+        if not job.get("stalled_since"):
+            self.database.update_torrent_download(
+                job["id"], stalled_since=datetime.now(UTC).isoformat()
+            )
+            return False
+        started = datetime.fromisoformat(str(job["stalled_since"]))
+        return minutes > 0 and datetime.now(UTC) - started >= timedelta(minutes=minutes)
+
     async def _abandon_metadata_stall(self, job: dict[str, Any]) -> dict[str, Any]:
-        """Give up on a magnet no peer will describe, so the slot moves on.
-
-        The failed job keeps the hash: the hunt skips a release that already
-        has a job, so the next cycle picks another candidate instead of
-        re-adding the same dead swarm.
-        """
-
         minutes = int(
             getattr(self.settings, "torrent_metadata_timeout_minutes", 30) or 30
         )
+        return await self._abandon(
+            job,
+            f"No peer delivered the torrent metadata in {minutes} minutes",
+            "metadata_timeout",
+        )
+
+    async def _abandon(
+        self, job: dict[str, Any], reason: str, qbit_state: str
+    ) -> dict[str, Any]:
+        """Give up on a torrent that will not finish, so the slot moves on.
+
+        The failed job keeps the hash: the hunt skips a release that already
+        has a job, so the next search picks another candidate instead of
+        re-adding the same dead swarm. Only the unfinished download is
+        deleted; nothing of it was ever in the library.
+        """
+
         try:
             await self.qbittorrent.delete_torrent(job["info_hash"], delete_files=True)
         except Exception as exc:  # noqa: BLE001 - the job fails either way
-            logger.warning(
-                "Metadata-stalled torrent %s not removed: %s", job["info_hash"], exc
-            )
-        self.database.block_failed_release(
-            job, f"No peer delivered the torrent metadata in {minutes} minutes"
-        )
+            logger.warning("Stalled torrent %s not removed: %s", job["info_hash"], exc)
+        self.database.block_failed_release(job, reason)
         return self.database.update_torrent_download(
             job["id"],
             status="failed",
-            qbit_state="metadata_timeout",
+            qbit_state=qbit_state,
             message=(
-                f"No peer delivered the torrent metadata in {minutes} minutes; "
+                f"{reason}; "
                 "the release was abandoned and the next candidate will be tried"
             ),
         )
@@ -1175,6 +1200,17 @@ class TorrentManager:
                         job, current
                     ):
                         await self._abandon_metadata_stall(job)
+                        continue
+                    if updated["status"] in {
+                        "queued",
+                        "downloading",
+                    } and self._stalled_out(job, current):
+                        await self._abandon(
+                            job,
+                            "No progress for "
+                            f"{self.settings.torrent_stalled_timeout_minutes} minutes",
+                            "stalled_timeout",
+                        )
                         continue
                     if (
                         updated["status"] == "completed"
