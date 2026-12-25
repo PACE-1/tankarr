@@ -168,6 +168,8 @@ class NotificationOutbox:
         chosen = json.dumps(
             [event for event in PERSONAL_EVENTS if event in set(events)]
         )
+        if address is not None and (address := address.strip()):
+            address = self.personal[name].address(address)
         with self.database.connect() as connection:
             if address is None:
                 connection.execute(
@@ -175,7 +177,6 @@ class NotificationOutbox:
                     (chosen, user_id, name),
                 )
                 return
-            address = address.strip()
             # What still waited was meant for the old address.
             connection.execute(
                 "DELETE FROM notification_outbox WHERE user_id=? AND channel=?",
@@ -191,7 +192,7 @@ class NotificationOutbox:
                 "INSERT INTO user_notification (user_id, channel, address, events) "
                 "VALUES (?, ?, ?, ?) ON CONFLICT(user_id, channel) DO UPDATE SET "
                 "address=excluded.address, events=excluded.events",
-                (user_id, name, self.personal[name].address(address), chosen),
+                (user_id, name, address, chosen),
             )
 
     def tell(self, user_id: int, notification: Notification) -> None:
