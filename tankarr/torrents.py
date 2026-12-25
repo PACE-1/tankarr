@@ -779,28 +779,7 @@ class TorrentManager:
             ):
                 by_hash[info_hash] = release
         releases = list(by_hash.values())
-        now = asyncio.get_running_loop().time()
-        existing = self.database.torrent_search_history(manga_id, by_hash)
-        blocked = self.database.failed_release_blocks(
-            release
-            for release in releases
-            if str(release["info_hash"]).casefold() not in existing
-        )
-        for release in releases:
-            block = blocked.get(str(release["info_hash"]).casefold())
-            # Automatic grabs skip a blocklisted release; interactive search
-            # still lists it, and grabbing it by hand is the operator's call.
-            release["blocklisted"] = (
-                {"reason": block["reason"], "created_at": block["created_at"]}
-                if block
-                else None
-            )
-            self._release_cache[(manga_id, release["provider"], release["id"])] = (
-                now,
-                dict(release),
-            )
-            release["download"] = existing.get(str(release["info_hash"]).casefold())
-        self._expire_release_cache(now)
+        self.prepare(manga_id, releases)
         releases.sort(
             key=lambda item: (
                 int(item["match_score"]),
@@ -838,6 +817,37 @@ class TorrentManager:
         if memo is not None and not errors:
             memo.remember(memo_key, answer)
         return answer
+
+    def prepare(
+        self, manga_id: str, releases: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Make found releases grabbable, and attach what became of them before."""
+
+        now = asyncio.get_running_loop().time()
+        existing = self.database.torrent_search_history(
+            manga_id, [str(release["info_hash"]) for release in releases]
+        )
+        blocked = self.database.failed_release_blocks(
+            release
+            for release in releases
+            if str(release["info_hash"]).casefold() not in existing
+        )
+        for release in releases:
+            block = blocked.get(str(release["info_hash"]).casefold())
+            # Automatic grabs skip a blocklisted release; interactive search
+            # still lists it, and grabbing it by hand is the operator's call.
+            release["blocklisted"] = (
+                {"reason": block["reason"], "created_at": block["created_at"]}
+                if block
+                else None
+            )
+            self._release_cache[(manga_id, release["provider"], release["id"])] = (
+                now,
+                dict(release),
+            )
+            release["download"] = existing.get(str(release["info_hash"]).casefold())
+        self._expire_release_cache(now)
+        return releases
 
     async def discover(
         self, query: str, language: str, *, limit: int = 50

@@ -40,6 +40,7 @@ from typing import Any
 
 from tankarr.release_decision import Wanted, best_release
 from tankarr.release_decision import decimal_number as _decimal
+from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, build_slot_search_queries
 from tankarr.volume_hunt import series_queries
 
 logger = logging.getLogger(__name__)
@@ -255,12 +256,26 @@ def chapter_queries(
     return queries[:MAX_CHAPTER_QUERIES]
 
 
+def issue_queries(title: str, issue: str) -> list[str]:
+    """Indexer queries for one comic issue, most specific first.
+
+    Comic releases are named "Series 012 (2016)": no word says "chapter", and
+    the year is that of the issue. Annuals are a series of their own, as the
+    catalogues list them: "Series Annual", issue 1.
+    """
+
+    primary, fallbacks = build_slot_search_queries(title, chapter=issue, is_comic=True)
+    base = TRAILING_YEAR_PATTERN.sub("", " ".join(str(title or "").split()))
+    return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_CHAPTER_QUERIES]
+
+
 def recently_answered(
     attempts: list[dict[str, Any]],
     channel: str,
     *,
     now: datetime | None = None,
     days: int = RETRY_AFTER_DAYS,
+    asked_since: datetime | None = None,
 ) -> bool:
     """Whether ``channel`` gave this slot a real answer within the window.
 
@@ -276,6 +291,8 @@ def recently_answered(
         if str(item.get("outcome")) not in {NOT_OFFERED, AMBIGUOUS}:
             continue
         stamp = _timestamp(item.get("attempted_at"))
+        if stamp is not None and asked_since is not None and stamp < asked_since:
+            continue
         if stamp is not None and moment - stamp < timedelta(days=days):
             return True
     return False
@@ -297,6 +314,8 @@ def pick_chapter_release(
     title: str,
     chapter: str,
     publisher: str | list[str] | None = None,
+    comic: bool = False,
+    year: int | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """The one indexer result that is unmistakably this chapter of this work.
 
@@ -314,6 +333,8 @@ def pick_chapter_release(
         publishers=(publisher,)
         if isinstance(publisher, str)
         else tuple(publisher or ()),
+        comic=comic,
+        year=year,
     )
     chosen, decisions = best_release(results, wanted)
     if chosen is not None:
@@ -489,6 +510,7 @@ __all__ = [
     "UNSEARCHED",
     "chapter_queries",
     "containing_volumes",
+    "issue_queries",
     "pick_chapter_release",
     "slot_key_for",
     "slot_verdict",

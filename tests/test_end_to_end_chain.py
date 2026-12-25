@@ -198,6 +198,8 @@ class Chain:
                 "0123456789abcdef0123456789abcdef\n", encoding="utf-8"
             )
         self.network = FakeNetwork(root / "downloads", work)
+        #: Settings of this installation that differ from the ones below.
+        self.settings: dict[str, Any] = {}
         self.client: TestClient
         self.database: Database
         self.manga_id = ""
@@ -226,6 +228,8 @@ class Chain:
         # Below the limits an operator can set, so the real loops run at once.
         settings.wanted_search_interval_seconds = 1
         settings.torrent_poll_interval_seconds = 0.2
+        for name, value in self.settings.items():
+            setattr(settings, name, value)
         app = create_app(settings)
         self.database = app.state.database
         with respx.mock(assert_all_called=False) as router:
@@ -395,6 +399,22 @@ def catalogue_work(**changes: Any) -> dict[str, Any]:
             (None, "1"),
             id="comic-issue",
         ),
+        pytest.param(
+            {"status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} 02 (of 05) (2021) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-limited-series-issue",
+        ),
+        pytest.param(
+            {"title": f"{TITLE} Annual", "status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} Annual 002 (2022) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-annual",
+        ),
     ],
 )
 def test_a_new_release_travels_from_the_indexer_to_the_reader(
@@ -432,6 +452,17 @@ def test_a_failed_grab_is_followed_by_the_next_candidate(tmp_path: Path):
         chain.wait_until_wanted()
         assert chain.network.grabs == [favourite, runner_up]
         assert chain.downloads()[favourite]["status"] == "failed"
+        history = chain.get(f"/api/manga/{chain.manga_id}/slot-history?volume=1")
+        told = [(item["event"], item["release_title"]) for item in history["events"]]
+        assert told[0][0] == "imported"
+        assert [
+            item for item in reversed(told) if item[0] in ("grabbed", "failed")
+        ] == [
+            ("grabbed", favourite),
+            ("failed", favourite),
+            ("grabbed", runner_up),
+        ]
+        assert ("found", runner_up) in told
 
 
 def test_a_restart_during_a_download_loses_and_repeats_nothing(tmp_path: Path):
@@ -476,3 +507,51 @@ def test_interactive_search_says_why_each_release_was_rejected(tmp_path: Path):
 
     assert reasons(slot)[dead] == ["no seeders"]
     assert reasons(series)[dead] == reasons(series)[other] == ["no seeders"]
+
+
+def test_the_feed_brings_a_wanted_volume_without_a_search_for_it(tmp_path: Path):
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    chain.settings = {
+        "wanted_search_enabled": False,
+        "feed_sync_enabled": True,
+        "feed_sync_interval_seconds": 1,
+    }
+    release = f"{TITLE} v02 (2021) (Digital)"
+    chain.network.release("Another Work v02 (2021) (Digital)", seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait_until_wanted(("1", None), ("2", None))
+        chain.wait("a read of the feed", lambda: chain.network.queries)
+        chain.network.release(release, seeders=5)
+        chain.wait_for_status(release, "imported")
+        chain.wait_until_wanted(("1", None))
+        assert chain.network.grabs == [release]
+        # One question for the whole library, never one about this series.
+        assert set(chain.network.queries) == {""}
+        task = next(
+            item
+            for item in chain.get("/api/system/tasks")["tasks"]
+            if item["id"] == "feed_sync"
+        )
+        assert task["enabled"] and task["last_error"] is None
+
+
+def test_a_chapter_still_downloading_is_not_grabbed_from_another_group(tmp_path: Path):
+    chain = Chain(tmp_path, catalogue_work(status="releasing"))
+    chain.settings = {"feed_sync_enabled": True, "feed_sync_interval_seconds": 1}
+    chain.network.finish_downloads = False
+    first, second = (f"{TITLE} c002 (2021) (Digital) ({name})" for name in "AB")
+    with chain.running():
+        chain.add(chapters=2)
+        chain.wait_until_wanted((None, "1"), (None, "2"))
+        chain.network.release(first, seeders=5)
+        chain.wait("the first copy", lambda: chain.network.grabs)
+        chain.network.release(second, seeders=50)
+        # Both the feed and the Wanted search look again while it downloads.
+        for channel in ("", f"{TITLE} chapter 1"):
+            chain.network.queries.clear()
+            chain.let_a_week_pass()
+            chain.wait(channel, lambda want=channel: want in chain.network.queries)
+        chain.network.queries.clear()
+        chain.wait("a later read", lambda: chain.network.queries.count("") > 1)
+        assert chain.network.grabs == [first]

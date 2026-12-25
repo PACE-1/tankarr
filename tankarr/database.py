@@ -50,6 +50,7 @@ from tankarr.release_slots import VolumeGate
 from tankarr.series_category import known_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import is_volume_release, select_releases
+from tankarr.slot_history import SLOT_EVENT_TABLE, install_slot_history
 from tankarr.source_circuit import circuit_delay_seconds
 from tankarr.source_numbering import numbered_prologue
 from tankarr.source_ranking import (
@@ -341,6 +342,15 @@ CREATE TABLE IF NOT EXISTS source_circuit (
     next_retry_at REAL NOT NULL DEFAULT 0,
     failure_code TEXT NOT NULL DEFAULT ''
 );
+
+-- What the indexers' feed listed, by a hash of each item's own id. A page
+-- without one known row means that releases were missed in between.
+CREATE TABLE IF NOT EXISTS seen_release (
+    indexer_id INTEGER NOT NULL,
+    release_key TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (indexer_id, release_key)
+) WITHOUT ROWID;
 
 -- Suwayomi numeric ids Tankarr looked at recently. Search stubs often keep
 -- last_fetched_at at 0, so the age window cannot see them in Suwayomi's
@@ -1168,7 +1178,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1351,6 +1361,7 @@ class Database:
                     ).create()
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            connection.executescript(SLOT_EVENT_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "
@@ -1833,6 +1844,7 @@ class Database:
                      WHERE id=NEW.id;
                    END"""
             )
+            install_slot_history(connection, own=("local", ADOPTED_PROVIDER))
             install_revision_triggers(connection)
             install_status_revision_triggers(connection)
             if previous_version < SCHEMA_VERSION:
@@ -9248,6 +9260,74 @@ class Database:
                 range(first, last + 1)
             )
         return result
+
+    def pending_chapters(self, manga_id: str) -> set[str]:
+        """Chapters an indexer download is bringing in right now."""
+
+        from tankarr.chapter_mapping import canonical_number
+
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT chapter_hint FROM torrent_download WHERE manga_id=? "
+                "AND status IN ('adding','queued','downloading','checking','completed','importing') "
+                "AND chapter_hint IS NOT NULL AND chapter_hint <> ''",
+                (manga_id,),
+            ).fetchall()
+        return {
+            number
+            for row in rows
+            if (number := canonical_number(row["chapter_hint"])) is not None
+        }
+
+    def feed_indexers(self) -> set[int]:
+        """The indexers whose feed was read before."""
+
+        with self.connect() as connection:
+            return {
+                int(row["indexer_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT indexer_id FROM seen_release"
+                )
+            }
+
+    def known_feed_keys(self, keys: dict[int, list[str]]) -> set[tuple[int, str]]:
+        """Which of these feed items an earlier read has seen."""
+
+        known: set[tuple[int, str]] = set()
+        with self.connect() as connection:
+            for indexer_id, values in keys.items():
+                for start in range(0, len(values), 500):
+                    chunk = values[start : start + 500]
+                    known.update(
+                        (indexer_id, str(row["release_key"]))
+                        for row in connection.execute(
+                            "SELECT release_key FROM seen_release WHERE indexer_id=? "
+                            f"AND release_key IN ({','.join('?' * len(chunk))})",
+                            (indexer_id, *chunk),
+                        )
+                    )
+        return known
+
+    def record_feed_releases(self, keys: dict[int, list[str]]) -> None:
+        """Remember a read of the feed, and forget what was last listed long ago."""
+
+        now = datetime.now(UTC)
+        with self.connect() as connection:
+            for indexer_id, values in keys.items():
+                if not values:
+                    continue
+                connection.executemany(
+                    "INSERT INTO seen_release (indexer_id, release_key, seen_at) "
+                    "VALUES (?, ?, ?) ON CONFLICT(indexer_id, release_key) "
+                    "DO UPDATE SET seen_at=excluded.seen_at",
+                    [(indexer_id, value, now.isoformat()) for value in values],
+                )
+                # Only where a newer read exists: an indexer that was away
+                # for months must still show the gap when it returns.
+                connection.execute(
+                    "DELETE FROM seen_release WHERE indexer_id=? AND seen_at < ?",
+                    (indexer_id, (now - timedelta(days=30)).isoformat()),
+                )
 
     def list_indexer_volumes(self, manga_id: str) -> set[int]:
         with self.connect() as connection:
