@@ -13,8 +13,9 @@ import {
 } from "../components";
 import type { DiscoverList, DiscoverTitle, MangaSummary } from "../types";
 import { AddModal } from "../pages/AddPage";
+import { ArrowRow } from "./ArrowRow";
 import { workYears } from "../workYears";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 
 /** One list of titles, reloaded when `row` changes. */
 export function useDiscoverRow(row: string) {
@@ -71,7 +72,7 @@ export function TitleAction({ work, onAdd }: { work: DiscoverTitle; onAdd: (work
     );
   }
   // Not matched to the catalogue yet: its own page matches it first.
-  if (!work.external_id) return null;
+  if (!work.external_id) return <span className="muted small">{t("Not matched yet. Open the title first.")}</span>;
   return (
     <button type="button" className="btn btn-primary" aria-label={t("Add {title}", { title: work.title })} onClick={() => onAdd(work)}>
       <Icon name="add" /> {t("Add")}
@@ -87,7 +88,7 @@ export function TitleStrip({ works, onAdd, note, label }: {
   label: string;
 }) {
   return (
-    <ul className="discover-strip" aria-label={label}>
+    <ArrowRow className="discover-strip" label={label}>
       {works.map((work) => {
         const line = note?.(work)
           ?? (work.next_volume
@@ -110,7 +111,7 @@ export function TitleStrip({ works, onAdd, note, label }: {
           </li>
         );
       })}
-    </ul>
+    </ArrowRow>
   );
 }
 
@@ -122,9 +123,14 @@ export function ListState({ list, error, retry, empty }: {
   empty: string | null;
 }) {
   if (!error && !list) return <Spinner />;
-  const missing = error ?? (list?.unavailable.length
-    ? t("{sources} did not answer in time, so titles may be missing.", { sources: list.unavailable.join(", ") })
-    : null);
+  const missing = error ?? [
+    list?.unavailable.length
+      ? t("{sources} did not answer in time, so titles may be missing.", { sources: list.unavailable.join(", ") })
+      : null,
+    list?.unrated
+      ? tn(list.unrated, "{count} title is hidden until its content rating is known.", "{count} titles are hidden until their content rating is known.")
+      : null,
+  ].filter(Boolean).join(" ");
   return (
     <>
       {missing ? (

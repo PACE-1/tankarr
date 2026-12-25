@@ -12,6 +12,8 @@ import {
 import { Description } from "../components/Description";
 import { ListState, RatingPill, TitleAction, TitleStrip, useAddTitle, useDiscoverRow } from "../components/DiscoverTitles";
 import { LoadError } from "../components/LoadError";
+import { genreLabel, publisherNames, statusLabel } from "../discoverLabels";
+import { discoverAddress } from "../discoverPlace";
 import type { MangaSummary, TitleDetails, TitleVolume } from "../types";
 import { workYears } from "../workYears";
 import { msg, t, tn } from "../i18n";
@@ -78,7 +80,7 @@ export default function TitlePage({ id }: { id: string }) {
   if (!title) {
     return (
       <div className="page">
-        <a className="muted small" href="#/discover">{t("Discover")}</a>
+        <a className="muted small" href={discoverAddress()}>{t("Discover")}</a>
         {error ? <LoadError message={error} retryLabel={t("Retry")} retry={() => void load()} loading={loading} /> : <Spinner />}
       </div>
     );
@@ -99,7 +101,7 @@ export default function TitlePage({ id }: { id: string }) {
   return (
     <div className="page">
       {dialog}
-      <a className="muted small" href="#/discover">{t("Discover")}</a>
+      <a className="muted small" href={discoverAddress()}>{t("Discover")}</a>
       <div className="series-hero">
         <div className="series-hero-content">
           <Cover url={work.cover_url} title={work.title} className="series-poster" priority />
@@ -111,7 +113,7 @@ export default function TitlePage({ id }: { id: string }) {
             {work.native_title ? <div className="muted">{work.native_title}</div> : null}
             <div className="chip-row">
               {work.work_type ? <StatusPill kind="muted">{work.work_type}</StatusPill> : null}
-              {work.status ? <StatusPill kind="muted">{humanize(work.status)}</StatusPill> : null}
+              {work.status ? <StatusPill kind="muted">{statusLabel(work.status)}</StatusPill> : null}
               {counts.map((count) => <StatusPill key={count} kind="muted">{count}</StatusPill>)}
               <RatingPill rating={work.rating} />
               {work.in_library ? <StatusPill kind="success">{t("In library")}</StatusPill> : null}
@@ -120,10 +122,10 @@ export default function TitlePage({ id }: { id: string }) {
             {work.publishers.length ? (
               <div className="muted small series-publishers">
                 {t("Published by")}{" "}
-                {work.publishers.map((item) => `${item.name}${item.type ? ` (${item.type})` : ""}`).join(" · ")}
+                {publisherNames(work.publishers).join(" · ")}
               </div>
             ) : null}
-            {work.genres?.length ? <div className="muted small">{work.genres.map(humanize).join(" · ")}</div> : null}
+            {work.genres?.length ? <div className="muted small">{work.genres.map(genreLabel).join(" · ")}</div> : null}
             <div><TitleAction work={work} onAdd={add} /></div>
             {work.external_sources.length ? (
               <div className="series-external-links" aria-label={t("Linked catalogues")}>

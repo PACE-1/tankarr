@@ -757,11 +757,12 @@ page through **Similar titles**. Novels are left out.
 - If one catalogue does not answer, the list holds the titles of the other, or
   its own previous ones, and names it in `unavailable`. It is asked again after
   a minute.
-- `TANKARR_DISCOVERY_MAX_RATING` hides titles above a content rating. While
-  MangaBaka does not answer, AniList's titles count as `suggestive`, or as
-  `pornographic` if AniList marks them as adult.
+- `TANKARR_DISCOVERY_MAX_RATING` hides titles above a content rating. AniList
+  does not give one, so its titles stay hidden until MangaBaka has matched
+  them, unless the limit is `pornographic`. `unrated` counts them.
 
-The API. A list answers `{"results": [...], "unavailable": [...]}`:
+The API. A list answers
+`{"results": [...], "unavailable": [...], "unrated": 0}`:
 
 - `GET /api/discover/trending`, `/api/discover/popular` and
   `/api/discover/upcoming`
