@@ -371,6 +371,9 @@ class Settings(BaseSettings):
     # auto follows series metadata/page shape; manga is paged RTL and webtoon
     # is a continuous vertical strip.
     reader_display_mode: str = "auto"
+    # Pages wider than this many pixels reach the built-in reader as smaller
+    # WebP copies from a bounded cache. 0 always sends the original page.
+    reader_page_max_width: int = Field(default=0, ge=0, le=8000)
     reader_url: str | None = None
     reader_api_key: str | None = Field(default=None, repr=False)
     reader_username: str | None = None
@@ -646,6 +649,13 @@ class Settings(BaseSettings):
                 "grimmory, url or none"
             )
         return normalized
+
+    @field_validator("reader_page_max_width")
+    @classmethod
+    def validate_reader_page_max_width(cls, value: int) -> int:
+        if 0 < value < 320:
+            raise ValueError("reader_page_max_width must be 0 or at least 320")
+        return value
 
     @field_validator("reader_display_mode")
     @classmethod

@@ -165,6 +165,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "reader_confirm_vision": SettingSpec("bool"),
     "reader_kind": SettingSpec("str", min_length=3, max_length=8),
     "reader_display_mode": SettingSpec("str", min_length=4, max_length=7),
+    "reader_page_max_width": SettingSpec("int", minimum=0, maximum=8000),
     "reader_url": SettingSpec("optional_str", max_length=300),
     "reader_api_key": SettingSpec("optional_str", secret=True, max_length=300),
     "reader_username": SettingSpec("optional_str", max_length=200),
@@ -339,6 +340,8 @@ def coerce_setting(name: str, raw: str) -> Any:
             number = int(exact)
     except (InvalidOperation, OverflowError) as exc:
         raise ValueError(f"{name} must be a number") from exc
+    if name == "reader_page_max_width" and 0 < number < 320:
+        raise ValueError("reader_page_max_width must be 0 or at least 320")
     if spec.minimum is not None and number < spec.minimum:
         raise ValueError(f"{name} must be at least {spec.minimum:g}")
     if spec.maximum is not None and number > spec.maximum:
