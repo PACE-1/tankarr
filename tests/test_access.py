@@ -42,14 +42,15 @@ def build(tmp_path: Path, **overrides):
     )
 
 
-def as_user(app, **fields) -> Principal:
-    """Every request comes from this user, whatever it presents."""
+def as_user(app, content_limit: str | None = None) -> Principal:
+    """Every request comes from a new requester, whatever it presents."""
 
     settings = app.state.settings
     settings.auth_username, settings.auth_password = LOGIN
-    user = Principal(
-        **{"user_id": 2, "username": "reader", "role": Role.REQUESTER, **fields}
-    )
+    users = app.state.users
+    user = users.create_local(
+        f"reader-{len(users.list())}", "fixture-password", content_limit=content_limit
+    ).principal()
     app.state.authentication.signed_in_user = lambda _scope: user
     return user
 
@@ -90,7 +91,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 14
+    assert len(allowed) == 15
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():

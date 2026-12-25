@@ -1,0 +1,300 @@
+"""User accounts: the first administrator and everybody added later.
+
+The first administrator (``OWNER_ID``) signs in with the login from Settings,
+the environment or the generated one; that login is not stored here. Its row
+only gives personal data something to belong to. It cannot be removed,
+disabled or demoted, so an installation never loses its last administrator.
+
+All accounts are kept in memory: they are read on every request, and only this
+class writes them.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import logging
+import secrets
+import sqlite3
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+
+from tankarr.access import OWNER_ID, Principal, Role
+from tankarr.content_limit import CONTENT_LIMITS
+
+if TYPE_CHECKING:
+    from tankarr.database import Database
+
+logger = logging.getLogger(__name__)
+
+USER_TABLES = f"""
+CREATE TABLE IF NOT EXISTS user_account (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    username TEXT NOT NULL COLLATE NOCASE,
+    role TEXT NOT NULL,
+    content_limit TEXT,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    password_hash TEXT,
+    identity TEXT UNIQUE,
+    session_stamp TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_account_local_name
+    ON user_account(username) WHERE kind='local';
+INSERT OR IGNORE INTO user_account
+    (id, kind, username, role, session_stamp, created_at)
+    VALUES ({OWNER_ID}, 'owner', '', 'admin', '',
+            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'));
+"""
+
+_SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+_MAX_CHECKED = 256
+
+
+class UserError(ValueError):
+    """A change to an account that is not allowed; the message is for the admin."""
+
+
+@dataclass(frozen=True, slots=True)
+class User:
+    id: int
+    #: ``owner``, ``local`` (password kept here) or ``oidc``.
+    kind: Literal["owner", "local", "oidc"]
+    username: str
+    role: Role
+    content_limit: str | None
+    disabled: bool
+    password_hash: str | None
+    #: Changes whenever every session of this user has to end.
+    session_stamp: str
+    created_at: str
+    last_login_at: str | None
+
+    def principal(self) -> Principal:
+        return Principal(
+            user_id=self.id,
+            username=self.username,
+            role=self.role,
+            # Administrators set the limits; one on their own account is moot.
+            content_limit=None if self.role is Role.ADMIN else self.content_limit,
+        )
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, **_SCRYPT)
+    return "scrypt${n}${r}${p}${salt}${digest}".format(
+        **_SCRYPT,
+        salt=base64.b64encode(salt).decode("ascii"),
+        digest=base64.b64encode(digest).decode("ascii"),
+    )
+
+
+def password_matches(password: str, stored: str) -> bool:
+    try:
+        name, n, r, p, salt, digest = stored.split("$")
+        if name != "scrypt":
+            return False
+        actual = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=base64.b64decode(salt),
+            n=int(n),
+            r=int(r),
+            p=int(p),
+        )
+        return hmac.compare_digest(actual, base64.b64decode(digest))
+    except (ValueError, binascii.Error):
+        return False
+
+
+# Compared when no such user exists, so that the answer takes equally long.
+_NO_PASSWORD = hash_password(secrets.token_urlsafe(16))
+
+
+class UserStore:
+    def __init__(self, database: Database) -> None:
+        self.database = database
+        self._lock = threading.Lock()
+        self._users: dict[int, User] = {}
+        # Basic authentication repeats the password with every request, and a
+        # proxy may add a header of its own; remember the answer under a keyed
+        # digest instead of computing scrypt each time.
+        self._checked: OrderedDict[bytes, tuple[str, bool]] = OrderedDict()
+        self._checked_lock = threading.Lock()
+        self._checked_key = secrets.token_bytes(32)
+        self._load()
+
+    def _load(self) -> None:
+        with self.database.connect() as connection:
+            rows = connection.execute("SELECT * FROM user_account").fetchall()
+        self._users = {
+            row["id"]: User(
+                id=row["id"],
+                kind=row["kind"],
+                username=row["username"],
+                role=Role(row["role"]),
+                content_limit=row["content_limit"],
+                disabled=bool(row["disabled"]),
+                password_hash=row["password_hash"],
+                session_stamp=row["session_stamp"],
+                created_at=row["created_at"],
+                last_login_at=row["last_login_at"],
+            )
+            for row in rows
+        }
+
+    def get(self, user_id: int) -> User | None:
+        return self._users.get(user_id)
+
+    def list(self) -> list[User]:
+        return sorted(self._users.values(), key=lambda user: user.id)
+
+    def check_password(self, username: str, password: str) -> User | None:
+        """The enabled local user with this name and password. Slow on purpose."""
+
+        local = [user for user in self._users.values() if user.kind == "local"]
+        if not local:
+            return None
+        wanted = username.casefold()
+        user = next(
+            (item for item in local if item.username.casefold() == wanted), None
+        )
+        stored = (user.password_hash if user else None) or _NO_PASSWORD
+        key = hmac.new(
+            self._checked_key, f"{wanted}\0{password}".encode(), hashlib.sha256
+        ).digest()
+        known = self._checked.get(key)
+        if known is not None and known[0] == stored:
+            matches = known[1]
+        else:
+            matches = password_matches(password, stored)
+            with self._checked_lock:
+                self._checked[key] = stored, matches
+                while len(self._checked) > _MAX_CHECKED:
+                    self._checked.popitem(last=False)
+        return user if user is not None and matches and not user.disabled else None
+
+    def create_local(
+        self,
+        username: str,
+        password: str,
+        *,
+        role: Role = Role.REQUESTER,
+        content_limit: str | None = None,
+    ) -> User:
+        username = username.strip()
+        if not username or ":" in username:
+            raise UserError("Enter a user name without a colon")
+        return self._write(
+            "INSERT INTO user_account (kind, username, role, content_limit, "
+            "password_hash, session_stamp, created_at) "
+            "VALUES ('local', :username, :role, :content_limit, :password_hash, "
+            ":stamp, :now)",
+            username=username,
+            role=role,
+            content_limit=_limit(content_limit),
+            password_hash=hash_password(password),
+        )
+
+    def oidc_user(self, identity: str, username: str, *, role: Role | None) -> User:
+        """The account of a provider identity, created as a requester at first.
+
+        ``role`` is what the provider's groups say; None leaves the role to
+        the administrator.
+        """
+
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM user_account WHERE identity=?", (identity,)
+            ).fetchone()
+        if row is None:
+            return self._write(
+                "INSERT INTO user_account (kind, username, role, identity, "
+                "session_stamp, created_at) "
+                "VALUES ('oidc', :username, :role, :identity, :stamp, :now)",
+                username=username,
+                role=role or Role.REQUESTER,
+                identity=identity,
+            )
+        user = self._users[row["id"]]
+        if user.username != username or (role is not None and user.role != role):
+            user = self.update(user.id, username=username, role=role or user.role)
+        return user
+
+    def update(self, user_id: int, **changes: Any) -> User:
+        """Change an account. A new role or password, or disabling the account,
+        ends all its sessions; a new content limit applies to the next request."""
+
+        user = self._existing(user_id)
+        if user.kind == "owner":
+            raise UserError("The first administrator cannot be changed here")
+        if "password" in changes:
+            if user.kind != "local":
+                raise UserError("This user signs in with OpenID Connect")
+            changes["password_hash"] = hash_password(changes.pop("password"))
+        if "content_limit" in changes:
+            changes["content_limit"] = _limit(changes["content_limit"])
+        changes = {
+            name: value
+            for name, value in changes.items()
+            if getattr(user, name) != value
+        }
+        if not changes:
+            return user
+        assignments = [f"{name}=:{name}" for name in changes]
+        if changes.keys() & {"role", "disabled", "password_hash"}:
+            assignments.append("session_stamp=:stamp")
+        return self._write(
+            f"UPDATE user_account SET {', '.join(assignments)} WHERE id=:id",
+            id=user_id,
+            **changes,
+        )
+
+    def delete(self, user_id: int) -> None:
+        """Remove an account with its bookmarks and settings; its sessions end."""
+
+        if self._existing(user_id).kind == "owner":
+            raise UserError("The first administrator cannot be deleted")
+        with self._lock:
+            with self.database.connect() as connection:
+                connection.execute("DELETE FROM user_account WHERE id=?", (user_id,))
+            self._load()
+
+    def signed_in(self, user_id: int) -> None:
+        try:
+            self._write(
+                "UPDATE user_account SET last_login_at=:now WHERE id=:id", id=user_id
+            )
+        except (KeyError, sqlite3.Error):
+            logger.warning("The time of a sign-in was not saved", exc_info=True)
+
+    def _existing(self, user_id: int) -> User:
+        user = self._users.get(user_id)
+        if user is None:
+            raise KeyError(user_id)
+        return user
+
+    def _write(self, statement: str, **values: Any) -> User:
+        from tankarr.database import utc_now
+
+        values = {"now": utc_now(), "stamp": secrets.token_urlsafe(18), **values}
+        with self._lock:
+            try:
+                with self.database.connect() as connection:
+                    cursor = connection.execute(statement, values)
+            except sqlite3.IntegrityError as exc:
+                raise UserError("Another user has this name") from exc
+            self._load()
+            return self._existing(values.get("id") or cursor.lastrowid)
+
+
+def _limit(value: str | None) -> str | None:
+    if value is not None and value not in CONTENT_LIMITS:
+        raise UserError(f"Unknown content limit: {value}")
+    return value

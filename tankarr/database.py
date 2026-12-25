@@ -19,6 +19,7 @@ from time import monotonic, time_ns
 from typing import Any
 
 from tankarr import __version__, source_health
+from tankarr.access import OWNER_ID
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
 from tankarr.chapter_map import (
@@ -64,6 +65,7 @@ from tankarr.source_ranking import (
 )
 from tankarr.status_snapshot import install_status_revision_triggers
 from tankarr.torrent_sources import EXTERNAL_IMPORT_PROVIDERS, TORRENT_IMPORT_PROVIDERS
+from tankarr.users import USER_TABLES
 from tankarr.volume_policy import (
     VolumesOnlyRefusal,
     indexer_release_refusal,
@@ -257,9 +259,11 @@ CREATE TABLE IF NOT EXISTS release_block (
 );
 
 CREATE TABLE IF NOT EXISTS dismissed_alert (
-    key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES user_account(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
     signature TEXT NOT NULL,
-    dismissed_at TEXT NOT NULL
+    dismissed_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS source_failure (
@@ -517,10 +521,20 @@ CREATE TABLE IF NOT EXISTS setting (
 );
 
 CREATE TABLE IF NOT EXISTS reader_bookmark (
-    manga_id TEXT PRIMARY KEY REFERENCES manga(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES user_account(id) ON DELETE CASCADE,
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
     chapter_id TEXT NOT NULL REFERENCES chapter_release(id) ON DELETE CASCADE,
     page_index INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, manga_id)
+);
+
+CREATE TABLE IF NOT EXISTS reader_preference (
+    user_id INTEGER NOT NULL REFERENCES user_account(id) ON DELETE CASCADE,
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    display_mode TEXT,
+    reading_direction TEXT,
+    PRIMARY KEY (user_id, manga_id)
 );
 
 CREATE TABLE IF NOT EXISTS metadata_source_record (
@@ -1192,7 +1206,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1377,6 +1391,8 @@ class Database:
             connection.executescript(SCHEMA)
             connection.executescript(SLOT_EVENT_TABLE)
             connection.executescript(QUALITY_PROFILE_TABLE)
+            connection.executescript(USER_TABLES)
+            self._migrate_personal_tables(connection)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
                 "INSERT OR IGNORE INTO torrent_ledger (info_hash, added_at) "
@@ -3920,7 +3936,7 @@ class Database:
             )
             return cursor.rowcount > 0
 
-    def reader_bookmark(self, manga_id: str) -> dict[str, Any] | None:
+    def reader_bookmark(self, manga_id: str, *, user_id: int) -> dict[str, Any] | None:
         with self.connect() as connection:
             row = connection.execute(
                 """
@@ -3928,14 +3944,15 @@ class Database:
                        chapter.release_unit
                 FROM reader_bookmark AS bookmark
                 JOIN chapter_release AS chapter ON chapter.id=bookmark.chapter_id
-                WHERE bookmark.manga_id=? AND chapter.downloaded=1
+                WHERE bookmark.user_id=? AND bookmark.manga_id=?
+                  AND chapter.downloaded=1
                   AND (chapter.library_path IS NOT NULL OR chapter.provider=?)
                 """,
-                (manga_id, ADOPTED_PROVIDER),
+                (user_id, manga_id, ADOPTED_PROVIDER),
             ).fetchone()
         return dict(row) if row is not None else None
 
-    def list_reader_bookmarks(self) -> list[dict[str, Any]]:
+    def list_reader_bookmarks(self, *, user_id: int) -> list[dict[str, Any]]:
         """List saved positions whose books are still in the managed library."""
 
         with self.connect() as connection:
@@ -3955,16 +3972,17 @@ class Database:
                 JOIN chapter_release AS chapter ON chapter.id=bookmark.chapter_id
                 JOIN manga ON manga.id=bookmark.manga_id
                 LEFT JOIN series_metadata AS artwork ON artwork.manga_id=manga.id
-                WHERE chapter.manga_id=bookmark.manga_id AND chapter.downloaded=1
+                WHERE bookmark.user_id=? AND chapter.manga_id=bookmark.manga_id
+                  AND chapter.downloaded=1
                   AND (chapter.library_path IS NOT NULL OR chapter.provider=?)
                 ORDER BY bookmark.updated_at DESC, bookmark.manga_id
                 """,
-                (ADOPTED_PROVIDER,),
+                (user_id, ADOPTED_PROVIDER),
             ).fetchall()
         return [dict(row) for row in rows]
 
     def save_reader_bookmark(
-        self, manga_id: str, chapter_id: str, *, page_index: int
+        self, manga_id: str, chapter_id: str, *, page_index: int, user_id: int
     ) -> dict[str, Any]:
         now = utc_now()
         with self.connect() as connection:
@@ -3980,23 +3998,67 @@ class Database:
                 raise KeyError(chapter_id)
             connection.execute(
                 """
-                INSERT INTO reader_bookmark(manga_id, chapter_id, page_index, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(manga_id) DO UPDATE SET
+                INSERT INTO reader_bookmark
+                    (user_id, manga_id, chapter_id, page_index, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, manga_id) DO UPDATE SET
                     chapter_id=excluded.chapter_id,
                     page_index=excluded.page_index,
                     updated_at=excluded.updated_at
                 """,
-                (manga_id, chapter_id, int(page_index), now),
+                (user_id, manga_id, chapter_id, int(page_index), now),
             )
-        return self.reader_bookmark(manga_id) or {}
+        return self.reader_bookmark(manga_id, user_id=user_id) or {}
 
-    def clear_reader_bookmark(self, manga_id: str) -> bool:
+    def clear_reader_bookmark(self, manga_id: str, *, user_id: int) -> bool:
         with self.connect() as connection:
             cursor = connection.execute(
-                "DELETE FROM reader_bookmark WHERE manga_id=?", (manga_id,)
+                "DELETE FROM reader_bookmark WHERE user_id=? AND manga_id=?",
+                (user_id, manga_id),
             )
             return cursor.rowcount > 0
+
+    def bookmarks_in(self, chapter_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """Every user's bookmark in one of these files, before they retire."""
+
+        ids = sorted({str(value) for value in chapter_ids})
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT user_id, chapter_id, page_index FROM reader_bookmark "
+                f"WHERE chapter_id IN ({','.join('?' for _ in ids)}) "
+                "ORDER BY user_id, manga_id",
+                ids,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def reader_preference(self, manga_id: str, *, user_id: int) -> dict[str, Any]:
+        """How this user reads this series; None means the series' own setting."""
+
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT display_mode, reading_direction FROM reader_preference "
+                "WHERE user_id=? AND manga_id=?",
+                (user_id, manga_id),
+            ).fetchone()
+        return dict(row) if row else {"display_mode": None, "reading_direction": None}
+
+    def save_reader_preference(
+        self,
+        manga_id: str,
+        *,
+        user_id: int,
+        display_mode: str | None,
+        reading_direction: str | None,
+    ) -> None:
+        with self.connect() as connection:
+            self._require_manga(connection, manga_id)
+            connection.execute(
+                "INSERT INTO reader_preference VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, manga_id) DO UPDATE SET "
+                "display_mode=excluded.display_mode, "
+                "reading_direction=excluded.reading_direction",
+                (user_id, manga_id, display_mode, reading_direction),
+            )
 
     def list_releases_without_pages(
         self, manga_id: str, limit: int = 50
@@ -7513,8 +7575,16 @@ class Database:
         deletion_operation_id: str | None = None,
         *,
         assembled_bookmark_target: tuple[str, dict[str, tuple[int, int]]] | None = None,
+        covering_bookmarks: dict[str, tuple[str, dict[int, int]]] | None = None,
     ) -> dict[str, int]:
-        """Reset downloaded state, history and import content ledger for a set of releases."""
+        """Reset downloaded state, history and import content ledger for a set of releases.
+
+        Bookmarks in the files move along, for every user:
+        ``assembled_bookmark_target`` is a book that contains the files page by
+        page (book, file -> first page and number of pages);
+        ``covering_bookmarks`` gives per file another edition of the same
+        pages (book, bookmarked page -> page in the book).
+        """
 
         with self.connect() as connection:
             self._require_manga(connection, manga_id)
@@ -7536,8 +7606,7 @@ class Database:
             self._refuse_adopted_rows(connection, f"id IN ({placeholders})", tuple(ids))
             if assembled_bookmark_target is not None:
                 target_id, page_ranges = assembled_bookmark_target
-                bookmark = self.reader_bookmark(manga_id)
-                if bookmark and bookmark["chapter_id"] in found:
+                for bookmark in self.bookmarks_in(found):
                     offset, pages = page_ranges[bookmark["chapter_id"]]
                     page = bookmark["page_index"]
                     if not 0 <= page < pages:
@@ -7545,7 +7614,24 @@ class Database:
                             "The bookmarked page is outside the source chapter"
                         )
                     self.save_reader_bookmark(
-                        manga_id, target_id, page_index=offset + page
+                        manga_id,
+                        target_id,
+                        page_index=offset + page,
+                        user_id=bookmark["user_id"],
+                    )
+            if covering_bookmarks:
+                for bookmark in self.bookmarks_in(covering_bookmarks):
+                    target_id, targets = covering_bookmarks[bookmark["chapter_id"]]
+                    page = bookmark["page_index"]
+                    if page not in targets:
+                        # Moved since the comparison: as far from a known page.
+                        known, target = next(iter(targets.items()))
+                        targets[page] = max(0, target + page - known)
+                    self.save_reader_bookmark(
+                        manga_id,
+                        target_id,
+                        page_index=targets[page],
+                        user_id=bookmark["user_id"],
                     )
             self._raise_for_active_jobs(
                 connection, f"job.chapter_id IN ({placeholders})", tuple(ids)
@@ -9636,7 +9722,7 @@ class Database:
     # source is tried first.
     deprioritised_sources: frozenset[str] = frozenset()
 
-    def dismiss_alert(self, key: str, signature: str) -> None:
+    def dismiss_alert(self, key: str, signature: str, *, user_id: int) -> None:
         """Hide one alert until what it reports changes.
 
         The signature is the alert's own content, so a dismissed "12 failed
@@ -9647,13 +9733,13 @@ class Database:
         with self.connect() as connection:
             connection.execute(
                 """
-                INSERT INTO dismissed_alert (key, signature, dismissed_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
+                INSERT INTO dismissed_alert (user_id, key, signature, dismissed_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, key) DO UPDATE SET
                     signature = excluded.signature,
                     dismissed_at = excluded.dismissed_at
                 """,
-                (str(key), str(signature), utc_now()),
+                (user_id, str(key), str(signature), utc_now()),
             )
 
     def import_list_items(self, provider: str, account: str) -> list[dict[str, Any]]:
@@ -9751,10 +9837,11 @@ class Database:
         with self.connect() as connection:
             return int(connection.execute(query, params).rowcount)
 
-    def dismissed_alerts(self) -> dict[str, str]:
+    def dismissed_alerts(self, *, user_id: int) -> dict[str, str]:
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT key, signature FROM dismissed_alert"
+                "SELECT key, signature FROM dismissed_alert WHERE user_id=?",
+                (user_id,),
             ).fetchall()
         return {str(row["key"]): str(row["signature"]) for row in rows}
 
@@ -11544,6 +11631,40 @@ class Database:
             except ValueError:
                 continue
         return volumes
+
+    @staticmethod
+    def _migrate_personal_tables(connection: sqlite3.Connection) -> None:
+        """Give bookmarks and dismissed alerts of the time before accounts to
+        the first administrator. The primary key changes, so the tables are
+        built again; both move in one transaction."""
+
+        old = [
+            table
+            for table in ("reader_bookmark", "dismissed_alert")
+            if "user_id"
+            not in {
+                row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
+            }
+        ]
+        if not old:
+            return
+        connection.execute("BEGIN IMMEDIATE")
+        for table in old:
+            connection.execute(f"ALTER TABLE {table} RENAME TO {table}_before_users")
+            definition = SCHEMA.index(f"CREATE TABLE IF NOT EXISTS {table} (")
+            connection.execute(SCHEMA[definition : SCHEMA.index(";", definition)])
+            columns = ", ".join(
+                row["name"]
+                for row in connection.execute(
+                    f"PRAGMA table_info({table}_before_users)"
+                )
+            )
+            connection.execute(
+                f"INSERT INTO {table} (user_id, {columns}) "
+                f"SELECT {OWNER_ID}, {columns} FROM {table}_before_users"
+            )
+            connection.execute(f"DROP TABLE {table}_before_users")
+        connection.commit()
 
     @staticmethod
     def _migrate_download_job_table(connection: sqlite3.Connection) -> None:

@@ -28,6 +28,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
+from tankarr.access import OWNER_ID
 from tankarr.config import Settings
 from tankarr.grimmory import grimmory_book_path
 from tankarr.http import async_client
@@ -757,6 +758,7 @@ async def resolve_reader_link(
     manga_id: str,
     *,
     kavita_client: httpx.AsyncClient | None = None,
+    user_id: int = OWNER_ID,
 ) -> dict[str, Any]:
     kind = effective_reader_kind(settings)
     label = READER_LABELS.get(kind, "Reader")
@@ -764,7 +766,9 @@ async def resolve_reader_link(
     if kind == "tankarr":
         from tankarr.native_reader import native_reader_link
 
-        return await asyncio.to_thread(native_reader_link, database, manga_id)
+        return await asyncio.to_thread(
+            native_reader_link, database, manga_id, user_id=user_id
+        )
     manga = await asyncio.to_thread(database.get_manga, manga_id)
     if kind == "none":
         return {**base, "reason": "No reader shortcut is configured"}

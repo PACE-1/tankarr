@@ -8,6 +8,7 @@ import pytest
 from tankarr.chapter_map import entries_from_releases
 from tankarr.config import Settings
 from tankarr.monitor import ReleaseMonitor
+from tankarr.users import UserStore
 from tests.test_deletion import (
     _pages_cbz,
     add_downloaded_chapter,
@@ -213,7 +214,7 @@ async def test_book_upgrade_end_to_end_keeps_chapters_until_the_book_is_proven(
     _import_book(database, library, "2", [*_seeds("3"), 900, 901, 902])
     _import_book(database, library, "6", None)
     # A bookmark on page 3 of chapter 3, in the incomplete book.
-    database.save_reader_bookmark("manga-1", "c3", page_index=2)
+    database.save_reader_bookmark("manga-1", "c3", page_index=2, user_id=1)
 
     outcome = await ReleaseMonitor.retire_duplicate_chapter_files(monitor)
 
@@ -223,21 +224,25 @@ async def test_book_upgrade_end_to_end_keeps_chapters_until_the_book_is_proven(
     assert _readable(database, paths, ["3", "4", "11", "12"])
     # Not replaced at all: excluded, pending.
     assert _readable(database, paths, ["5", "6", "7", "8"])
-    bookmark = database.reader_bookmark("manga-1")
+    bookmark = database.reader_bookmark("manga-1", user_id=1)
     assert (bookmark["chapter_id"], bookmark["page_index"]) == ("c3", 2)
 
     # A complete book 2 replaces the incomplete one; the bookmark follows
     # its page into the book.
     _import_book(database, library, "2", _seeds("3") + _seeds("4"))
-    database.save_reader_bookmark("manga-1", "c4", page_index=5)
+    database.save_reader_bookmark("manga-1", "c4", page_index=5, user_id=1)
+    UserStore(database).create_local("reader", "fixture-password")
+    database.save_reader_bookmark("manga-1", "c3", page_index=2, user_id=2)
 
     outcome = await ReleaseMonitor.retire_duplicate_chapter_files(monitor)
 
     assert outcome["deleted"] == 2
     assert not paths["3"].exists() and not paths["4"].exists()
     assert _readable(database, paths, ["11", "12"])
-    bookmark = database.reader_bookmark("manga-1")
+    bookmark = database.reader_bookmark("manga-1", user_id=1)
     assert (bookmark["chapter_id"], bookmark["page_index"]) == ("vol-2", 8 + 5)
+    other = database.reader_bookmark("manga-1", user_id=2)
+    assert (other["chapter_id"], other["page_index"]) == ("vol-2", 2)
 
 
 @pytest.mark.asyncio
@@ -251,7 +256,7 @@ async def test_verified_import_preserves_every_page_and_bookmark(
     service.settings.ensure_directories()
     service.settings.book_upgrade_enabled = True
     monitor, _ = _monitor(tmp_path, db, service)
-    db.save_reader_bookmark("manga-1", "c1", page_index=6)
+    db.save_reader_bookmark("manga-1", "c1", page_index=6, user_id=1)
     first = _seeds("1") if complete else _seeds("1")[:4] + [600, 601, 602, 603]
     content = tmp_path / "pack"
     _pages_cbz(content / "Example v01.cbz", first + _seeds("2"))
@@ -287,7 +292,7 @@ async def test_verified_import_preserves_every_page_and_bookmark(
     assert Path(book["library_path"]).is_file()
     assert _readable(db, paths, ["1", "2"])
     outcome = await ReleaseMonitor.retire_duplicate_chapter_files(monitor)
-    bookmark = db.reader_bookmark("manga-1")
+    bookmark = db.reader_bookmark("manga-1", user_id=1)
     if complete:
         assert outcome["deleted"] == 2
         assert bookmark["chapter_id"] == book["id"]
@@ -320,11 +325,11 @@ async def test_incomplete_coverage_keeps_entire_volume(tmp_path, problem):
         with zipfile.ZipFile(paths["1"], "a") as archive:
             archive.writestr("009.png", b"unreadable")
     _import_book(db, library, "1", first + _seeds("2"))
-    db.save_reader_bookmark("manga-1", "c1", page_index=6)
+    db.save_reader_bookmark("manga-1", "c1", page_index=6, user_id=1)
     result = await ReleaseMonitor.retire_duplicate_chapter_files(monitor)
     assert result["deleted"] == 0
     assert _readable(db, paths, ["1", "2"])
-    bookmark = db.reader_bookmark("manga-1")
+    bookmark = db.reader_bookmark("manga-1", user_id=1)
     assert (bookmark["chapter_id"], bookmark["page_index"]) == ("c1", 6)
 
 
@@ -333,7 +338,7 @@ async def test_book_changed_after_proof_restores_sources(tmp_path, monkeypatch):
     db, service, _, library, paths = _upgrade_series(tmp_path)
     monitor, _ = _monitor(tmp_path, db, service)
     book = _import_book(db, library, "1", _seeds("1") + _seeds("2"))
-    db.save_reader_bookmark("manga-1", "c2", page_index=4)
+    db.save_reader_bookmark("manga-1", "c2", page_index=4, user_id=1)
     stage = service._stage_library_files
 
     def replace_book(*args, **kwargs):
@@ -346,7 +351,7 @@ async def test_book_changed_after_proof_restores_sources(tmp_path, monkeypatch):
     assert book.read_bytes() == b"replaced"
     assert outcome["deleted"] == 0
     assert _readable(db, paths, ["1", "2"])
-    bookmark = db.reader_bookmark("manga-1")
+    bookmark = db.reader_bookmark("manga-1", user_id=1)
     assert (bookmark["chapter_id"], bookmark["page_index"]) == ("c2", 4)
 
 
@@ -360,3 +365,30 @@ async def test_series_cleanup_cannot_bypass_book_proof(tmp_path):
     assert outcome["deleted"] == 0
     assert outcome["reason"] == "book upgrades use verified duplicate cleanup"
     assert _readable(db, paths, ["1", "2"])
+
+
+@pytest.mark.asyncio
+async def test_every_users_bookmark_follows_into_another_edition(tmp_path):
+    """Without a page-by-page proof the pages are compared, per bookmark."""
+
+    db, service, _, library, _ = _upgrade_series(tmp_path)
+    # Three pages in front that no chapter file has.
+    book = [700, 701, 702, *_seeds("1"), *_seeds("2")]
+    _import_book(db, library, "1", book)
+    users = UserStore(db)
+    places = {1: ("c1", 6), 2: ("c2", 4), 3: ("c2", 1)}
+    for user_id, (chapter, page) in places.items():
+        if user_id > 1:
+            users.create_local(f"reader-{user_id}", "fixture-password")
+        db.save_reader_bookmark("manga-1", chapter, page_index=page, user_id=user_id)
+    async with service._mutation_lock:
+        outcome = service._delete_duplicate_chapter_files_locked("manga-1")
+    assert outcome["chapters_reset"] == 2
+    moved = {
+        user_id: db.reader_bookmark("manga-1", user_id=user_id) for user_id in places
+    }
+    length = len(_seeds("1"))
+    assert {
+        user_id: (item["chapter_id"], item["page_index"])
+        for user_id, item in moved.items()
+    } == {1: ("vol-1", 9), 2: ("vol-1", 3 + length + 4), 3: ("vol-1", 3 + length + 1)}

@@ -1233,5 +1233,104 @@
    },
    "last_error": null
   }
- }
+ },
+ "users": {
+  "current_user_id": 1,
+  "users": [
+   {
+    "id": 1,
+    "kind": "owner",
+    "username": "fixture-user",
+    "role": "admin",
+    "role_managed": false,
+    "content_limit": null,
+    "disabled": false,
+    "created_at": "2026-12-25T21:53:40.103+00:00",
+    "last_login_at": "2026-12-25T21:53:40.245548+00:00"
+   },
+   {
+    "id": 2,
+    "kind": "local",
+    "username": "fixture-requester",
+    "role": "requester",
+    "role_managed": false,
+    "content_limit": null,
+    "disabled": false,
+    "created_at": "2026-12-25T21:53:40.340462+00:00",
+    "last_login_at": null
+   }
+  ],
+  "content_limits": [
+   "safe",
+   "suggestive",
+   "erotica"
+  ],
+  "login_skipped": false
+ },
+ "requesterLibrary": [
+  {
+   "downloaded_count": 2,
+   "last_library_update_estimated": false,
+   "title": "Example",
+   "library_status_override": null,
+   "id": "example",
+   "publication": {
+    "status": "continuing",
+    "source": "provider",
+    "overridden": false,
+    "raw_status": "ongoing",
+    "paused": false,
+    "pause_sources": []
+   },
+   "preferred_language": "en",
+   "effective_series_unit": "chapters",
+   "artwork_sha256": null,
+   "library_count": {
+    "unit": "chapter",
+    "available_count": 3,
+    "downloaded_count": 1,
+    "expected_count": 3,
+    "total_count": 3,
+    "missing_count": 2,
+    "indexed_missing_count": 2,
+    "unindexed_missing_count": 0,
+    "source": "available sources",
+    "metadata_field": "chapter_count",
+    "count_conflict": false,
+    "catalogue_expected_count": null,
+    "catalogue_source": null,
+    "segmentation_differs": false,
+    "count_note": null,
+    "expected_count_overridden": false,
+    "automatic_expected_count": 3,
+    "automatic_expected_source": "available sources",
+    "reference_kind": "available",
+    "latest_chapter": "4",
+    "reference_unknown": false,
+    "volume_progress": null,
+    "short_of_books": false,
+    "raw_missing_count": 2,
+    "ignored_missing_count": 0,
+    "library_status_overridden": false
+   },
+   "book_total_count": null,
+   "last_library_update": "2026-12-25T21:53:40.125521+00:00",
+   "cover_url": null,
+   "numbered_chapter_count": 3,
+   "created_at": "2026-12-25T21:53:40.123338+00:00",
+   "authors": [
+    "Author"
+   ],
+   "artwork_url": null,
+   "chapter_total_count": 3,
+   "category": "manga",
+   "chapter_count": 4,
+   "numbered_volume_count": 1,
+   "status_override": null,
+   "description": "",
+   "original_language": "ja",
+   "status": "ongoing",
+   "year": null
+  }
+ ]
 }

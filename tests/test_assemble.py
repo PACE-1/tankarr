@@ -16,6 +16,7 @@ from tankarr.assemble import AssemblyConflict, BookAssembler, register_assemble_
 from tankarr.chapter_map import MapEntry
 from tankarr.comicinfo import build_comic_info
 from tankarr.service import UnsafeLibraryPath
+from tankarr.users import UserStore
 from tests.test_deletion import chapter, make_service, manga
 
 
@@ -319,7 +320,9 @@ async def test_packaged_pages_are_in_chapter_and_natural_page_order(
 
 def test_assembly_moves_bookmark_to_matching_page(complete_book, tmp_path):
     database, _service, assembler, paths = complete_book
-    database.save_reader_bookmark("manga-1", "chapter-55.5", page_index=1)
+    database.save_reader_bookmark("manga-1", "chapter-55.5", page_index=1, user_id=1)
+    UserStore(database).create_local("reader", "fixture-password")
+    database.save_reader_bookmark("manga-1", "chapter-56", page_index=0, user_id=2)
     with database.read_snapshot():
         plan = assembler._plan("manga-1", "12")
     workspace = tmp_path / "package"
@@ -330,9 +333,11 @@ def test_assembly_moves_bookmark_to_matching_page(complete_book, tmp_path):
         plan, packaged, assembler._confirmation(plan)
     )
 
-    bookmark = database.reader_bookmark("manga-1")
+    bookmark = database.reader_bookmark("manga-1", user_id=1)
     assert bookmark["chapter_id"] == result["chapter"]["id"]
     assert bookmark["page_index"] == 3
+    other = database.reader_bookmark("manga-1", user_id=2)
+    assert (other["chapter_id"], other["page_index"]) == (bookmark["chapter_id"], 4)
     with zipfile.ZipFile(result["path"]) as archive:
         assert archive.read("000004.jpg") == b"55.5:second"
     assert retirement["chapters_reset"] == 3
@@ -343,7 +348,9 @@ def test_failed_assembly_retirement_preserves_bookmark(
     complete_book, tmp_path, monkeypatch
 ):
     database, _service, assembler, paths = complete_book
-    original = database.save_reader_bookmark("manga-1", "chapter-55.5", page_index=1)
+    original = database.save_reader_bookmark(
+        "manga-1", "chapter-55.5", page_index=1, user_id=1
+    )
     with database.read_snapshot():
         plan = assembler._plan("manga-1", "12")
     workspace = tmp_path / "package"
@@ -351,7 +358,7 @@ def test_failed_assembly_retirement_preserves_bookmark(
     packaged = assembler._package(plan, workspace)
 
     def fail_after_bookmark_move(*_args):
-        moved = database.reader_bookmark("manga-1")
+        moved = database.reader_bookmark("manga-1", user_id=1)
         assert moved["chapter_id"] != original["chapter_id"]
         raise RuntimeError("injected failure before resetting chapters")
 
@@ -363,7 +370,7 @@ def test_failed_assembly_retirement_preserves_bookmark(
     ):
         assembler._publish_and_retire(plan, packaged, assembler._confirmation(plan))
 
-    assert database.reader_bookmark("manga-1") == original
+    assert database.reader_bookmark("manga-1", user_id=1) == original
     assert all(path.is_file() for path in paths)
     assert all(
         database.get_chapter(f"chapter-{number}")["downloaded"]

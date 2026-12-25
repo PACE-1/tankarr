@@ -39,6 +39,7 @@ const LibraryPage = lazy(() => import("./pages/LibraryPage"));
 const ReaderPage = lazy(() => import("./pages/ReaderPage"));
 const SeriesPage = lazy(() => import("./pages/SeriesPage"));
 const SystemPage = lazy(() => import("./pages/SystemPage"));
+const UsersPage = lazy(() => import("./pages/UsersPage"));
 const WantedPage = lazy(() => import("./pages/WantedPage"));
 
 function SpinnerPage() {
@@ -63,7 +64,7 @@ function mangaAuthors(manga: Manga) {
 const searchCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** Sonarr-style quick find: search only series already managed by Tankarr. */
-const LibrarySearch = memo(function LibrarySearch() {
+export const LibrarySearch = memo(function LibrarySearch() {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -89,7 +90,7 @@ const LibrarySearch = memo(function LibrarySearch() {
       ...mangaAuthors(manga),
       ...(manga.metadata?.alternate_titles ?? []),
       manga.source_name ?? "",
-      manga.provider,
+      manga.provider ?? "",
       manga.preferred_language,
     ].join(" ")),
   })).sort((left, right) => searchCollator.compare(left.manga.title, right.manga.title)), [library]);
@@ -229,6 +230,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   { path: "#/wanted", page: "wanted", label: msg("Wanted"), icon: "wanted" },
   { path: "#/settings", page: "settings", label: msg("Settings"), icon: "gears", groupStart: true },
+  { path: "#/users", page: "users", label: msg("Users"), subitem: true },
   { path: "#/system", page: "system", label: msg("System"), icon: "system" },
 ];
 
@@ -252,6 +254,8 @@ const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Rou
       return <ImportPage />;
     case "settings":
       return <SettingsPage />;
+    case "users":
+      return <UsersPage />;
     case "activity":
       return <ActivityPage />;
     case "wanted":

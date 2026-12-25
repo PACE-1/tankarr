@@ -240,6 +240,23 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
     }
   };
 
+  const changeView = async (view: string) => {
+    if (!book) return;
+    setError(null);
+    try {
+      await api.saveReaderPreference(book.manga_id, {
+        display_mode: view === "" ? null : view === "webtoon" ? "webtoon" : "manga",
+        reading_direction: view === "rtl" || view === "ltr" ? view : null,
+      });
+      const next = await api.readerBook(id);
+      setPreloadReady(false);
+      setBook(next);
+      setDisplayMode(next.display_mode);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
   if (error && !book) {
     return (
       <div className="reader-error">
@@ -256,6 +273,8 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
   const active = markers.reduce((current, marker) => marker.page_index <= sliderPage ? marker.page_index : current, -1);
   const currentBookmark = book.bookmarked && book.bookmark_page_index === page;
   const verticalSlider = displayMode === "webtoon" && !compactControls;
+  const savedView = book.preference?.display_mode === "webtoon"
+    ? "webtoon" : book.preference?.reading_direction ?? "";
   const readingDirection = book.reading_direction ?? "rtl";
   const previousLabel = displayMode === "webtoon"
     ? t("↑ Previous")
@@ -293,6 +312,13 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           }}>
             {displayMode === "manga" ? t("Pages · {direction}", { direction: readingDirection.toUpperCase() }) : t("Webtoon · Vertical")}
           </button>
+          <select className="reader-tool" aria-label={t("My view for this series")} value={savedView}
+            onChange={(event) => void changeView(event.currentTarget.value)}>
+            <option value="">{t("View: series setting")}</option>
+            <option value="rtl">{t("View: right to left")}</option>
+            <option value="ltr">{t("View: left to right")}</option>
+            <option value="webtoon">{t("View: webtoon")}</option>
+          </select>
           <button className={`reader-tool${currentBookmark ? " active" : ""}`} type="button" onClick={() => void toggleBookmark()} disabled={savingBookmark} aria-pressed={currentBookmark}>
             <Icon name="bookmark" size={16} /> {savingBookmark ? t("Saving…") : currentBookmark ? t("Remove bookmark") : t("Save bookmark")}
           </button>

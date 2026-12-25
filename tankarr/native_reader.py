@@ -16,11 +16,12 @@ import zipfile
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from PIL import Image
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from tankarr.access import CurrentUser
@@ -43,6 +44,13 @@ MAX_PAGE_BYTES = 64 * 1024 * 1024
 # A rename moves the file first and its database row an instant later. These
 # are the waits, in seconds, for a book caught between the two.
 MOVE_PAUSES = (0.0, 0.1, 0.4)
+
+
+class ReaderPreference(BaseModel):
+    """How one user reads one series; None follows the series' own setting."""
+
+    display_mode: Literal["manga", "webtoon"] | None = None
+    reading_direction: Literal["ltr", "rtl"] | None = None
 
 
 class NativeReaderLibrary:
@@ -331,7 +339,9 @@ def _readable_releases(database: Database, manga_id: str) -> list[dict[str, Any]
     return _ordered_releases([r for r in releases if r["id"] not in hidden])
 
 
-def native_reader_link(database: Database, manga_id: str) -> dict[str, Any]:
+def native_reader_link(
+    database: Database, manga_id: str, *, user_id: int
+) -> dict[str, Any]:
     manga = database.get_manga(manga_id, include_logical_counts=False)
     releases = _readable_releases(database, manga_id)
     books = [
@@ -343,7 +353,7 @@ def native_reader_link(database: Database, manga_id: str) -> dict[str, Any]:
         }
         for item in releases
     ]
-    bookmark = database.reader_bookmark(manga_id)
+    bookmark = database.reader_bookmark(manga_id, user_id=user_id)
     resume = None
     if bookmark:
         resume = {
@@ -388,7 +398,7 @@ def register_native_reader_routes(
                 "updated_at": item["updated_at"],
                 "url": f"#/reader/{item['chapter_id']}?page={item['page_index'] + 1}",
             }
-            for item in database.list_reader_bookmarks()
+            for item in database.list_reader_bookmarks(user_id=user.user_id)
             if visible is None or str(item["manga_id"]) in visible
         ]
 
@@ -527,10 +537,17 @@ def register_native_reader_routes(
         persist(settings.data_dir, release, result, manual=True)
         return {"ok": True}
 
-    def reader_book(release_id: str):
+    def reader_book(release_id: str, user_id: int):
         release, path, pages = release_and_pages(release_id)
         manga_id = str(release["manga_id"])
         manga = database.get_manga(manga_id, include_logical_counts=False)
+        preference = database.reader_preference(manga_id, user_id=user_id)
+        manga["reader_mode_override"] = (
+            preference["display_mode"] or manga["reader_mode_override"]
+        )
+        manga["reader_direction_override"] = (
+            preference["reading_direction"] or manga["reader_direction_override"]
+        )
         display_mode, display_mode_source = _reader_mode(settings, manga, path, pages)
         reading_direction = _reader_direction(manga, display_mode)
         ordered = _readable_releases(database, manga_id)
@@ -553,7 +570,7 @@ def register_native_reader_routes(
         label = _book_label(release)
         if nav.get("chapter_span"):
             label += f" · Ch. {nav['chapter_span']}"
-        bookmark = database.reader_bookmark(manga_id)
+        bookmark = database.reader_bookmark(manga_id, user_id=user_id)
         page_index = (
             min(max(int(bookmark.get("page_index") or 0), 0), len(pages) - 1)
             if bookmark and bookmark.get("chapter_id") == release_id
@@ -571,6 +588,7 @@ def register_native_reader_routes(
             "display_mode": display_mode,
             "display_mode_source": display_mode_source,
             "reading_direction": reading_direction,
+            "preference": preference,
             "page_count": len(pages),
             "page_index": page_index,
             "bookmarked": bool(bookmark and bookmark.get("chapter_id") == release_id),
@@ -630,7 +648,7 @@ def register_native_reader_routes(
             if archive is not None and not opened:
                 archive.close()
 
-    def update_reader_bookmark(manga_id: str, payload: dict[str, object]):
+    def update_reader_bookmark(manga_id: str, payload: dict[str, object], user_id: int):
         release_id = str(payload.get("release_id") or "")
         raw_page = payload.get("page_index")
         if isinstance(raw_page, bool) or not isinstance(raw_page, int) or raw_page < 0:
@@ -647,7 +665,7 @@ def register_native_reader_routes(
             # saves: a book retired meanwhile has already moved its bookmark.
             with database.write_snapshot():
                 return database.save_reader_bookmark(
-                    manga_id, release_id, page_index=raw_page
+                    manga_id, release_id, page_index=raw_page, user_id=user_id
                 )
         except KeyError as exc:
             raise HTTPException(
@@ -656,7 +674,7 @@ def register_native_reader_routes(
 
     @app.get("/api/reader/books/{release_id}")
     def read_book(release_id: str, user: CurrentUser):
-        book = read_settled(release_id, lambda: reader_book(release_id))
+        book = read_settled(release_id, lambda: reader_book(release_id, user.user_id))
         return book if user.is_admin else requester_book(book)
 
     @app.get("/api/reader/books/{release_id}/pages/{page_index}")
@@ -685,14 +703,24 @@ def register_native_reader_routes(
                 close()
 
     @app.put("/api/reader/series/{manga_id}/bookmark")
-    def save_bookmark(manga_id: str, payload: dict[str, object]):
-        return update_reader_bookmark(manga_id, payload)
+    def save_bookmark(manga_id: str, payload: dict[str, object], user: CurrentUser):
+        return update_reader_bookmark(manga_id, payload, user.user_id)
+
+    @app.put("/api/reader/series/{manga_id}/preference")
+    def save_preference(manga_id: str, payload: ReaderPreference, user: CurrentUser):
+        try:
+            database.save_reader_preference(
+                manga_id, user_id=user.user_id, **payload.model_dump()
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Manga not found") from exc
+        return payload
 
     @app.delete("/api/reader/series/{manga_id}/bookmark")
-    def delete_reader_bookmark(manga_id: str):
+    def delete_reader_bookmark(manga_id: str, user: CurrentUser):
         try:
             database.get_manga(manga_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
-        database.clear_reader_bookmark(manga_id)
+        database.clear_reader_bookmark(manga_id, user_id=user.user_id)
         return Response(status_code=204)

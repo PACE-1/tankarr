@@ -1,4 +1,11 @@
-import type { ChapterRecoveryPreview } from "./types";
+import type {
+  ChapterRecoveryPreview,
+  NewUser,
+  ReaderPreference,
+  User,
+  UserChange,
+  UserList,
+} from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
   PendingRelease,
@@ -342,6 +349,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username, password, remember_me: rememberMe }),
     }),
+  users: () => request<UserList>("/api/users"),
+  createUser: (user: NewUser) =>
+    request<User>("/api/users", { method: "POST", body: JSON.stringify(user) }),
+  updateUser: (id: number, change: UserChange) =>
+    request<User>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
+  deleteUser: (id: number) => request<void>(`/api/users/${id}`, { method: "DELETE" }),
   logout: () =>
     request<{ authenticated: false }>("/api/auth/logout", { method: "POST" }),
   health: () => request<Health>("/api/system/health"),
@@ -371,6 +384,11 @@ export const api = {
     request<{ chapter_id: string; page_index: number }>(
       `/api/reader/series/${encodeURIComponent(mangaId)}/bookmark`,
       { method: "PUT", body: JSON.stringify({ release_id: releaseId, page_index: pageIndex }) },
+    ),
+  saveReaderPreference: (mangaId: string, preference: ReaderPreference) =>
+    request<ReaderPreference>(
+      `/api/reader/series/${encodeURIComponent(mangaId)}/preference`,
+      { method: "PUT", body: JSON.stringify(preference) },
     ),
   clearReaderBookmark: (mangaId: string) =>
     request<void>(`/api/reader/series/${encodeURIComponent(mangaId)}/bookmark`, { method: "DELETE" }),

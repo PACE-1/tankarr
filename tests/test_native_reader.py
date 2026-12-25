@@ -131,7 +131,7 @@ def test_native_reader_serves_cbz_without_saving_implicit_progress(
     assert first.status_code == 200
     assert first.content == image_bytes((800, 1200), "red")
     assert cached.status_code == 304
-    assert database.reader_bookmark("series-1") is None
+    assert database.reader_bookmark("series-1", user_id=1) is None
 
 
 @pytest.mark.asyncio
@@ -228,7 +228,7 @@ def test_bookmark_is_the_only_resume_state_and_can_be_removed(tmp_path: Path):
     assert manifest["page_index"] == 1
     assert manifest["bookmarked"] is True
     assert removed.status_code == 204
-    assert database.reader_bookmark("series-1") is None
+    assert database.reader_bookmark("series-1", user_id=1) is None
 
 
 def test_bookmarks_list_collects_series_and_tracks_removed_books(tmp_path: Path):
@@ -474,11 +474,11 @@ def test_bookmark_survives_reading_and_moves_only_on_an_explicit_save(tmp_path: 
             ).status_code
             == 200
         )
-        saved = database.reader_bookmark("series-1")
+        saved = database.reader_bookmark("series-1", user_id=1)
         for book in ("book-1", "book-2"):
             assert client.get(f"/api/reader/books/{book}").status_code == 200
             assert client.get(f"/api/reader/books/{book}/pages/1").status_code == 200
-        assert database.reader_bookmark("series-1") == saved
+        assert database.reader_bookmark("series-1", user_id=1) == saved
         assert (
             client.put(
                 "/api/reader/series/series-1/bookmark",
@@ -531,7 +531,7 @@ async def test_reader_follows_a_book_caught_in_the_middle_of_a_move(
         response = await task
     assert response.status_code == 200
     if operation != "bookmark":
-        assert database.reader_bookmark("series-1") is None
+        assert database.reader_bookmark("series-1", user_id=1) is None
 
 
 def test_partial_volume_tags_do_not_reorder_chapter_reader(tmp_path):
@@ -551,7 +551,9 @@ def test_partial_volume_tags_do_not_reorder_chapter_reader(tmp_path):
                     f"book-{number}",
                 ),
             )
-    assert native_reader_link(database, "series-1")["url"] == "#/reader/book-1"
+    assert (
+        native_reader_link(database, "series-1", user_id=1)["url"] == "#/reader/book-1"
+    )
     with TestClient(app) as client:
         manifest = client.get("/api/reader/books/book-1").json()
     assert manifest["next_release_id"] == "book-2"
@@ -574,7 +576,7 @@ def test_reader_index_bound_to_archive_and_pages(tmp_path):
         manifest = client.get("/api/reader/books/book-1").json()
         assert manifest["book_title"] == "Volume 1 · Ch. 3–4.5"
         assert manifest["chapter_markers"][1] == {"number": "4.5", "page_index": 1}
-        assert not db.reader_bookmark("series-1")
+        assert not db.reader_bookmark("series-1", user_id=1)
         assert "chapter_markers" not in client.get("/api/reader/books/book-2").json()
         assert (
             client.get("/api/manga/series-1/chapters").json()[0]["chapter_span"]
@@ -641,7 +643,7 @@ def test_reader_index_review_and_opt_in(tmp_path):
             == 200
         )
         assert client.get(path).json()["chapter_span"] == "1–2"
-        assert not db.reader_bookmark("series-1")
+        assert not db.reader_bookmark("series-1", user_id=1)
 
 
 def test_only_verified_duplicate_editions_are_omitted_from_sequence(tmp_path):
@@ -815,7 +817,7 @@ def test_worker_vision_proposals_never_publish_or_move_progress(tmp_path, monkey
         book = client.get("/api/reader/books/book-1").json()
         assert book["index_suggestions"] == [["8", 0], ["9", 1]]
         assert not book.get("chapter_markers")
-        assert not db.reader_bookmark("series-1")
+        assert not db.reader_bookmark("series-1", user_id=1)
         assert client.get("/api/reader/index").json()["review"][0]["worker"] == "vision"
 
 
@@ -1018,5 +1020,5 @@ def test_worker_full_pass_confirms_server_contents_in_reader(tmp_path, monkeypat
         assert client.get(path).json()["chapter_markers"] == [
             {"number": str(i + 1), "page_index": p} for i, p in enumerate([1, 5, 9])
         ]
-        assert not db.reader_bookmark("series-1")
+        assert not db.reader_bookmark("series-1", user_id=1)
         assert not index_worker.run_one(client)

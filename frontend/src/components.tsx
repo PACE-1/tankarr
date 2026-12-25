@@ -484,6 +484,7 @@ export type Route =
   | { page: "import" }
   | { page: "settings" }
   | { page: "system" }
+  | { page: "users" }
   | { page: "setup" };
 
 export function legacyToolsRedirect(hash: string): string | null {
@@ -530,6 +531,7 @@ export function parseRoute(hash: string): Route {
   if (segments[0] === "wanted") return { page: "wanted" };
   if (segments[0] === "history") return { page: "history" };
   if (segments[0] === "system") return { page: "system" };
+  if (segments[0] === "users") return { page: "users" };
   if (segments[0] === "setup") return { page: "setup" };
   return { page: "library" };
 }

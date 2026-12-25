@@ -9,10 +9,12 @@ catalogues disagree the strictest rating counts.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tankarr.access import Principal
-from tankarr.database import Database
+
+if TYPE_CHECKING:
+    from tankarr.database import Database
 
 #: From open to explicit. A limit is one of the first three; None is no limit.
 CONTENT_RATINGS = ("safe", "suggestive", "erotica", "pornographic")
