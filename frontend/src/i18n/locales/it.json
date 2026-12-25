@@ -2060,7 +2060,6 @@
     "one": "{count} capitolo da scaricare",
     "other": "{count} capitoli da scaricare"
   },
-  "Book boundaries are missing or incomplete. Whole volumes can still be downloaded. Confirm a map before assembling chapters.": "I confini dei volumi mancano o sono incompleti. È comunque possibile scaricare volumi interi. Conferma una mappa prima di assemblare i capitoli.",
   "Compile or import map": "Compila o importa mappa",
   "Used when the media and edition do not determine a format. Finished works with a reliable volume edition follow volumes; an explicit series choice takes precedence.": "Usata quando il tipo di opera e l’edizione non determinano il formato. Le opere concluse con un’edizione a volumi affidabile seguono i volumi; la scelta esplicita per la serie ha precedenza.",
   "Automatically assemble volumes from chapters": "Assembla automaticamente i volumi dai capitoli",
@@ -2136,6 +2135,7 @@
   "Quick search unit number": "Numero di unità per ricerca rapida",
   "Interactive search for this volume or chapter": "Ricerca interattiva per questo volume o capitolo",
   "Find": "Trova",
+  "No source lists the chapters of these books, so the chapters on disk cannot be assembled. Whole volumes can still be downloaded.": "Nessuna fonte elenca i capitoli di questi volumi, quindi i capitoli su disco non possono essere assemblati. I volumi interi si possono comunque scaricare.",
   "Catalogue:": "Catalogo:",
   "Catalogues last checked {date}": "Cataloghi controllati l'ultima volta: {date}",
   "{count} in owned books": "{count} nei volumi posseduti",
