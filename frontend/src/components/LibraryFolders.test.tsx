@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { AppContext } from "../components";
-import type { LibraryRoot } from "../types";
+import type { LibraryMove, LibraryRoot } from "../types";
 import LibraryFolders from "./LibraryFolders";
 import { LibraryFolderChoice, SeriesFolder } from "./SeriesFolder";
 
@@ -56,10 +56,49 @@ it("offers the folder in the Add dialog only when there is a choice", async () =
   expect(change).toHaveBeenCalledWith("abc");
 });
 
-it("names the folder of a series outside the main library", async () => {
-  const roots = vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main, comics] });
-  show(<SeriesFolder rootId={null} />);
-  expect(roots).not.toHaveBeenCalled();
-  show(<SeriesFolder rootId="abc" />);
-  expect(await screen.findByText("Folder: Comics")).toBeTruthy();
+const series = { mangaId: "m1", title: "Example", rootId: null };
+
+it("says nothing about folders on the series page when there is only one", async () => {
+  const roots = vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main] });
+  const moves = vi.spyOn(api, "libraryMoves").mockResolvedValue({ moves: [] });
+  show(<SeriesFolder {...series} onMoved={vi.fn()} />);
+  await waitFor(() => expect(roots).toHaveBeenCalled());
+  expect(screen.queryByText(/Folder/)).toBeNull();
+  expect(moves).not.toHaveBeenCalled();
+});
+
+it("moves a series and reloads the page when it is done", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main, comics] });
+  const moves = vi.spyOn(api, "libraryMoves").mockResolvedValue({ moves: [] });
+  const copying: LibraryMove = {
+    id: "move", manga_id: "m1", source: "default", target: "abc", state: "copying", message: "", bytes_done: 1024, bytes_total: 2048,
+  };
+  const start = vi.spyOn(api, "moveSeries").mockResolvedValue(copying);
+  const moved = vi.fn();
+  show(<SeriesFolder {...series} onMoved={moved} />);
+  expect(await screen.findByText("Folder: Main library")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Move to another folder" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Move series" }));
+  await waitFor(() => expect(start).toHaveBeenCalledWith("m1", "abc"));
+  expect((await screen.findByRole("status")).textContent).toContain("Copying the files");
+  expect(screen.queryByRole("button", { name: "Move to another folder" })).toBeNull();
+  expect(moved).not.toHaveBeenCalled();
+  moves.mockResolvedValue({ moves: [] });
+  await vi.advanceTimersByTimeAsync(3100);
+  await waitFor(() => expect(moved).toHaveBeenCalled());
+  vi.useRealTimers();
+});
+
+it("explains a move that stopped and lets the operator dismiss it", async () => {
+  vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main, comics] });
+  vi.spyOn(api, "libraryMoves").mockResolvedValue({ moves: [{
+    id: "move", manga_id: "m1", source: "default", target: "abc", state: "failed", message: "The disk of the new folder is full", bytes_done: 0, bytes_total: 0,
+  }] });
+  const cancel = vi.spyOn(api, "cancelLibraryMove").mockResolvedValue({ cancelled: "move" });
+  show(<SeriesFolder {...series} onMoved={vi.fn()} />);
+  expect((await screen.findByRole("status")).textContent).toContain("disk of the new folder is full");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith("move"));
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
 });

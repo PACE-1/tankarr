@@ -118,6 +118,8 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/library/roots": ADMIN,
     "PUT /api/library/roots/{root_id}": ADMIN,
     "DELETE /api/library/roots/{root_id}": ADMIN,
+    "GET /api/library/moves": ADMIN,
+    "DELETE /api/library/moves/{move_id}": ADMIN,
     # /api/manga
     "GET /api/manga": READING,
     "GET /api/manga/{manga_id}/preview": ADMIN,
@@ -146,6 +148,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "DELETE /api/manga/{manga_id}/duplicates/files": ADMIN,
     "PATCH /api/manga/{manga_id}": ADMIN,
     "POST /api/manga/{manga_id}/rename": ADMIN,
+    "POST /api/manga/{manga_id}/move": ADMIN,
     "POST /api/manga/{manga_id}/search": ADMIN,
     "DELETE /api/manga/{manga_id}/release-sources/{provider}/{provider_manga_id:path}": ADMIN,
     "POST /api/manga/{manga_id}/release-sources": ADMIN,

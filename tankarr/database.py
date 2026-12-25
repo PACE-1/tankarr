@@ -714,6 +714,19 @@ CREATE TABLE IF NOT EXISTS library_root (
     created_at TEXT NOT NULL
 );
 
+-- Journal of series on their way to another folder (library_move.py).
+CREATE TABLE IF NOT EXISTS library_move (
+    id TEXT PRIMARY KEY,
+    manga_id TEXT NOT NULL UNIQUE,
+    source_root TEXT REFERENCES library_root(id),
+    target_root TEXT REFERENCES library_root(id),
+    state TEXT NOT NULL,
+    files_json TEXT NOT NULL DEFAULT '[]',
+    message TEXT NOT NULL DEFAULT '',
+    retry_after REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
 -- An existing collection Tankarr reads in place and never writes to.
 CREATE TABLE IF NOT EXISTS readonly_library_root (
     id TEXT PRIMARY KEY,
@@ -7472,7 +7485,7 @@ class Database:
         manga_id: str,
         deletion_operation_id: str | None = None,
         *,
-        deferred_scope: tuple[str, str] | None = None,
+        deferred_scope: tuple[str, Callable[[dict[str, Any]], str]] | None = None,
     ) -> dict[str, int]:
         """Delete a manga and all remaining chapter/job state."""
 
@@ -7507,7 +7520,7 @@ class Database:
                     "manga": manga,
                     "chapters": chapters,
                     "job_paths": job_paths,
-                    "library_root": library_root,
+                    "library_root": library_root(manga),
                     "requested_at_ns": time_ns(),
                 }
                 connection.execute(

@@ -1642,6 +1642,18 @@ export type LibraryRoot = {
   total_bytes: number | null;
 };
 
+/** A series on its way to another library folder. */
+export type LibraryMove = {
+  id: string;
+  manga_id: string;
+  source: string;
+  target: string;
+  state: "queued" | "copying" | "publishing" | "cleaning" | "failed";
+  message: string;
+  bytes_done: number;
+  bytes_total: number;
+};
+
 export type ReadOnlyLibraryRoot = {
   id: string;
   path: string;
