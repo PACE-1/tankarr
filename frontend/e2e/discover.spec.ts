@@ -53,7 +53,7 @@ test("discover on a phone: rows scroll inside the page and a title opens from th
   await trending.getByRole("link").first().focus();
   for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
   await expect(trending.getByRole("link").nth(8)).toBeFocused();
-  await expect(page.getByText("Left and right arrow keys move along the row.").first()).toBeVisible();
+  await expect(page.locator("[data-row=trending]").getByText("Left and right arrow keys move along the row.")).toBeVisible();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(trending.locator(":focus")).toHaveCount(0);
