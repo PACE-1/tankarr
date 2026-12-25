@@ -620,12 +620,21 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 
 ## Notifications
 
-Tankarr sends the same events to every channel that is configured: an ntfy
+Tankarr sends its events to every channel that is configured, unless the
+channel leaves an event out: an ntfy
 topic, a generic webhook, a Discord channel, a Telegram chat and an Apprise
 server, which reaches most other services. Imports and decisions use normal
 priority, failures high priority. A failed notification never fails the import
-or the job that triggered it, and failures are logged by type and HTTP status
-only, never with the URL, which may hold a token.
+or the job that triggered it. It is tried again for about two hours, also after
+a restart. Failures are logged by type and HTTP status only, never with the
+URL, which may hold a token.
+
+A user can be told about their own requests: approved, declined, or ready to
+read. An administrator has to allow it first (`TANKARR_PERSONAL_NOTIFICATIONS`);
+then each user sets their own channel under **My requests**. That is an ntfy topic
+on the server the administrator chose, or a Discord webhook. Tankarr never
+requests any other address for a user. A message holds the title, the answer and
+the reason, and passes through that service.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -634,6 +643,14 @@ only, never with the URL, which may hold a token.
 | `TANKARR_NTFY_ON_DECISION_NEEDED` | `true` | Notify once for each new match review and for each Wanted item that every source has given up on ("Not obtainable"). Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_SERIES_COMPLETED` | `true` | Notify when the catalogue marks a series monitored as **When completed** as completed and Tankarr adds it to Wanted. Applies to every channel. Settings → Notifications. |
 | `TANKARR_NTFY_ON_VOLUME_RELEASED` | `true` | Notify once when a volume of a monitored series goes on sale in its language and becomes Wanted. The date comes from the publisher; nothing is sent for the books that were already out when a series is first looked up. Applies to every channel. Settings → Notifications. |
+| `TANKARR_NTFY_ON_REQUEST_CREATED` | `false` | Notify when a user requests a title, and when a request that is approved automatically needs an administrator after all. At most 30 an hour for each user. Applies to every channel. Settings → Notifications, once there is a requester. |
+| `TANKARR_NTFY_SKIP_EVENTS` | *empty* | Comma-separated events that ntfy leaves out: `chapter_imported`, `download_failed`, `decision_needed`, `series_completed`, `volume_released`, `request_created`. Settings → Notifications (advanced). |
+| `TANKARR_WEBHOOK_SKIP_EVENTS` | *empty* | The same for the webhook. |
+| `TANKARR_DISCORD_SKIP_EVENTS` | *empty* | The same for Discord. |
+| `TANKARR_TELEGRAM_SKIP_EVENTS` | *empty* | The same for Telegram. |
+| `TANKARR_APPRISE_SKIP_EVENTS` | *empty* | The same for Apprise. |
+| `TANKARR_PERSONAL_NOTIFICATIONS` | `false` | Let every user set an ntfy topic or a Discord webhook of their own for news about their requests. While it is off nothing is sent and stored addresses are not used. Settings → Notifications, once there is a requester. |
+| `TANKARR_PERSONAL_NTFY_URL` | `https://ntfy.sh` | The ntfy server for the topics of users. Users are shown this address and cannot choose another. Settings → Notifications. |
 | `TANKARR_NTFY_URL` | *unset* | Root address of the ntfy server, for example `https://ntfy.sh` or `http://nas.local:8081`. On iOS it must match the default server of the ntfy app exactly. Settings → Notifications. |
 | `TANKARR_NTFY_TOPIC` | `tankarr` | Topic to publish to; subscribe to the same topic in the ntfy app. Settings → Notifications. |
 | `TANKARR_WEBHOOK_URL` | *unset* | Address that receives one JSON document per event (`event`, `title`, `message`, `priority`, `tags`, `at`, `data`, `application`, `version`) by POST, for Home Assistant, n8n or a script of your own. Settings → Notifications. |

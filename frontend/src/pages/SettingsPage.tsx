@@ -31,16 +31,37 @@ type FieldDef = {
     | "select"
     | "suwayomi_sources"
     | "prowlarr_indexers"
-    | "prowlarr_categories";
+    | "prowlarr_categories"
+    | "skipped_events";
   options?: [string, string][];
   visibleWhen?: { key: string; equals: string };
   advanced?: boolean;
+  /** Hidden while the installation has nobody who requests titles. */
+  forRequesters?: boolean;
   displayDivisor?: number;
 };
 
 type DownloadProvider = "suwayomi";
 
 type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | "notifications" | "security" | "data" | "translation";
+
+/** The events a channel can leave out; the value lists the ones it does. */
+const NOTIFICATION_EVENTS: [string, string][] = [
+  ["chapter_imported", msg("Chapter imported")],
+  ["download_failed", msg("Download failed")],
+  ["decision_needed", msg("Decision needed")],
+  ["series_completed", msg("Series completed")],
+  ["volume_released", msg("Volume released")],
+  ["request_created", msg("New request")],
+];
+
+const skippedEvents = (channel: string): FieldDef => ({
+  key: `${channel}_skip_events`,
+  advanced: true,
+  label: msg("Events for this channel"),
+  hint: msg("An event reaches this channel when it is ticked here and switched on above."),
+  kind: "skipped_events",
+});
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
 const LibraryFolders = lazy(() => import("../components/LibraryFolders"));
@@ -111,6 +132,8 @@ type SectionDef = {
   };
   prowlarrTest?: { keys: string[] };
   internetArchiveTest?: { keys: string[] };
+  /** Hidden while the installation has nobody who requests titles. */
+  forRequesters?: boolean;
   /** Shows "Sync now" for the AniList import list (saved settings only). */
   importListSync?: boolean;
 };
@@ -1077,6 +1100,13 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Notify once when a volume of a monitored series goes on sale in its language and becomes Wanted."),
         kind: "boolean",
       },
+      {
+        key: "ntfy_on_request_created",
+        forRequesters: true,
+        label: msg("On new request"),
+        hint: msg("Notify when a user requests a title, and when a request that is approved automatically needs you after all."),
+        kind: "boolean",
+      },
     ],
   },
   {
@@ -1097,6 +1127,7 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Subscribe to this exact topic on the configured server. URL and topic together enable ntfy."),
         kind: "text",
       },
+      skippedEvents("ntfy"),
     ],
   },
   {
@@ -1117,6 +1148,7 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Optional. Sent as Authorization: Bearer <token> with every request."),
         kind: "password",
       },
+      skippedEvents("webhook"),
     ],
   },
   {
@@ -1131,6 +1163,7 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Channel settings → Integrations → Webhooks → New webhook. The URL holds the webhook's secret, so it is stored like a password."),
         kind: "password",
       },
+      skippedEvents("discord"),
     ],
   },
   {
@@ -1151,6 +1184,7 @@ const SECTIONS: SectionDef[] = [
         hint: msg("The chat the bot posts to: a number, negative for groups."),
         kind: "text",
       },
+      skippedEvents("telegram"),
     ],
   },
   {
@@ -1177,6 +1211,27 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Comma-separated Apprise URLs (mailto://…, pover://…) sent with each request when no configuration key is set. Stored like a password."),
         kind: "password",
       },
+      skippedEvents("apprise"),
+    ],
+  },
+  {
+    title: msg("Notifications (for each user)"),
+    group: "notifications",
+    forRequesters: true,
+    description: msg("Lets every user be told about the answer to their own requests and about their arrival. Users set their own channel under My requests: an ntfy topic on the server below, or a Discord webhook. A message holds the title and the answer, and passes through that service."),
+    fields: [
+      {
+        key: "personal_notifications",
+        label: msg("Allow personal notifications"),
+        kind: "boolean",
+      },
+      {
+        key: "personal_ntfy_url",
+        label: msg("ntfy server for users"),
+        hint: msg("Users choose only the topic, never the server. They are shown this address."),
+        kind: "url",
+        visibleWhen: { key: "personal_notifications", equals: "true" },
+      },
     ],
   },
 ];
@@ -1190,7 +1245,7 @@ const NOTIFICATION_CHANNEL_KEYS: Record<string, string[]> = {
 };
 
 export default function SettingsPage() {
-  const { notify, refreshHealth } = useApp();
+  const { health, notify, refreshHealth } = useApp();
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -1744,6 +1799,7 @@ export default function SettingsPage() {
                 && (values[field.visibleWhen.key] ?? "") !== field.visibleWhen.equals
               ) return null;
               if (field.advanced && !showAdvanced) return null;
+              if (field.forRequesters && !health?.requests?.used) return null;
               const view = settings[field.key];
               if (!view) return null;
               const fieldId = `setting-${field.key}`;
@@ -1843,6 +1899,30 @@ export default function SettingsPage() {
                         </option>
                       ))}
                     </select>
+                  ) : field.kind === "skipped_events" ? (
+                    <div className="check-list" role="group" aria-labelledby={`${fieldId}-label`} aria-describedby={hintId}>
+                      {NOTIFICATION_EVENTS.map(([event, label]) => {
+                        const skipped = (values[field.key] ?? "").split(",").filter(Boolean);
+                        return (
+                          <label key={event}>
+                            <input
+                              type="checkbox"
+                              checked={!skipped.includes(event)}
+                              onChange={() =>
+                                setValues((current) => ({
+                                  ...current,
+                                  // In one order, so that ticking twice is no change.
+                                  [field.key]: NOTIFICATION_EVENTS.map(([name]) => name)
+                                    .filter((name) => skipped.includes(name) !== (name === event))
+                                    .join(","),
+                                }))
+                              }
+                            />
+                            {t(label)}
+                          </label>
+                        );
+                      })}
+                    </div>
                   ) : field.kind === "boolean" ? (
                     <label className="setting-toggle">
                       <input

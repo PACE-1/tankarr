@@ -5552,3 +5552,34 @@ select.input option {
     flex: 1 1 130px;
   }
 }
+
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.check-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.user-rule {
+  display: grid;
+  gap: 10px;
+}
+
+.personal-channels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+}
+
+.personal-channel h3 {
+  margin-top: 0;
+}

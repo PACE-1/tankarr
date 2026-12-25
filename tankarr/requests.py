@@ -22,14 +22,18 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from fastapi import HTTPException
+
 from tankarr.access import Principal
 from tankarr.catalogue import catalogue_card, parse_catalogue_id
 from tankarr.content_limit import rating_allowed, series_visible
 from tankarr.monitoring import FUTURE_MONITOR_MODES
+from tankarr.request_rules import QuotaReached, RequestRules, wish_size
 
 if TYPE_CHECKING:
     from tankarr.catalogue_add import CatalogueAdds
     from tankarr.database import Database
+    from tankarr.request_notices import RequestNotices
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,13 @@ CREATE TABLE IF NOT EXISTS title_request (
     -- The series that answers it. On an open request: the series it extends.
     manga_id TEXT REFERENCES manga(id) ON DELETE SET NULL,
     progress TEXT NOT NULL DEFAULT 'none',
+    -- The volumes it counts for in the user's limit; 0 when nothing had to be
+    -- fetched for it.
+    size INTEGER NOT NULL DEFAULT 0,
+    -- Approved without asking an administrator.
+    automatic INTEGER NOT NULL DEFAULT 0,
+    -- The best progress the user heard of: 1 part, 2 complete.
+    told INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     decided_at TEXT,
     decided_by INTEGER REFERENCES user_account(id) ON DELETE SET NULL
@@ -64,6 +75,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_title_request_open
 CREATE INDEX IF NOT EXISTS idx_title_request_title ON title_request(external_id);
 CREATE INDEX IF NOT EXISTS idx_title_request_series ON title_request(manga_id);
 """
+
+#: Columns the first version of the table did not have.
+REQUEST_COLUMNS = ("size", "automatic", "told")
+_PROGRESS = ("none", "part", "complete")
 
 _WORK_FIELDS = (
     "title",
@@ -174,6 +189,9 @@ class RequestStore:
 
     def __init__(self, database: Database) -> None:
         self.database = database
+        self.rules = RequestRules(database)
+        #: Set by the application; without it nobody is told.
+        self.notices: RequestNotices | None = None
 
     def rows(self, where: str, values: Iterable[Any] = ()) -> list[dict[str, Any]]:
         with self.database.connect() as connection:
@@ -181,6 +199,7 @@ class RequestStore:
                 _decode(row)
                 for row in connection.execute(
                     "SELECT request.*, account.username, account.kind AS user_kind, "
+                    "account.content_limit, account.disabled AS user_disabled, "
                     "(SELECT COALESCE(NULLIF(trim(title_override), ''), "
                     "NULLIF(trim(metadata_title), ''), title) FROM manga "
                     "WHERE id=request.manga_id) AS series_title "
@@ -201,20 +220,24 @@ class RequestStore:
 
     def create(
         self,
-        user_id: int,
+        user: Principal,
         external_id: str,
         wish: Wish,
         work: Mapping[str, Any],
         *,
         manga_id: str | None,
         covered: bool,
+        progress: str,
     ) -> int:
         """Store a request. ``covered``: the library already looks for all of
-        it, so there is nothing to approve."""
+        it, so there is nothing to approve or to count. ``progress``: what of
+        it is there already."""
 
         from tankarr.database import utc_now
 
         now = utc_now()
+        user_id = user.user_id
+        size = 0 if covered else wish_size(wish.scope, wish.volumes, work)
         with self.database.write_snapshot(), self.database.connect() as connection:
             waiting, again = connection.execute(
                 "SELECT COUNT(*), COALESCE(SUM(external_id=?), 0) FROM title_request "
@@ -225,11 +248,19 @@ class RequestStore:
                 raise RequestError("You already requested this title")
             if waiting >= MAX_OPEN:
                 raise RequestError("Too many of your requests are still waiting")
+            automatic = False
+            if not covered and not user.is_admin:
+                try:
+                    self.rules.check(user_id, size)
+                except QuotaReached as exc:
+                    raise RequestError(str(exc)) from exc
+                automatic = self.rules.get(user_id).auto_approve
             try:
                 cursor = connection.execute(
                     "INSERT INTO title_request (user_id, external_id, state, scope, "
-                    "volumes, language, note, work, manga_id, created_at, decided_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "volumes, language, note, work, manga_id, size, automatic, told, "
+                    "created_at, decided_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         user_id,
                         external_id,
@@ -240,6 +271,9 @@ class RequestStore:
                         wish.note,
                         json.dumps(dict(work), ensure_ascii=False),
                         manga_id,
+                        size,
+                        automatic,
+                        _PROGRESS.index(progress),
                         now,
                         now if covered else None,
                     ),
@@ -247,7 +281,26 @@ class RequestStore:
             except sqlite3.IntegrityError as exc:
                 # The account or the series was deleted a moment ago.
                 raise RequestError("The request could not be saved") from exc
-            return int(cursor.lastrowid or 0)
+            request_id = int(cursor.lastrowid or 0)
+            if not covered:
+                self._tell_administrators(request_id)
+            return request_id
+
+    def _tell_administrators(self, request_id: int) -> None:
+        if self.notices is not None:
+            for row in self.rows("request.id=?", (request_id,)):
+                self.notices.administrators(row)
+
+    def fail(self, request_id: int) -> None:
+        """An automatic approval did not work: an administrator decides."""
+
+        with self.database.write_snapshot(), self.database.connect() as connection:
+            if connection.execute(
+                "UPDATE title_request SET state='failed', automatic=0 "
+                "WHERE id=? AND state='pending' AND automatic=1",
+                (request_id,),
+            ).rowcount:
+                self._tell_administrators(request_id)
 
     def withdraw(self, user_id: int, request_id: int) -> bool:
         with self.database.connect() as connection:
@@ -323,13 +376,26 @@ class RequestStore:
                     for request_id in request_ids
                 ],
             )
+            if self.notices is not None:
+                for request_id in request_ids:
+                    for row in self.rows("request.id=?", (request_id,)):
+                        self.notices.requester(row, state)
 
     def set_progress(self, request_id: int, progress: str) -> None:
-        with self.database.connect() as connection:
-            connection.execute(
-                "UPDATE title_request SET progress=? WHERE id=? AND state='approved'",
-                (progress, request_id),
-            )
+        """Also tells the user, once when something arrived and once when
+        everything did."""
+
+        level = _PROGRESS.index(progress)
+        with self.database.write_snapshot(), self.database.connect() as connection:
+            for row in self.rows(
+                "request.id=? AND request.state='approved'", (request_id,)
+            ):
+                connection.execute(
+                    "UPDATE title_request SET progress=?, told=MAX(told, ?) WHERE id=?",
+                    (progress, level, request_id),
+                )
+                if level > row["told"] and self.notices is not None:
+                    self.notices.requester(row, progress)
 
     def link_added(self, owners: Mapping[str, str]) -> None:
         """Answer requests whose title joined the library some other way, for
@@ -419,10 +485,13 @@ class Requests:
         ):
             raise TitleHidden(title)
         covered = False
+        progress = "none"
         if manga_id is not None:
-            if wish.scope != "future" and "complete" == await self._progress(
-                {"id": 0, "manga_id": manga_id, "decided_at": "", **_wish_row(wish)}
-            ):
+            if wish.scope != "future":
+                progress = await self._progress(
+                    {"id": 0, "manga_id": manga_id, "decided_at": "", **_wish_row(wish)}
+                )
+            if progress == "complete":
                 raise RequestError("This title is already in the library")
             covered = await asyncio.to_thread(self._covered, manga_id, wish)
         card = catalogue_card(record)
@@ -430,15 +499,18 @@ class Requests:
             **{name: card.get(name) for name in _WORK_FIELDS},
             "content_rating": rating,
         }
-        return await asyncio.to_thread(
+        request_id = await asyncio.to_thread(
             self.store.create,
-            user.user_id,
+            user,
             external_id,
             wish,
             work,
             manga_id=manga_id,
             covered=covered,
+            progress=progress,
         )
+        await self.approve_automatic(request_id)
+        return request_id
 
     def _covered(self, manga_id: str, wish: Wish) -> bool:
         """Whether the series is already set to bring all of this."""
@@ -519,6 +591,35 @@ class Requests:
         self.adds.start([manga_id])
         return manga_id
 
+    async def approve_automatic(self, request_id: int | None = None) -> None:
+        """Approve what needs no administrator: the given request, or all that
+        wait. One the catalogue or the library cannot take now stays pending
+        for the next pass."""
+
+        from tankarr.service import RecoveryBlocked
+
+        rows = await asyncio.to_thread(
+            self.store.rows,
+            "request.automatic=1 AND request.state='pending' AND account.disabled=0 "
+            "AND request.id=COALESCE(?, request.id) ORDER BY request.id",
+            (request_id,),
+        )
+        for row in rows:
+            try:
+                await self.approve(row["external_id"], [row["id"]], Decision(), None)
+            except (AlreadyDecided, RecoveryBlocked):
+                continue
+            except Exception as exc:  # noqa: BLE001 - the request itself is stored
+                logger.warning(
+                    "Request %s was not approved automatically (%s)",
+                    row["id"],
+                    type(exc).__name__,
+                )
+                if isinstance(exc, ValueError) or (
+                    isinstance(exc, HTTPException) and exc.status_code < 500
+                ):
+                    await asyncio.to_thread(self.store.fail, row["id"])
+
     async def _owner(self, external_id: str) -> str | None:
         owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
         return owners.get(external_id)
@@ -567,6 +668,7 @@ class Requests:
     async def sync(self) -> None:
         """Bring the requests in line with the library and its files."""
 
+        await self.approve_automatic()
         waiting = await asyncio.to_thread(self.store.open)
         if any(row["manga_id"] is None for row in waiting):
             owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
