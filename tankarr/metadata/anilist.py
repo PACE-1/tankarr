@@ -47,6 +47,11 @@ SEARCH_QUERY = (
     + MEDIA_FIELDS
     + "} } }"
 )
+RECOMMENDATIONS_QUERY = (
+    "query ($id: Int, $perPage: Int) { Media(id: $id, type: MANGA) {"
+    " recommendations(perPage: $perPage, sort: RATING_DESC) {"
+    " nodes { rating mediaRecommendation {" + MEDIA_FIELDS + "} } } } }"
+)
 DETAIL_QUERY = "query ($id: Int) { Media(id: $id, type: MANGA) {" + MEDIA_FIELDS + "} }"
 
 PUBLICATION_STATUS = {
@@ -133,8 +138,9 @@ class AniListMetadataSource(MetadataSource):
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        # AniList allows ~90 requests per minute; one per second keeps a full
-        # library refresh well inside that budget.
+        # AniList allows 90 requests per minute, and 30 while it is "in a
+        # degraded state", as its documentation has said for a long time.
+        # https://docs.anilist.co/guide/rate-limiting
         self.api = ProviderHTTP(
             headers={
                 "User-Agent": USER_AGENT,
@@ -142,7 +148,7 @@ class AniListMetadataSource(MetadataSource):
                 "Content-Type": "application/json",
             },
             timeout_seconds=settings.request_timeout_seconds,
-            requests_per_second=1.0,
+            requests_per_second=0.5,
         )
 
     @property
@@ -179,6 +185,56 @@ class AniListMetadataSource(MetadataSource):
         if not media:
             raise RuntimeError(f"AniList: manga {external_id} not found")
         return self._normalize(media)
+
+    async def list_media(
+        self,
+        sort: str,
+        *,
+        status: str | None = None,
+        genre: str | None = None,
+        adult: bool = False,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        """One page of AniList's own ranking, without novels."""
+
+        filters = {"status": ("MediaStatus", status), "genre": ("String", genre)}
+        if not adult:
+            filters["isAdult"] = ("Boolean", False)
+        used = {key: item for key, item in filters.items() if item[1] is not None}
+        declared = "".join(f", ${key}: {kind}" for key, (kind, _) in used.items())
+        arguments = "".join(f", {key}: ${key}" for key in used)
+        data = await self._graphql(
+            f"query ($sort: [MediaSort], $perPage: Int{declared}) {{"
+            " Page(perPage: $perPage) { media(type: MANGA, format_not: NOVEL,"
+            f" sort: $sort{arguments}) {{{MEDIA_FIELDS}}} }} }}",
+            {
+                "sort": [sort],
+                "perPage": max(1, min(limit, 25)),
+                **{key: value for key, (_, value) in used.items()},
+            },
+        )
+        return [
+            self._normalize(item)
+            for item in (data.get("Page") or {}).get("media") or []
+            if isinstance(item, dict)
+        ]
+
+    async def recommendations(
+        self, external_id: str, limit: int = 15
+    ) -> list[dict[str, Any]]:
+        """Titles AniList's users recommend to readers of this one."""
+
+        data = await self._graphql(
+            RECOMMENDATIONS_QUERY, {"id": int(external_id), "perPage": limit}
+        )
+        nodes = ((data.get("Media") or {}).get("recommendations") or {}).get("nodes")
+        return [
+            self._normalize(node["mediaRecommendation"])
+            for node in nodes or []
+            if isinstance(node, dict)
+            and node.get("mediaRecommendation")
+            and (node.get("rating") or 0) > 0
+        ]
 
     async def aclose(self) -> None:
         await self.api.aclose()
