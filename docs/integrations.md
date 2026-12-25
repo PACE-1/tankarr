@@ -582,6 +582,15 @@ default 168, one week).
   cover, type, status, counts, official platform links and the identifiers of
   the same work on the other catalogues. Author work lists are refreshed once a
   day (`TANKARR_AUTHOR_REFRESH_INTERVAL_HOURS`, default 24).
+- MangaBaka also lists the published editions of a work: language, edition
+  (single volume, omnibus, box set), print or digital, publisher, release date
+  and ISBN. Tankarr stores them with each metadata refresh, and once a day reads
+  the list of books due in the next 30 days. A date is the publisher's; a scan's
+  upload date is never used in its place.
+- VIZ has no API. When a catalogue links a series to its chapter page on
+  [viz.com](https://www.viz.com), Tankarr reads that page as a secondary check
+  on the English books and their chapters. Set `TANKARR_VIZ_ENABLED=false` to
+  stop it.
 - [MangaUpdates](https://www.mangaupdates.com), [AniList](https://anilist.co),
   [Kitsu](https://kitsu.app) and [MyAnimeList](https://myanimelist.net),
   the latter through the public [Jikan](https://jikan.moe) API, are read only
@@ -677,14 +686,15 @@ charge for it. The variables are listed under
 Besides the services you configure yourself (Prowlarr and, through it, your
 indexers; qBittorrent; SABnzbd; your readers; your ntfy server; your AI
 provider or translation processor), Tankarr contacts only these public
-services. Its requests identify themselves with the user agent
+services. Unless noted, its requests identify themselves with the user agent
 `Tankarr/<version> (+https://github.com/Renzodef/tankarr)`.
 
 | Service | Address | When |
 | --- | --- | --- |
-| MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, metadata refreshes |
+| MangaBaka | `api.mangabaka.org` | Searches in Add New, series and author records, published editions, metadata refreshes |
 | MangaUpdates | `api.mangaupdates.com` | Metadata refreshes, by catalogue ID |
 | AniList | `graphql.anilist.co` | Metadata refreshes, by catalogue ID; the AniList import list, when a user name is set |
+| VIZ | `www.viz.com` | Metadata refreshes of series linked to VIZ: the public chapter page, read with a browser's user agent. Off with `TANKARR_VIZ_ENABLED=false` |
 | Kitsu | `kitsu.io` | Metadata refreshes, by catalogue ID |
 | Jikan (MyAnimeList data) | `api.jikan.moe` | Metadata refreshes, by catalogue ID |
 | Catalogue image hosts | The image servers of MangaBaka and of the catalogues its records link to (AniList, MangaUpdates, Kitsu, MyAnimeList, Anime-Planet, Anime News Network) | Downloading the covers named in catalogue records; other hosts are refused |

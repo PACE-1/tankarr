@@ -61,6 +61,7 @@ services:
       # Optional free account of metron.cloud: issue data for Western comics.
       TANKARR_METRON_USERNAME: ${TANKARR_METRON_USERNAME:-}
       TANKARR_METRON_PASSWORD: ${TANKARR_METRON_PASSWORD:-}
+      TANKARR_VIZ_ENABLED: ${TANKARR_VIZ_ENABLED:-true}
       TANKARR_SUWAYOMI_ENABLED: ${TANKARR_SUWAYOMI_ENABLED:-false}
       # managed: Tankarr runs its own Suwayomi server inside this container.
       # external: Tankarr connects to TANKARR_SUWAYOMI_URL.

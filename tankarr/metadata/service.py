@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -67,12 +68,23 @@ from tankarr.metadata.publications import (
     publication_number,
 )
 from tankarr.providers.base import Provider, ProviderHTTP
+from tankarr.published_works import (
+    RECHECK_AFTER,
+    UPCOMING_CHECKED_KEY,
+    add_upcoming_works,
+    released_volume_count,
+    replace_works,
+    series_without_works,
+    works_due,
+)
 from tankarr.reading_direction import infer_reading_direction
 from tankarr.readonly_libraries import (
     AdoptedBookUnavailable,
     adopted_book_location_with_root,
 )
 from tankarr.series_summary import automatic_updates_paused
+
+logger = logging.getLogger(__name__)
 
 AUTO_MATCH_THRESHOLD = 0.86
 AUTO_MATCH_MIN_MARGIN = 0.06
@@ -1091,6 +1103,7 @@ class MetadataService:
                     _release_process_memory()
                 checked += 1
             self.current_manga_id = None
+            await self.refresh_upcoming_works()
             result = {
                 "enabled": True,
                 "force": force,
@@ -1280,6 +1293,69 @@ class MetadataService:
             }
         return result
 
+    def _works_source(self) -> Any | None:
+        return next(
+            (item for item in self.sources if hasattr(item, "list_works")), None
+        )
+
+    async def _refresh_published_works(
+        self, manga_id: str, records: list[dict[str, Any]], *, force: bool
+    ) -> None:
+        """Store the dated editions of the matched work.
+
+        A failure keeps the stored editions and never fails the refresh.
+        """
+
+        source = self._works_source()
+        external_id = next(
+            (
+                str(record.get("external_id") or "")
+                for record in records
+                if record.get("source") == "mangabaka"
+            ),
+            "",
+        )
+        if source is None or not external_id:
+            return
+        if not force and not works_due(self.database, manga_id, external_id):
+            return
+        try:
+            works = await source.list_works(external_id)
+        except Exception as exc:  # noqa: BLE001 - dates must not fail identity
+            logger.info("Dated editions of %s not refreshed: %s", manga_id, exc)
+            return
+        replace_works(self.database, manga_id, external_id, works)
+
+    async def refresh_upcoming_works(self) -> None:
+        """Once a day, one short list announces new books of every series.
+
+        Series enriched before editions were stored get their full list here
+        instead of waiting for their next metadata refresh.
+        """
+
+        source = self._works_source()
+        if source is None:
+            return
+        checked = self.database.get_setting(UPCOMING_CHECKED_KEY)
+        now = datetime.now(UTC)
+        if checked and now - datetime.fromisoformat(checked) < RECHECK_AFTER:
+            return
+        # Saved first: a catalogue that is down is asked again tomorrow, not
+        # every five minutes.
+        self.database.save_setting(UPCOMING_CHECKED_KEY, now.isoformat())
+        try:
+            works = await source.list_upcoming_works()
+        except Exception as exc:  # noqa: BLE001 - the weekly refresh still covers it
+            logger.info("Upcoming editions not refreshed: %s", exc)
+            return
+        add_upcoming_works(self.database, works)
+        for manga_id, external_id in series_without_works(self.database):
+            await self._refresh_published_works(
+                manga_id,
+                [{"source": "mangabaka", "external_id": external_id}],
+                force=True,
+            )
+
     async def _refresh_chapter_map(
         self,
         manga_id: str,
@@ -1328,6 +1404,10 @@ class MetadataService:
         completed = status in {"completed", "finished", "ended", "cancelled"}
 
         def _carry_previous_tracker() -> None:
+            if not self.settings.viz_enabled:
+                previous_data.pop("official_tracker", None)
+                previous_data.pop("official_latest_chapter", None)
+                previous_data.pop("official_uncollected_chapters", None)
             for key in (
                 "english_volume_count",
                 "official_latest_chapter",
@@ -2046,9 +2126,17 @@ class MetadataService:
             and source_name not in present_sources
         )
         canonical = self._merge_series(manga, records)
+        await self._refresh_published_works(manga_id, records, force=force)
         await self._refresh_chapter_map(
             manga_id, records, canonical=canonical, force=force
         )
+        published = released_volume_count(self.database, manga_id, "en")
+        if published:
+            # VIZ is the secondary check: it can only add a book the catalogue
+            # has not listed yet.
+            canonical["english_volume_count"] = max(
+                published, canonical.get("english_volume_count") or 0
+            )
         title_result = await self._apply_canonical_title(manga_id, canonical)
         manga = self.database.get_manga(manga_id)
         previous = self.database.get_series_metadata(manga_id)
