@@ -616,30 +616,28 @@ def test_the_stored_id_an_administrator_chose_comes_first(app):
     assert anilist_ids(database, ["series-1"]) == {}
 
 
-@pytest.mark.parametrize("version", [16, 24, 25, "main 25"])
-def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version):
+@pytest.mark.parametrize("version", [16, 25, 26])
+def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version: int):
     path = tmp_path / "tankarr.sqlite3"
     old_database(path)
-    if version in (24, "main 25"):
-        # The main branch had a schema 25 of its own, without accounts.
+    if version == 25:
         before_accounts(path)
-        if version == "main 25":
-            with sqlite3.connect(path) as connection:
-                connection.execute("PRAGMA user_version=25")
-    elif version == 25:
+    elif version == 26:
         database = Database(path)
         database.initialize()
         database.close()
         with sqlite3.connect(path) as connection:
             connection.executescript(
                 "DROP TABLE anilist_progress; DROP TABLE anilist_account;"
-                "PRAGMA user_version=25;"
+                "PRAGMA user_version=26;"
             )
-    database = Database(path)
-    database.initialize()
-    assert len(database.list_reader_bookmarks(user_id=1)) == 2
-    assert account_of(database, 1) is None
-    with database.connect() as connection:
-        [found] = connection.execute("PRAGMA user_version").fetchone()
-        assert found == SCHEMA_VERSION
-        assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+    for _start in range(2):
+        database = Database(path)
+        database.initialize()
+        assert len(database.list_reader_bookmarks(user_id=1)) == 2
+        assert account_of(database, 1) is None
+        with database.connect() as connection:
+            [found] = connection.execute("PRAGMA user_version").fetchone()
+            assert found == SCHEMA_VERSION
+            assert not connection.execute("PRAGMA foreign_key_check").fetchall()
+        database.close()
