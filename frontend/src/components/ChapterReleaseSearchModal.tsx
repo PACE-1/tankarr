@@ -17,6 +17,7 @@ import {
 } from "../components";
 import { locale, t, tn } from "../i18n";
 import { DiscardedResults } from "./DiscardedResults";
+import { ReleaseVerdict } from "./ReleaseVerdict";
 
 type SeriesTarget = {
   id: string;
@@ -284,6 +285,7 @@ export function ChapterReleaseSearchModal({
                           {match === "chapter" ? t("Chapter match") : match === "volume" ? t("Volume match") : t("Series result")}
                         </StatusPill>
                         <span className="muted small">{t("{percent}% match", { percent: release.match_score })}</span>
+                        <ReleaseVerdict decision={release.decision} />
                       </div>
                       <div className="manual-release-actions">
                             <button

@@ -4070,6 +4070,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await service.rerank_queued_jobs(manga_id)
         return result
 
+    async def explain_search(manga_id: str, results: list[dict], **slot) -> None:
+        """Say of each indexer result what the automatic rules make of it."""
+
+        if not results:
+            return
+        from tankarr.release_decision import explain_results
+
+        series = await asyncio.to_thread(monitor.series_wanted, manga_id)
+        explain_results(results, series, torrents.settings, **slot)
+
     @app.post("/api/manga/{manga_id}/chapters/search")
     async def search_chapter_releases(manga_id: str, request: ChapterSearchRequest):
         """Search one canonical chapter slot without grabbing any result."""
@@ -4216,6 +4226,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from tankarr.selection import explain_releases
 
             direct_releases = explain_releases(database, manga_id, direct_releases)
+            await explain_search(
+                manga_id,
+                torrent_result["results"],
+                chapter=request.chapter,
+                volume=request.volume,
+            )
             return {
                 "manga_id": manga_id,
                 "chapter": request.chapter,
@@ -4442,7 +4458,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=50, ge=1, le=75),
     ):
         try:
-            return await torrents.search(manga_id, q, limit=limit)
+            answer = await torrents.search(manga_id, q, limit=limit)
+            await explain_search(manga_id, answer["results"])
+            return answer
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
         except ValueError as exc:
