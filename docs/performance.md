@@ -35,8 +35,8 @@ other project.
 - **Bounded watch cycles.** All unfinished series use one global timer. The
   scheduler reads persisted check timestamps and MangaBaka status without scanning
   chapter publication histories. It processes series sequentially within its time
-  budget and leaves the rest for the next cycle. The removed Calendar has no
-  read model, cache, API endpoint or background publication-date calculations.
+  budget and leaves the rest for the next cycle. The Calendar reads
+  stored publisher dates and the cached Wanted list; it calculates no dates.
 
 - **Compact Wanted rows.** The page requests `compact=true`, which keeps only
   the fields it renders and omits the boilerplate verdict of slots no recovery

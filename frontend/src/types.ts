@@ -887,6 +887,8 @@ export type QualityProfileInput = {
   name: string;
   sources: { kind: SourceKind; temporary: boolean }[];
   terms: { term: string; score: number }[];
+  upgrades: boolean;
+  cutoff: number;
 };
 
 export type QualityProfile = QualityProfileInput & { id: number; series_count: number };

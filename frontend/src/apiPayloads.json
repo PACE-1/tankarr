@@ -1048,6 +1048,7 @@
    "imported_paths": [],
    "selected_paths": null,
    "assigned": null,
+   "replaces": null,
    "language_evidence": {},
    "client_url": null,
    "review_reason": null
@@ -1103,6 +1104,7 @@
      "imported_paths": [],
      "selected_paths": null,
      "assigned": null,
+     "replaces": null,
      "language_evidence": {},
      "client_url": null,
      "review_reason": null

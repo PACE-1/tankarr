@@ -51,6 +51,7 @@ from tankarr.language_audit import (
     corroborate_release_language,
 )
 from tankarr.page_order import restore_cover_first
+from tankarr.quality_profile import indexer_kind
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import (
     LOCAL_CONTENT_FINGERPRINT_VERSION,
@@ -2190,13 +2191,24 @@ class LibraryImporter:
                     numbered.append(item)
             items = numbered
 
+        # The one file this download was grabbed to replace, as long as it is
+        # still the same file. It stays in place until the new one is ready.
+        replaces = job.get("replaces") or {}
+        library = self.database.list_all_chapters(str(job["manga_id"]))
+        replaced = {
+            identity_for(chapter, owned=True): chapter
+            for chapter in library
+            if chapter.get("downloaded")
+            and chapter.get("local_import_sha256")
+            and chapter["local_import_sha256"] == replaces.get(str(chapter["id"]))
+        }
         owned_identities = {
             identity_for(chapter, owned=True)
-            for chapter in self.database.list_all_chapters(str(job["manga_id"]))
+            for chapter in library
             if chapter.get("downloaded")
             and chapter.get("provider") != "assembled"
             and (chapter.get("volume") or chapter.get("chapter"))
-        }
+        } - replaced.keys()
         already_owned_items: list[dict[str, Any]] = []
         importable_items: list[dict[str, Any]] = []
         for item in items:
@@ -2364,7 +2376,17 @@ class LibraryImporter:
                     "source_url": job["source_url"],
                     "pages": len(pages),
                     "version": 1,
+                    "acquired": {
+                        "title": str(job.get("title") or ""),
+                        "kind": indexer_kind(job),
+                    },
                 }
+                if (owned := replaced.get(identity_for(item))) is not None:
+                    chapter.update(
+                        volume=owned["volume"],
+                        chapter=owned["chapter"],
+                        replaces=owned["local_import_sha256"],
+                    )
                 cbz_path = workspace_root / f"book-{index:04d}.cbz"
                 content_sha256, archive_info = await asyncio.to_thread(
                     self._package_local_import, cbz_path, pages, manga, chapter
