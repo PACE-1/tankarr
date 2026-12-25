@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from tankarr.access import CurrentUser, Principal
+from tankarr.access import CurrentUser, Principal, Role
 from tankarr.catalogue import catalogue_id
 from tankarr.config import Settings
 from tankarr.content_limit import rating_allowed, visible_series
 from tankarr.models import MonitorMode
+from tankarr.request_rules import Rule
 from tankarr.requests import (
     AlreadyDecided,
     Decision,
@@ -28,6 +31,7 @@ from tankarr.requests import (
     shown_state,
 )
 from tankarr.service import RecoveryBlocked
+from tankarr.users import UserStore
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +83,16 @@ class Refusal(BaseModel):
     reason: str = Field(default="", max_length=NOTE_LENGTH)
 
 
+class RequestRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Null is no limit; 0 allows no requests.
+    quota: int | None = Field(default=None, ge=0, le=100_000, strict=True)
+    quota_unit: Literal["titles", "volumes"] = "titles"
+    quota_days: int = Field(default=30, ge=1, le=365, strict=True)
+    auto_approve: bool = False
+
+
 def _public(row: Mapping[str, Any]) -> dict[str, Any]:
     """A request as its own user sees it."""
 
@@ -110,6 +124,7 @@ def register_request_routes(
     app: FastAPI,
     settings: Settings,
     requests: Requests,
+    users: UserStore,
     enabled_language: Callable[[str | None], str],
 ) -> None:
     store = requests.store
@@ -152,8 +167,9 @@ def register_request_routes(
         return {"requests": own(user)}
 
     @app.get("/api/requests/options")
-    def request_options(_user: CurrentUser):
+    def request_options(user: CurrentUser):
         return {
+            "quota": None if user.is_admin else store.rules.left(user.user_id),
             "languages": list(settings.search_language_codes),
             "default_language": settings.default_language,
             "discovery_enabled": settings.discovery_enabled,
@@ -179,6 +195,32 @@ def register_request_routes(
         # Somebody else's request does not exist either.
         if not store.withdraw(user.user_id, request_id):
             raise HTTPException(404, "There is no such open request")
+
+    @app.get("/api/requests/rules")
+    def request_rules(_admin: CurrentUser):
+        """The rule of each requester, by the id of the user."""
+
+        rules = store.rules.all()
+        return {
+            "rules": {
+                user.id: asdict(rules.get(user.id, Rule()))
+                for user in users.list()
+                if user.role is Role.REQUESTER
+            }
+        }
+
+    @app.put("/api/requests/rules/{user_id}")
+    def set_request_rule(user_id: int, body: RequestRule, admin: CurrentUser):
+        user = users.get(user_id)
+        if user is None or user.role is not Role.REQUESTER:
+            raise HTTPException(404, "There is no such requester")
+        rule = Rule(**body.model_dump())
+        try:
+            store.rules.set(user_id, rule)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(404, "There is no such requester") from exc
+        logger.info("Request rule of %r changed by %r", user.username, admin.username)
+        return asdict(rule)
 
     @app.get("/api/requests/queue")
     def request_queue(_admin: CurrentUser):

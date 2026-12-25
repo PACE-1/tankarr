@@ -1,6 +1,7 @@
 import { createContext, useContext, useState } from "react";
 import { api } from "../api";
 import { Icon, LANGUAGES, Modal, Spinner, useAppActions } from "../components";
+import { RequestQuota } from "./RequestQuota";
 import { parseVolumes } from "../requestText";
 import type { DiscoverTitle, RequestOptions, RequestScope, TitleRequest } from "../types";
 import { msg, t } from "../i18n";
@@ -117,6 +118,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
         <label htmlFor="request-note">{t("Note for the administrator (optional)")}</label>
         <textarea id="request-note" className="input" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
       </div>
+      <RequestQuota />
     </Modal>
   );
 }
