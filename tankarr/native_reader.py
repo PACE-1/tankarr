@@ -668,7 +668,9 @@ def register_native_reader_routes(
                 lambda page: page[1](),
             )
             headers = {"Cache-Control": "private, max-age=86400", "ETag": etag}
-            key = smaller.key(release_id, page_index, etag)
+            # Read once: the setting may change while this page waits.
+            max_width = smaller.max_width
+            key = smaller.key(release_id, page_index, etag, max_width)
             small_headers = {**headers, "ETag": f'"{key}"'}
             known = request.headers.get("if-none-match")
             try:
@@ -689,7 +691,7 @@ def register_native_reader_routes(
             finally:
                 close()
         # Outside the read limit: a conversion must not hold up other pages.
-        if key and (small := await smaller.convert(key, content)):
+        if key and (small := await smaller.convert(key, content, max_width)):
             return Response(small, media_type="image/webp", headers=small_headers)
         if known == etag:
             return Response(status_code=304, headers=headers)

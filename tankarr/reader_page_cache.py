@@ -111,11 +111,12 @@ class ReaderPageCache:
             return 0
         return self._settings.reader_page_max_width
 
-    def key(self, release_id: str, page_index: int, etag: str) -> str | None:
+    @staticmethod
+    def key(release_id: str, page_index: int, etag: str, max_width: int) -> str | None:
         """Name one page of one file state at one width; None while off."""
-        if not self.max_width:
+        if not max_width:
             return None
-        identity = [RENDER_VERSION, release_id, page_index, etag, self.max_width]
+        identity = [RENDER_VERSION, release_id, page_index, etag, max_width]
         return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
     def find(self, key: str) -> bytes | None:
@@ -134,12 +135,10 @@ class ReaderPageCache:
         except OSError:
             return None
 
-    async def convert(self, key: str, content: bytes) -> bytes | None:
+    async def convert(self, key: str, content: bytes, max_width: int) -> bytes | None:
         """Return the smaller copy, or None when the original is to be shown."""
-        max_width = self.max_width
         if (
-            not max_width
-            or key in self._originals
+            key in self._originals
             or self._waiting >= MAX_WAITING
             or not worth_converting(content, max_width)
         ):

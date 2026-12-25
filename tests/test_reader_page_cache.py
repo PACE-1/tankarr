@@ -178,16 +178,16 @@ async def test_the_cache_drops_the_pages_not_shown_for_the_longest_time(tmp_path
     root = tmp_path / "pages"
     (root / ".render-left").mkdir(parents=True)
     probe = ReaderPageCache(root, settings)
-    size = len(await probe.convert("0" * 64, pages[0]))
+    size = len(await probe.convert("0" * 64, pages[0], 400))
     assert not (root / ".render-left").exists()
 
     cache = ReaderPageCache(root, settings, max_bytes=int(size * 3.5))
     for index in (1, 2):
-        assert await cache.convert(str(index) * 64, pages[index])
+        assert await cache.convert(str(index) * 64, pages[index], 400)
     for index in range(3):
         os.utime(root / f"{str(index) * 64}.webp", (1000 + index, 1000 + index))
     assert cache.find("0" * 64)  # Shown again, so now the newest.
-    assert await cache.convert("3" * 64, pages[3])
+    assert await cache.convert("3" * 64, pages[3], 400)
 
     assert cache.find("0" * 64) and cache.find("3" * 64)
     assert cache.find("1" * 64) is None
