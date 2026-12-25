@@ -602,3 +602,46 @@ def test_a_failure_of_this_host_starts_no_search(tmp_path: Path):
         assert failure["release_title"] == job["title"]
         assert release_failures(chain.database, volume="2") == []
         assert release_failures(chain.database, after=failure["id"]) == []
+
+
+def test_a_comic_lives_in_its_own_folder_and_survives_a_missing_disk(tmp_path):
+    """Routed on add, imported and read there, left alone while it is away."""
+
+    release = f"{TITLE} 002 (2021) (Digital)"
+    chain = Chain(tmp_path, catalogue_work(type="comic", status="releasing"))
+    chain.network.release(release, seeders=20)
+    comics = tmp_path / "comics"
+    comics.mkdir()
+    with chain.running():
+        response = chain.client.post(
+            "/api/library/roots",
+            json={"path": str(comics), "label": "Comics", "categories": ["comic"]},
+        )
+        assert response.status_code == 201, response.text
+        folder = response.json()["id"]
+        chain.add(chapters=2)
+        series = chain.get(f"/api/manga/{chain.manga_id}")
+        assert series["library_root_id"] == folder
+        chain.wait_for_status(release, "imported")
+        chain.wait_until_wanted((None, "1"))
+        owned = chain.read_only_book()
+        stored = Path(chain.database.get_chapter(owned["id"])["library_path"])
+        assert stored.is_file() and stored.is_relative_to(comics)
+        assert not list((tmp_path / "library").rglob("*.cbz"))
+
+    away = tmp_path / "comics-away"
+    comics.rename(away)
+    comics.mkdir()
+    with chain.running():
+        # The empty mount point is not a deleted book.
+        chain.wait_until_wanted((None, "1"))
+        chapters = chain.get(f"/api/manga/{chain.manga_id}")["chapters"]
+        assert [item["id"] for item in chapters if item["downloaded"]] == [owned["id"]]
+        listed = chain.get("/api/library/roots")["roots"]
+        assert [item["available"] for item in listed] == [True, False]
+        assert list(comics.iterdir()) == []
+
+    comics.rmdir()
+    away.rename(comics)
+    with chain.running():
+        assert chain.read_only_book()["id"] == owned["id"]

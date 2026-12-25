@@ -373,7 +373,7 @@ def old_database(path: Path) -> None:
 
 
 def before_accounts(path: Path) -> None:
-    """The last schema without accounts, as schema 23 left it."""
+    """The last schema without accounts, as schema 24 left it."""
 
     database = Database(path)
     database.initialize()
@@ -394,7 +394,7 @@ def before_accounts(path: Path) -> None:
             DROP TABLE reader_preference; DROP TABLE user_account;
             ALTER TABLE b RENAME TO reader_bookmark;
             ALTER TABLE d RENAME TO dismissed_alert;
-            PRAGMA user_version=23;
+            PRAGMA user_version=24;
             """
         )
     connection.close()

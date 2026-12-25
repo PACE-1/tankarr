@@ -112,6 +112,7 @@ def workflow_app(context, *, probes=None):
     add = AsyncMock(return_value={})
     service = SimpleNamespace(
         library_status=lambda: {"available": True},
+        roots=SimpleNamespace(additional=lambda: []),
         organize_library=AsyncMock(
             return_value={"snapshot": "snapshot", "actions": [], "warnings": []}
         ),

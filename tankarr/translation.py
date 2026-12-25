@@ -776,7 +776,8 @@ class TranslationManager:
 
         if source.get("downloaded") and source.get("library_path"):
             path = self.service._recorded_library_path(
-                source["library_path"], self.service._library_root()
+                source["library_path"],
+                self.service._series_root(str(source["manga_id"])),
             )
             pages = await asyncio.to_thread(
                 self.importer._extract_pages, path, pages_dir

@@ -56,6 +56,10 @@ class LibraryUnavailable(RuntimeError):
     pass
 
 
+class LibraryRootUnavailable(LibraryUnavailable):
+    """An additional library folder is not there; the others still work."""
+
+
 class UnsafeLibraryPath(ValueError):
     pass
 
@@ -73,7 +77,10 @@ def pauses_downloads(exc: BaseException) -> bool:
     """True for a full disk, a missing library or an unusable database."""
 
     return any(
-        isinstance(item, LibraryUnavailable)
+        (
+            isinstance(item, LibraryUnavailable)
+            and not isinstance(item, LibraryRootUnavailable)
+        )
         or (isinstance(item, OSError) and item.errno in _PAUSING_ERRNOS)
         or (
             isinstance(item, sqlite3.OperationalError)
@@ -109,6 +116,7 @@ def failure_scope(exc: BaseException) -> str:
     if isinstance(
         exc,
         (
+            LibraryUnavailable,
             UnsafeLibraryPath,
             StagedFileChanged,
             ImportDurabilityError,
@@ -134,7 +142,7 @@ def needs_person(exc: BaseException) -> bool:
 
 # Failures as they were stored: "<exception type>: <detail>".
 _STORED_LOCAL = re.compile(
-    r"(?:LibraryUnavailable|ImportDurabilityError|PermissionError): "
+    r"(?:LibraryUnavailable|LibraryRootUnavailable|ImportDurabilityError|PermissionError): "
     r"|OSError: \[Errno \d+\]"
     r"|OperationalError: .*(?:locked|busy|disk is full|disk i/o|unable to open|readonly)",
     re.IGNORECASE,

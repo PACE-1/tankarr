@@ -23,6 +23,9 @@ class AddMangaRequest(BaseModel):
     # Sonarr-style options: one download unit per series, first search opt-out.
     series_unit: Literal["automatic", "chapters", "volumes"] = "automatic"
     search_now: bool = True
+    # A library folder id, "default" for the main library, or null to let the
+    # folder chosen for this kind of series decide.
+    library_root: str | None = Field(default=None, max_length=32)
 
 
 class ImportListRetryRequest(BaseModel):
@@ -57,6 +60,7 @@ class AddManualMangaRequest(BaseModel):
     expected_book_count: int = Field(ge=1, le=100000, strict=True)
     status: Literal["continuing", "hiatus", "ended"] | None = None
     monitor_mode: MonitorMode = "all"
+    library_root: str | None = Field(default=None, max_length=32)
 
     @field_validator("original_language", "language")
     @classmethod

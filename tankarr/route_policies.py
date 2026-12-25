@@ -101,6 +101,10 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/library/list/import": ADMIN,
     "POST /api/library/repair/preview": ADMIN,
     "POST /api/library/repair/apply": ADMIN,
+    "GET /api/library/roots": ADMIN,
+    "POST /api/library/roots": ADMIN,
+    "PUT /api/library/roots/{root_id}": ADMIN,
+    "DELETE /api/library/roots/{root_id}": ADMIN,
     # /api/manga
     "GET /api/manga": REQUESTER,
     "GET /api/manga/{manga_id}/preview": ADMIN,

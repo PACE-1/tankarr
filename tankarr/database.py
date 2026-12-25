@@ -702,6 +702,18 @@ CREATE TABLE IF NOT EXISTS author_merge (
     merged_at TEXT NOT NULL
 );
 
+-- Additional library folders (library_roots.py). The main library is the
+-- configured one and has no row; manga.library_root_id is NULL for its series.
+CREATE TABLE IF NOT EXISTS library_root (
+    id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    identity TEXT NOT NULL,
+    categories_json TEXT NOT NULL DEFAULT '[]',
+    reader_library TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 -- An existing collection Tankarr reads in place and never writes to.
 CREATE TABLE IF NOT EXISTS readonly_library_root (
     id TEXT PRIMARY KEY,
@@ -1206,7 +1218,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1409,6 +1421,12 @@ class Database:
                 connection, "manga", "reader_direction_override", "TEXT"
             )
             self._ensure_column(connection, "manga", "category_override", "TEXT")
+            self._ensure_column(
+                connection,
+                "manga",
+                "library_root_id",
+                "TEXT REFERENCES library_root(id)",
+            )
             self._ensure_column(
                 connection,
                 "manga",
