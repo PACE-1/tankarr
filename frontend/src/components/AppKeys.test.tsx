@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { appKeysApi } from "../appKeysApi";
 import { AppActionsContext } from "../components";
 import type { AppKey, AppKeyList } from "../types";
 import AppKeys from "./AppKeys";
@@ -14,12 +14,12 @@ const key: AppKey = { id: 3, name: "Phone", scopes: ["reading"], created_at: "20
 
 it("offers the allowed scopes, shows a new key once and deletes after a question", async () => {
   let list: AppKeyList = { keys: [], scopes: ["reading", "requests"] };
-  vi.spyOn(api, "appKeys").mockImplementation(async () => list);
-  const create = vi.spyOn(api, "createAppKey").mockImplementation(async () => {
+  vi.spyOn(appKeysApi, "list").mockImplementation(async () => list);
+  const create = vi.spyOn(appKeysApi, "create").mockImplementation(async () => {
     list = { ...list, keys: [key] };
     return { ...key, key: "tk_fixture" };
   });
-  const remove = vi.spyOn(api, "deleteAppKey").mockImplementation(async () => { list = { ...list, keys: [] }; });
+  const remove = vi.spyOn(appKeysApi, "remove").mockImplementation(async () => { list = { ...list, keys: [] }; });
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   render(
     <AppActionsContext.Provider value={{ notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}>

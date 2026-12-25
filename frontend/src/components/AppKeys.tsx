@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { api } from "../api";
+import { appKeysApi } from "../appKeysApi";
 import { Icon, formatDate, useAppActions } from "../components";
 import { t } from "../i18n";
 import type { AppKeyList, AppKeyScope } from "../types";
@@ -21,7 +21,7 @@ export default function AppKeys() {
   const [created, setCreated] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => setList(await api.appKeys()), []);
+  const load = useCallback(async () => setList(await appKeysApi.list()), []);
   useEffect(() => {
     load().catch((caught) => notify("error", String(caught)));
   }, [load, notify]);
@@ -41,7 +41,7 @@ export default function AppKeys() {
     event.preventDefault();
     setCreated(null);
     void run(async () => {
-      setCreated((await api.createAppKey(name, chosen)).key);
+      setCreated((await appKeysApi.create(name, chosen)).key);
       setName("");
       setChosen([]);
     });
@@ -74,7 +74,7 @@ export default function AppKeys() {
             onClick={() => {
               if (window.confirm(t("Delete the key {name}? The application using it stops working at once.", { name: key.name }))) {
                 setCreated(null);
-                void run(() => api.deleteAppKey(key.id));
+                void run(() => appKeysApi.remove(key.id));
               }
             }}
           >

@@ -1,7 +1,4 @@
 import type {
-  AppKey,
-  AppKeyList,
-  AppKeyScope,
   ChapterRecoveryPreview,
   NewUser,
   ReaderPreference,
@@ -268,7 +265,7 @@ async function performRequest<T>(
   }
 }
 
-function request<T>(path: string, options?: RequestInit, cacheKey?: string): Promise<T> {
+export function request<T>(path: string, options?: RequestInit, cacheKey?: string): Promise<T> {
   // Explicitly cancellable requests have their own lifetime; other concurrent
   // reads (the header and Library, or overlapping badge refreshes) share work.
   if ((options?.method ?? "GET") !== "GET" || options?.signal) {
@@ -350,10 +347,6 @@ export const api = {
     request<{ api_key: string }>("/api/auth/release-push-key", { method: "POST" }),
   deleteReleasePushKey: () =>
     request<void>("/api/auth/release-push-key", { method: "DELETE" }),
-  appKeys: () => request<AppKeyList>("/api/auth/keys"),
-  createAppKey: (name: string, scopes: AppKeyScope[]) =>
-    request<AppKey & { key: string }>("/api/auth/keys", { method: "POST", body: JSON.stringify({ name, scopes }) }),
-  deleteAppKey: (id: number) => request<void>(`/api/auth/keys/${id}`, { method: "DELETE" }),
   login: (username: string, password: string, rememberMe: boolean) =>
     request<AuthStatus>("/api/auth/login", {
       method: "POST",
