@@ -105,6 +105,7 @@ async def test_successful_partial_pack_persists_import_and_skip_decisions(tmp_pa
     result = await manager._import(job, {}, confirm_language=False)
     assert result["status"] == "imported"
     assert "Imported 1" in result["message"] and "skipped 14" in result["message"]
+    assert "1 file(s) need a volume or chapter number" in result["message"]
     assert result["language_evidence"]["import_decisions"] == {
         "imported_paths": ["library/v12.cbz"],
         "already_owned_paths": ["v01.cbz"],
