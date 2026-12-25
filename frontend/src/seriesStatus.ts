@@ -1,4 +1,4 @@
-import type { LibraryCountSummary, Manga } from "./types";
+import type { BoundaryMapReport, LibraryCountSummary, Manga, SeriesUnits } from "./types";
 import { msg, t, tn } from "./i18n";
 
 export type SeriesStatusBadge = {
@@ -193,4 +193,16 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
         ? t("All {total} expected {noun} are imported.", { total, noun })
         : t("All {total} currently indexed {noun} are imported.", { total, noun }),
   };
+}
+
+/**
+ * Only the operator can say which chapters belong to which book: every source
+ * answered, none has a map, and chapters on disk wait to become books.
+ */
+export function needsBoundaryMap(units: SeriesUnits, lookup?: BoundaryMapReport | null): boolean {
+  const confidence = units.map_confidence;
+  if (!confidence || !["none", "estimated"].includes(confidence.level) || confidence.hint_sources.length) return false;
+  if (!lookup || !Object.values(lookup.outcomes).every((outcome) => outcome === "none" || outcome === "skipped")) return false;
+  return units.unassigned_chapters.some((chapter) => chapter.downloaded) ||
+    units.books.some((book) => !book.owned && book.downloaded_chapter_count > 0);
 }
