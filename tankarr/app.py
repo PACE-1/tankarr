@@ -79,6 +79,7 @@ from tankarr.catalogue import (
     mark_title_state,
     parse_catalogue_id,
 )
+from tankarr.catalogue_add import CatalogueAdds
 from tankarr.chapter_mapping import build_chapter_index, canonical_number
 from tankarr.config import Settings, get_settings
 from tankarr.content_limit import parameters_visible, visible_titles
@@ -195,11 +196,13 @@ from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
+from tankarr.request_routes import register_request_routes
 from tankarr.requester_view import (
     RequesterLibrary,
     requester_reader_link,
     requester_series_payload,
 )
+from tankarr.requests import Requests, RequestStore
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.route_policies import ROUTE_POLICIES
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
@@ -747,60 +750,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         task.add_done_callback(completed)
 
-    def schedule_release_source_discovery(
+    async def discover_new_series(
         manga_id: str,
         *,
         monitor_new: bool,
         queue_backlog: bool,
-        before: Callable[[], Awaitable[Any]] | None = None,
+        catalogue_id: str | None = None,
     ) -> None:
         """Correlate a newly added series with every other provider right away.
 
         The Wanted cycle repeats the same discovery on its own schedule; doing
-        it at add time only removes the initial single-source window. ``before``
-        runs first (the catalogue identity pin and enrichment) so the chapter
-        map exists before any source is searched — off the request path.
+        it at add time only removes the initial single-source window. The
+        catalogue identity is pinned first, so that enrichment chains MU and
+        AniList by ID and the chapter map exists before any source is searched.
+        That is slow, so none of this runs on the request path.
         """
 
-        async def run() -> None:
-            if before is not None:
-                try:
-                    await before()
-                except Exception:  # noqa: BLE001 - enrichment retries on its own
-                    logging.getLogger(__name__).warning(
-                        "Catalogue identity pin failed for %s", manga_id, exc_info=True
-                    )
+        if catalogue_id is not None:
             try:
-                await ensure_official_extensions(manga_id)
-            except Exception:  # noqa: BLE001 - discovery still runs
-                logging.getLogger(__name__).debug(
-                    "official extension install failed for %s", manga_id, exc_info=True
+                await metadata.update_manual_correlations(
+                    manga_id, {CATALOGUE_SOURCE: catalogue_id}
                 )
-            try:
-                await release_sources.discover_and_refresh(
-                    manga_id, monitor_new=monitor_new
-                )
-                if queue_backlog:
-                    await monitor.queue_missing(manga_id)
-            except Exception:  # noqa: BLE001 - per-source states are persisted
+            except Exception:  # noqa: BLE001 - enrichment retries on its own
                 logging.getLogger(__name__).warning(
-                    "Add-time release source discovery failed for %s",
-                    manga_id,
-                    exc_info=True,
+                    "Catalogue identity pin failed for %s", manga_id, exc_info=True
                 )
-                return
-            if not queue_backlog:
-                return
-            try:
-                # What the sources do not list is asked of the indexers and
-                # the archives now, not at the next six-hourly Wanted pass.
-                await monitor.search_wanted_series(manga_id, trigger="add")
-            except Exception:  # noqa: BLE001 - the Wanted pass repeats it
-                logging.getLogger(__name__).warning(
-                    "Add-time Wanted search failed for %s", manga_id, exc_info=True
-                )
+        try:
+            await ensure_official_extensions(manga_id)
+        except Exception:  # noqa: BLE001 - discovery still runs
+            logging.getLogger(__name__).debug(
+                "official extension install failed for %s", manga_id, exc_info=True
+            )
+        try:
+            await release_sources.discover_and_refresh(
+                manga_id, monitor_new=monitor_new
+            )
+            if queue_backlog:
+                await monitor.queue_missing(manga_id)
+        except Exception:  # noqa: BLE001 - per-source states are persisted
+            logging.getLogger(__name__).warning(
+                "Add-time release source discovery failed for %s",
+                manga_id,
+                exc_info=True,
+            )
+            return
+        if not queue_backlog:
+            return
+        try:
+            # What the sources do not list is asked of the indexers and
+            # the archives now, not at the next six-hourly Wanted pass.
+            await monitor.search_wanted_series(manga_id, trigger="add")
+        except Exception:  # noqa: BLE001 - the Wanted pass repeats it
+            logging.getLogger(__name__).warning(
+                "Add-time Wanted search failed for %s", manga_id, exc_info=True
+            )
 
-        task = asyncio.create_task(run(), name=f"tankarr-add-discovery-{manga_id}")
+    def schedule_release_source_discovery(
+        manga_id: str, *, monitor_new: bool, queue_backlog: bool
+    ) -> None:
+        task = asyncio.create_task(
+            discover_new_series(
+                manga_id, monitor_new=monitor_new, queue_backlog=queue_backlog
+            ),
+            name=f"tankarr-add-discovery-{manga_id}",
+        )
         discovery_tasks.add(task)
         task.add_done_callback(discovery_tasks.discard)
 
@@ -2348,6 +2361,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             await metadata.start()
                             await torrents.start()
                             await importer.resume_pending()
+                            adds.start()
                             try:
                                 await run_api_blocking(authors.sync_library)
                             except Exception:  # noqa: BLE001 - maintenance retries it
@@ -2430,6 +2444,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     asyncio.create_task(
                         import_list_loop(), name="tankarr-import-lists"
                     ),
+                    asyncio.create_task(requests.run(), name="tankarr-title-requests"),
                     asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
                     ),
@@ -2732,6 +2747,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "monitor": monitor.status(),
             "metadata": cached_metadata_status(),
             "torrents": torrents.status(),
+            "requests": requests.status(),
         }
 
     @app.get("/api/health")
@@ -2832,49 +2848,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Catalogue record not found")
         return record
 
-    async def add_catalogue_work(
-        record: dict[str, Any],
-        language: str,
-        monitor_mode: str,
-        *,
-        series_unit: str = "automatic",
-        search_now: bool = False,
-        library_root: str | None = None,
-    ) -> dict[str, Any]:
-        """Add a catalogue work and start its background mapping.
-
-        Add New, adoption and the import lists all add a work this way: the
-        series row first, then its authors, then (off the request path) the
-        identity pin, the source discovery and, if asked, the first search.
-        """
-
-        manga = await service.add_catalogue_series(
-            record,
-            language,
-            monitor_mode,
-            series_unit=series_unit,
-            library_root=library_root,
+    async def set_up_series(row: dict[str, Any]) -> None:
+        await discover_new_series(
+            row["manga_id"],
+            monitor_new=bool(row["monitor_new"]),
+            queue_backlog=bool(row["search"]),
+            catalogue_id=row["catalogue_id"],
         )
-        manga_id = str(manga["id"])
-        catalogue_id = str(record["external_id"])
-        schedule_author_refresh(authors.register_catalogue_series(manga_id, record))
 
-        async def pin_identity() -> Any:
-            # Pin the identity so enrichment chains MU/AniList by ID and
-            # builds the chapter map before any source is searched. This
-            # is the slow part of adding a work, so it runs after the
-            # response: the series appears at once and fills in.
-            return await metadata.update_manual_correlations(
-                manga_id, {CATALOGUE_SOURCE: catalogue_id}
-            )
-
-        schedule_release_source_discovery(
-            manga_id,
-            monitor_new=monitor_mode in BACKLOG_MONITOR_MODES,
-            queue_backlog=search_now and monitor_mode in BACKLOG_MONITOR_MODES,
-            before=pin_identity,
-        )
-        return manga
+    request_store = RequestStore(database)
+    adds = CatalogueAdds(
+        service,
+        request_store,
+        authors,
+        refresh_authors=schedule_author_refresh,
+        set_up=set_up_series,
+        tasks=discovery_tasks,
+    )
+    requests = Requests(
+        database,
+        request_store,
+        adds,
+        catalogue_record=catalogue_record,
+        library_payload=cached_library_payload,
+    )
+    app.state.requests = requests
 
     async def import_list_add_work(
         catalogue_id: str, language: str, monitor_mode: str
@@ -2888,7 +2886,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise ImportListSkip(str(exc.detail)) from exc
             raise RuntimeError(str(exc.detail)) from exc
         try:
-            manga = await add_catalogue_work(record, language, monitor_mode)
+            manga = await adds.add(record, language, monitor_mode)
         except FutureMonitoringUnavailable as exc:
             raise ImportListSkip(
                 f"Not added: {exc}. Add it by hand with another monitor mode."
@@ -2997,7 +2995,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
             database.catalogue_identity_owners(),
         )
-        cards = visible_titles(database, user, cards)
+        cards = await requests.mark(user, visible_titles(database, user, cards))
         return {
             "results": cards,
             "works": cards,
@@ -3178,7 +3176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.provider == CATALOGUE_PROVIDER or request.manga_id.startswith("mb:"):
             record = await catalogue_record(request.manga_id)
             try:
-                manga = await add_catalogue_work(
+                manga = await adds.add(
                     record,
                     language,
                     request.monitor_mode,
@@ -6752,7 +6750,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except HTTPException as exc:
             raise ReadOnlyLibraryError(str(exc.detail)) from exc
         try:
-            return await add_catalogue_work(record, language, "none")
+            return await adds.add(record, language, "none")
         except ValueError as exc:
             raise ReadOnlyLibraryError(str(exc)) from exc
 
@@ -6956,8 +6954,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.book_assembly = assembly_batch
     app.state.series_audit = register_audit_routes(app, database, service)
     app.state.discovery = register_discovery_routes(
-        app, settings, database, metadata.sources
+        app, settings, database, metadata.sources, mark=requests.mark
     )
+    register_request_routes(app, settings, requests, enabled_search_language)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)
