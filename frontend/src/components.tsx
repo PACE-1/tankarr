@@ -484,6 +484,7 @@ export type Route =
   | { page: "reader"; id: string; initialPage: number | null }
   | { page: "bookmarks" }
   | { page: "calendar" }
+  | { page: "requests" }
   | { page: "discover"; filters: string }
   | { page: "title"; id: string }
   | { page: "activity" }
@@ -533,6 +534,7 @@ export function parseRoute(hash: string): Route {
   }
   if (segments[0] === "bookmarks") return { page: "bookmarks" };
   if (segments[0] === "calendar") return { page: "calendar" };
+  if (segments[0] === "requests") return { page: "requests" };
   if (segments[0] === "discover" && segments[1]) {
     return { page: "title", id: decodeURIComponent(segments[1]) };
   }

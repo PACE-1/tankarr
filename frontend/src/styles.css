@@ -5360,6 +5360,54 @@ select.input option {
   gap: 8px;
 }
 
+/* -------------------------------- requests -------------------------------- */
+
+.request-list,
+.request-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+/* Wide enough to read; below that the buttons go under the text. */
+.request-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.request-text p,
+.request-note {
+  margin: 6px 0 0;
+}
+
+.request-people li {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+.request-actions,
+.title-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.discover-card .title-request {
+  flex-direction: column;
+  align-items: stretch;
+  text-align: center;
+}
+
 /* -------------------------------- discover -------------------------------- */
 
 .discover-filters {

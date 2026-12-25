@@ -199,7 +199,7 @@ export default function UsersPage() {
       <div className="toolbar">
         <div className="page-heading">
           <h1 className="page-title">{t("Users")}</h1>
-          <span className="muted small">{t("A requester can search, read and keep bookmarks, and cannot change the library or the settings.")}</span>
+          <span className="muted small">{t("A requester can search, read, keep bookmarks and request titles, and cannot change the library or the settings.")}</span>
         </div>
       </div>
       {error ? <LoadError message={error} retryLabel={t("Retry users")} retry={() => void load()} loading={loading} hasData={list !== null} /> : null}

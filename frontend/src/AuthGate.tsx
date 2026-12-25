@@ -3,10 +3,10 @@ import App from "./App";
 import { api } from "./api";
 import { Logo, Spinner } from "./components";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
-import LoginPage from "./pages/LoginPage";
 import type { AuthStatus } from "./types";
 import { t } from "./i18n";
 
+const LoginPage = lazy(() => import("./pages/LoginPage"));
 const RequesterApp = lazy(() => import("./RequesterApp"));
 
 export default function AuthGate() {
@@ -62,11 +62,15 @@ export default function AuthGate() {
 
   if (status.configured && status.method === "forms" && !status.authenticated) {
     return (
-      <LoginPage
-        onAuthenticated={(next) => setStatus((current) => ({ ...current, ...next }))}
-        oidcLoginUrl={status.oidc_login_url ?? null}
-        localLoginEnabled={status.local_login_enabled !== false}
-      />
+      <RouteErrorBoundary>
+        <Suspense fallback={<Spinner />}>
+          <LoginPage
+            onAuthenticated={(next) => setStatus((current) => ({ ...current, ...next }))}
+            oidcLoginUrl={status.oidc_login_url ?? null}
+            localLoginEnabled={status.local_login_enabled !== false}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
