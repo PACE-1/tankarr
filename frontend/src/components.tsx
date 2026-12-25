@@ -429,6 +429,11 @@ export function formatDate(value: string | null | undefined) {
   return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+/** A calendar day ("2027-03-02"): the same day in every time zone. */
+export function formatDay(value: string) {
+  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
+}
+
 export function formatBytes(value: number | null | undefined) {
   if (value === null || value === undefined) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];

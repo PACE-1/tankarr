@@ -46,6 +46,7 @@ from tankarr.monitoring import (
 )
 from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.redaction import redact_secrets
+from tankarr.release_slots import VolumeGate
 from tankarr.series_category import known_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import is_volume_release, select_releases
@@ -746,6 +747,24 @@ CREATE TABLE IF NOT EXISTS published_work_check (
     checked_at TEXT NOT NULL,
     PRIMARY KEY (manga_id, source)
 );
+
+-- What comes out in which language, and when. The state (announced, released,
+-- wanted, grabbed, imported) is derived; see release_slots.py.
+CREATE TABLE IF NOT EXISTS release_slot (
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    unit TEXT NOT NULL,
+    number TEXT NOT NULL,
+    language TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    release_date TEXT,
+    date_source TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (manga_id, unit, number, language, edition)
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_slot_date ON release_slot(release_date);
 
 CREATE INDEX IF NOT EXISTS idx_metadata_source_manga
     ON metadata_source_record(manga_id, entity_type, entity_key);
@@ -2351,7 +2370,8 @@ class Database:
                      FROM chapter_release WHERE manga_id = ?) AS chapter_revision,
                     (SELECT COALESCE(last_enriched_at, '') || ':' ||
                             COALESCE(last_synced_at, '') || ':' ||
-                            COALESCE(last_error, '')
+                            COALESCE(last_error, '') || ':' || COALESCE(
+                                json_extract(data_json, '$.volume_releases'), '')
                      FROM series_metadata WHERE manga_id = ?) AS metadata_revision,
                     (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '')
                      FROM volume_metadata WHERE manga_id = ?) AS volume_revision,
@@ -4284,14 +4304,21 @@ class Database:
                   AND wanted_volume.state = 'monitored'
             )
             OR (
-                -- Chapters the publisher released and no source lists yet.
+                -- Books and chapters the publisher released and no source
+                -- lists yet.
                 m.monitor_mode = 'future'
                 AND EXISTS (
                     SELECT 1 FROM series_metadata official
                     WHERE official.manga_id = m.id
-                      AND json_array_length(
-                          official.data_json, '$.official_uncollected_chapters'
-                      ) > 0
+                      AND (
+                          json_array_length(
+                              official.data_json, '$.official_uncollected_chapters'
+                          ) > 0
+                          OR json_extract(
+                              official.data_json,
+                              '$.volume_releases.released_through'
+                          ) > 0
+                      )
                 )
             )
         """
@@ -4612,6 +4639,18 @@ class Database:
                 "Beyond the completed catalogue total",
             )
             all_chapters = released_chapters
+        # Wanted applies the same dates: a book that is not on sale yet in this
+        # language is neither missing nor queued.
+        gate = VolumeGate(manga, metadata)
+        on_sale = [
+            chapter
+            for chapter in all_chapters
+            if chapter.get("downloaded")
+            or not is_volume_release(chapter)
+            or not gate.is_announced(canonical_number(chapter.get("volume")))
+        ]
+        excluded(all_chapters, on_sale, "Not released yet in this language")
+        all_chapters = on_sale
         from tankarr.chapter_mapping import (
             _positive_integer,
             effective_edition_book_count,
