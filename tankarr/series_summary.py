@@ -433,7 +433,8 @@ def decorate_series_summary(
             if not slot.get("downloaded") and slot.get("covered_by_chapters")
         )
         satisfied = owned + covered
-        expected_volumes = chapter_index.get("expected_volume_count") or len(slots)
+        # Books still to come are part of the work, not of what can be owned.
+        expected_volumes = chapter_index.get("expected_count") or len(slots)
         counts["unit"] = "volume"
         counts["expected_count"] = int(expected_volumes) if expected_volumes else None
         # The automatic and catalogue totals must count the same unit as the

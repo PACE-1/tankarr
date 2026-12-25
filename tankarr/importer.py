@@ -51,7 +51,7 @@ from tankarr.language_audit import (
     corroborate_release_language,
 )
 from tankarr.page_order import restore_cover_first
-from tankarr.series_unit import normalize_series_unit
+from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import (
     LOCAL_CONTENT_FINGERPRINT_VERSION,
     ExternalImportConflict,
@@ -392,6 +392,33 @@ def _pack_number_unit(
                     found.add(unit)
         units.update(found or {"ambiguous"})
     return next(iter(units)) if len(units) == 1 else ("ambiguous" if units else None)
+
+
+def _numbers_beyond_books(members: list[dict[str, Any]], books: int) -> set[str]:
+    """Bare numbers that cannot be books of a series known to have ``books``.
+
+    "Series 187" next to a 24-book series is chapter 187. A catalogue can lag
+    behind the newest books, so only numbers past twice the count (and at least
+    ten more) are read that way. If the pack also has a bare number between the
+    count and that limit, its files may be one long run: nothing is decided.
+    """
+
+    explicit = [
+        float(item["volume"].split("-")[-1])
+        for item in members
+        if item.get("explicit_volume") and item.get("volume")
+    ]
+    books = max([books, *explicit])
+    limit = max(books * 2, books + 10)
+    bare = {item["volume"] for item in members if item.get("bare_number")}
+    if any(books < float(number) <= limit for number in bare):
+        return set()
+    # "Series 2021" is a year more often than a chapter.
+    return {
+        number
+        for number in bare
+        if float(number) > limit and not 1900 <= float(number) < 2100
+    }
 
 
 def infer_numbered_name(stem: str) -> tuple[str, str | None, str | None]:
@@ -1045,17 +1072,27 @@ class LibraryImporter:
         }
 
     @staticmethod
-    def _resolve_pack_numbers(members: list[dict[str, Any]], *contexts: str) -> bool:
-        """Resolve bare numbers from pack ranges, keeping ambiguous files unnumbered."""
+    def _resolve_pack_numbers(
+        members: list[dict[str, Any]], *contexts: str, known_books: int | None = None
+    ) -> bool:
+        """Resolve bare numbers from pack ranges, keeping ambiguous files unnumbered.
+
+        ``known_books`` settles the numbers no pack title explains.
+        """
 
         mixed = any(
             item.get("explicit_volume") or item.get("chapter") for item in members
+        )
+        beyond_books = (
+            _numbers_beyond_books(members, known_books) if known_books else set()
         )
         ambiguous = False
         for item in members:
             if item.get("bare_number"):
                 number = item["volume"]
                 unit = _pack_number_unit(number, item["series_hint"], contexts)
+                if unit is None and number in beyond_books:
+                    unit = "chapter"
                 if unit == "chapter":
                     item["chapter"], item["volume"] = number, None
                 elif unit == "ambiguous" or (unit is None and mixed):
@@ -1691,8 +1728,31 @@ class LibraryImporter:
         except (TypeError, ValueError):
             return False
 
+    def _known_book_count(self, manga_id: str) -> int | None:
+        """The most books any record gives the series; None when nobody says."""
+
+        manga = self.database.get_manga(manga_id)
+        metadata = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
+        counts = [
+            effective_edition_book_count(manga),
+            metadata.get("volume_count"),
+            metadata.get("english_volume_count"),
+            manga.get("last_volume"),
+        ]
+        known = [
+            int(count) for count in counts if str(count or "").isdigit() and int(count)
+        ]
+        if not known:
+            return None
+        # Books on disk past the stated total prove that total is too low.
+        for chapter in self.database.list_all_chapters(manga_id):
+            label = canonical_label(chapter.get("volume"))
+            if chapter.get("downloaded") and is_volume_release(chapter) and label:
+                known.append(int(float(label)))
+        return max(known)
+
     def scan_torrent_content(
-        self, content: Path, *, release_title: str = ""
+        self, content: Path, *, release_title: str = "", manga_id: str | None = None
     ) -> dict[str, Any]:
         """Inspect only one qBittorrent-owned content path."""
 
@@ -1743,9 +1803,12 @@ class LibraryImporter:
                 str(item.get("series_hint")).casefold(),
             )
             packs.setdefault(key, []).append(item)
+        known_books = self._known_book_count(manga_id) if manga_id else None
         for members in packs.values():
             parent = (root / members[0]["path"]).parent
-            self._resolve_pack_numbers(members, parent.name, release_title)
+            self._resolve_pack_numbers(
+                members, parent.name, release_title, known_books=known_books
+            )
         return {"root": root, "items": items, "skipped": skipped}
 
     async def import_existing_series_archive(
@@ -2012,6 +2075,7 @@ class LibraryImporter:
             self.scan_torrent_content,
             content,
             release_title=str(job.get("title") or ""),
+            manga_id=job.get("manga_id"),
         )
         root = Path(scan["root"])
         items = list(scan["items"])
