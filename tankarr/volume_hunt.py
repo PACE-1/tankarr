@@ -18,6 +18,7 @@ from typing import Any
 
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.release_decision import (
+    SeriesWanted,
     Wanted,
     _identity_review_reason,
     _publisher_conflict_reason,
@@ -25,9 +26,11 @@ from tankarr.release_decision import (
     automatic_candidates,
     best_release,
     family_corroborates,
+    judge_slots,
     rank_release,
 )
 from tankarr.release_kind import classify_release, title_matches_release
+from tankarr.slot_history import record_judgements
 from tankarr.torrent_utils import release_match_score
 
 logger = logging.getLogger(__name__)
@@ -472,6 +475,24 @@ async def hunt_volumes(
     )
     if recorder is not None and offers:
         recorder(str(manga["id"]), offers)
+    if hasattr(getattr(torrents, "database", None), "connect"):
+        record_judgements(
+            torrents.database,
+            str(manga["id"]),
+            judge_slots(
+                list(pooled.values()),
+                SeriesWanted(
+                    manga_id=str(manga["id"]),
+                    titles=(str(manga["title"]),),
+                    volumes=frozenset(wanted),
+                    publishers=(publisher,)
+                    if isinstance(publisher, str)
+                    else tuple(publisher or ()),
+                    creators=tuple(creators),
+                    volume_count=1 if single_volume else volume_count,
+                ),
+            ),
+        )
     reviewer = getattr(getattr(torrents, "database", None), "add_match_review", None)
     if reviewer is not None:
         for release in pooled.values():

@@ -2075,6 +2075,13 @@ class ReleaseMonitor:
                 break
         chosen, reason = pick()
         self._queue_indexer_reviews(manga_id, pooled.values())
+        self._record_judgements(
+            list(pooled.values()),
+            manga_id=manga_id,
+            titles=(str(manga["title"]),),
+            chapters=frozenset({chapter}),
+            publishers=tuple(publishers),
+        )
         if chosen is not None:
             try:
                 job = await torrents.grab(
@@ -2201,6 +2208,16 @@ class ReleaseMonitor:
             detail=detail,
         )
         return {"grabbed": newly_grabbed}
+
+    def _record_judgements(self, releases: list[dict[str, Any]], **wanted: Any) -> None:
+        from tankarr.release_decision import SeriesWanted, judge_slots
+        from tankarr.slot_history import record_judgements
+
+        record_judgements(
+            self.database,
+            wanted["manga_id"],
+            judge_slots(releases, SeriesWanted(**wanted)),
+        )
 
     def _queue_indexer_reviews(
         self, manga_id: str, releases: Iterable[dict[str, Any]]

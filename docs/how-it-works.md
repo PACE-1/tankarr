@@ -454,6 +454,12 @@ that is not obtainable can be ignored. A chapter that no source lists has no
 release to ignore, so Wanted offers **Stop monitoring series** instead and asks
 for confirmation.
 
+Interactive Search also shows the **History** of the book or chapter it was
+opened for: which releases automatic searches found or rejected and why, and
+what was grabbed, failed, imported or replaced by a better copy. It starts with
+the version that introduced it; earlier downloads are not in it. What searches
+found or rejected is dropped 180 days after they last saw it, the rest is kept.
+
 An indexer result is grabbed automatically only when it is unambiguous: the
 work's title appears as a contiguous phrase, the release names the chapter
 number the slot asks for, the release can be downloaded (a torrent needs

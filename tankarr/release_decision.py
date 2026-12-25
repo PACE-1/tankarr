@@ -697,6 +697,65 @@ def decide_for_series(
     return best, books, None
 
 
+def judge_slots(
+    releases: list[dict[str, Any]], series: SeriesWanted
+) -> list[dict[str, Any]]:
+    """What the rules make of each release for each missing slot it names.
+
+    Only releases of this work: a list of everything else an indexer returned
+    says nothing about the slot.
+    """
+
+    corroborated = corroborated_titles(releases, series)
+    rows: list[dict[str, Any]] = []
+    for release in releases:
+        name = str(release.get("title") or "")
+        if not any(
+            _names_the_work(title, name, series.creators) for title in series.titles
+        ):
+            continue
+        for volume, chapter in _missing_slots(release, series):
+            decision = decide_slot(
+                release,
+                series,
+                volume=volume,
+                chapter=chapter,
+                corroborated=corroborated,
+            )
+            rows.append(
+                {
+                    "volume": None if volume is None else str(volume),
+                    "chapter": chapter,
+                    "title": name,
+                    "source": release.get("indexer") or release.get("provider") or "",
+                    "accepted": decision.accepted,
+                    "reason": decision.reasons[0],
+                }
+            )
+    return rows
+
+
+def _missing_slots(
+    release: dict[str, Any], series: SeriesWanted
+) -> list[tuple[int | None, str | None]]:
+    """The missing books, or the missing chapter, this release says it is."""
+
+    kind = classify_release(
+        title=str(release.get("title") or ""),
+        pages=release.get("pages"),
+        size_bytes=release.get("size_bytes"),
+    )
+    if kind.kind == "pack":
+        return [(item, None) for item in sorted(series.volumes & set(kind.volumes))]
+    number = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
+    if number is not None:
+        return [
+            (None, item) for item in series.chapters if decimal_number(item) == number
+        ]
+    hinted = str(kind.volume or release.get("volume") or "")
+    return [(item, None) for item in series.volumes if str(item) == hinted]
+
+
 def explain_results(
     results: list[dict[str, Any]],
     series: SeriesWanted,
