@@ -345,6 +345,7 @@ class Settings(BaseSettings):
     ntfy_on_decision_needed: bool = True
     # A series followed until its ending was marked completed.
     ntfy_on_series_completed: bool = True
+    ntfy_on_volume_released: bool = True
     # More notification channels; the ntfy_on_* switches gate them all.
     webhook_url: str | None = None
     webhook_token: str | None = Field(default=None, repr=False)

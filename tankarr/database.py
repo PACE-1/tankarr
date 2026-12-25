@@ -6739,7 +6739,21 @@ class Database:
             ).fetchall()
         return [self._decode_volume_metadata_row(row) for row in rows]
 
-    def list_manga_needing_metadata(self, stale_before: str) -> list[dict[str, Any]]:
+    def list_manga_needing_metadata(
+        self,
+        stale_before: str,
+        *,
+        ongoing_before: str | None = None,
+        due_before: str | None = None,
+        due_dates: tuple[str, str] = ("", ""),
+    ) -> list[dict[str, Any]]:
+        """Series never enriched, in error, or older than their deadline.
+
+        A work that ended keeps ``stale_before``; one that can still change, or
+        whose book-map lookup got no answer, uses ``ongoing_before``. ``due_before`` applies to a series with a book
+        in its own language dated within ``due_dates``.
+        """
+
         with self.connect() as connection:
             rows = connection.execute(
                 """
@@ -6763,8 +6777,24 @@ class Database:
                   ON c.manga_id = m.id AND c.language = m.preferred_language
                 LEFT JOIN series_metadata sm ON sm.manga_id = m.id
                 WHERE sm.manga_id IS NULL
-                   OR sm.last_enriched_at < ?
                    OR sm.last_error IS NOT NULL
+                   OR sm.last_enriched_at < CASE
+                       WHEN json_extract(sm.data_json, '$.status')
+                            IN ('ended', 'completed', 'abandoned', 'cancelled')
+                            -- A source did not answer the book-map lookup.
+                            AND NOT (
+                                json_extract(sm.data_json, '$.boundary_map.checked_at')
+                                    IS NOT NULL
+                                AND json_extract(sm.data_json, '$.boundary_map.policy')
+                                    IS NULL
+                            )
+                       THEN ? ELSE ? END
+                   OR (sm.last_enriched_at < ? AND EXISTS (
+                       SELECT 1 FROM release_slot slot
+                       WHERE slot.manga_id = m.id
+                         AND slot.language = m.preferred_language
+                         AND slot.release_date BETWEEN ? AND ?
+                   ))
                 GROUP BY m.id
                 ORDER BY CASE WHEN sm.manga_id IS NULL THEN 0 ELSE 1 END,
                          lower(COALESCE(
@@ -6773,7 +6803,12 @@ class Database:
                              m.title
                          ))
                 """,
-                (stale_before,),
+                (
+                    stale_before,
+                    ongoing_before or stale_before,
+                    due_before or stale_before,
+                    *due_dates,
+                ),
             ).fetchall()
             result = [self._decode_manga(row) for row in rows]
             self._attach_logical_chapter_counts(connection, result)

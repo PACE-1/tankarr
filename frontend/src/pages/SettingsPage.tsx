@@ -1037,6 +1037,12 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Notify when the catalogue marks a series monitored as \"When completed\" as completed and Tankarr adds it to Wanted."),
         kind: "boolean",
       },
+      {
+        key: "ntfy_on_volume_released",
+        label: msg("On volume released"),
+        hint: msg("Notify once when a volume of a monitored series goes on sale in its language and becomes Wanted."),
+        kind: "boolean",
+      },
     ],
   },
   {

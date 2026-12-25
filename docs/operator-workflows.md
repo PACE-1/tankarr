@@ -43,7 +43,10 @@ poller does not repeatedly retry the refused import.
 The series list groups chapters under books when their map is exact. Owned books
 start collapsed; missing books show how many of their chapters are on disk.
 Chapters outside the map have a separate final section. Without an exact map,
-Books and Chapters remain separate and the page offers Set book boundaries.
+Books and Chapters remain separate. Tankarr looks for a missing map in the
+background with every metadata refresh, and the line under the list says what it
+found. The page asks for a map only when every source answered, none has one,
+and chapters on disk wait to be assembled.
 Catalogue hints never become book badges or proof of chapter coverage.
 
 All, Missing, Downloaded and Monitored filters work on groups and their children.
