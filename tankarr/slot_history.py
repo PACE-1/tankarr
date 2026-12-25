@@ -183,6 +183,15 @@ def record_judgements(
         )
 
 
+def hinted_volumes(hint: str | None) -> range | tuple[int, ...]:
+    """The books a download's hint names: "7", or "1-14" for a pack."""
+
+    if pack := _PACK.fullmatch(str(hint or "")):
+        return range(int(pack.group(1)), int(pack.group(2)) + 1)
+    number = canonical_number(hint)
+    return (int(number),) if number is not None and number.isdigit() else ()
+
+
 def _covers(row: sqlite3.Row, volume: str | None, chapter: str | None) -> bool:
     if chapter is not None:
         return canonical_number(row["chapter"]) == chapter
@@ -190,12 +199,53 @@ def _covers(row: sqlite3.Row, volume: str | None, chapter: str | None) -> bool:
         return False
     if canonical_number(row["volume"]) == volume:
         return True
-    pack = _PACK.fullmatch(str(row["volume"] or ""))
-    return bool(
-        pack
-        and str(volume).isdigit()
-        and int(pack.group(1)) <= int(str(volume)) <= int(pack.group(2))
-    )
+    return str(volume).isdigit() and int(str(volume)) in hinted_volumes(row["volume"])
+
+
+def latest_event(database: Database) -> int:
+    with database.connect() as connection:
+        row = connection.execute("SELECT MAX(id) FROM slot_event").fetchone()
+    return int(row[0] or 0)
+
+
+def release_failures(
+    database: Database,
+    *,
+    after: int = 0,
+    manga_id: str | None = None,
+    since: datetime | None = None,
+    volume: str | None = None,
+    chapter: str | None = None,
+) -> list[dict[str, Any]]:
+    """Downloads that failed because of the release itself, oldest first.
+
+    Leaves out faults of this host or a client, a download the operator
+    removed, and a source file grabbed for translation.
+    """
+
+    with database.connect() as connection:
+        rows = connection.execute(
+            "SELECT event.id, event.manga_id, event.volume, event.chapter, "
+            "event.release_title FROM slot_event event "
+            "JOIN torrent_download job ON job.id=event.torrent_id "
+            "WHERE event.event='failed' AND event.id > ? AND event.at >= ? "
+            "AND event.manga_id = COALESCE(?, event.manga_id) "
+            "AND event.failure_scope='' AND event.detail NOT LIKE ? "
+            "AND json_extract(job.language_evidence_json, '$.translation_request') "
+            "IS NULL ORDER BY event.id",
+            (
+                after,
+                since.isoformat() if since else "",
+                manga_id,
+                "Removed from qBittorrent outside Tankarr%",
+            ),
+        ).fetchall()
+    return [
+        dict(row)
+        for row in rows
+        if (volume is None and chapter is None)
+        or _covers(row, canonical_number(volume), canonical_number(chapter))
+    ]
 
 
 def slot_history(
@@ -224,7 +274,10 @@ def slot_history(
 
 __all__ = [
     "SLOT_EVENT_TABLE",
+    "hinted_volumes",
     "install_slot_history",
+    "latest_event",
     "record_judgements",
+    "release_failures",
     "slot_history",
 ]

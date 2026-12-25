@@ -1181,6 +1181,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from tankarr.feed_sync import FeedSync
 
     feed_sync = FeedSync(database, monitor, torrents, prowlarr)
+    from tankarr.failed_retry import FailedRetry
+
+    failed_retry = FailedRetry(database, monitor)
     from tankarr.translation_acquisition import TranslationAcquisition
 
     translations.acquisition = TranslationAcquisition(translations, torrents)
@@ -2285,6 +2288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             await translations.start()
                             await monitor.start()
                             await feed_sync.start()
+                            await failed_retry.start()
                             await metadata.start()
                             await torrents.start()
                             await importer.resume_pending()
@@ -2419,6 +2423,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await finish(reader_vision.stop)
         await finish(monitor.stop)
         await finish(feed_sync.stop)
+        await finish(failed_retry.stop)
         await finish(translations.stop)
         await finish(torrents.stop)
         await finish(metadata.stop)
@@ -5435,6 +5440,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ):
             await feed_sync.stop()
             await feed_sync.start()
+        if {"failed_download_retry_enabled", "monitor_enabled"} & set(applied):
+            await failed_retry.stop()
+            await failed_retry.start()
         provider_fields = {
             "suwayomi_enabled",
             "suwayomi_url",

@@ -385,6 +385,19 @@ const SECTIONS: SectionDef[] = [
         kind: "number",
       },
       {
+        key: "failed_download_retry_enabled",
+        label: msg("Replace failed downloads at once"),
+        hint: msg("Search for another release as soon as an indexer download fails, up to three per day for each book or chapter. Off: the next Wanted search does it."),
+        kind: "boolean",
+      },
+      {
+        key: "torrent_stalled_timeout_minutes",
+        advanced: true,
+        label: msg("Give up stalled torrents after (minutes)"),
+        hint: msg("A torrent without progress for this long is removed from qBittorrent with its unfinished files, and the release is blocklisted. 0 waits forever."),
+        kind: "number",
+      },
+      {
         key: "download_concurrency",
         advanced: true,
         label: msg("Maximum page concurrency"),
