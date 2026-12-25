@@ -373,7 +373,7 @@ def old_database(path: Path) -> None:
 
 
 def before_accounts(path: Path) -> None:
-    """The last schema without accounts, as schema 24 left it."""
+    """The last schema without accounts, as schema 25 left it."""
 
     database = Database(path)
     database.initialize()
@@ -394,7 +394,7 @@ def before_accounts(path: Path) -> None:
             DROP TABLE reader_preference; DROP TABLE user_account;
             ALTER TABLE b RENAME TO reader_bookmark;
             ALTER TABLE d RENAME TO dismissed_alert;
-            PRAGMA user_version=24;
+            PRAGMA user_version=25;
             """
         )
     connection.close()
@@ -416,13 +416,13 @@ OLD_DATA = (
 )
 
 
-@pytest.mark.parametrize("version", [16, 23])
+@pytest.mark.parametrize("version", [16, 25])
 def test_an_upgrade_gives_everything_personal_to_the_first_administrator(
     tmp_path: Path, version: int
 ):
     path = tmp_path / "tankarr.sqlite3"
     old_database(path)
-    if version == 23:
+    if version == 25:
         before_accounts(path)
     for _start in range(2):
         database = Database(path)

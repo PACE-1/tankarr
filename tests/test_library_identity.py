@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -61,6 +63,25 @@ def test_a_fresh_installation_provisions_the_identity_on_first_use(tmp_path):
     assert service.library_status()["available"] is True
     assert marker.read_text() == before
     assert not list(settings.library_dir.glob("*.tmp"))
+
+
+def test_two_first_uses_at_once_agree_on_one_identity(tmp_path, monkeypatch):
+    # At startup several workers look at the library at the same time. Two
+    # identities would lock a new installation out of its own library.
+    settings, service = make_service(tmp_path)
+    allowed = service._assert_identity_writes_allowed
+
+    def slowly(root):
+        time.sleep(0.05)
+        allowed(root)
+
+    monkeypatch.setattr(service, "_assert_identity_writes_allowed", slowly)
+    with ThreadPoolExecutor(4) as pool:
+        states = list(pool.map(lambda _: service.library_status(), range(4)))
+
+    assert [state["available"] for state in states] == [True] * 4
+    token, marker = identity_files(settings)
+    assert token.read_text() == marker.read_text()
 
 
 def test_a_recreated_configuration_adopts_the_library_it_is_pointed_at(tmp_path):
