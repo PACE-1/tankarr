@@ -2929,6 +2929,15 @@ select.input option {
   overflow-wrap: anywhere;
 }
 
+.series-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
 .library-folder-actions,
 .library-folder-kinds {
   display: flex;
@@ -5398,6 +5407,16 @@ select.input option {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   list-style: none;
+}
+
+/* Space is always reserved: the hint appears only for keyboard users. */
+.arrow-row-hint {
+  margin: 0;
+  visibility: hidden;
+}
+
+.discover-strip:has(:focus-visible) + .arrow-row-hint {
+  visibility: visible;
 }
 
 .discover-card {

@@ -107,6 +107,7 @@ from tankarr.importer import (
 from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
 from tankarr.languages import normalize_language_code
+from tankarr.library_move import LibraryMoves
 from tankarr.library_reader import ReaderIndependentLibrary
 from tankarr.library_root_routes import register_library_root_routes
 from tankarr.library_roots import LibraryRootError
@@ -2146,6 +2147,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # at once through the outbox; the periodic audit only has to catch drift.
     ALIGNMENT_INTERVAL_SECONDS = 1800.0
 
+    library_moves = LibraryMoves(service)
+
     async def series_deletion_loop() -> None:
         while True:
             try:
@@ -2437,6 +2440,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     asyncio.create_task(
                         series_deletion_loop(), name="tankarr-series-cleanup"
+                    ),
+                    asyncio.create_task(
+                        library_moves.loop(), name="tankarr-library-moves"
                     ),
                     asyncio.create_task(
                         author_maintenance_loop(), name="tankarr-author-maintenance"
@@ -6940,7 +6946,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_recovery_routes(app, service, worker)
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
-    register_library_root_routes(app, service)
+    register_library_root_routes(app, service, library_moves)
     register_native_reader_routes(app, settings, database)
     reader_text.queue = app.state.reader_workers
     app.state.reader_workers.local = reader_text
