@@ -399,6 +399,22 @@ def catalogue_work(**changes: Any) -> dict[str, Any]:
             (None, "1"),
             id="comic-issue",
         ),
+        pytest.param(
+            {"status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} 02 (of 05) (2021) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-limited-series-issue",
+        ),
+        pytest.param(
+            {"title": f"{TITLE} Annual", "status": "releasing"},
+            {"chapters": 2, "category": "comic"},
+            f"{TITLE} Annual 002 (2022) (Digital)",
+            (None, "2"),
+            (None, "1"),
+            id="comic-annual",
+        ),
     ],
 )
 def test_a_new_release_travels_from_the_indexer_to_the_reader(
