@@ -123,6 +123,8 @@ def book_hunt_outcome(
         }
         if not wanted or coverage & wanted:
             label = ", ".join(sorted(coverage)) or str(book.get("title") or "pack")
+            if book.get("waiting"):
+                return PENDING, f"waiting for a better release of book(s) {label}"[:200]
             return GRABBED, f"grabbed book(s) {label}"[:200]
     pending = {
         number

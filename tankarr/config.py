@@ -264,6 +264,11 @@ class Settings(BaseSettings):
     torrent_stalled_timeout_minutes: int = Field(default=0, ge=0, le=43200)
     # Search for another release as soon as one fails, not at the next pass.
     failed_download_retry_enabled: bool = False
+    # How long an automatic search lets a new release wait for a better one.
+    usenet_delay_minutes: int = Field(default=0, ge=0, le=20160)
+    torrent_delay_minutes: int = Field(default=0, ge=0, le=20160)
+    # A v2 or repack replaces the file that the same group released before.
+    release_revision_upgrades_enabled: bool = False
     request_timeout_seconds: float = 30.0
     download_concurrency: int = Field(default=12, ge=1, le=12)
     # Drain active chapters, retaining pending jobs across restarts. Local

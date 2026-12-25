@@ -11,7 +11,7 @@ import pytest
 from tankarr.archive import sha256
 from tankarr.quality_profile import QualityProfile
 from tankarr.release_decision import SeriesWanted
-from tankarr.release_upgrade import Held, decide_upgrade, upgradable
+from tankarr.release_upgrade import Held, decide_upgrade
 from tankarr.source_ranking import SourceRanking
 from tankarr.source_upgrade import preferred_source_upgrades
 from tests.test_end_to_end_chain import (
@@ -73,11 +73,11 @@ def test_only_a_strictly_better_release_of_the_same_book_replaces_a_file():
 
 
 def test_a_file_is_final_from_the_cutoff_and_when_upgrades_are_off():
-    files = [held("torrent", BETTER), held("usenet", PLAIN), held("usenet", BETTER)]
-    assert upgradable(files, profile()) == files[:2]
-    assert upgradable(files, profile(cutoff=0)) == files[:1]
-    assert upgradable(files, profile(upgrades=False)) == []
-    assert upgradable(files, None) == []
+    same = "the owned file is as good or better"
+    owned = held("usenet", PLAIN)
+    assert verdict(owned, "usenet", BETTER) == "matches volume 1"
+    assert verdict(owned, "usenet", BETTER, cutoff=0) == same
+    assert verdict(owned, "usenet", BETTER, upgrades=False) == same
 
 
 def test_pages_are_replaced_by_a_better_tier_only():

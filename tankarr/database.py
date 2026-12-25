@@ -345,6 +345,18 @@ CREATE TABLE IF NOT EXISTS source_circuit (
     failure_code TEXT NOT NULL DEFAULT ''
 );
 
+-- Releases that wait for a better one while the delay of their protocol runs.
+CREATE TABLE IF NOT EXISTS pending_release (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    info_hash TEXT NOT NULL,
+    volumes_json TEXT NOT NULL,
+    chapter TEXT,
+    release_json TEXT NOT NULL,
+    dropped_at TEXT,
+    UNIQUE(manga_id, info_hash)
+);
+
 -- What the indexers' feed listed, by a hash of each item's own id. A page
 -- without one known row means that releases were missed in between.
 CREATE TABLE IF NOT EXISTS seen_release (
@@ -1180,7 +1192,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 class DatabaseTooNew(RuntimeError):
@@ -9357,6 +9369,18 @@ class Database:
             for row in rows
             if (number := canonical_number(row["chapter_hint"])) is not None
         }
+
+    def series_with_known_releases(self) -> set[str]:
+        """Series with an owned file whose release was recorded at import."""
+
+        with self.connect() as connection:
+            return {
+                str(row["manga_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT manga_id FROM chapter_release "
+                    "WHERE downloaded=1 AND acquired_json IS NOT NULL"
+                )
+            }
 
     def feed_indexers(self) -> set[int]:
         """The indexers whose feed was read before."""

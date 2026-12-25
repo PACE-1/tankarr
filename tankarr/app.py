@@ -1185,6 +1185,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from tankarr.failed_retry import FailedRetry
 
     failed_retry = FailedRetry(database, monitor)
+    from tankarr.pending_releases import PendingReleases
+
+    pending_releases = PendingReleases(database, monitor, torrents)
+    torrents.pending = pending_releases
     from tankarr.translation_acquisition import TranslationAcquisition
 
     translations.acquisition = TranslationAcquisition(translations, torrents)
@@ -2298,6 +2302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             await monitor.start()
                             await feed_sync.start()
                             await failed_retry.start()
+                            await pending_releases.start()
                             await metadata.start()
                             await torrents.start()
                             await importer.resume_pending()
@@ -2433,6 +2438,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await finish(monitor.stop)
         await finish(feed_sync.stop)
         await finish(failed_retry.stop)
+        await finish(pending_releases.stop)
         await finish(translations.stop)
         await finish(torrents.stop)
         await finish(metadata.stop)
@@ -4632,6 +4638,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=500, detail=f"Torrent import failed: {exc}"
             ) from exc
 
+    @app.get("/api/pending-releases")
+    async def list_pending_releases():
+        """Releases that wait for a better one while their delay runs."""
+
+        return await asyncio.to_thread(pending_releases.listing)
+
+    @app.post("/api/pending-releases/{pending_id}/grab")
+    async def grab_pending_release(pending_id: int):
+        try:
+            job = await pending_releases.grab_now(pending_id)
+        except KeyError as exc:
+            raise HTTPException(404, "This release is no longer waiting") from exc
+        except RecoveryBlocked as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, redact_secrets(str(exc))) from exc
+        except Exception as exc:
+            raise HTTPException(
+                502, redact_secrets(f"Unable to grab release: {exc}")
+            ) from exc
+        return _public_torrent_download(job, settings)
+
+    @app.delete("/api/pending-releases/{pending_id}", status_code=204)
+    async def drop_pending_release(pending_id: int):
+        try:
+            pending_releases.drop(pending_id)
+        except KeyError as exc:
+            raise HTTPException(404, "This release is no longer waiting") from exc
+        except RecoveryBlocked as exc:
+            raise HTTPException(503, str(exc)) from exc
+
     @app.get("/api/quality-profiles")
     async def list_quality_profiles():
         return database.list_quality_profiles()
@@ -5488,6 +5525,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if {"failed_download_retry_enabled", "monitor_enabled"} & set(applied):
             await failed_retry.stop()
             await failed_retry.start()
+        if "monitor_enabled" in applied:
+            await pending_releases.stop()
+            await pending_releases.start()
         provider_fields = {
             "suwayomi_enabled",
             "suwayomi_url",
