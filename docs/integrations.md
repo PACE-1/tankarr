@@ -653,11 +653,14 @@ curl -H "X-Api-Key: $APP_KEY" "http://localhost:8787/api/v1/search?q=example"
 | Request | Key for | Answer |
 | --- | --- | --- |
 | `GET /api/v1/status` | any | Tankarr's version, your user name and role, and what the key may do. |
-| `GET /api/v1/search?q=` | requests | Works in the catalogue, and whether the library has them (`in_library`, `series_id`). |
+| `GET /api/v1/search?q=` | requests | Works in the catalogue, and whether the library has them (`in_library`, `series_id`) and what became of your request (`state`). |
+| `GET /api/v1/requests` | requests | Your own requests, the latest first; `page` and `page_size` (up to 200). |
+| `POST /api/v1/requests` | requests | Asks for a title: `title_id` from the search, and if you like `scope` (`all`, `volumes`, `future`), `volumes`, `language` and `note`. |
+| `DELETE /api/v1/requests/<id>` | requests | Takes back a request that nobody answered yet. |
 
 - A list is a page: `items`, `page` (from 1), `page_size` and `total`.
 - An error is `{"detail": "<message>"}` with the HTTP status: `401` no or a wrong
-  key, `403` not allowed, `404` not found, `422` a wrong parameter, `429` too many
+  key, `403` not allowed, `404` not found, `409` not possible as things are, `422` a wrong parameter, `429` too many
   wrong keys, `502` the catalogue does not answer.
 - An administrator finds the full schema at `/docs`, group **v1**.
 

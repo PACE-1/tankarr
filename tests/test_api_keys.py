@@ -76,7 +76,7 @@ def test_what_each_scope_opens_is_a_reviewed_list():
         "metrics": 1,
         "release-push": 1,
         "reading": 20,
-        "requests": 1,
+        "requests": 4,
         "status": 1,
     }
 

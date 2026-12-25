@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_access import as_user, build
 from test_api_keys import new_key, with_key
+from test_requests import Site
 from test_users import LOGIN, app, sign_in  # noqa: F401
 
 FIXTURE = Path(__file__).parent / "fixtures" / "api-v1.json"
@@ -82,7 +83,7 @@ def test_the_published_schema_only_changes_on_purpose(tmp_path: Path):
     if os.environ.get("UPDATE_API_V1"):
         FIXTURE.write_text(json.dumps(found, indent=2, sort_keys=True) + "\n")
     assert found == json.loads(FIXTURE.read_text())
-    assert len(found["paths"]) >= 2
+    assert len(found["paths"]) >= 4
 
 
 def test_status_says_who_asks_and_what_they_may_do(app):  # noqa: F811
@@ -109,6 +110,48 @@ def test_search_is_typed_and_follows_the_content_limit(catalogue):
     as_user(catalogue, content_limit="safe")
     page = TestClient(catalogue).get("/api/v1/search", params={"q": "example"}).json()
     assert [title["title"] for title in page["items"]] == ["Example"]
+
+
+def test_a_key_requests_and_withdraws_for_its_own_user(tmp_path, monkeypatch):
+    site = Site(tmp_path, monkeypatch)
+    client = with_key(site.app, new_key(site.reader, "requests"))
+    [first, *_] = client.get("/api/v1/search", params={"q": "work"}).json()["items"]
+    assert (first["id"], first["state"]) == ("mb:1", None)
+    wish = {"title_id": first["id"], "scope": "volumes", "volumes": [2, 1]}
+    made = client.post("/api/v1/requests", json=wish)
+    assert made.status_code == 201, made.text
+    assert (made.json()["state"], made.json()["volumes"]) == ("pending", [1, 2])
+    site.ask(site.reader, 377)
+    site.ask(site.second, 1)
+
+    page = client.get("/api/v1/requests", params={"page_size": 1}).json()
+    assert (page["total"], [item["title_id"] for item in page["items"]]) == (
+        2,
+        ["mb:377"],
+    )
+    page = client.get("/api/v1/requests?page_size=1&page=2").json()
+    assert page["items"] == [made.json()]
+    assert client.get("/api/v1/requests?page=3").json()["items"] == []
+    [first, *_] = client.get("/api/v1/search", params={"q": "work"}).json()["items"]
+    assert first["state"] == "pending"
+
+    of_second = with_key(site.app, new_key(site.second, "requests"))
+    mine = f"/api/v1/requests/{made.json()['id']}"
+    assert of_second.delete(mine).status_code == 404
+    assert client.delete(mine).status_code == 204
+    refused = [
+        client.delete(mine),
+        client.post("/api/v1/requests", json={"title_id": "mb:1", "scope": "volumes"}),
+        client.post("/api/v1/requests", json={"title_id": "nonsense"}),
+    ]
+    assert [answer.status_code for answer in refused] == [404, 422, 404]
+    assert all(isinstance(answer.json()["detail"], str) for answer in refused)
+    # Approving is for administrators who sign in, not for a key of one.
+    of_admin = with_key(site.app, new_key(site.admin, "requests"))
+    queue = "/api/requests/queue/1/approve"
+    body = {"request_ids": [1]}
+    assert of_admin.get("/api/requests/queue").status_code == 403
+    assert of_admin.post(queue, json=body).status_code == 403
 
 
 def test_every_error_has_one_format(catalogue, monkeypatch):
