@@ -52,6 +52,7 @@ import type {
   CatalogueMatchResult,
   AdoptedVolume,
   ReadOnlyJob,
+  LibraryMove,
   LibraryRoot,
   ReadOnlyLibraryRoot,
   ReadOnlyScan,
@@ -1035,6 +1036,14 @@ export const api = {
     request<LibraryRoot>(`/api/library/roots/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(changes) }),
   removeLibraryRoot: (id: string) =>
     request<{ removed: string }>(`/api/library/roots/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  libraryMoves: () => request<{ moves: LibraryMove[] }>("/api/library/moves"),
+  moveSeries: (mangaId: string, libraryRoot: string) =>
+    request<LibraryMove>(`/api/manga/${encodeURIComponent(mangaId)}/move`, {
+      method: "POST",
+      body: JSON.stringify({ library_root: libraryRoot }),
+    }),
+  cancelLibraryMove: (id: string) =>
+    request<{ cancelled: string }>(`/api/library/moves/${encodeURIComponent(id)}`, { method: "DELETE" }),
   readOnlyLibraries: () => request<{ roots: ReadOnlyLibraryRoot[] }>("/api/readonly-libraries"),
   readOnlyLibraryAdd: (path: string, label = "") =>
     request<ReadOnlyLibraryRoot>("/api/readonly-libraries", {

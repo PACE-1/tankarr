@@ -96,6 +96,12 @@ class Remembered:
         while len(self._answers) > self.limit:
             self._answers.popitem(last=False)
 
+    def known(self, key: Any, default: Any) -> Any:
+        """What was answered last, however old, without asking."""
+
+        answer, _, _ = self._answers.get(key, (default, False, 0.0))
+        return default if answer is None else answer
+
     async def get(
         self, key: Any, load: Callable[[], Awaitable[Any]], ttl: float, wait: float
     ) -> tuple[Any, bool]:
@@ -145,8 +151,8 @@ def _card(record: dict[str, Any]) -> Card:
 
 
 def _anilist_card(record: dict[str, Any]) -> Card:
-    """A title not matched yet. AniList only says whether a work is adult, so
-    everything else counts as "suggestive"."""
+    """A title not matched yet. AniList only says whether a work is adult: the
+    rating of any other is unknown until MangaBaka gives it."""
 
     external_id = str(record["external_id"])
     adult = record.get("content_rating") != "safe"
@@ -158,7 +164,7 @@ def _anilist_card(record: dict[str, Any]) -> Card:
         "catalogue_source": "anilist",
         "source_name": "AniList",
         "source_url": f"https://anilist.co/manga/{external_id}",
-        "content_rating": "pornographic" if adult else "suggestive",
+        "content_rating": "pornographic" if adult else None,
     }
 
 
@@ -282,7 +288,11 @@ class Discovery:
         try:
             title = await self.title_card(identifier)
         except SourceUnavailable:
-            return {"results": [], "unavailable": [self.mangabaka.label]}
+            return {
+                "results": [],
+                "unavailable": [self.mangabaka.label],
+                "unrated": 0,
+            }
         external_id, anilist_id = title["external_id"], title["anilist_id"]
 
         async def from_mangabaka() -> list[Card]:
@@ -421,20 +431,30 @@ class Discovery:
         )
         if self.mangabaka.label not in unavailable:
             anilist = await self._matched(anilist)
+        else:
+            anilist = [
+                self._titles.known(("anilist", card["anilist_id"]), card)
+                for card in anilist
+            ]
         merged = merge(baka, anilist)
         matched = {card["anilist_id"] for card in merged if card["external_id"]}
         cards: dict[str, Card] = {}
+        unrated: set[str] = set()
         for card in merged:
             if not card["external_id"] and card["anilist_id"] in matched:
                 continue
             if _visible(card, self.settings.discovery_max_rating):
                 cards.setdefault(card["id"], card)
+            elif not card["external_id"] and card["content_rating"] is None:
+                unrated.add(card["id"])
         owners, anilist_owners = await asyncio.to_thread(self._owners)
         return {
             "results": mark_title_state(
                 list(cards.values())[:ROW_LIMIT], owners, anilist_owners
             ),
             "unavailable": sorted(unavailable),
+            # Hidden until MangaBaka gives their content rating.
+            "unrated": len(unrated),
         }
 
     async def _matched(self, cards: list[Card]) -> list[Card]:

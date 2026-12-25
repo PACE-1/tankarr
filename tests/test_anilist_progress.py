@@ -616,12 +616,16 @@ def test_the_stored_id_an_administrator_chose_comes_first(app):
     assert anilist_ids(database, ["series-1"]) == {}
 
 
-@pytest.mark.parametrize("version", [16, 24, 25])
-def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version: int):
+@pytest.mark.parametrize("version", [16, 24, 25, "main 25"])
+def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version):
     path = tmp_path / "tankarr.sqlite3"
     old_database(path)
-    if version == 24:
+    if version in (24, "main 25"):
+        # The main branch had a schema 25 of its own, without accounts.
         before_accounts(path)
+        if version == "main 25":
+            with sqlite3.connect(path) as connection:
+                connection.execute("PRAGMA user_version=25")
     elif version == 25:
         database = Database(path)
         database.initialize()
