@@ -21,7 +21,10 @@ function mount(page: React.ReactNode, health: Partial<Health> = { discovery_enab
   return render(<AppContext.Provider value={value}>{page}</AppContext.Provider>);
 }
 
-beforeEach(() => window.history.replaceState(null, "", "#/discover"));
+beforeEach(() => {
+  window.history.replaceState(null, "", "#/discover");
+  vi.spyOn(api, "recommendations").mockResolvedValue(list());
+});
 afterEach(async () => { cleanup(); vi.restoreAllMocks(); await activate("en"); });
 
 it("routes the lists with their filters, and one title by its catalogue ID", () => {
@@ -178,4 +181,24 @@ it("renders a description from outside as text, with http links only", () => {
   expect(container.querySelector("img")).toBeNull();
   expect([...container.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["https://example.org"]);
   expect(container.querySelectorAll("p")).toHaveLength(2);
+});
+
+it("says why a title is recommended, and hides one with a way back", async () => {
+  vi.spyOn(api, "discover").mockResolvedValue(list());
+  vi.spyOn(api, "recommendations").mockResolvedValue(list(
+    title(1, { because: [{ manga_id: "a", title: "First" }, { manga_id: "b", title: "Second" }] }),
+    title(2, { because: [{ manga_id: "a", title: "First" }] }),
+  ));
+  const dismiss = vi.spyOn(api, "dismissTitle").mockResolvedValue();
+  mount(<DiscoverPage initialFilters="" />);
+  const row = within(await screen.findByRole("list", { name: "Because you read" }));
+  expect(row.getByText("Because you read First, Second")).toBeTruthy();
+  fireEvent.click(row.getByRole("button", { name: "Do not suggest Work 1" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect(dismiss).toHaveBeenCalledWith("mb:1", true);
+  expect(document.activeElement).toBe(undo);
+  expect(row.queryByText("Because you read First, Second")).toBeNull();
+  fireEvent.click(undo);
+  expect(await screen.findByText("Because you read First, Second")).toBeTruthy();
+  expect(dismiss).toHaveBeenLastCalledWith("mb:1", false);
 });

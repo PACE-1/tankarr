@@ -225,6 +225,13 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/readonly-libraries/{root_id}/volumes": ADMIN,
     # /api/ready
     "GET /api/ready": PUBLIC,
+    # /api/reading-list, /api/recommendations
+    "GET /api/reading-list": REQUESTER,
+    "PUT /api/reading-list": REQUESTER,
+    "DELETE /api/reading-list": REQUESTER,
+    "GET /api/recommendations": REQUESTER,
+    "PUT /api/recommendations/dismissed/{title_id}": REQUESTER,
+    "DELETE /api/recommendations/dismissed/{title_id}": REQUESTER,
     # /api/release
     "POST /api/release/push": Policy(Access.ADMIN, scope="release-push"),
     # /api/release-blocklist

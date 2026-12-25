@@ -14,6 +14,7 @@ import type {
   RequestOptions,
   RequestQueue,
   RequestRule,
+  ReadingList,
   PersonalChannel,
   PersonalEvent,
   PersonalNotifications,
@@ -382,6 +383,13 @@ export const api = {
   createRequest: (wish: NewTitleRequest) =>
     request<TitleRequest>("/api/requests", { method: "POST", body: JSON.stringify(wish) }),
   withdrawRequest: (id: number) => request<void>(`/api/requests/${id}`, { method: "DELETE" }),
+  recommendations: () => request<DiscoverList>("/api/recommendations"),
+  dismissTitle: (id: string, dismissed: boolean) =>
+    request<void>(`/api/recommendations/dismissed/${encodeURIComponent(id)}`, { method: dismissed ? "PUT" : "DELETE" }),
+  readingList: () => request<{ list: ReadingList | null }>("/api/reading-list"),
+  linkReadingList: (username: string) =>
+    request<{ list: ReadingList | null }>("/api/reading-list", { method: "PUT", body: JSON.stringify({ username }) }),
+  unlinkReadingList: () => request<void>("/api/reading-list", { method: "DELETE" }),
   requestRules: () => request<{ rules: Record<string, RequestRule> }>("/api/requests/rules"),
   setRequestRule: (userId: number, rule: RequestRule) =>
     request<RequestRule>(`/api/requests/rules/${userId}`, { method: "PUT", body: JSON.stringify(rule) }),

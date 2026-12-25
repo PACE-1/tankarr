@@ -587,8 +587,8 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 | `TANKARR_IMPORT_LIST_ANILIST_USERNAME` | *empty* | AniList user whose manga list is imported. The list must be public. Empty disables the import list. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_ANILIST_STATUSES` | `CURRENT,PLANNING` | Comma-separated AniList list statuses to import: `CURRENT`, `PLANNING`, `COMPLETED`, `DROPPED`, `PAUSED`, `REPEATING`. Settings → Metadata. |
 | `TANKARR_IMPORT_LIST_MONITOR_MODE` | `future` | Monitor mode of the series an import list adds: `future` (new releases only), `all`, `existing`, `on_completion` (nothing until the work is completed) or `none`. `all` and `existing` also search the backlog. Settings → Metadata. |
-| `TANKARR_IMPORT_LIST_INTERVAL_HOURS` | `12` | How often the import list is synced, in hours: 1 to 168. Settings → Metadata (advanced). |
-| `TANKARR_DISCOVERY_ENABLED` | `false` | Lists of trending, popular, upcoming and similar titles, read from MangaBaka and AniList when somebody opens them. While it is off neither is asked. Settings → Metadata. |
+| `TANKARR_IMPORT_LIST_INTERVAL_HOURS` | `12` | How often the import list, and the AniList list of each user, is read, in hours: 1 to 168. Settings → Metadata (advanced). |
+| `TANKARR_DISCOVERY_ENABLED` | `false` | Lists of trending, popular, upcoming and similar titles, and suggestions from what a user reads, read from MangaBaka and AniList when somebody opens them. While it is off neither is asked. Settings → Metadata. |
 | `TANKARR_DISCOVERY_MAX_RATING` | `suggestive` | The strongest content rating discovery shows, in MangaBaka's words: `safe`, `suggestive`, `erotica` or `pornographic`. The server applies it. A title without a rating is shown only with `pornographic`. Settings → Metadata. |
 
 ## Notifications

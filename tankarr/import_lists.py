@@ -13,6 +13,9 @@ and is not added again. An entry that could not be matched is ``skipped``
 until the operator asks for a retry (after a catalogue correction); an entry
 whose last attempt hit a transient error is tried on the next run.
 
+A user's own list (``reading_lists.py``) runs through the same class with a
+``ledger`` of its own; its works become requests instead.
+
 ``preview`` runs the same matching without writing anything, so the first
 sync can be checked before it adds works.
 """
@@ -23,15 +26,17 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings, normalize_anilist_statuses
-from tankarr.database import Database
 from tankarr.http import async_client
 from tankarr.redaction import redact_secrets
+
+if TYPE_CHECKING:
+    from tankarr.database import Database
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,8 @@ LIST_QUERY = (
     " hasNextChunk lists { entries { media { id title { romaji english } } } } } }"
 )
 MAX_CHUNKS = 20
+# When this many entries have to wait, the others would too.
+MAX_PAUSED = 5
 
 
 class ImportListError(RuntimeError):
@@ -132,6 +139,10 @@ def select_catalogue_id(payload: dict[str, Any]) -> tuple[str | None, str]:
     )
 
 
+class ImportListPause(Exception):  # noqa: N818 - a verdict, not a failure
+    """This entry has to wait; it is not recorded and comes up again."""
+
+
 class AniListImportList:
     """Sync an AniList user's manga list into the library."""
 
@@ -143,6 +154,8 @@ class AniListImportList:
         add_work: Callable[[str, str, str], Awaitable[str]],
         transport: httpx.AsyncBaseTransport | None = None,
         lookup_interval_seconds: float = 0.5,
+        ledger: str | None = None,
+        lookup_limit: int | None = None,
     ):
         self.settings = settings
         self.database = database
@@ -150,6 +163,10 @@ class AniListImportList:
         self.add_work = add_work
         self.transport = transport
         self.lookup_interval_seconds = lookup_interval_seconds
+        # Whose history ``import_list_item`` keeps, if not the account's own.
+        self.ledger = ledger
+        # New entries looked at in one run; the rest wait for the next.
+        self.lookup_limit = lookup_limit
         self._lock = asyncio.Lock()
         self.last_run_account: str | None = None
         self.last_run_at: str | None = None
@@ -164,7 +181,7 @@ class AniListImportList:
     def account(self) -> str:
         """The ledger key: AniList user names are case-insensitive."""
 
-        return self.username.casefold()
+        return self.ledger or self.username.casefold()
 
     @property
     def enabled(self) -> bool:
@@ -344,7 +361,7 @@ class AniListImportList:
         # Settings can change while a request is in flight. Pin the account
         # and import policy before the first await, including for previews.
         settings = self.settings.model_copy()
-        account = settings.import_list_anilist_username.strip().casefold()
+        account = self.account
 
         def record(external_id: str, **fields: Any) -> None:
             if not dry_run:
@@ -360,16 +377,20 @@ class AniListImportList:
                 for item in self.database.import_list_items(PROVIDER, account)
             }
             owners = dict(self.database.catalogue_identity_owners())
-            looked_up = False
+            looked_up = 0
+            paused = 0
             for entry in entries:
                 external_id = str(entry["anilist_id"])
                 title = entry["title"]
                 if handled.get(external_id, ERROR) not in PENDING:
                     summary["previously_processed"] += 1
                     continue
+                if paused >= MAX_PAUSED or looked_up == self.lookup_limit:
+                    summary["waiting"] = summary.get("waiting", 0) + 1
+                    continue
                 if looked_up and self.lookup_interval_seconds > 0:
                     await asyncio.sleep(self.lookup_interval_seconds)
-                looked_up = True
+                looked_up += 1
                 catalogue_id: str | None = None
                 try:
                     catalogue_id = await self.resolve(
@@ -403,6 +424,10 @@ class AniListImportList:
                         settings.default_language,
                         settings.import_list_monitor_mode,
                     )
+                except ImportListPause:
+                    paused += 1
+                    summary["waiting"] = summary.get("waiting", 0) + 1
+                    continue
                 except ImportListSkip as skip:
                     reason = str(skip)
                     record(

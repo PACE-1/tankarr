@@ -5551,3 +5551,20 @@ select.input option {
 .personal-channel h3 {
   margin-top: 0;
 }
+
+.discover-reason {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reading-list-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.reading-list-form .input {
+  flex: 1 1 180px;
+  min-width: 0;
+}

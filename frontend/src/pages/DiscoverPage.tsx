@@ -4,6 +4,7 @@ import { ListState, TitleStrip, useAddTitle, useDiscoverRow } from "../component
 import { useRequestOptions } from "../components/RequestDialog";
 import { genreLabel, statusLabel } from "../discoverLabels";
 import { keepAddress, restorePlace, savePlace, savedPlace } from "../discoverPlace";
+import { RecommendedRow } from "../components/RecommendedRow";
 import type { DiscoverTitle } from "../types";
 import { msg, t } from "../i18n";
 
@@ -15,7 +16,7 @@ const GENRES = [
 ];
 const TYPES: [string, string][] = [["Manga", msg("Manga")], ["Manhwa", msg("Manhwa")], ["Manhua", msg("Manhua")]];
 const STATUSES = ["ongoing", "ended", "hiatus"];
-const ROWS = 4;
+const ROWS = 5;
 
 type Filters = { type: string; status: string; genre: string; hideOwned: boolean };
 
@@ -121,6 +122,7 @@ function DiscoverRows({ initialFilters }: { initialFilters: string }) {
           {t("Hide titles in the library")}
         </label>
       </div>
+      <RecommendedRow {...row} />
       <DiscoverRow row="trending" title={t("Trending")} {...row} />
       <DiscoverRow row="popular" title={t("Popular")} {...row} />
       <DiscoverRow row="upcoming" title={t("Upcoming")} hint={t("Volumes on sale within 30 days, then announced titles.")} {...row} />
