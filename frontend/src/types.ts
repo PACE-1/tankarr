@@ -879,6 +879,17 @@ export type TorrentRelease = {
   decision?: ReleaseDecision;
 };
 
+/** One entry in the history of a book or chapter, newest first. */
+export type SlotEvent = {
+  id: number;
+  event: "found" | "rejected" | "grabbed" | "failed" | "imported" | "upgraded";
+  release_title: string;
+  source: string;
+  detail: string;
+  times: number;
+  at: string;
+};
+
 /** What the automatic rules make of a release, whoever is asking. */
 export type ReleaseDecision = { accepted: boolean; reasons: string[] };
 

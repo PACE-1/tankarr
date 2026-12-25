@@ -4456,6 +4456,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RecoveryBlocked as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    @app.get("/api/manga/{manga_id}/slot-history")
+    async def get_slot_history(
+        manga_id: str,
+        volume: str | None = Query(default=None, max_length=32),
+        chapter: str | None = Query(default=None, max_length=32),
+    ):
+        """What was found, refused, grabbed and imported for one book or chapter."""
+
+        from tankarr.slot_history import slot_history
+
+        if volume is None and chapter is None:
+            raise HTTPException(400, "A chapter or volume number is required")
+        try:
+            await run_api_blocking(database.get_manga, manga_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Manga not found") from exc
+        return {
+            "events": await run_api_blocking(
+                slot_history, database, manga_id, volume=volume, chapter=chapter
+            )
+        }
+
     @app.get("/api/manga/{manga_id}/torrent-search")
     async def search_torrent_releases(
         manga_id: str,

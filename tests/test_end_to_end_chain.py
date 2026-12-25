@@ -436,6 +436,17 @@ def test_a_failed_grab_is_followed_by_the_next_candidate(tmp_path: Path):
         chain.wait_until_wanted()
         assert chain.network.grabs == [favourite, runner_up]
         assert chain.downloads()[favourite]["status"] == "failed"
+        history = chain.get(f"/api/manga/{chain.manga_id}/slot-history?volume=1")
+        told = [(item["event"], item["release_title"]) for item in history["events"]]
+        assert told[0][0] == "imported"
+        assert [
+            item for item in reversed(told) if item[0] in ("grabbed", "failed")
+        ] == [
+            ("grabbed", favourite),
+            ("failed", favourite),
+            ("grabbed", runner_up),
+        ]
+        assert ("found", runner_up) in told
 
 
 def test_a_restart_during_a_download_loses_and_repeats_nothing(tmp_path: Path):

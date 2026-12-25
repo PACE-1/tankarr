@@ -1,6 +1,7 @@
 import type { ChapterRecoveryPreview } from "./types";
 import { serverUrl } from "./serverUrl";
 import type {
+  SlotEvent,
   SystemLogs,
   SystemTask,
   InternetArchiveProbe,
@@ -451,6 +452,13 @@ export const api = {
         body: JSON.stringify({ chapter, volume }),
       },
     ),
+  slotHistory: (id: string, chapter: string | null, volume: string | null, signal?: AbortSignal) => {
+    const slot = new URLSearchParams(chapter !== null ? { chapter } : { volume: volume ?? "" });
+    return request<{ events: SlotEvent[] }>(
+      `/api/manga/${encodeURIComponent(id)}/slot-history?${slot}`,
+      signal ? { signal } : undefined,
+    );
+  },
   automaticSearchChapter: (
     id: string,
     chapter: string | null,
