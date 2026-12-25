@@ -125,8 +125,8 @@ def test_a_coming_book_is_announced_then_wanted_on_its_day(tmp_path: Path):
     unknown = book(database, "24")
     assert (unknown["status"], unknown["release_date"]) == ("catalogue", None)
 
-    assert refresh_volume_releases(database, date(2027, 2, 1)) == []
-    assert refresh_volume_releases(database, date(2027, 2, 2)) == ["m"]
+    assert refresh_volume_releases(database, date(2027, 2, 1)) == {}
+    assert refresh_volume_releases(database, date(2027, 2, 2)) == {"m": ["23"]}
     assert book(database, "23")["status"] == "missing"
     assert wanted(tmp_path, database)[-1] == 23
 
