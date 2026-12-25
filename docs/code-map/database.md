@@ -217,6 +217,8 @@ Owner is the module that writes the table in normal use; "database" means this f
 | Table | Owner | Purpose | Writers | Readers |
 | --- | --- | --- | --- | --- |
 | `metadata_source_record` | database | Matched record per source | `save_`/`delete_metadata_source_record(s)`; cascade | Record lists, `publication_signals`, `catalogue_identity_owners`, library snapshot |
+| `published_work` | `published_works.py` | Dated editions per language, edition and medium | `replace_works`, `add_upcoming_works`; cascade | `list_works`, `released_volume_count` |
+| `published_work_check` | `published_works.py` | When a series' editions were last read, and for which catalogue id | `replace_works`; cascade | `works_due`, `series_without_works`, `add_upcoming_works` |
 | `metadata_manual_correlation` | database | Operator-pinned external ids | `replace_manual_metadata_correlations`; cascade | Correlation list, `metadata_overview` |
 | `metadata_provider_correlation` | database | Ids declared by the origin provider | `_merge_provider_metadata_correlations`; cascade | Correlation list, `metadata_overview` |
 | `series_metadata` | database | Resolved series metadata and cover | `save_series_metadata`, `record_series_metadata_error`, `mark_series_metadata_synced`, `record_series_sync_error`; cascade | `get_series_metadata`, Wanted, numbering, job lists, library snapshot |
