@@ -108,7 +108,11 @@ def _fold(line: str) -> str:
 
 
 def icalendar(entries: list[dict[str, Any]], *, now: datetime | None = None) -> str:
-    """The entries as all-day events for a calendar application."""
+    """The entries as all-day events for a calendar application.
+
+    Only title, volume and date: whoever has the feed's address reads this, so
+    it does not say which volumes are owned.
+    """
 
     stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
     lines = [
@@ -128,7 +132,6 @@ def icalendar(entries: list[dict[str, Any]], *, now: datetime | None = None) -> 
             f"DTSTART;VALUE=DATE:{day:%Y%m%d}",
             f"DTEND;VALUE=DATE:{day + timedelta(days=1):%Y%m%d}",
             f"SUMMARY:{_text(entry['title'])} - Volume {_text(entry['volume'])}",
-            f"DESCRIPTION:{entry['state'].capitalize()} ({_text(entry['language'])})",
             "TRANSP:TRANSPARENT",
             "END:VEVENT",
         ]

@@ -1,4 +1,10 @@
 {
+  "Create key": "Crea chiave",
+  "Delete the release push key? The tool using it can no longer send releases.": "Eliminare la chiave per l'invio delle release? Lo strumento che la usa non potrà più inviarle.",
+  "Lets a tool that announces releases send them to Tankarr, and nothing else. It works only for": "Permette a uno strumento che annuncia le release di inviarle a Tankarr, e nient'altro. Funziona solo per",
+  "Release push key": "Chiave per l'invio delle release",
+  "Replace the release push key? The tool using the current one stops working until it gets the new one.": "Sostituire la chiave per l'invio delle release? Lo strumento che usa quella attuale smette di funzionare finché non riceve quella nuova.",
+  "There is none until you create it.": "Non esiste finché non la crei.",
   "Waiting for a better release": "In attesa di una release migliore",
   "When the first release of a book or chapter is due, the best one is grabbed.": "Quando scade l'attesa della prima release di un libro o capitolo, viene presa la migliore.",
   "due {date}": "scade {date}",

@@ -24,6 +24,7 @@ Every setting also has a `TANKARR_*` environment variable. The
 | [Prowlarr](#prowlarr) | Searching your torrent and Usenet indexers | Indexers & torrents |
 | [qBittorrent](#qbittorrent) | Downloading the torrent releases found through Prowlarr | Indexers & torrents |
 | [SABnzbd](#sabnzbd) | Downloading the Usenet releases found through Prowlarr | Indexers & torrents |
+| [Release push](#release-push) | Taking releases that another tool announces | Security |
 | [Internet Archive](#internet-archive) | Whole volumes downloaded directly from archive.org | Indexers & torrents |
 | [Readers](#readers) | Opening the library in the built-in reader, Komga, Kavita, Stump, Grimmory or another reader | Reader |
 | [ntfy, webhook, Discord, Telegram, Apprise](#notifications) | Notifications | Notifications |
@@ -382,6 +383,47 @@ from SABnzbd right after the import.
 
 **Retry** resubmits a failed NZB even while its failed entry remains in SABnzbd's
 history. A download still queued or successfully completed is reused instead.
+
+## Release push
+
+A tool that watches announcements can send each release to Tankarr the moment it
+appears, instead of waiting for the next read of the feed. Tankarr judges it
+like a release it found itself and answers with the decision.
+
+1. Create a **release push key** under **Settings → Security**. It opens this
+   one request and nothing else.
+2. Let the tool send every release it sees:
+
+```sh
+curl -X POST http://localhost:8787/api/release/push \
+  -H "X-Api-Key: $RELEASE_PUSH_KEY" -H "Content-Type: application/json" \
+  -d '{"title": "Example Manga v03 (2024) (Digital)", "protocol": "torrent"}'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `title` | The release name. Required. |
+| `protocol` | `torrent` (default) or `usenet`. |
+| `indexer`, `size_bytes`, `seeders`, `publish_at` | What is known of it; used to judge it. |
+
+Tankarr ignores every link in a push, magnet links included. It looks the
+release up in Prowlarr by its exact name, and only when a wanted series accepts
+it. A leaked key can therefore start a wanted download from your own indexers,
+but cannot supply a torrent of its own. A release that no indexer lists yet is
+rejected; send it again later.
+
+The answer holds `accepted`, `status`, `reasons` and the series (`manga_id`):
+
+| `status` | Meaning |
+| --- | --- |
+| `grabbed` | Sent to the download client. |
+| `waiting` | Accepted, and waiting for a better release while its delay runs. |
+| `rejected` | Not wanted, or refused by a rule; `reasons` says why. |
+| `failed` | Accepted, but Prowlarr or the download client did not answer as needed. |
+
+The answer `503` means that another search or a read of the feed is under way:
+send the same release again a minute later. Only missing books and chapters are
+filled; owned files are never replaced by a push.
 
 ## Internet Archive
 

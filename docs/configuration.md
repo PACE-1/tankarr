@@ -407,9 +407,18 @@ The release calendar can be read by a calendar application at
 `/api/calendar.ics?key=<key>`. Such applications can send neither a login nor a
 header, so this address carries its own key. The feed is off until you create
 the address on the **Calendar** page. Its key is kept in `calendar-feed-key` in
-the data directory (mode 0600), reads the titles and release dates of your
-library and nothing else, and can be replaced or removed at any time. An address
-can end up in the logs of a reverse proxy: treat it as private.
+the data directory (mode 0600), reads the titles, volume numbers and release
+dates of your library and nothing else, not even which volumes you own, and can
+be replaced or removed at any time. An address can end up in the logs of a
+reverse proxy: treat it as private and prefer an address that only your own
+network or VPN can reach. A calendar service on the internet needs a public one.
+
+A tool that announces releases gets its own **release push key** instead. It
+opens one request, `POST /api/release/push`, and nothing else: it cannot read
+anything or change a setting. There is none until you create it under
+**Settings → Security**, where it can also be replaced or deleted. It is stored
+in `release-push-key` in the data directory (mode 0600). See
+[Release push](integrations.md#release-push).
 
 | Variable | Default | Description |
 | --- | --- | --- |

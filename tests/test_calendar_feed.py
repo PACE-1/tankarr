@@ -62,6 +62,7 @@ def test_the_feed_key_opens_only_the_feed(tmp_path: Path):
     assert client.get("/api/manga", headers={"X-Api-Key": key}).status_code == 401
     assert client.get("/api/calendar/feed", params={"key": key}).status_code == 401
     assert client.delete("/api/calendar/feed", params={"key": key}).status_code == 401
+    assert client.post(FEED, params={"key": key}).status_code == 401
     # The full API key does not belong in an address either.
     full = client.get("/api/auth/api-key", auth=LOGIN).json()["api_key"]
     assert full != key
@@ -113,6 +114,10 @@ def test_events_are_all_day_escaped_and_folded():
     unfolded = text.replace("\r\n ", "")
     assert "SUMMARY:Émigré\\, the\; long \\\\ title Émigré" in unfolded
     assert unfolded.count("SUMMARY") == 1
+    # A leaked address must not tell what is owned.
+    for state in ("announced", "missing", "owned"):
+        assert state not in icalendar([{**entry, "state": state}], now=now).lower()
+    assert "DESCRIPTION" not in unfolded
 
     def uid(value: str) -> str:
         return next(line for line in value.split("\r\n") if line.startswith("UID:"))

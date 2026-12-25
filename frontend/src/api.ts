@@ -332,6 +332,11 @@ export const api = {
   apiKey: () => request<{ api_key: string }>("/api/auth/api-key"),
   regenerateApiKey: () =>
     request<{ api_key: string }>("/api/auth/api-key/regenerate", { method: "POST" }),
+  releasePushKey: () => request<{ api_key: string | null }>("/api/auth/release-push-key"),
+  createReleasePushKey: () =>
+    request<{ api_key: string }>("/api/auth/release-push-key", { method: "POST" }),
+  deleteReleasePushKey: () =>
+    request<void>("/api/auth/release-push-key", { method: "DELETE" }),
   login: (username: string, password: string, rememberMe: boolean) =>
     request<AuthStatus>("/api/auth/login", {
       method: "POST",

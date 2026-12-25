@@ -51,6 +51,7 @@ from tankarr.assembly_batch import BookAssemblyBatch, register_assembly_batch_ro
 from tankarr.audit_actions import register_audit_routes
 from tankarr.auth import (
     CALENDAR_FEED_PATH,
+    RELEASE_PUSH_PATH,
     SESSION_COOKIE,
     AuthenticationManager,
     AuthenticationMiddleware,
@@ -173,6 +174,7 @@ from tankarr.readonly_libraries import (
 )
 from tankarr.redaction import redact_secrets
 from tankarr.release_calendar import calendar_entries, icalendar
+from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
 from tankarr.response_snapshots import ResponseSnapshots
@@ -1185,6 +1187,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from tankarr.feed_sync import FeedSync
 
     feed_sync = FeedSync(database, monitor, torrents, prowlarr)
+    release_push = ReleasePush(feed_sync)
     from tankarr.failed_retry import FailedRetry
 
     failed_retry = FailedRetry(database, monitor)
@@ -2600,6 +2603,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         key = await run_api_blocking(authentication.regenerate_api_key)
         logger.info("API key regenerated from %s", client_address(request.scope))
         return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/auth/release-push-key")
+    async def read_release_push_key():
+        key = await run_api_blocking(authentication.release_push_key.read)
+        return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/auth/release-push-key")
+    async def create_release_push_key(request: Request):
+        key = await run_api_blocking(authentication.release_push_key.renew)
+        logger.info("Release push key created from %s", client_address(request.scope))
+        return JSONResponse({"api_key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.delete("/api/auth/release-push-key", status_code=204)
+    async def delete_release_push_key(request: Request):
+        await run_api_blocking(authentication.release_push_key.delete)
+        logger.info("Release push key deleted from %s", client_address(request.scope))
+
+    @app.post(RELEASE_PUSH_PATH)
+    async def push_release(release: PushedRelease):
+        """Judge a release that another tool announces, and take it if wanted."""
+
+        try:
+            return await release_push.push(release)
+        except (ReleasePushBusy, RecoveryBlocked) as exc:
+            raise HTTPException(503, str(exc), headers={"Retry-After": "60"}) from exc
 
     def reader_alignment_status() -> dict[str, Any]:
         kind = effective_reader_kind(settings)
@@ -4972,7 +5000,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def calendar_feed():
         """The release dates for a calendar application, by the feed's own key."""
 
-        if authentication.calendar_feed_key() is None:
+        if authentication.calendar_feed_key.read() is None:
             raise HTTPException(status_code=404, detail="The calendar feed is off")
         today = today_utc()
         entries = await calendar_between(
@@ -4990,18 +5018,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/calendar/feed")
     async def read_calendar_feed():
         return calendar_feed_response(
-            await run_api_blocking(authentication.calendar_feed_key)
+            await run_api_blocking(authentication.calendar_feed_key.read)
         )
 
     @app.post("/api/calendar/feed")
     async def renew_calendar_feed(request: Request):
-        key = await run_api_blocking(authentication.renew_calendar_feed_key)
+        key = await run_api_blocking(authentication.calendar_feed_key.renew)
         logger.info("Calendar feed key set from %s", client_address(request.scope))
         return calendar_feed_response(key)
 
     @app.delete("/api/calendar/feed")
     async def disable_calendar_feed():
-        await run_api_blocking(authentication.disable_calendar_feed)
+        await run_api_blocking(authentication.calendar_feed_key.delete)
         return calendar_feed_response(None)
 
     @app.post("/api/wanted/search")
