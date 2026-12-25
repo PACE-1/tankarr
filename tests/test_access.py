@@ -12,6 +12,7 @@ from tankarr.app import create_app
 from tankarr.auth import CALENDAR_FEED_PATH, RELEASE_PUSH_PATH
 from tankarr.config import Settings
 from tankarr.content_limit import rating_allowed
+from tankarr.reader_page_cache import ReaderPageCache
 from tankarr.route_policies import ROUTE_POLICIES
 
 LOGIN = ("owner", "fixture-password")
@@ -42,14 +43,15 @@ def build(tmp_path: Path, **overrides):
     )
 
 
-def as_user(app, **fields) -> Principal:
-    """Every request comes from this user, whatever it presents."""
+def as_user(app, content_limit: str | None = None) -> Principal:
+    """Every request comes from a new requester, whatever it presents."""
 
     settings = app.state.settings
     settings.auth_username, settings.auth_password = LOGIN
-    user = Principal(
-        **{"user_id": 2, "username": "reader", "role": Role.REQUESTER, **fields}
-    )
+    users = app.state.users
+    user = users.create_local(
+        f"reader-{len(users.list())}", "fixture-password", content_limit=content_limit
+    ).principal()
     app.state.authentication.signed_in_user = lambda _scope: user
     return user
 
@@ -90,7 +92,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         if policy.access is Access.REQUESTER
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 18
+    assert len(allowed) == 19
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():
@@ -237,6 +239,30 @@ def test_a_content_limit_hides_a_series_everywhere(library):
     assert client.delete(bookmark).status_code == 404
 
 
+def test_a_converted_page_passes_the_same_check(library, monkeypatch):
+    rate(library, "series-1", "mangabaka", "erotica")
+    found = []
+
+    async def convert(_cache, key, _content, _width):
+        return b"small"
+
+    monkeypatch.setattr(ReaderPageCache, "convert", convert)
+    monkeypatch.setattr(
+        ReaderPageCache, "find", lambda _cache, key: found.append(key) or b"small"
+    )
+    library.state.settings.reader_page_max_width = 600
+    client = TestClient(library)
+    page = "/api/reader/books/book-1/pages/0"
+    as_user(library, content_limit="erotica")
+    answer = client.get(page)
+    assert (answer.content, len(found)) == (b"small", 1)
+    as_user(library, content_limit="safe")
+    known = {"If-None-Match": answer.headers["ETag"]}
+    assert client.get(page).status_code == 404
+    assert client.get(page, headers=known).status_code == 404
+    assert len(found) == 1
+
+
 def test_catalogue_search_follows_the_content_limit(library, monkeypatch):
     class Catalogue:
         name = "mangabaka"
@@ -271,7 +297,11 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
     async def title_card(identifier):
         return titles[identifier]
 
+    async def title(identifier):
+        return {**titles[identifier], "relations": [titles["mb:2"], titles["mb:1"]]}
+
     library.state.settings.discovery_enabled = True
+    monkeypatch.setattr(library.state.discovery, "title", title)
     for name in ("row", "genre", "similar"):
         monkeypatch.setattr(library.state.discovery, name, answer)
     monkeypatch.setattr(library.state.discovery, "title_card", title_card)
@@ -289,9 +319,13 @@ def test_discovery_follows_the_content_limit(library, monkeypatch):
         assert client.get(f"/api/discover/{path}").json()["results"] == [
             {**titles["mb:1"], "in_library": False, "library_manga_id": None}
         ]
+    page = client.get("/api/discover/titles/mb:1").json()
+    assert page["library_manga_id"] is None
+    assert [work["id"] for work in page["relations"]] == ["mb:1"]
     for hidden in ("mb:2", "mb:3"):
-        address = f"/api/discover/titles/{hidden}/similar"
+        address = f"/api/discover/titles/{hidden}"
         assert client.get(address).status_code == 404
+        assert client.get(f"{address}/similar").status_code == 404
 
 
 @pytest.mark.parametrize(

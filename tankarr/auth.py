@@ -21,21 +21,30 @@ from secrets import compare_digest
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from tankarr.access import OWNER_ID, Principal, Role, set_principal
+from tankarr.access import (
+    OWNER_ID,
+    Principal,
+    Role,
+    scope_principal,
+    set_principal,
+)
 from tankarr.config import Settings
 from tankarr.url_base import route_path
+from tankarr.users import User, UserStore
 
 logger = logging.getLogger(__name__)
 
 PUBLIC_HEALTHCHECK_PATHS = frozenset({"/api/health", "/api/ready"})
 LOGIN_PATH = "/api/auth/login"
+STATUS_PATH = "/api/auth/status"
 PUBLIC_AUTH_PATHS = frozenset(
     {
-        "/api/auth/status",
+        STATUS_PATH,
         LOGIN_PATH,
         "/api/auth/logout",
         "/api/auth/oidc/login",
@@ -116,6 +125,13 @@ def bearer_token(authorization: str | None) -> str | None:
 def basic_username(authorization: str | None) -> str | None:
     """The user name a Basic header claims, for logging failed attempts only."""
 
+    credentials = basic_credentials(authorization)
+    return credentials[0] if credentials is not None else None
+
+
+def basic_credentials(authorization: str | None) -> tuple[str, str] | None:
+    """The user name and password a Basic header claims; nothing is checked."""
+
     if not authorization:
         return None
     scheme, separator, encoded = authorization.partition(" ")
@@ -127,7 +143,8 @@ def basic_username(authorization: str | None) -> str | None:
         decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return None
-    return decoded.split(":", 1)[0]
+    username, _separator, password = decoded.partition(":")
+    return username, password
 
 
 def client_address(scope: Scope) -> str:
@@ -400,8 +417,10 @@ def _urlsafe_decode(value: str) -> bytes:
 class AuthenticationManager:
     """Dynamic ARR-style authentication backed by the live Settings object."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, users: UserStore | None = None) -> None:
         self.settings = settings
+        # Everybody but the first administrator, whose login is in Settings.
+        self.users = users
         # An allow-list makes logout durable across restarts. Restoring an
         # installation without this disposable store invalidates old sessions.
         self.session_path = settings.data_dir / "auth-sessions.sqlite3"
@@ -487,7 +506,19 @@ class AuthenticationManager:
         )
         return bool(self.configured and username_matches & password_matches)
 
-    def create_session(self, *, remember: bool, now: int | None = None) -> str:
+    def check_login(self, username: str, password: str) -> Principal | None:
+        """The user a name and password belong to. Can take a tenth of a second."""
+
+        if self.credentials_valid(username, password):
+            return self.owner()
+        user = self.users.check_password(username, password) if self.users else None
+        return user.principal() if user is not None else None
+
+    def create_session(
+        self, *, remember: bool, now: int | None = None, user: User | None = None
+    ) -> str:
+        """A session of ``user``; without one, of the first administrator."""
+
         if not self.configured:
             raise RuntimeError("Tankarr authentication is not configured")
         issued_at = int(time.time() if now is None else now)
@@ -498,6 +529,12 @@ class AuthenticationManager:
             "expires_at": issued_at + lifetime,
             "nonce": secrets.token_urlsafe(18),
         }
+        if user is not None and user.id != OWNER_ID:
+            payload |= {
+                "username": user.username,
+                "user": user.id,
+                "stamp": user.session_stamp,
+            }
         encoded = _urlsafe_encode(
             json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         )
@@ -520,13 +557,48 @@ class AuthenticationManager:
         return token
 
     def validate_session(self, token: str | None, *, now: int | None = None) -> bool:
+        return self.session_user(token, now=now) is not None
+
+    def session_user(
+        self, token: str | None, *, now: int | None = None
+    ) -> Principal | None:
+        """The user of a session, with the role the account has now."""
+
+        payload = self._session_payload(token, now=now)
+        if payload is None:
+            return None
+        if "user" not in payload:
+            # The first administrator, also in sessions from before accounts.
+            same_name = compare_digest(
+                str(payload.get("username") or "").encode("utf-8"),
+                str(self.settings.auth_username or "").encode("utf-8"),
+            )
+            return self.owner() if same_name else None
+        user = self.users.get(payload["user"]) if self.users else None
+        if (
+            user is None
+            or user.disabled
+            or user.id == OWNER_ID
+            or not compare_digest(
+                str(payload.get("stamp") or "").encode("utf-8"),
+                user.session_stamp.encode("utf-8"),
+            )
+        ):
+            return None
+        return user.principal()
+
+    def _session_payload(
+        self, token: str | None, *, now: int | None
+    ) -> dict[str, Any] | None:
+        """What a genuine, current and not logged-out session says."""
+
         if not token or not self.configured:
-            return False
+            return None
         encoded, separator, supplied_signature = token.partition(".")
         if not separator or not encoded or not supplied_signature:
-            return False
+            return None
         if len(encoded) > 4096 or len(supplied_signature) > 256:
-            return False
+            return None
         try:
             expected_signature = hmac.new(
                 self._signing_key(), encoded.encode("ascii"), hashlib.sha256
@@ -534,46 +606,39 @@ class AuthenticationManager:
             decoded_signature = _urlsafe_decode(supplied_signature)
             payload = json.loads(_urlsafe_decode(encoded))
         except (binascii.Error, UnicodeDecodeError, ValueError, json.JSONDecodeError):
-            return False
+            return None
         if not hmac.compare_digest(decoded_signature, expected_signature):
-            return False
+            return None
         if not isinstance(payload, dict):
-            return False
+            return None
         try:
             issued_at = int(payload["issued_at"])
             expires_at = int(payload["expires_at"])
         except (KeyError, TypeError, ValueError):
-            return False
+            return None
         current = int(time.time() if now is None else now)
         if issued_at > current + _MAX_CLOCK_SKEW_SECONDS or expires_at <= current:
-            return False
+            return None
         if expires_at - issued_at not in {
             _SESSION_SECONDS,
             _REMEMBERED_SESSION_SECONDS,
         }:
-            return False
-        if not compare_digest(
-            str(payload.get("username") or "").encode("utf-8"),
-            str(self.settings.auth_username or "").encode("utf-8"),
-        ):
-            return False
+            return None
         # Never resurrect a logged-out token if storage is missing/unreadable.
         try:
             connection = sqlite3.connect(
                 f"{self.session_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5
             )
             try:
-                return (
-                    connection.execute(
-                        "SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ?",
-                        (self._token_digest(token), current),
-                    ).fetchone()
-                    is not None
-                )
+                known = connection.execute(
+                    "SELECT 1 FROM sessions WHERE digest = ? AND expires_at > ?",
+                    (self._token_digest(token), current),
+                ).fetchone()
+                return payload if known is not None else None
             finally:
                 connection.close()
         except (sqlite3.Error, OSError):
-            return False
+            return None
 
     def api_key(self) -> str:
         """The installation's API key, created on first use and kept on disk.
@@ -673,6 +738,12 @@ class AuthenticationManager:
         if not self.configured:
             return self.owner()
         headers = Headers(scope=scope)
+        if self.method == "forms":
+            # First: a signed-in user is themselves, at home too, and cannot
+            # try another user's password without the throttle noticing.
+            principal = self.session_user(self._session_cookie(headers.get("cookie")))
+            if principal is not None:
+                return principal
         if authenticate_basic_header(
             headers.get("authorization"),
             self.settings.auth_username or "",
@@ -683,10 +754,11 @@ class AuthenticationManager:
             headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
         ):
             return self.owner()
-        if self.method == "forms" and self.validate_session(
-            self._session_cookie(headers.get("cookie"))
-        ):
-            return self.owner()
+        credentials = basic_credentials(headers.get("authorization"))
+        if credentials is not None and self.users is not None:
+            user = self.users.check_password(*credentials)
+            if user is not None:
+                return user.principal()
         # Without a login, whoever is trusted by address is the first
         # administrator, as they were before there were more accounts.
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
@@ -699,7 +771,7 @@ class AuthenticationManager:
         return self.signed_in_user(scope) is not None
 
     def status(self, scope: Scope) -> dict[str, Any]:
-        user = self.signed_in_user(scope)
+        user = scope_principal(scope)
         authenticated = user is not None
         username = (user.username or None) if user else None
         if authenticated and self.method == "external":
@@ -728,8 +800,13 @@ class AuthenticationManager:
                         self.signing_secret_path
                     )
         password = (self.settings.auth_password or "").encode("utf-8")
+        # Deciding differently who is the first administrator ends sessions too.
+        roles = (self.settings.oidc_admin_groups, self.settings.oidc_owner_subjects)
+        mapping = b"\0" + json.dumps(roles).encode("utf-8") if any(roles) else b""
         return hmac.new(
-            self._signing_secret, b"tankarr-session-v2\0" + password, hashlib.sha256
+            self._signing_secret,
+            b"tankarr-session-v2\0" + password + mapping,
+            hashlib.sha256,
         ).digest()
 
     def oidc_state_signing_key(self) -> str:
@@ -775,7 +852,7 @@ class AuthenticationMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = route_path(scope)
         if scope["type"] == "websocket":
-            principal = self.manager.signed_in_user(scope)
+            principal = await run_in_threadpool(self.manager.signed_in_user, scope)
             if principal is None:
                 await send({"type": "websocket.close", "code": 1008})
                 return
@@ -803,7 +880,7 @@ class AuthenticationMiddleware:
         if (
             scope["type"] != "http"
             or path in PUBLIC_HEALTHCHECK_PATHS
-            or path in PUBLIC_AUTH_PATHS
+            or (path in PUBLIC_AUTH_PATHS and path != STATUS_PATH)
             or (
                 self.manager.method in {"forms", "external"}
                 and scope.get("method") in {"GET", "HEAD"}
@@ -823,8 +900,18 @@ class AuthenticationMiddleware:
                 await too_many_attempts(wait)(scope, receive, send)
                 return
 
-        principal = self.manager.identify(scope)
-        if principal is not None:
+        credentials = basic_credentials(authorization)
+        principal = (
+            # Checking a password takes too long for the event loop.
+            await run_in_threadpool(self.manager.identify, scope)
+            if credentials is not None
+            else self.manager.identify(scope)
+        )
+        # The status page answers everybody, but a password or key sent to it
+        # is throttled and counted like anywhere else.
+        if principal is not None or (
+            path == STATUS_PATH and not (authorization or presented_key)
+        ):
             set_principal(scope, principal)
             await self.app(scope, receive, send)
             return
@@ -846,7 +933,7 @@ class AuthenticationMiddleware:
             self.manager.calendar_throttle.failed(client)
             logger.warning("Calendar feed refused: wrong key from %s", client)
 
-        claimed = basic_username(authorization)
+        claimed = credentials[0] if credentials is not None else None
         if claimed is not None:
             self.manager.throttle.failed(client)
             logger.warning(
@@ -856,6 +943,9 @@ class AuthenticationMiddleware:
             # A wrong key is guessed like a wrong password: same backoff.
             self.manager.throttle.failed(client)
             logger.warning("Authentication failed with an API key from %s", client)
+        if path == STATUS_PATH:
+            await self.app(scope, receive, send)
+            return
 
         headers = {"Cache-Control": "no-store"}
         if self.manager.method == "basic":

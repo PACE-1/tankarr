@@ -47,6 +47,14 @@ HTTPS issuer and callback, client credentials and an explicit subject or group
 allowlist. Local login remains available. See
 [OpenID Connect](configuration.md#openid-connect) for configuration.
 
+### Upgrading to user accounts
+
+Your current login becomes the first administrator and keeps its bookmarks,
+reading settings and dismissed alerts. Nothing has to be configured, and an
+installation with one login works as before. The database is backed up first;
+an older Tankarr cannot open the upgraded one, so restore that backup to go
+back. See [Users and roles](configuration.md#users-and-roles).
+
 ### Update the image
 
 ```sh

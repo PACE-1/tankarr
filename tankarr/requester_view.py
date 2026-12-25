@@ -67,11 +67,11 @@ _SERIES_FIELDS = frozenset(
 def requester_series(series: Mapping[str, Any]) -> dict[str, Any]:
     """One series card or page without anything operational."""
 
-    shown = {key: series[key] for key in _SERIES_FIELDS if key in series}
+    shown = {key: value for key, value in series.items() if key in _SERIES_FIELDS}
     metadata = series.get("metadata")
     if isinstance(metadata, Mapping):
         shown["metadata"] = {
-            key: metadata[key] for key in _METADATA_FIELDS if key in metadata
+            key: value for key, value in metadata.items() if key in _METADATA_FIELDS
         }
     return shown
 

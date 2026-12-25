@@ -5394,76 +5394,70 @@ class TankarrService:
         )
         return result
 
-    def _bookmark_into_covering_book(
+    def _bookmarks_into_covering_books(
         self, manga: dict[str, Any], chapters: list[dict[str, Any]]
-    ) -> tuple[str, dict[str, tuple[int, int]]] | None:
-        """Where a bookmark in a retiring chapter file lands in its book.
+    ) -> dict[str, tuple[str, dict[int, int]]]:
+        """Where the bookmarks in retiring chapter files land in their books.
 
-        The bookmarked page is looked up among the book's pages; when it is
-        not found (a credits page), the bookmark goes to the first page the
-        chapter shares with the book, or the book's first page.
+        A bookmarked page is looked up among the book's pages; when it is not
+        found (a credits page), the bookmark goes to the first page the
+        chapter shares with the book, or the book's first page. The result
+        names per chapter the book and the page for every bookmarked page.
         """
 
         from tankarr import content_alignment as content
 
-        bookmark = self.database.reader_bookmark(str(manga["id"]))
-        source = next(
-            (
-                item
-                for item in chapters
-                if bookmark and str(item["id"]) == str(bookmark["chapter_id"])
-            ),
-            None,
-        )
-        if bookmark is None or source is None:
-            return None
-        volume = canonical_number(source["duplicate_of_volume"])
-        book = next(
-            (
-                release
-                for release in self.database.list_chapters(
+        pages: dict[str, set[int]] = {}
+        for bookmark in self.database.bookmarks_in(item["id"] for item in chapters):
+            pages.setdefault(str(bookmark["chapter_id"]), set()).add(
+                int(bookmark["page_index"])
+            )
+        if not pages:
+            return {}
+        books = {
+            canonical_number(release.get("volume")): release
+            # Reversed: the first release of a volume wins.
+            for release in reversed(
+                self.database.list_chapters(
                     str(manga["id"]), manga["preferred_language"]
                 )
-                if release.get("downloaded")
-                and release.get("library_path")
-                and str(release.get("release_unit") or "chapter") == "volume"
-                and canonical_number(release.get("volume")) == volume
-            ),
-            None,
-        )
-        if book is None:
-            return None
-        page = int(bookmark["page_index"])
-        target = 0
-        try:
-            root = self._series_root(manga)
-            chapter_pages = content.page_signatures(
-                self._recorded_library_path(str(source["library_path"]), root)
             )
-            book_pages = content.page_signatures(
-                self._recorded_library_path(str(book["library_path"]), root)
-            )
-        except (OSError, UnsafeLibraryPath, ValueError):
-            chapter_pages, book_pages = [], []
-        if book_pages and 0 <= page < len(chapter_pages):
-            nearest = min(
-                range(len(book_pages)),
-                key=lambda index: content._distance(
-                    book_pages[index], chapter_pages[page]
-                ),
-            )
-            alignment = content.align(chapter_pages, book_pages)
-            if (
-                content._distance(book_pages[nearest], chapter_pages[page])
-                <= content.MATCH_BITS
-            ):
-                target = nearest
-            elif alignment.first_index is not None:
-                target = alignment.first_index
-        # reset_chapter_files places the bookmark at offset + page.
-        return str(book["id"]), {
-            str(source["id"]): (target - page, max(len(chapter_pages), page + 1))
+            if release.get("downloaded")
+            and release.get("library_path")
+            and str(release.get("release_unit") or "chapter") == "volume"
         }
+        moves: dict[str, tuple[str, dict[int, int]]] = {}
+        for source in chapters:
+            bookmarked = pages.get(str(source["id"]))
+            book = books.get(canonical_number(source["duplicate_of_volume"]))
+            if not bookmarked or book is None:
+                continue
+            try:
+                root = self._series_root(manga)
+                chapter_pages = content.page_signatures(
+                    self._recorded_library_path(str(source["library_path"]), root)
+                )
+                book_pages = content.page_signatures(
+                    self._recorded_library_path(str(book["library_path"]), root)
+                )
+            except (OSError, UnsafeLibraryPath, ValueError):
+                chapter_pages, book_pages = [], []
+            targets = {}
+            for page in sorted(bookmarked):
+                targets[page] = 0
+                if not book_pages or not 0 <= page < len(chapter_pages):
+                    continue
+                distances = [
+                    content._distance(candidate, chapter_pages[page])
+                    for candidate in book_pages
+                ]
+                if min(distances) <= content.MATCH_BITS:
+                    targets[page] = distances.index(min(distances))
+                else:
+                    first = content.align(chapter_pages, book_pages).first_index
+                    targets[page] = first or 0
+            moves[str(source["id"])] = str(book["id"]), targets
+        return moves
 
     def _verify_upgrade(
         self, manga: dict[str, Any], volume: str, chapters: list[dict[str, Any]]
@@ -5568,10 +5562,11 @@ class TankarrService:
             }
         paths = self._library_paths_for_chapters(manga, chapters)
         self._assert_library_paths_not_shared(manga_id, set(current), paths)
-        if assembled_bookmark_target is None:
-            assembled_bookmark_target = self._bookmark_into_covering_book(
-                manga, chapters
-            )
+        covering_bookmarks = (
+            self._bookmarks_into_covering_books(manga, chapters)
+            if assembled_bookmark_target is None
+            else {}
+        )
         quarantine = self._stage_library_files(
             paths, disposition="retain" if recycle else "delete"
         )
@@ -5592,7 +5587,7 @@ class TankarrService:
                 raise UnsafeLibraryPath("Covering book changed during retirement")
             with (
                 self.database.write_snapshot()
-                if assembled_bookmark_target is not None
+                if assembled_bookmark_target is not None or covering_bookmarks
                 else nullcontext()
             ):
                 reset = self.database.reset_chapter_files(
@@ -5600,6 +5595,7 @@ class TankarrService:
                     current,
                     quarantine.operation_id,
                     assembled_bookmark_target=assembled_bookmark_target,
+                    covering_bookmarks=covering_bookmarks,
                 )
         except Exception as exc:
             self._handle_deletion_database_exception(quarantine, exc)

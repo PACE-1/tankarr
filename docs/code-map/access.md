@@ -1,11 +1,13 @@
 # Code map: users and access
 
-Four small modules decide who a request is from and what it may do.
+These small modules decide who a request is from and what it may do.
 
 | Module | Holds |
 |---|---|
 | `auth.py` | Checks credentials: login, session, API key, local address, trusted proxy. Produces a `Principal`. |
 | `access.py` | `Principal`, `Role`, `Policy`, `CurrentUser`, `AccessMiddleware`. |
+| `users.py` | `UserStore`: accounts, password hashes, session stamps. The first administrator is row 1 without a password; its login stays in the settings. |
+| `user_routes.py` | `/api/users`, for administrators. |
 | `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
@@ -19,6 +21,25 @@ Four small modules decide who a request is from and what it may do.
 5. The route runs.
 
 An installation without a required login has one user, the first administrator (`OWNER_ID`), and so has every request that is let in by its local address, by the trusted proxy or by the API key.
+
+## Accounts and sessions
+
+- `UserStore.get(user_id)` answers from memory; every write reloads it. `User.principal()` is what a request carries.
+- A session of another user than the first administrator names the user and the account's `stamp`. `UserStore.update` renews the stamp for a new role, a new password or a blocked sign-in, and deleting removes the account, so such a session ends with the next request. Ids are never used again.
+- Nobody can change their own account on `/api/users`, and the first administrator cannot be changed at all. That is why an administrator always remains.
+- A valid session counts before the local address: a requester who signed in at home stays a requester.
+- It also counts before a password or key in the same request. Otherwise a requester could try the administrator's password from their own session without the throttle counting it.
+- `oidc.py` finds the account by issuer and subject. Only with admin groups or owner subjects configured are there separate accounts; changing these settings signs everybody out.
+
+## Personal data
+
+| Table | Key | Holds |
+|---|---|---|
+| `reader_bookmark` | user, series | One reading position per series |
+| `reader_preference` | user, series | Reading view; null follows the series |
+| `dismissed_alert` | user, alert | Alerts of the System page |
+
+The `Database` methods for them require `user_id`. A new personal table references `user_account(id) ON DELETE CASCADE`. When books are merged or split, `reset_chapter_files` moves the bookmarks of every user.
 
 ## Adding a route
 
@@ -47,4 +68,6 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A requester reaches only the routes marked `REQUESTER`. | `test_the_matrix_holds_for_every_route` |
 | The release push key and the calendar key each open one route. | `test_the_installation_keys_open_exactly_one_route` |
 | No paths or operational data for a requester. | `test_a_requester_reads_the_library_without_paths_or_operational_data` |
+| A changed or deleted user is signed out at once. | `tests/test_users.py` |
+| The first administrator keeps bookmarks after an upgrade from schema 16 and 24, and after a restore. | `tests/test_users.py` |
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |

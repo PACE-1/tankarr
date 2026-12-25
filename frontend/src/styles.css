@@ -5301,6 +5301,56 @@ select.input option {
   margin-top: 1.5rem;
 }
 
+/* ---------------------------------- users --------------------------------- */
+
+.users-page .user-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.user-card-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.user-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.user-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.user-fields form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.user-fields .input {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-actions,
+.requester-books {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* -------------------------------- discover -------------------------------- */
 
 .discover-filters {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import App from "./App";
+import RequesterApp from "./RequesterApp";
 import { api } from "./api";
 import { Logo } from "./components";
 import LoginPage from "./pages/LoginPage";
@@ -86,5 +87,6 @@ export default function AuthGate() {
     );
   }
 
+  if (status.role === "requester") return <RequesterApp authentication={status} onLogout={logout} />;
   return <App authentication={status} onLogout={logout} />;
 }

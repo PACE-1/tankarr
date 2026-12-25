@@ -111,7 +111,8 @@ function primaryAuthor(manga: Manga) {
   return mangaAuthors(manga).find((author) => author.trim())?.trim() ?? "";
 }
 
-export default function LibraryPage() {
+/** ``manage`` is false for a requester, who may look but not change anything. */
+export default function LibraryPage({ manage = true }: { manage?: boolean }) {
   const { notify, refreshJobs } = useAppActions();
   const { data: library, loading, error, refresh } = useLibrary();
   const [librarySort, setLibrarySort] = useState<LibrarySortState>(readLibrarySort);
@@ -284,12 +285,16 @@ export default function LibraryPage() {
           <button type="button" className="btn" aria-label={t("Refresh library")} onClick={() => void load()}>
             <Icon name="refresh" /> {t("Refresh view")}
           </button>
-          <button type="button" className="btn" onClick={() => void refreshAll()} disabled={busy}>
-            <Icon name="refresh" /> {t("Refresh All")}
-          </button>
-          <a className="btn btn-primary" href="#/add">
-            <Icon name="add" /> {t("Add New")}
-          </a>
+          {manage ? (
+            <>
+              <button type="button" className="btn" onClick={() => void refreshAll()} disabled={busy}>
+                <Icon name="refresh" /> {t("Refresh All")}
+              </button>
+              <a className="btn btn-primary" href="#/add">
+                <Icon name="add" /> {t("Add New")}
+              </a>
+            </>
+          ) : null}
         </div>
         <div className="toolbar-group">
           <input
@@ -419,7 +424,7 @@ export default function LibraryPage() {
               ? t("No series match the filter")
               : t("Your library is empty")
           }
-          hint={filter || hasStatusFilter || languageFilter || categoryFilter ? undefined : <EmptyLibraryHint />}
+          hint={filter || hasStatusFilter || languageFilter || categoryFilter || !manage ? undefined : <EmptyLibraryHint />}
         />
       ) : (
         <>

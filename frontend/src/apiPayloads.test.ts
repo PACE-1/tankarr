@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import payloads from "./apiPayloads.json";
 import type {
   AuthStatus, Chapter, HistoryPayload, Job, Manga, MangaDeletionPreview, MonitorStatus,
-  ReleaseBlock, SeriesUnits, TorrentDownload, WantedEntry,
+  ReleaseBlock, SeriesUnits, TorrentDownload, UserList, WantedEntry,
 } from "./types";
 
 /** JSON imports lose literal types, so "forms" | "basic" is compared as string. */
@@ -30,6 +30,7 @@ const typed: {
   releaseBlocklist: Json<ReleaseBlock[]>;
   wanted: Json<WantedEntry[]>;
   monitorStatus: Json<MonitorStatus>;
+  users: Json<UserList>;
 } = payloads;
 
 it("records the replies the pages depend on", () => {

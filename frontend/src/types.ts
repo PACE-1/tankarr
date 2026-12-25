@@ -63,6 +63,33 @@ export type AuthStatus = {
   local_login_enabled?: boolean;
 };
 
+export type UserRole = "admin" | "requester";
+
+export type User = {
+  id: number;
+  /** The login from the settings, an account with its own password, or a sign-in service. */
+  kind: "owner" | "local" | "oidc";
+  username: string;
+  role: UserRole;
+  /** The groups of the sign-in service set the role. */
+  role_managed: boolean;
+  content_limit: string | null;
+  disabled: boolean;
+  created_at: string;
+  last_login_at: string | null;
+};
+
+export type UserList = {
+  current_user_id: number;
+  users: User[];
+  content_limits: string[];
+  login_skipped: boolean;
+};
+
+export type NewUser = Pick<User, "username" | "role" | "content_limit"> & { password: string };
+
+export type UserChange = Partial<Pick<User, "role" | "content_limit" | "disabled"> & { password: string }>;
+
 export type CountConfidence = "agreed" | "lone" | "conflict" | "unconfirmed";
 
 export type ManagedEdition = {
@@ -1463,6 +1490,8 @@ export type SettingsPayload = Record<string, SettingView>;
 export type ReaderBookLink = {
   chapter_id: string;
   book_id: string;
+  /** Only the built-in reader names its books. */
+  label?: string;
   url: string;
 };
 
@@ -1516,6 +1545,12 @@ export type ChapterNavigation = {
   chapter_span?: string;
   chapter_markers?: { number: string; page_index: number }[];
 };
+/** How one user reads one series; null follows the setting of the series. */
+export type ReaderPreference = {
+  display_mode: "manga" | "webtoon" | null;
+  reading_direction: "rtl" | "ltr" | null;
+};
+
 export type ReaderBook = ChapterNavigation & {
   release_id: string;
   page_version?: string;
@@ -1525,6 +1560,7 @@ export type ReaderBook = ChapterNavigation & {
   display_mode: "manga" | "webtoon";
   display_mode_source: "series" | "global" | "metadata" | "page_shape" | "automatic";
   reading_direction: "rtl" | "ltr";
+  preference?: ReaderPreference;
   page_count: number;
   page_index: number;
   bookmarked: boolean;

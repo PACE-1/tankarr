@@ -31,11 +31,18 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
 
 from tankarr import __version__, fastjson, series_unit
-from tankarr.access import AccessMiddleware, CurrentUser, Role, scope_principal
+from tankarr.access import (
+    OWNER_ID,
+    AccessMiddleware,
+    CurrentUser,
+    scope_principal,
+)
 from tankarr.artwork_thumbnails import (
     ARTWORK_THUMBNAIL_VERSION,
     SUPPORTED_ARTWORK_THUMBNAIL_WIDTHS,
@@ -260,6 +267,8 @@ from tankarr.translation_strip_audit import (
 )
 from tankarr.updates import UpdateChecker
 from tankarr.url_base import UrlBaseMiddleware
+from tankarr.user_routes import register_user_routes
+from tankarr.users import UserStore
 from tankarr.verified_books import register_verified_book_routes
 from tankarr.volume_policy import POLICY_NAME as VOLUMES_ONLY_POLICY
 from tankarr.worker import DownloadWorker
@@ -1216,7 +1225,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     translations.acquisition = TranslationAcquisition(translations, torrents)
     torrents.translations = translations.acquisition
-    authentication = AuthenticationManager(settings)
+    users = UserStore(database)
+    authentication = AuthenticationManager(settings, users)
     authentication.api_key()
     updates = UpdateChecker(__version__, enabled=settings.update_check_enabled)
     snapshot_validators = SnapshotValidators()
@@ -2552,7 +2562,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.komga_links = komga_links
     app.state.torrents = torrents
     app.state.authentication = authentication
-    register_oidc_routes(app, settings, authentication)
+    app.state.users = users
+    register_oidc_routes(app, settings, authentication, users)
+    register_user_routes(app, settings, users)
     app.state.api_executor = api_executor
     app.state.revision_executor = revision_executor
 
@@ -2584,9 +2596,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wait = authentication.throttle.retry_after(client)
         if wait > 0:
             return too_many_attempts(wait)
-        if not authentication.credentials_valid(
-            credentials.username, credentials.password
-        ):
+        user = await run_in_threadpool(
+            authentication.check_login, credentials.username, credentials.password
+        )
+        if user is None:
             authentication.throttle.failed(client)
             logger.warning(
                 "Sign-in failed for user %r from %s",
@@ -2601,15 +2614,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "configured": authentication.configured,
                 "authenticated": True,
                 "method": authentication.method,
-                "username": settings.auth_username,
-                "role": Role.ADMIN,
+                "username": user.username,
+                "role": user.role,
             },
             headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(users.signed_in, user.user_id),
         )
         forwarded_scheme = request.headers.get("x-forwarded-proto", "").split(",")[0]
         cookie_options: dict[str, object] = {
             "key": SESSION_COOKIE,
-            "value": authentication.create_session(remember=credentials.remember_me),
+            "value": authentication.create_session(
+                remember=credentials.remember_me, user=users.get(user.user_id)
+            ),
             "httponly": True,
             "secure": (
                 request.url.scheme == "https"
@@ -3291,19 +3307,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/manga/{manga_id}/reader-link")
     async def manga_reader_link(manga_id: str, user: CurrentUser):
         if user.is_admin:
-            return await get_manga_reader_link(manga_id)
+            return await get_manga_reader_link(manga_id, user_id=user.user_id)
         # Requesters read here; another reader server is the operator's.
         try:
-            link = await run_api_blocking(native_reader_link, database, manga_id)
+            link = await run_api_blocking(
+                native_reader_link, database, manga_id, user_id=user.user_id
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
         return requester_reader_link(link)
 
-    async def get_manga_reader_link(manga_id: str):
+    async def get_manga_reader_link(manga_id: str, *, user_id: int = OWNER_ID):
         """Resolve the optional reader shortcut for one series."""
 
         try:
-            return await resolve_reader_link(settings, database, komga_links, manga_id)
+            return await resolve_reader_link(
+                settings, database, komga_links, manga_id, user_id=user_id
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
         except Exception as exc:  # noqa: BLE001 - reader failures are not ours
@@ -4969,10 +4989,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Review not found") from exc
 
     @app.post("/api/system/alerts/{key}/dismiss")
-    async def dismiss_alert(key: str, request: DismissAlertRequest):
+    async def dismiss_alert(key: str, request: DismissAlertRequest, user: CurrentUser):
         """Acknowledge one alert; it returns if what it reports changes."""
 
-        database.dismiss_alert(key, request.signature)
+        database.dismiss_alert(key, request.signature, user_id=user.user_id)
         return {"key": key, "dismissed": True}
 
     @app.post("/api/jobs/prune-recovered")
@@ -5197,6 +5217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs: list[dict[str, Any]],
         metadata_status: dict[str, Any] | None = None,
         release_sources: list[dict[str, Any]] | None = None,
+        *,
+        user_id: int,
     ) -> list[dict[str, Any]]:
         """Faults only a person can fix, worst first.
 
@@ -5207,7 +5229,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
 
         alerts: list[dict[str, Any]] = []
-        dismissed = database.dismissed_alerts()
+        dismissed = database.dismissed_alerts(user_id=user_id)
         fault = service.local_fault()
         if fault:
             alerts.append(
@@ -5455,7 +5477,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     wanted_alert_cache: dict[str, Any] = {"revision": None, "ids": frozenset()}
 
     @app.get("/api/system/status")
-    async def system_status():
+    async def system_status(user: CurrentUser):
         def render() -> dict[str, Any]:
             def disk(path: Path) -> dict:
                 try:
@@ -5520,6 +5542,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     [],
                     metadata_state,
                     snap["release_sources"],
+                    user_id=user.user_id,
                 ),
                 "library_alignment": reader_alignment_status(),
                 "suwayomi": (

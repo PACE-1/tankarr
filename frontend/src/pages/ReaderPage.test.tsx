@@ -250,3 +250,24 @@ it("jumps to chapter starts and follows manual page changes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
   expect(menu.value).toBe("1");
 });
+
+it("saves how this user reads the series and shows the book that way", async () => {
+  const book = {
+    release_id: "book-1", manga_id: "series-1", series_title: "Example", book_title: "Volume 1",
+    display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 3,
+    page_index: 0, bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+  } as ReaderBook;
+  vi.spyOn(api, "readerBook")
+    .mockResolvedValueOnce({ ...book, preference: { display_mode: null, reading_direction: null } })
+    .mockResolvedValueOnce({ ...book, reading_direction: "ltr", preference: { display_mode: "manga", reading_direction: "ltr" } });
+  const save = vi.spyOn(api, "saveReaderPreference").mockResolvedValue({ display_mode: "manga", reading_direction: "ltr" });
+  render(<ReaderPage id="book-1" initialPage={1} />);
+  const view = await screen.findByLabelText("My view for this series") as HTMLSelectElement;
+  expect(view.value).toBe("");
+  fireEvent.change(view, { target: { value: "ltr" } });
+  expect(await screen.findByRole("button", { name: "Pages · LTR" })).toBeTruthy();
+  expect(save).toHaveBeenCalledWith("series-1", { display_mode: "manga", reading_direction: "ltr" });
+  expect(view.value).toBe("ltr");
+  // The page stays where it was.
+  expect(screen.getByAltText("Page 2 of 3")).toBeTruthy();
+});

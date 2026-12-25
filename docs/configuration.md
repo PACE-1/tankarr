@@ -420,6 +420,38 @@ anything or change a setting. There is none until you create it under
 in `release-push-key` in the data directory (mode 0600). See
 [Release push](integrations.md#release-push).
 
+### Users and roles
+
+The login above is the first administrator. It cannot be deleted, blocked or
+demoted, so an administrator always remains. Add more people on the **Users**
+page:
+
+| | Administrator | Requester |
+| --- | --- | --- |
+| See the library and search the catalogue | yes | yes, without file paths and sources |
+| Read, with own bookmarks and reading view | yes | yes |
+| Add, delete, import, queue | yes | no |
+| Settings, API key, backups, logs, users | yes | no |
+
+- Everybody has their own bookmarks, reading view per series and dismissed
+  alerts.
+- A new password, another role or a blocked sign-in ends that user's sessions
+  at once.
+- A **content limit** hides series above a content rating from a requester, and
+  series that no catalogue has rated. The ratings come from the catalogues and
+  can be wrong: check before you hand an account to a child.
+- Requests let in without a login are the first administrator: an address let
+  in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
+  method lets in, and an installation without a login. Leave that setting on
+  `true` when requesters use your network: without signing in they would be
+  administrators.
+- An administrator knows the API key. Regenerate it, and the release push key,
+  after you demote or delete one.
+- A backup holds the users of its day. After restoring an old one, look at the
+  **Users** page: a deleted user or an old password may be back.
+
+### Settings for the login
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TANKARR_AUTH_REQUIRED_FOR_LOCAL` | `true` | `false` lets requests from private and loopback addresses in without a login, like "Disabled for local addresses" in the other *arr applications. Behind a reverse proxy set `TANKARR_AUTH_TRUSTED_PROXIES`, so the forwarded client address is used; forwarding headers from an address Tankarr does not trust never count as local. Settings → Security. |
@@ -434,8 +466,10 @@ in `release-push-key` in the data directory (mode 0600). See
 | `TANKARR_OIDC_CLIENT_SECRET` | *empty* | Client secret. Keep it in the deployment environment or secret manager. Never sent to the browser. |
 | `TANKARR_OIDC_REDIRECT_URI` | *empty* | Exact public HTTPS callback URL registered at the provider: `https://tankarr.example.com/api/auth/oidc/callback`, including the URL base if configured. |
 | `TANKARR_OIDC_SCOPES` | `openid profile email` | Space-separated scopes; `openid` is required. Add `groups` if your provider requires it to include the group claim. |
-| `TANKARR_OIDC_ALLOWED_SUBJECTS` | *empty* | Comma-separated exact `sub` claims allowed to sign in as Tankarr administrators. At least one subject or group must be allowed. |
-| `TANKARR_OIDC_ALLOWED_GROUPS` | *empty* | Comma-separated exact entries in the signed `groups` claim allowed administrator access. Either this list or the subject list can grant access. |
+| `TANKARR_OIDC_ALLOWED_SUBJECTS` | *empty* | Comma-separated exact `sub` claims allowed to sign in. At least one subject or group must be allowed. What they may do: see [Roles](#roles-from-the-identity-provider). |
+| `TANKARR_OIDC_ALLOWED_GROUPS` | *empty* | Comma-separated exact entries in the signed `groups` claim allowed to sign in. Either this list or the subject list can grant access. |
+| `TANKARR_OIDC_ADMIN_GROUPS` | *empty* | Comma-separated exact entries in the signed `groups` claim whose members are administrators; everybody else who may sign in is a requester. Setting it gives every identity its own account. Membership also allows signing in. Restart required. |
+| `TANKARR_OIDC_OWNER_SUBJECTS` | *empty* | Comma-separated exact `sub` claims that sign in as the first administrator, the login with your existing bookmarks. Setting it gives every other identity its own account. It also allows signing in. Restart required. |
 | `TANKARR_OIDC_DISABLE_LOCAL_LOGIN` | `false` | `true` hides the username/password form and rejects `POST /api/auth/login`. Requires OpenID Connect to be enabled and valid; otherwise Tankarr refuses to start, so a bad setting cannot lock the browser out. The API key and HTTP Basic authentication keep working for scripts and other applications. `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` still admits the local network without the identity provider, so leave it `true` when the provider should be the only browser entry. Set this back to `false` and restart to restore the form. The password under **Settings → Security** can still be changed by someone who is already signed in; that change does not create a browser session. Restart required. |
 
 ### OpenID Connect
@@ -454,12 +488,29 @@ HTTP Basic authentication, and the API key is unchanged. Revert the option
 and restart to bring the form back.
 
 Only signed ID tokens with a matching issuer, audience, expiry, nonce and an
-allowed subject or group create a Tankarr session. All approved identities
-have administrator access; this does not add per-user libraries or roles.
+allowed subject or group create a Tankarr session.
 Provider tokens remain on the server only during login. A flow expires after
 ten minutes and a restart requires starting it again. **Log Out** revokes the
 Tankarr session; it does not sign out the identity provider. See the
 [OIDC design](design-oidc.md) for the trust and session model.
+
+#### Roles from the identity provider
+
+With only the `ALLOWED` lists, every approved identity is the first
+administrator, as in earlier versions. Give people their own accounts by
+setting one of these:
+
+- `TANKARR_OIDC_ADMIN_GROUPS`: members of these groups are administrators, all
+  others are requesters. The groups decide again at every sign-in, so the role
+  cannot be changed on the **Users** page.
+- `TANKARR_OIDC_OWNER_SUBJECTS`: your own `sub`. You keep the first
+  administrator's bookmarks. Without admin groups everybody else starts as a
+  requester and you change the role on the **Users** page.
+
+Set `TANKARR_OIDC_OWNER_SUBJECTS` to your own identity in both cases, or you
+get a new account without your bookmarks. A role taken away at the provider
+counts from the next sign-in; block the user on the **Users** page to end the
+session at once.
 
 ## Reader, Komga and Stump
 
