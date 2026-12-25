@@ -392,6 +392,27 @@ const SECTIONS: SectionDef[] = [
         kind: "boolean",
       },
       {
+        key: "usenet_delay_minutes",
+        advanced: true,
+        label: msg("Usenet delay (minutes)"),
+        hint: msg("A new Usenet release waits this long for a better one, then the best is grabbed. Waiting releases are listed under Activity. 0 grabs at once."),
+        kind: "number",
+      },
+      {
+        key: "torrent_delay_minutes",
+        advanced: true,
+        label: msg("Torrent delay (minutes)"),
+        hint: msg("The same for torrents. A torrent delay without a Usenet delay prefers Usenet when both appear within that time."),
+        kind: "number",
+      },
+      {
+        key: "release_revision_upgrades_enabled",
+        advanced: true,
+        label: msg("Replace with a v2 or repack"),
+        hint: msg("Replace a file when the same group posts a corrected version. Needs the indexers' feed. The old file goes to the recycle bin once the new one is imported."),
+        kind: "boolean",
+      },
+      {
         key: "torrent_stalled_timeout_minutes",
         advanced: true,
         label: msg("Give up stalled torrents after (minutes)"),

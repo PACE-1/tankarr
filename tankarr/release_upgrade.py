@@ -7,14 +7,24 @@ step.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
 from tankarr.chapter_mapping import canonical_number
-from tankarr.quality_profile import QualityProfile, indexer_kind
+from tankarr.quality_profile import indexer_kind
 from tankarr.release_decision import Decision, SeriesWanted, decide_for_series
 from tankarr.release_kind import classify_release
+from tankarr.torrent_utils import REVISION_PATTERN
+
+_BRACKETED = re.compile(r"[\[(]v[2-9][\])]", re.I)
+_REDONE = re.compile(r"(?<![a-z0-9])(?:repack|proper|rerip)(?![a-z0-9])", re.I)
+_TAG = re.compile(r"\[([^\]]+)\]|\(([^)]+)\)")
+_NOT_A_GROUP = re.compile(
+    r"(?:19|20)\d{2}(?:-\d{2,4})?|v\d+|f\d?|c2c|\d+p?|ongoing|complete|english|eng|en"
+    r"|.*\b(?:digital|repack|proper|rerip|fixed|web ?rip|scan|hd|edition|omnibus)\b.*"
+)
 
 
 @dataclass(frozen=True)
@@ -55,10 +65,25 @@ def held_files(chapters: Iterable[dict[str, Any]]) -> list[Held]:
     return held
 
 
-def upgradable(held: Iterable[Held], profile: QualityProfile | None) -> list[Held]:
-    if profile is None or not profile.upgrades:
-        return []
-    return [item for item in held if not profile.is_final(item.kind, item.title)]
+def release_revision(title: str) -> int:
+    """1 for a first release; "v2", "(v3)" and "repack" say it was redone."""
+
+    if marker := REVISION_PATTERN.search(title) or _BRACKETED.search(title):
+        return int(marker.group(0).rstrip("])")[-1])
+    return 2 if _REDONE.search(title) else 1
+
+
+def release_group(title: str) -> str | None:
+    """The group that signed a release: "[Group] Work v01" or "Work v01 (Group)"."""
+
+    tags = [
+        " ".join((first or second).casefold().split())
+        for first, second in _TAG.findall(title)
+    ]
+    names = [tag for tag in tags if not _NOT_A_GROUP.fullmatch(tag)]
+    if not names:
+        return None
+    return names[0] if title.lstrip().startswith("[") else names[-1]
 
 
 def decide_upgrade(
@@ -66,12 +91,14 @@ def decide_upgrade(
     series: SeriesWanted,
     held: Iterable[Held],
     *,
+    revisions: bool = False,
     corroborated: frozenset[str] = frozenset(),
 ) -> tuple[Decision, Held | None]:
     """May this release replace one of these files of the series?
 
     The shared rules first decide what the release is, as if the files were
-    missing; then it has to be strictly better than the one it would replace.
+    missing. Then it has to be strictly better by the profile, or with
+    ``revisions`` a later version from the group that made the owned file.
     """
 
     files = list(held)
@@ -87,6 +114,7 @@ def decide_upgrade(
     if not decision.accepted:
         return decision, None
     title = str(release.get("title") or "")
+    kind = indexer_kind(release)
     if (
         chapter is None
         and classify_release(title=title, size_bytes=release.get("size_bytes")).kind
@@ -99,8 +127,19 @@ def decide_upgrade(
         if (item.chapter == chapter if chapter else item.volume in books)
     )
     profile = series.profile
-    if profile is None or profile.quality(
-        indexer_kind(release), title
-    ) <= profile.quality(owned.kind, owned.title):
+    if (
+        revisions
+        and release_revision(title) > release_revision(owned.title)
+        and (group := release_group(title)) is not None
+        and group == release_group(owned.title)
+        and (profile is None or profile.tier(kind) >= profile.tier(owned.kind))
+    ):
+        return decision, owned
+    if (
+        profile is None
+        or not profile.upgrades
+        or profile.is_final(owned.kind, owned.title)
+        or profile.quality(kind, title) <= profile.quality(owned.kind, owned.title)
+    ):
         return Decision(False, ("the owned file is as good or better",)), None
     return decision, owned
