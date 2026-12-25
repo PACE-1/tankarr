@@ -1,0 +1,169 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { AppActionsContext, AppContext } from "../components";
+import { RequestOptionsContext } from "../components/RequestDialog";
+import { formatVolumes, parseVolumes } from "../requestText";
+import RequesterApp from "../RequesterApp";
+import type { AuthStatus, Health, MangaSummary, RequestGroup, RequestOptions, TitleRequest } from "../types";
+import AddPage from "./AddPage";
+import MyRequestsPage from "./MyRequestsPage";
+import RequestsPage from "./RequestsPage";
+
+const options: RequestOptions = { languages: ["en", "it"], default_language: "en", discovery_enabled: false };
+const asked = (extra: Partial<TitleRequest> = {}): TitleRequest => ({
+  id: 1, title_id: "mb:1", title: "Work 1", cover_url: null, authors: [], work_type: "Manga", year: 2020,
+  scope: "all", volumes: [], language: "en", note: "", state: "pending", removed: false, open: true, reason: "",
+  library_manga_id: null, created_at: "2026-01-01T00:00:00Z", decided_at: null, ...extra,
+});
+const work = (number: number, extra: Partial<MangaSummary> = {}) => ({
+  id: `mb:${number}`, external_id: String(number), title: `Work ${number}`, authors: [], description: "",
+  cover_url: null, in_library: false, library_manga_id: null, title_state: null, volume_count: 9, ...extra,
+}) as MangaSummary;
+
+const notify = vi.fn();
+const refreshHealth = vi.fn(async () => undefined);
+function mount(page: React.ReactNode, requester: RequestOptions | null = options) {
+  const actions = { notify, refreshHealth, refreshJobs: vi.fn(async () => undefined) };
+  const health = requester ? null : { search_languages: ["en", "it"], default_language: "en" } as Health;
+  return render(
+    <AppContext.Provider value={{ ...actions, health }}>
+      <AppActionsContext.Provider value={actions}>
+        <RequestOptionsContext.Provider value={requester}>{page}</RequestOptionsContext.Provider>
+      </AppActionsContext.Provider>
+    </AppContext.Provider>,
+  );
+}
+
+beforeEach(() => { notify.mockClear(); refreshHealth.mockClear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.location.hash = ""; });
+
+it("reads and writes lists of volumes", () => {
+  expect(parseVolumes("1-3, 7 , 2")).toEqual([1, 2, 3, 7]);
+  expect(parseVolumes("4 – 5;9")).toEqual([4, 5, 9]);
+  expect(parseVolumes("")).toEqual([]);
+  for (const wrong of ["0", "3-1", "x", "1.5", "1-9999"]) expect(parseVolumes(wrong)).toBeNull();
+  expect(formatVolumes([1, 2, 3, 7])).toBe("1-3, 7");
+});
+
+it("gives each search result one state, and sends a request for volumes", async () => {
+  vi.spyOn(api, "search").mockResolvedValue({
+    results: [
+      work(1),
+      work(2, { title_state: "pending" }),
+      work(3, { title_state: "available", in_library: true, library_manga_id: "three" }),
+      work(4, { title_state: "partly_available", in_library: true, library_manga_id: "four" }),
+    ],
+    errors: [], releases: [], release_matches: {},
+  } as never);
+  const create = vi.spyOn(api, "createRequest").mockResolvedValue(asked());
+  mount(<AddPage initialQuery="work" />);
+  await screen.findByRole("button", { name: "Request Work 1" });
+  expect(screen.getByText("Requested")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Request Work 2" })).toBeNull();
+  expect(screen.getByText("Available")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Work 3" }).getAttribute("href")).toBe("#/series/three");
+  expect(screen.queryByRole("button", { name: "Request more of Work 3" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Request more of Work 4" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Request Work 1" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const send = dialog.getByRole("button", { name: "Send request" }) as HTMLButtonElement;
+  fireEvent.click(dialog.getByRole("button", { name: /Single volumes/ }));
+  expect(send.disabled).toBe(true);
+  fireEvent.change(dialog.getByRole("textbox", { name: "Volumes" }), { target: { value: "2-3" } });
+  fireEvent.change(dialog.getByRole("combobox", { name: "Reading language" }), { target: { value: "it" } });
+  fireEvent.change(dialog.getByRole("textbox", { name: /Note/ }), { target: { value: "please" } });
+  fireEvent.click(send);
+  await waitFor(() => expect(screen.getAllByText("Requested")).toHaveLength(2));
+  expect(create).toHaveBeenCalledWith({ title_id: "mb:1", scope: "volumes", volumes: [2, 3], language: "it", note: "please" });
+});
+
+it("shows my requests with their answers, and withdraws an open one", async () => {
+  const list = vi.spyOn(api, "myRequests").mockResolvedValue({
+    requests: [
+      asked(),
+      asked({ id: 2, title: "Work 2", state: "declined", open: false, reason: "<b>Not</b> now" }),
+      asked({ id: 3, title: "Work 3", state: "partly_available", open: false, library_manga_id: "three" }),
+      asked({ id: 4, title: "Work 4", state: "failed", open: false, removed: true }),
+    ],
+  });
+  const withdraw = vi.spyOn(api, "withdrawRequest").mockResolvedValue(undefined);
+  mount(<MyRequestsPage />);
+  expect(await screen.findByText("Answer: <b>Not</b> now")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Work 3" })).toBeTruthy();
+  expect(screen.getByText(/no longer in the library/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Withdraw the request for Work 1" }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(withdraw.mock.calls).toEqual([[1]]);
+});
+
+const group = (extra: Partial<RequestGroup> = {}): RequestGroup => ({
+  title_id: "mb:1", external_id: "1", title: "Work 1", cover_url: null, authors: [], work_type: "Manga", year: 2020,
+  volume_count: 9, library_manga_id: null, monitor_mode: "none", volumes: [1, 2],
+  requests: [
+    { ...asked({ id: 5, scope: "volumes", volumes: [1] }), username: "reader" },
+    { ...asked({ id: 6, scope: "volumes", volumes: [2], note: "please" }), username: "second" },
+  ],
+  ...extra,
+});
+
+it("approves with changed monitoring and quality through the Add dialog", async () => {
+  vi.spyOn(api, "requestQueue").mockResolvedValue({ open: [group()], answered: [] });
+  vi.spyOn(api, "previewManga").mockResolvedValue({} as never);
+  vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [] } as never);
+  vi.spyOn(api, "qualityProfiles").mockResolvedValue([{ id: 3, name: "Books" }] as never);
+  const approve = vi.spyOn(api, "approveRequests").mockResolvedValue({ library_manga_id: "one" });
+  mount(<RequestsPage />, null);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve Work 1" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect((dialog.getByRole("textbox", { name: "Single volumes to follow as well" }) as HTMLInputElement).value).toBe("1-2");
+  fireEvent.click(dialog.getByRole("button", { name: /Future chapters/ }));
+  fireEvent.change(await dialog.findByRole("combobox", { name: "Quality profile" }), { target: { value: "3" } });
+  const confirm = dialog.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(refreshHealth).toHaveBeenCalled());
+  expect(approve).toHaveBeenCalledWith("1", {
+    request_ids: [5, 6], language: "en", monitor_mode: "future", volumes: [1, 2],
+    series_unit: "volumes", quality_profile_id: 3, library_root: null,
+  });
+});
+
+it("extends a series in the library, and declines with a reason", async () => {
+  vi.spyOn(api, "requestQueue").mockResolvedValue({ open: [group({ library_manga_id: "one" })], answered: [] });
+  vi.spyOn(api, "previewManga").mockResolvedValue({} as never);
+  vi.spyOn(api, "qualityProfiles").mockResolvedValue([]);
+  const approve = vi.spyOn(api, "approveRequests").mockResolvedValue({ library_manga_id: "one" });
+  const decline = vi.spyOn(api, "declineRequests").mockResolvedValue({ declined: 2 });
+  mount(<RequestsPage />, null);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve Work 1" }));
+  expect(screen.queryByRole("combobox", { name: "Reading language" })).toBeNull();
+  const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(approve).toHaveBeenCalledWith("1", { request_ids: [5, 6], monitor_mode: undefined, volumes: [1, 2], quality_profile_id: null });
+
+  fireEvent.click(screen.getByRole("button", { name: "Decline Work 1" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Too long" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decline" }));
+  await waitFor(() => expect(decline).toHaveBeenCalledWith("1", [5, 6], "Too long"));
+});
+
+it("offers a requester only their pages, with a menu on a phone", async () => {
+  vi.spyOn(api, "requestOptions").mockResolvedValue({ ...options, discovery_enabled: true });
+  vi.spyOn(api, "myRequests").mockResolvedValue({ requests: [] });
+  vi.spyOn(api, "library").mockResolvedValue([]);
+  window.location.hash = "#/requests";
+  render(<RequesterApp authentication={{ configured: true, method: "forms", username: "reader" } as AuthStatus} onLogout={async () => undefined} />);
+  expect(await screen.findByText("No requests yet")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const menu = within(screen.getByRole("navigation", { name: "Mobile navigation" }));
+  await menu.findByRole("link", { name: "Discover" });
+  expect(menu.getAllByRole("link").map((link) => link.textContent)).toEqual(["Comics", "Find a title", "Discover", "My requests", "Bookmarks"]);
+  expect(menu.getByRole("link", { name: "My requests" }).getAttribute("aria-current")).toBe("page");
+  act(() => { window.location.hash = "#/users"; });
+  await waitFor(() => expect(screen.queryByText("No requests yet")).toBeNull());
+  expect(screen.queryByText("Users")).toBeNull();
+});

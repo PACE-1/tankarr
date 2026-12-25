@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { EmptyState, Spinner, useApp } from "../components";
 import { ListState, TitleStrip, useAddTitle, useDiscoverRow } from "../components/DiscoverTitles";
+import { useRequestOptions } from "../components/RequestDialog";
 import type { DiscoverTitle } from "../types";
 import { msg, t } from "../i18n";
 
@@ -53,9 +54,13 @@ function writeFilters(filters: Filters): string {
 
 export default function DiscoverPage({ initialFilters }: { initialFilters: string }) {
   const { health } = useApp();
+  const requester = useRequestOptions();
   // A failed health check clears `health`; the lists stay on the page.
   const [enabled, setEnabled] = useState<boolean | null>(null);
-  useEffect(() => { if (health) setEnabled(health.discovery_enabled ?? false); }, [health]);
+  useEffect(() => {
+    if (requester) setEnabled(requester.discovery_enabled);
+    else if (health) setEnabled(health.discovery_enabled ?? false);
+  }, [health, requester]);
   if (enabled === null) return <div className="page"><Spinner /></div>;
   if (!enabled) {
     return (
@@ -63,7 +68,7 @@ export default function DiscoverPage({ initialFilters }: { initialFilters: strin
         <EmptyState
           icon="discover"
           title={t("Discovery is off")}
-          hint={<a href="#/settings?tab=metadata">{t("Turn it on under Settings, Metadata.")}</a>}
+          hint={requester ? null : <a href="#/settings?tab=metadata">{t("Turn it on under Settings, Metadata.")}</a>}
         />
       </div>
     );

@@ -13,6 +13,8 @@ import {
 } from "../components";
 import type { DiscoverList, DiscoverTitle, MangaSummary } from "../types";
 import { AddModal } from "../pages/AddPage";
+import { RequestDialog, useRequestOptions } from "./RequestDialog";
+import { requestStateLabel } from "../requestText";
 import { workYears } from "../workYears";
 import { t } from "../i18n";
 
@@ -36,33 +38,45 @@ export function useDiscoverRow(row: string) {
   return { list, error, retry: useCallback(() => setAttempt((value) => value + 1), []) };
 }
 
-/** The Add New dialog for a discovered title, and what was added from here. */
+/** The dialog behind the button of a title, and what was added or requested
+ * from here: Add New for an administrator, a request for everybody else. */
 export function useAddTitle() {
   const { health, refreshJobs } = useApp();
+  const options = useRequestOptions();
   const [selected, setSelected] = useState<DiscoverTitle | null>(null);
-  const [added, setAdded] = useState<Record<string, string>>({});
+  const [changed, setChanged] = useState<Record<string, Partial<DiscoverTitle>>>({});
   const enabled = health?.search_languages?.length ? health.search_languages : ["en"];
   const preferred = health?.default_language ?? "";
-  const dialog = selected ? (
+  const change = (id: string, change: Partial<DiscoverTitle>) => {
+    setChanged((current) => ({ ...current, [id]: change }));
+    setSelected(null);
+  };
+  const dialog = !selected ? null : options ? (
+    <RequestDialog
+      work={selected}
+      options={options}
+      onClose={() => setSelected(null)}
+      onRequested={(request) => change(selected.id, { title_state: request.state })}
+    />
+  ) : (
     <AddModal
       work={selected as MangaSummary}
       initialLanguage={enabled.includes(preferred) ? preferred : enabled[0]}
       languageOptions={LANGUAGES.filter(([code]) => enabled.includes(code))}
       onClose={() => setSelected(null)}
       onAdded={async (mangaId) => {
-        setAdded((current) => ({ ...current, [selected.id]: mangaId }));
-        setSelected(null);
+        change(selected.id, { in_library: true, library_manga_id: mangaId });
         await refreshJobs();
       }}
     />
-  ) : null;
-  const current = <T extends DiscoverTitle>(work: T): T =>
-    added[work.id] ? { ...work, in_library: true, library_manga_id: added[work.id] } : work;
+  );
+  const current = <T extends DiscoverTitle>(work: T): T => ({ ...work, ...changed[work.id] });
   return { dialog, add: setSelected, current };
 }
 
 /** The one button of a title. What a user may do with it is decided here. */
 export function TitleAction({ work, onAdd }: { work: DiscoverTitle; onAdd: (work: DiscoverTitle) => void }) {
+  if (useRequestOptions()) return <RequestAction work={work} onRequest={onAdd} />;
   if (work.in_library && work.library_manga_id) {
     return (
       <a className="btn" href={seriesPath(work.library_manga_id)} aria-label={t("Open {title}", { title: work.title })}>
@@ -76,6 +90,33 @@ export function TitleAction({ work, onAdd }: { work: DiscoverTitle; onAdd: (work
     <button type="button" className="btn btn-primary" aria-label={t("Add {title}", { title: work.title })} onClick={() => onAdd(work)}>
       <Icon name="add" /> {t("Add")}
     </button>
+  );
+}
+
+/** The state of a title for a requester, with what they can do about it. */
+function RequestAction({ work, onRequest }: { work: DiscoverTitle; onRequest: (work: DiscoverTitle) => void }) {
+  const state = work.title_state ? requestStateLabel(work.title_state) : null;
+  // Waiting, or complete: there is nothing more to ask for.
+  const settled = work.title_state === "pending" || work.title_state === "available";
+  return (
+    <div className="title-request">
+      {state ? <StatusPill kind={state.kind}>{state.label}</StatusPill> : null}
+      {work.library_manga_id ? (
+        <a className="btn" href={seriesPath(work.library_manga_id)} aria-label={t("Open {title}", { title: work.title })}>
+          <Icon name="library" /> {t("Open")}
+        </a>
+      ) : null}
+      {work.external_id && !settled ? (
+        <button
+          type="button"
+          className={`btn${work.library_manga_id ? "" : " btn-primary"}`}
+          aria-label={work.library_manga_id ? t("Request more of {title}", { title: work.title }) : t("Request {title}", { title: work.title })}
+          onClick={() => onRequest(work)}
+        >
+          <Icon name="add" /> {work.library_manga_id ? t("Request more") : t("Request")}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
