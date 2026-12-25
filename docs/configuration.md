@@ -396,6 +396,14 @@ wrong key is slowed down like a wrong password.
 curl -H "X-Api-Key: $API_KEY" http://localhost:8787/api/system/health
 ```
 
+The release calendar can be read by a calendar application at
+`/api/calendar.ics?key=<key>`. Such applications can send neither a login nor a
+header, so this address carries its own key. The feed is off until you create
+the address on the **Calendar** page. Its key is kept in `calendar-feed-key` in
+the data directory (mode 0600), reads the titles and release dates of your
+library and nothing else, and can be replaced or removed at any time. An address
+can end up in the logs of a reverse proxy: treat it as private.
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TANKARR_AUTH_REQUIRED_FOR_LOCAL` | `true` | `false` lets requests from private and loopback addresses in without a login, like "Disabled for local addresses" in the other *arr applications. Behind a reverse proxy set `TANKARR_AUTH_TRUSTED_PROXIES`, so the forwarded client address is used; forwarding headers from an address Tankarr does not trust never count as local. Settings → Security. |

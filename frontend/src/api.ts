@@ -688,6 +688,9 @@ export const api = {
     return request<WantedEntry[]>(fresh ? `${path}&fresh=true` : `${path}&cached=true`, signal ? { signal } : undefined, path);
   },
   calendar: (start: string, end: string, signal?: AbortSignal) => request<CalendarEntry[]>(`/api/calendar?start=${start}&end=${end}`, signal ? { signal } : undefined),
+  calendarFeed: () => request<{ key: string | null }>("/api/calendar/feed"),
+  renewCalendarFeed: () => request<{ key: string | null }>("/api/calendar/feed", { method: "POST" }),
+  disableCalendarFeed: () => request<{ key: string | null }>("/api/calendar/feed", { method: "DELETE" }),
   searchWanted: () => request<WantedSearchResult>("/api/wanted/search", { method: "POST" }),
   monitorStatus: (signal?: AbortSignal) => request<MonitorStatus>("/api/monitor/status", signal ? { signal } : undefined),
   systemStatus: () => request<SystemStatus>("/api/system/status"),

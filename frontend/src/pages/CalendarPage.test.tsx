@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { AppActionsContext } from "../components";
 import type { CalendarEntry } from "../types";
 import CalendarPage, { monthDays } from "./CalendarPage";
 
+const actions = { refreshJobs: vi.fn(), refreshHealth: vi.fn(), notify: vi.fn() };
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T12:00:00Z") }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -21,7 +23,8 @@ it("starts weeks on Monday and covers the whole month", () => {
 it("shows released books in the month and announced ones in the upcoming list", async () => {
   const calendar = vi.spyOn(api, "calendar").mockImplementation(async (start, end) =>
     all.filter((item) => item.release_date >= start && item.release_date <= end));
-  render(<CalendarPage />);
+  vi.spyOn(api, "calendarFeed").mockResolvedValue({ key: null });
+  render(<AppActionsContext.Provider value={actions}><CalendarPage /></AppActionsContext.Provider>);
   const grid = screen.getByRole("list", { name: "December 2026" });
   const book = await within(grid).findByRole("link");
   expect(book.textContent).toContain("Volume 5");

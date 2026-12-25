@@ -6,7 +6,8 @@ uploaded never does, and neither does a volume without a date.
 
 from __future__ import annotations
 
-from datetime import date
+import hashlib
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from tankarr.database import Database
@@ -83,3 +84,53 @@ def calendar_entries(
             }
         )
     return entries
+
+
+def _text(value: str) -> str:
+    """RFC 5545 text: separators escaped, no line break of its own."""
+
+    escaped = value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+    return " ".join(escaped.split())
+
+
+def _fold(line: str) -> str:
+    """At most 75 octets per line, never inside a character."""
+
+    lines, current, size = [], "", 0
+    for character in line:
+        width = len(character.encode("utf-8"))
+        if size + width > 75:
+            lines.append(current)
+            current, size = " ", 1
+        current += character
+        size += width
+    return "\r\n".join([*lines, current])
+
+
+def icalendar(entries: list[dict[str, Any]], *, now: datetime | None = None) -> str:
+    """The entries as all-day events for a calendar application."""
+
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Tankarr//Release calendar//EN",
+        "X-WR-CALNAME:Tankarr releases",
+    ]
+    for entry in entries:
+        day = date.fromisoformat(entry["release_date"])
+        # Stable when the date moves, so the event moves instead of doubling.
+        identity = f"{entry['manga_id']}:{entry['volume']}:{entry['language']}"
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:{hashlib.sha256(identity.encode()).hexdigest()[:32]}@tankarr",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;VALUE=DATE:{day:%Y%m%d}",
+            f"DTEND;VALUE=DATE:{day + timedelta(days=1):%Y%m%d}",
+            f"SUMMARY:{_text(entry['title'])} - Volume {_text(entry['volume'])}",
+            f"DESCRIPTION:{entry['state'].capitalize()} ({_text(entry['language'])})",
+            "TRANSP:TRANSPARENT",
+            "END:VEVENT",
+        ]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_fold(line) for line in lines) + "\r\n"
