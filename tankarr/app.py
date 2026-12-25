@@ -80,6 +80,7 @@ from tankarr.database import (
     ReleaseSourceOwned,
 )
 from tankarr.discovery import register_discovery_routes
+from tankarr.failures import LibraryRootUnavailable
 from tankarr.grimmory import GrimmoryLibraryClient
 from tankarr.http import async_client
 from tankarr.import_lists import (
@@ -2497,6 +2498,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def adopted_file_protected(_request: Request, exc: AdoptedFileProtected):
         # A managed-file operation reached a book in a read-only library.
         return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(LibraryRootUnavailable)
+    async def library_folder_away(_request: Request, exc: LibraryRootUnavailable):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     if settings.url_base:
         # Outermost: every other middleware and route sees the base as the
@@ -5242,7 +5247,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     f"{folder['reason']}. Its {folder['series']} series are left "
                     "untouched until it is back."
                 ),
-                "href": "#/settings?tab=library",
+                "href": "#/settings?tab=general",
             }
             for folder in folders
             if not folder["available"]
@@ -5431,11 +5436,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "storage": {
                     "data": disk(settings.data_dir),
                     "library": disk(settings.library_dir),
-                    **(
-                        {"folders": service.roots.listing()[1:]}
-                        if service.roots.additional()
-                        else {}
-                    ),
                 },
                 "totals": {
                     "series": snap["manga"]["series"],

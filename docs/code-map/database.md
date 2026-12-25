@@ -208,6 +208,7 @@ Owner is the module that writes the table in normal use; "database" means this f
 | `book_page_signatures` | database | Page signatures by file hash | `record_book_page_signatures` | `book_page_signatures` |
 | `chapter_content_alignment` | database | Whether chapter pages occur in a book | `record_`/`forget_content_alignment`; cascade | `content_alignment` |
 | `reader_bookmark` | database | Reading position | `save_`/`clear_reader_bookmark`; cascade | `reader_bookmark`, `list_reader_bookmarks` |
+| `library_root` | `library_roots.py` | Additional library folders; `manga.library_root_id` names the one of a series, NULL is the main library | `add`, `update`, `remove` | Same module |
 | `readonly_library_root` | `readonly_libraries.py` | Folders read in place | `add_root`, `remove_root` | Same module |
 | `adopted_file` | `readonly_libraries.py` | Location of an adopted book | `_register_group`, `remove_root`; cascade | Same module |
 | `reader_binding` | `readers.py` | External reader identity cache, created on demand | `_kavita_binding` | Same function |

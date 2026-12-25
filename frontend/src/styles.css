@@ -2907,6 +2907,35 @@ select.input option {
   padding: 0;
 }
 
+.library-folders {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.library-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.library-folder-body {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.library-folder-actions,
+.library-folder-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
 .readonly-root {
   display: flex;
   align-items: center;

@@ -1,3 +1,4 @@
+import type { SeriesCategory } from "./seriesCategory";
 export type MonitorMode = "all" | "future" | "existing" | "on_completion" | "none";
 export type VolumeMonitorState = "automatic" | "monitored" | "ignored";
 export type PublicationStatusOverride = "automatic" | "continuing" | "hiatus" | "ended";
@@ -612,6 +613,8 @@ export type AuthorCredit = {
 };
 
 export type Manga = MangaSummary & {
+  /** The library folder; null is the main library. */
+  library_root_id?: string | null;
   last_library_update?: string | null;
   last_library_update_estimated?: boolean;
   preferred_source_key?: string | null;
@@ -1538,6 +1541,22 @@ export type ImportScan = {
   skipped: { path: string; reason: string }[];
   rar_supported: boolean;
   pdf_supported?: boolean;
+};
+
+/** A library folder; the main one has the id "default". */
+export type LibraryRoot = {
+  id: string;
+  path: string;
+  label: string;
+  main: boolean;
+  categories: SeriesCategory[];
+  /** How the reader sees it: a path, or a library ID for Komga. */
+  reader_library: string;
+  series: number;
+  available: boolean;
+  reason: string | null;
+  free_bytes: number | null;
+  total_bytes: number | null;
 };
 
 export type ReadOnlyLibraryRoot = {

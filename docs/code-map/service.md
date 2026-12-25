@@ -163,6 +163,8 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 - `create_manual_download_job` is also used by the automatic source upgrade (`tankarr/monitor.py:1400`). Such jobs have origin `upgrade`: re-ranking changes or cancels them (`_queued_upgrade_targets`), and leaves `manual` jobs alone.
 - `enqueue_manga_deletion` does not take the lock, on purpose.
 - `organize_library` returns a blocked report instead of raising. That report then blocks later changes.
+- `_library_root` is the main library only. Code about one series uses `_series_root(manga)`, code about a path or a deletion receipt uses `_root_holding` or `_operation_root`, and a pass over the whole library uses `_library_roots` or `_series_folders`. The last one answers `None` for a folder that is not mounted: skip that series, its files are out of reach, not gone (`library_roots.py`).
+- Reader calls go through `self.reader` with the names from `_reader_key`, not through `self.komga` with a relative path (`rooted_reader.py`).
 - `_library_root` may create or adopt the marker file on first use.
 - Quality data is recorded after publication, outside the publication transaction.
 - File work under the lock runs through `_finish_import_thread`, never on the event loop and never through a bare `asyncio.to_thread`: a cancelled request would release the lock while its thread still moves files.

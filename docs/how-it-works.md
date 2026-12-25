@@ -635,6 +635,39 @@ the writer and gain a penciller credit after the first catalogue match.
 
 **System → Organize Library** brings existing files into this layout.
 
+### Library folders
+
+`TANKARR_LIBRARY_DIR` is the main library. **Settings → General → Library
+folders** can add more, for example one for comics on another disk. Every
+series lives in exactly one folder, with all its files and covers. An
+installation without additional folders works as if this did not exist.
+
+- **Where a new series goes.** Each additional folder can take one or more
+  kinds of series (manga, manhwa, manhua, comics, novels); one kind goes to one
+  folder. This is used once, when a series is added: by hand, from an import
+  list or by a file import. Everything else goes to the main library. The Add
+  dialog can choose another folder. Changing the kind of a series later does
+  not move it.
+- **What can be a folder.** An existing, writable folder that is not inside the
+  main library, the data folder, a download folder, a read-only library or
+  another library folder, and does not contain one. In Docker, mount it into
+  the container first. Its path cannot be changed afterwards.
+- **A folder that is away.** Tankarr writes a `.tankarr-library-id` marker into
+  each folder. When the marker is missing, because the disk is not mounted, the
+  folder counts as *not available*, never as empty: its series keep their
+  files and progress, nothing becomes Wanted, nothing is cleaned up, and the
+  reader is not told that books are gone. Its downloads wait and are tried
+  again; the other folders keep working. System shows an alert.
+- **Recycle bin.** Every folder has its own, on its own disk.
+- **Readers.** Set how the reader sees the folder in the same place: its path
+  for Stump and Grimmory, the library ID for Komga. A folder without this is
+  not reported to the reader.
+- **Removing a folder** is refused while it holds series or an unfinished
+  deletion. Its files and recycle bin stay on disk.
+
+The folders are stored in the database, so a backup includes the list, not the
+files.
+
 ### Imports
 
 Imports are atomic and hash-checked: a file is packaged and validated in a

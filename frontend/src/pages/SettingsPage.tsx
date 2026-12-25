@@ -43,6 +43,7 @@ type DownloadProvider = "suwayomi";
 type SettingsTab = "general" | "sources" | "indexers" | "reader" | "metadata" | "notifications" | "security" | "data" | "translation";
 
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
+const LibraryFolders = lazy(() => import("../components/LibraryFolders"));
 const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
 const ReleasePushKey = lazy(() => import("../components/ReleasePushKey"));
 
@@ -1690,6 +1691,7 @@ export default function SettingsPage() {
         </nav>
         <div className="settings-content">
         {activeTab === "general" ? <InterfaceLanguageSection /> : null}
+        {activeTab === "general" ? <Suspense fallback={<Spinner />}><LibraryFolders /></Suspense> : null}
         {activeTab === "indexers" ? <Suspense fallback={<Spinner />}><QualityProfiles /></Suspense> : null}
         {activeTab === "data" ? <Suspense fallback={<Spinner />}><BackupPanel /></Suspense> : null}
         {SECTIONS.filter((section) => section.group === activeTab).map((section) => (

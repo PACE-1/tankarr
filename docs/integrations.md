@@ -481,6 +481,9 @@ When Tankarr cannot reach the browser address from its container, set
 **Reader URL from inside Tankarr** (advanced) to the service name, for example
 `http://komga:25600`.
 
+With more than one [library folder](how-it-works.md#library-folders), tell Tankarr
+how the reader sees each of them in **Settings → General → Library folders**.
+
 ### Komga
 
 Enter the **Komga URL** (the address your browser uses) and a
