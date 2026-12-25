@@ -163,6 +163,29 @@ def test_a_file_outside_the_library_is_never_sent(app, reader, tmp_path):  # noq
         assert len(feed.findall(f"{A}entry")) == 1
 
 
+def test_an_unsafe_adopted_book_names_no_path(app, reader, tmp_path):  # noqa: F811
+    root = tmp_path / "adopted"
+    (root / "Private name").mkdir(parents=True)
+    (root / "Private name" / "book.zip").symlink_to(tmp_path / "elsewhere")
+    with app.state.database.connect() as connection:
+        connection.execute(
+            "INSERT INTO readonly_library_root (id, path, label, created_at) "
+            "VALUES ('root', ?, 'Shelf', '')",
+            (str(root),),
+        )
+        connection.execute(
+            "UPDATE chapter_release SET provider='adopted' WHERE id='book-1'"
+        )
+        connection.execute(
+            "INSERT INTO adopted_file (chapter_id, root_id, relative_path, kind, "
+            "format, size, mtime_ns, adopted_at, checked_at) VALUES ('book-1', "
+            "'root', 'Private name/book.zip', 'volume', 'zip', 1, 1, '', '')"
+        )
+    answer = reader.get("/opds/books/book-1/file/x.cbz")
+    assert answer.status_code == 403
+    assert "Private name" not in answer.text and str(tmp_path) not in answer.text
+
+
 def test_only_a_key_for_reading_signs_in(app, reader, caplog):  # noqa: F811
     anonymous = TestClient(app)
     for path in ("/opds", "/opds/search.xml", "/opds/books/book-1/file/x.cbz"):
