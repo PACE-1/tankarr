@@ -19,7 +19,7 @@ from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from secrets import compare_digest
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -57,6 +57,9 @@ _API_KEY_BYTES = 32
 #: The one request that the release push key allows.
 RELEASE_PUSH_PATH = "/api/release/push"
 _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+# Calendar applications can send neither a header nor a login, so this one
+# read-only path accepts its own key in the address. The key opens nothing else.
+CALENDAR_FEED_PATH = "/api/calendar.ics"
 
 
 def authenticate_basic_header(
@@ -90,6 +93,11 @@ def authenticate_basic_header(
         password.encode("utf-8"), expected_password.encode("utf-8")
     )
     return username_matches & password_matches
+
+
+def _query_key(scope: Scope) -> str | None:
+    query = scope.get("query_string", b"").decode("latin-1")
+    return next(iter(parse_qs(query).get("key", [])), None)
 
 
 def bearer_token(authorization: str | None) -> str | None:
@@ -401,6 +409,10 @@ class AuthenticationManager:
         self._signing_secret_lock = threading.Lock()
         self.api_key_path = settings.data_dir / "api-key"
         self._api_key: str | None = None
+        self.calendar_feed_key = LimitedKey(settings.data_dir / "calendar-feed-key")
+        # Apart from the sign-in throttle: a calendar that keeps polling with a
+        # retired key must not lock its owner out of the login.
+        self.calendar_throttle = LoginThrottle()
         self._api_key_lock = threading.Lock()
         self.release_push_key = LimitedKey(settings.data_dir / "release-push-key")
         self.throttle = LoginThrottle()
@@ -575,6 +587,16 @@ class AuthenticationManager:
         return compare_digest(
             presented.strip().encode("utf-8"), self.api_key().encode("ascii")
         )
+
+    def calendar_feed_authenticated(self, scope: Scope) -> bool:
+        """The feed's key opens one address, for reading only."""
+
+        if (
+            scope.get("method") not in {"GET", "HEAD"}
+            or route_path(scope) != CALENDAR_FEED_PATH
+        ):
+            return False
+        return self.calendar_feed_key.valid(_query_key(scope))
 
     def release_push_authenticated(self, scope: Scope) -> bool:
         """The limited key opens exactly one route, with one method."""
@@ -759,6 +781,22 @@ class AuthenticationMiddleware:
         ) or self.manager.release_push_authenticated(scope):
             await self.app(scope, receive, send)
             return
+
+        if (
+            path == CALENDAR_FEED_PATH
+            and scope.get("method") in {"GET", "HEAD"}
+            and _query_key(scope)
+        ):
+            wait = self.manager.calendar_throttle.retry_after(client)
+            if wait > 0:
+                await too_many_attempts(wait)(scope, receive, send)
+                return
+            if self.manager.calendar_feed_authenticated(scope):
+                self.manager.calendar_throttle.succeeded(client)
+                await self.app(scope, receive, send)
+                return
+            self.manager.calendar_throttle.failed(client)
+            logger.warning("Calendar feed refused: wrong key from %s", client)
 
         claimed = basic_username(authorization)
         if claimed is not None:

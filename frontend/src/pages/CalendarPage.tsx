@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { EmptyState, Spinner, StatusPill, chapterLabel, formatDay, languageName, seriesPath } from "../components";
+import { CalendarFeed } from "../components/CalendarFeed";
 import { LoadError } from "../components/LoadError";
 import type { CalendarEntry } from "../types";
 import { locale, msg, t } from "../i18n";
@@ -140,6 +141,7 @@ export default function CalendarPage() {
           ))}
         </ul>
       )}
+      <CalendarFeed />
     </div>
   );
 }

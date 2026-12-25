@@ -5267,3 +5267,7 @@ select.input option {
     grid-template-columns: 1fr auto;
   }
 }
+
+.calendar-feed {
+  margin-top: 1.5rem;
+}

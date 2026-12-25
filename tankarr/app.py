@@ -50,6 +50,7 @@ from tankarr.assemble import register_assemble_routes
 from tankarr.assembly_batch import BookAssemblyBatch, register_assembly_batch_routes
 from tankarr.audit_actions import register_audit_routes
 from tankarr.auth import (
+    CALENDAR_FEED_PATH,
     RELEASE_PUSH_PATH,
     SESSION_COOKIE,
     AuthenticationManager,
@@ -172,9 +173,9 @@ from tankarr.readonly_libraries import (
     ReadOnlyLibraryError,
 )
 from tankarr.redaction import redact_secrets
-from tankarr.release_calendar import calendar_entries
+from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
-from tankarr.release_slots import refresh_volume_releases
+from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
@@ -4989,8 +4990,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=422, detail="Choose a period of one year at most"
             )
+        return await calendar_between(start, end)
+
+    async def calendar_between(start: date, end: date) -> list[dict[str, Any]]:
         wanted = json.loads(await cached_wanted_payload(compact=True, fresh=False))
         return await asyncio.to_thread(calendar_entries, database, start, end, wanted)
+
+    @app.get(CALENDAR_FEED_PATH)
+    async def calendar_feed():
+        """The release dates for a calendar application, by the feed's own key."""
+
+        if authentication.calendar_feed_key.read() is None:
+            raise HTTPException(status_code=404, detail="The calendar feed is off")
+        today = today_utc()
+        entries = await calendar_between(
+            today - timedelta(days=90), today + timedelta(days=365)
+        )
+        return Response(
+            icalendar(entries),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def calendar_feed_response(key: str | None) -> JSONResponse:
+        return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/calendar/feed")
+    async def read_calendar_feed():
+        return calendar_feed_response(
+            await run_api_blocking(authentication.calendar_feed_key.read)
+        )
+
+    @app.post("/api/calendar/feed")
+    async def renew_calendar_feed(request: Request):
+        key = await run_api_blocking(authentication.calendar_feed_key.renew)
+        logger.info("Calendar feed key set from %s", client_address(request.scope))
+        return calendar_feed_response(key)
+
+    @app.delete("/api/calendar/feed")
+    async def disable_calendar_feed():
+        await run_api_blocking(authentication.calendar_feed_key.delete)
+        return calendar_feed_response(None)
 
     @app.post("/api/wanted/search")
     async def search_wanted():
