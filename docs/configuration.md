@@ -170,6 +170,8 @@ yourself ignores it.
 | `TANKARR_WANTED_SEARCH_ENABLED` | `true` | Run the Wanted search on a schedule. The upgrade and cleanup passes described under [Sources and acquisition preferences](#sources-and-acquisition-preferences) run at the end of every Wanted pass. Settings → General. |
 | `TANKARR_WANTED_SEARCH_INTERVAL_SECONDS` | `21600` | Time between scheduled Wanted passes, in seconds: 900 to 604800 (21600 is 6 hours). Settings → General (advanced). |
 | `TANKARR_WANTED_SEARCH_BUDGET` | `25` | Most series one Wanted pass looks at, most overdue first; the others wait for the next pass. Also applies to passes you start yourself. 1 to 500. Restart required. |
+| `TANKARR_FEED_SYNC_ENABLED` | `false` | Read the newest releases of the Prowlarr indexers and grab the ones Wanted is missing, without waiting for the Wanted search. Needs the release monitor and Prowlarr. Settings → General. |
+| `TANKARR_FEED_SYNC_INTERVAL_SECONDS` | `900` | Time between two reads of the feed, in seconds: 900 to 21600 (900 is 15 minutes). After a failure the pause doubles, up to 6 hours. Settings → General (advanced). |
 
 ## Sources and acquisition preferences
 

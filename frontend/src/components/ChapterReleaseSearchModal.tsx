@@ -18,6 +18,7 @@ import {
 import { locale, t, tn } from "../i18n";
 import { DiscardedResults } from "./DiscardedResults";
 import { ReleaseVerdict } from "./ReleaseVerdict";
+import { SlotHistory } from "./SlotHistory";
 
 type SeriesTarget = {
   id: string;
@@ -304,6 +305,10 @@ export function ChapterReleaseSearchModal({
               </div>
             ) : <p className="muted small">{t("No torrent result found for “{query}”.", { query: result.torrent.query })}</p>}
             <DiscardedResults discarded={result.torrent.discarded} />
+          </section>
+          <section>
+            <h3>{t("History")}</h3>
+            <SlotHistory mangaId={manga.id} chapter={target.chapter} volume={target.volume} />
           </section>
         </div>
       ) : null}

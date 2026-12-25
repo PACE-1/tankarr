@@ -1180,6 +1180,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internet_archive=internet_archive,
     )
     monitor.torrents = torrents  # automatic volume search in the Wanted cycle
+    from tankarr.feed_sync import FeedSync
+
+    feed_sync = FeedSync(database, monitor, torrents, prowlarr)
     from tankarr.translation_acquisition import TranslationAcquisition
 
     translations.acquisition = TranslationAcquisition(translations, torrents)
@@ -2283,6 +2286,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             await worker.start()
                             await translations.start()
                             await monitor.start()
+                            await feed_sync.start()
                             await metadata.start()
                             await torrents.start()
                             await importer.resume_pending()
@@ -2416,6 +2420,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         await finish(reader_vision.stop)
         await finish(monitor.stop)
+        await finish(feed_sync.stop)
         await finish(translations.stop)
         await finish(torrents.stop)
         await finish(metadata.stop)
@@ -4137,24 +4142,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
+            from tankarr.series_category import is_comic
             from tankarr.torrent_utils import (
                 build_slot_search_queries,
                 cap_per_protocol,
             )
 
             series_metadata = database.get_series_metadata(manga_id) or {}
-            is_comic = (
-                str(manga.get("category_override") or "").casefold() == "comic"
-                or str(
-                    (series_metadata.get("data") or {}).get("content_kind") or ""
-                ).casefold()
-                == "comic"
-            )
             query, fallback_queries = build_slot_search_queries(
                 str(manga["title"]),
                 chapter=request.chapter,
                 volume=request.volume,
-                is_comic=is_comic,
+                is_comic=is_comic(manga, series_metadata.get("data")),
             )
             torrent_result: dict = {
                 "provider": "aggregate",
@@ -4459,6 +4458,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except RecoveryBlocked as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.get("/api/manga/{manga_id}/slot-history")
+    async def get_slot_history(
+        manga_id: str,
+        volume: str | None = Query(default=None, max_length=32),
+        chapter: str | None = Query(default=None, max_length=32),
+    ):
+        """What was found, refused, grabbed and imported for one book or chapter."""
+
+        from tankarr.slot_history import slot_history
+
+        if volume is None and chapter is None:
+            raise HTTPException(400, "A chapter or volume number is required")
+        try:
+            await run_api_blocking(database.get_manga, manga_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Manga not found") from exc
+        return {
+            "events": await run_api_blocking(
+                slot_history, database, manga_id, volume=volume, chapter=chapter
+            )
+        }
 
     @app.get("/api/manga/{manga_id}/torrent-search")
     async def search_torrent_releases(
@@ -5460,6 +5481,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await monitor.stop()
             if settings.monitor_enabled:
                 await monitor.start()
+        if any(
+            field.startswith(("feed_sync_", "prowlarr_")) or field == "monitor_enabled"
+            for field in applied
+        ):
+            await feed_sync.stop()
+            await feed_sync.start()
         provider_fields = {
             "suwayomi_enabled",
             "suwayomi_url",
@@ -6796,6 +6823,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         service.assert_mutations_allowed()
         return await import_list.sync()
 
+    async def _feed_sync_now() -> dict[str, Any]:
+        if not feed_sync.enabled:
+            raise RuntimeError("Feed sync is off, or Prowlarr is not configured")
+        return await feed_sync.run_once()
+
     async def _metadata_refresh_now() -> dict[str, Any]:
         return metadata.start_bulk_refresh(force=True)
 
@@ -6820,6 +6852,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status=_wanted_search_status,
             run=lambda: monitor.search_wanted(trigger="manual"),
             interval_seconds=lambda: settings.wanted_search_interval_seconds,
+        ),
+        ScheduledTask(
+            "feed_sync",
+            "Feed sync",
+            "Reads the newest releases of the indexers and grabs the wanted ones.",
+            status=feed_sync.status,
+            run=_feed_sync_now,
+            interval_seconds=lambda: settings.feed_sync_interval_seconds,
         ),
         ScheduledTask(
             "metadata_refresh",

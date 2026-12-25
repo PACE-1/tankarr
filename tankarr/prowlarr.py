@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter, defaultdict
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
@@ -52,6 +55,8 @@ RAW_RELEASE_MARKER_PATTERN = re.compile(
 
 DEFAULT_INDEXER_PRIORITY = 50
 INDEXER_CACHE_SECONDS = 600
+#: What Newznab and Torznab indexers return at most in one answer.
+FEED_PAGE_SIZE = 100
 # An indexer that has been failing for longer than this no longer keeps an
 # empty answer open: a dead indexer must not make every slot retry forever.
 OUTAGE_HOLDS_VERDICT = timedelta(days=7)
@@ -120,6 +125,19 @@ def _nonnegative_integer(value: object) -> int:
     except (TypeError, ValueError):
         return 0
     return max(0, min(parsed, 9_223_372_036_854_775_807))
+
+
+@dataclass(frozen=True)
+class FeedPage:
+    """One page of the newest releases, as each indexer listed them."""
+
+    releases: list[dict[str, Any]]
+    #: A key for every listed item, the unusable ones included: what tells
+    #: whether a page reaches back to the last one.
+    keys: dict[int, list[str]]
+    #: The indexers that were asked, and those of them that did not answer.
+    indexers: dict[int, str]
+    unavailable: frozenset[int]
 
 
 class ProwlarrClient:
@@ -255,6 +273,79 @@ class ProwlarrClient:
             received=len(payload),
         )
 
+    async def latest(
+        self, *, offset: int = 0, indexer_ids: Collection[int] | None = None
+    ) -> FeedPage:
+        """What the indexers posted last: Prowlarr's search without a query."""
+
+        started = datetime.now(UTC)
+        async with self._client() as client:
+            known = await self._indexers(client)
+            asked = {
+                identifier: name
+                for identifier, name in self._searched_indexers(known).items()
+                if (indexer_ids is None or identifier in indexer_ids)
+                and any(
+                    int(item["id"]) == identifier and item.get("supportsRss", True)
+                    for item in known
+                )
+            }
+            if not asked:
+                raise ProwlarrError(
+                    "None of the selected Prowlarr indexers offers a feed"
+                    if known
+                    else "Prowlarr did not list its indexers"
+                )
+            payload = await self._get_json(
+                client,
+                "/api/v1/search",
+                params=[
+                    ("query", ""),
+                    ("type", "search"),
+                    ("limit", FEED_PAGE_SIZE),
+                    ("offset", offset),
+                    *(
+                        ("categories", item)
+                        for item in sorted(self.settings.prowlarr_category_id_set)
+                    ),
+                    *(("indexerIds", item) for item in sorted(asked)),
+                ],
+            )
+            if not isinstance(payload, list):
+                raise ProwlarrError("Prowlarr returned an invalid search result")
+            failing = await self._failing_indexers(client, started)
+        unavailable = frozenset(asked).intersection(failing)
+        if len(unavailable) == len(asked) and not payload:
+            raise ProwlarrError(
+                f"No indexer could answer the feed: {', '.join(asked.values())}"
+            )
+        priorities = {
+            int(item["id"]): _positive_integer(item.get("priority")) for item in known
+        }
+        keys: dict[int, list[str]] = {}
+        releases: list[dict[str, Any]] = []
+        for raw in payload:
+            identifier = (
+                _positive_integer(raw.get("indexerId"))
+                if isinstance(raw, dict)
+                else None
+            )
+            if identifier not in asked:
+                continue
+            identity = str(raw.get("guid") or raw.get("infoHash") or raw.get("title"))
+            keys.setdefault(identifier, []).append(
+                hashlib.sha256(identity.encode()).hexdigest()[:32]
+            )
+            try:
+                release = self._read_release(raw, "", "en")
+            except _Discarded:
+                continue
+            release["indexer_priority"] = (
+                priorities.get(identifier) or DEFAULT_INDEXER_PRIORITY
+            )
+            releases.append(release)
+        return FeedPage(releases, keys, asked, unavailable)
+
     async def _indexers(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
         """Prowlarr's indexer list: search results carry no priority."""
 
@@ -291,10 +382,35 @@ class ProwlarrClient:
         recent outages; the flag covers every outage, however old.
         """
 
+        failing = await self._failing_indexers(client, started)
+        searched = self._searched_indexers(indexers)
+        down = [identifier for identifier in searched if identifier in failing]
+        every_one = bool(searched) and len(down) == len(searched)
+        return [
+            searched[identifier]
+            for identifier in down
+            if every_one or failing[identifier]
+        ], every_one
+
+    def _searched_indexers(self, indexers: list[dict[str, Any]]) -> dict[int, str]:
+        """The names of the indexers a search goes to, by id."""
+
+        selected = self.settings.prowlarr_indexer_id_set
+        return {
+            int(item["id"]): " ".join(str(item.get("name") or item["id"]).split())[:200]
+            for item in indexers
+            if item.get("enable") and (not selected or int(item["id"]) in selected)
+        }
+
+    async def _failing_indexers(
+        self, client: httpx.AsyncClient, started: datetime
+    ) -> dict[int, bool]:
+        """Indexers that did not answer a search, and whether that is recent."""
+
         try:
             raw = await self._get_json(client, "/api/v1/indexerstatus")
         except ProwlarrError:
-            return [], False
+            return {}
         now = datetime.now(UTC)
         failing: dict[int, bool] = {}
         for item in raw if isinstance(raw, list) else []:
@@ -310,19 +426,7 @@ class ProwlarrClient:
                 continue
             since = _timestamp(item.get("initialFailure"))
             failing[indexer_id] = since is None or now - since < OUTAGE_HOLDS_VERDICT
-        selected = self.settings.prowlarr_indexer_id_set
-        searched = {
-            int(item["id"]): " ".join(str(item.get("name") or item["id"]).split())[:200]
-            for item in indexers
-            if item.get("enable") and (not selected or int(item["id"]) in selected)
-        }
-        down = [identifier for identifier in searched if identifier in failing]
-        every_one = bool(searched) and len(down) == len(searched)
-        return [
-            searched[identifier]
-            for identifier in down
-            if every_one or failing[identifier]
-        ], every_one
+        return failing
 
     async def resolve_download(
         self, download_ref: str, expected_hash: str

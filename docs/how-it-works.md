@@ -423,6 +423,15 @@ tuned in **Settings → General**:
   finding a new source, a chapter or book that has only now become missing, or
   searching by hand resets that series to the start. A pass whose searches
   failed is repeated within a day.
+- **Feed sync** (`TANKARR_FEED_SYNC_ENABLED`, off by default; every 15
+  minutes when on): asks Prowlarr once for the newest releases of every
+  indexer, whatever the size of the library, and grabs what Wanted is missing
+  by the same rules as a Wanted search. Each indexer is read back to the last
+  release seen before, over at most five requests. When an indexer has moved
+  on further than that, or was away, releases were missed: the wanted series
+  are then searched by name, three per cycle, until all have been. An indexer
+  that Prowlarr has suspended is left alone and named under **System → Tasks**.
+  A release that two wanted series could claim is not taken.
 
 
 ## Wanted recovery
@@ -432,7 +441,9 @@ missing slot is taken down a ladder of channels, in increasing cost:
 
 1. **Sources**: the mapped sources and the Suwayomi catalogue, just refreshed.
    If a release exists, it is queued.
-2. **Indexer, chapter**: Prowlarr is asked for that chapter by name.
+2. **Indexer, chapter**: Prowlarr is asked for that chapter by name. A comic is
+   asked for the way comics are named: `Series 012`. Annuals are a series of
+   their own (`Series Annual`), as Metron catalogues them.
 3. **Indexer, book**: Prowlarr is asked for the book that contains it, because
    a chapter nobody released on its own is often inside a volume.
 
@@ -447,6 +458,12 @@ that is not obtainable can be ignored. A chapter that no source lists has no
 release to ignore, so Wanted offers **Stop monitoring series** instead and asks
 for confirmation.
 
+Interactive Search also shows the **History** of the book or chapter it was
+opened for: which releases automatic searches found or rejected and why, and
+what was grabbed, failed, imported or replaced by a better copy. It starts with
+the version that introduced it; earlier downloads are not in it. What searches
+found or rejected is dropped 180 days after they last saw it, the rest is kept.
+
 An indexer result is grabbed automatically only when it is unambiguous: the
 work's title appears as a contiguous phrase, the release names the chapter
 number the slot asks for, the release can be downloaded (a torrent needs
@@ -455,6 +472,13 @@ Everything else becomes a match to confirm on **System → To confirm**, where
 **Accept** grabs the release. For series followed as books, a volume is grabbed
 automatically only when every word of the title is in the release name and the
 release names exactly that volume, at most 10 grabs per cycle.
+
+Comics restart: the same title can have an issue 12 from several runs. An issue
+is therefore grabbed automatically only when its release name opens with the
+title and carries a year that fits the run. A year before the series began is
+another run. A release without a year, or dated long after a monthly comic (a
+yearly one, for annuals) would have reached that number, is a match to confirm.
+A range of issues or a collected edition is never taken for one issue.
 
 The indexers are asked with care. A chapter costs at most three indexer
 searches per pass, a channel that answered "nobody has it" is not asked again
