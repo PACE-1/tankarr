@@ -29,6 +29,7 @@ import { msg, t } from "./i18n";
 const ActivityPage = lazy(() => import("./pages/ActivityPage"));
 const AddPage = lazy(() => import("./pages/AddPage"));
 const AuthorPage = lazy(() => import("./pages/AuthorPage"));
+const CalendarPage = lazy(() => import("./pages/CalendarPage"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
 const ImportPage = lazy(() => import("./pages/ImportPage"));
 const SetupPage = lazy(() => import("./pages/SetupPage"));
@@ -217,6 +218,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: "#/", page: "library", label: msg("Comics"), icon: "comics", activePages: ["library", "series", "author"] },
   { path: "#/add", page: "add", label: msg("Add New"), icon: "add", subitem: true },
   { path: "#/import", page: "import", label: msg("Library Import"), icon: "upload", subitem: true },
+  { path: "#/calendar", page: "calendar", label: msg("Calendar"), icon: "calendar" },
   { path: "#/bookmarks", page: "bookmarks", label: msg("Bookmarks"), icon: "bookmark" },
   {
     path: "#/activity",
@@ -244,6 +246,8 @@ const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Rou
       return <ReaderPage key={route.id} id={route.id} initialPage={route.initialPage} />;
     case "bookmarks":
       return <BookmarksPage />;
+    case "calendar":
+      return <CalendarPage />;
     case "import":
       return <ImportPage />;
     case "settings":

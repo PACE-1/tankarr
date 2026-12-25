@@ -143,6 +143,7 @@ try {
   await visit("#/activity", "main");
   await visit("#/history", "main");
   await visit("#/bookmarks", "main");
+  await visit("#/calendar", "main");
   await visit("#/import", "main");
   await visit("#/system", "main");
   await openEveryTab();
