@@ -117,6 +117,7 @@ class Installation:
                     "known_feed_keys",
                     "record_feed_releases",
                     "list_indexer_offers",
+                    "connect",
                 )
             },
             update_torrent_download=lambda *_args, **_values: None,

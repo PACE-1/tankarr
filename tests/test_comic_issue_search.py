@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import pytest
+
+from tankarr.release_decision import SeriesWanted, decide_for_series
 from tankarr.torrent_utils import (
     build_slot_search_queries,
     release_match_score,
     release_number_hints,
 )
+from tankarr.wanted_recovery import issue_queries, pick_chapter_release
+from tests.test_acquisition_defects import Indexers
+from tests.test_acquisition_defects import monitor as monitor  # noqa: F401
 
 
 def test_release_number_hints_parses_comic_issues_and_annuals():
@@ -61,3 +67,166 @@ def test_release_match_score_normalizes_zero_padded_comic_issue_numbers():
         )
         == 100
     )
+
+
+def test_issue_queries_use_comic_wording():
+    assert issue_queries("Batman (2016)", "12") == [
+        "Batman 012",
+        "Batman #12",
+        "Batman",
+    ]
+    assert issue_queries("Batman Annual (2016)", "1") == [
+        "Batman Annual 001",
+        "Batman Annual #1",
+        "Batman Annual",
+    ]
+
+
+def offer(name: str, **changes) -> dict:
+    return {
+        "id": name,
+        "provider": "prowlarr",
+        "protocol": "torrent",
+        "title": name,
+        "size_bytes": 45_000_000,
+        "seeders": 5,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "name"),
+    [
+        ("Batman", "12", "Batman 012 (2016) (Digital) (Group-Name)"),
+        ("Batman (2016)", "12", "Batman #12 (2017)"),
+        ("Batman", "12", "Batman (2016) 012 (Digital)"),
+        ("Batman", "12", "Batman v3 012 (2016) (Digital)"),
+        ("Batman", "12", "Batman.012.2017.Digital"),
+        ("Batman", "3", "Batman 03 (of 08) (2016) (Digital)"),
+        ("Batman", "3", "Batman 003 - The Long Night (2016)"),
+        ("Batman", "1.5", "Batman 001.5 (2016)"),
+        ("Batman Annual", "1", "Batman Annual 001 (2017)"),
+        ("Batman Annual", "4", "Batman Annual #4 (2020)"),
+        ("The Flash", "12", "Flash 012 (2017) (Digital)"),
+        ("Spider-Man 2099", "1", "Spider-Man 2099 001 (2016)"),
+    ],
+)
+def test_an_issue_or_annual_is_taken(title, issue, name):
+    chosen, reason = pick_chapter_release(
+        [offer(name)],
+        title=title,
+        chapter=issue,
+        comic=True,
+        year=2016,
+        publisher=["DC Comics"],
+    )
+    assert chosen is not None, reason
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "name"),
+    [
+        # Another number, or an annual of the same number.
+        ("Batman Annual", "1", "Batman 001 (2016)"),
+        ("Batman", "12", "Batman 013 (2016)"),
+        ("Batman", "1", "Batman Annual 001 (2017)"),
+        # Another work.
+        ("Batman", "12", "Absolute Batman 012 (2016)"),
+        ("Batman", "12", "Batman Beyond 012 (2016)"),
+        ("Batman", "12", "Batmans 012 (2016)"),
+        ("Spider-Man", "1", "Spider-Man 2099 001 (2016)"),
+        ("Spider-Man", "2099", "Spider-Man 2099 001 (2016)"),
+        # Another run of the same title.
+        ("Batman", "12", "Batman 012 (2012) (Digital)"),
+        ("Batman", "12", "Batman (2011) 012 (2016)"),
+        # More than one issue.
+        ("Batman", "1", "Batman 001-050 (2016)"),
+        ("Batman", "50", "Batman 001-050 (2016)"),
+        ("Batman", "1", "Batman #1 - #6 (2016)"),
+        ("Batman", "1", "Batman v01 (2016) (Digital)"),
+        ("Batman", "1", "Batman 001 Omnibus (2016)"),
+        # Not in English.
+        ("Batman", "12", "Batman 012 (2016) (French)"),
+    ],
+)
+def test_another_book_is_neither_taken_nor_asked_about(title, issue, name):
+    release = offer(name)
+    chosen, _reason = pick_chapter_release(
+        [release],
+        title=title,
+        chapter=issue,
+        comic=True,
+        year=2016,
+        publisher=["DC Comics"],
+    )
+    assert chosen is None
+    assert "_review" not in release
+
+
+def test_a_collected_size_is_not_an_issue_and_an_unclear_run_is_a_question():
+    omnibus = offer("Batman 001 (2016)", size_bytes=900_000_000)
+    assert pick_chapter_release(
+        [omnibus], title="Batman", chapter="1", comic=True, year=2016
+    )[0] is (None)
+    for name, reason in (
+        ("Batman 001 (Digital)", "which run"),
+        # A later run, or a slow one: only a person can tell.
+        ("Batman 001 (2026) (Digital)", "long after"),
+    ):
+        unclear = offer(name)
+        chosen, _ = pick_chapter_release(
+            [unclear], title="Batman", chapter="1", comic=True, year=2016
+        )
+        assert chosen is None
+        assert reason in unclear["_review"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("title", "slot", "name", "asked"),
+    [
+        ("Harbor", "12", "Harbor 012 (2016) (Digital)", "Harbor 012"),
+        ("Harbor Annual", "1", "Harbor Annual 001 (2017)", "Harbor Annual 001"),
+    ],
+)
+async def test_the_wanted_ladder_finds_issues_and_annuals(
+    monitor,  # noqa: F811
+    title,
+    slot,
+    name,
+    asked,
+):
+    database = monitor.database
+    database.update_manga("m", {"category_override": "comic"})
+    manga = {**database.get_manga("m"), "title": title, "year": 2016}
+    monitor.torrents = Indexers(lambda query: [offer(name)] if query == asked else [])
+    hints: list[str] = []
+    database.update_torrent_download = lambda _id, chapter_hint: hints.append(
+        chapter_hint
+    )
+
+    outcome = await monitor._recover_one_chapter(manga, {"id": "x", "chapter": slot})
+
+    assert outcome == {"grabbed": 1}
+    assert monitor.torrents.queries == [asked]
+    assert monitor.torrents.grabbed == [name]
+    assert hints == [slot]
+    (attempt,) = database.wanted_attempts("m")[f"chapter:{slot}"]
+    assert attempt["outcome"] == "grabbed"
+
+
+def test_a_search_of_the_whole_series_judges_issues_by_the_same_rules():
+    series = SeriesWanted(
+        manga_id="m",
+        titles=("Batman",),
+        chapters=frozenset({"3", "4"}),
+        comic=True,
+        year=2016,
+    )
+    # "(of 08)" names look like an unnumbered book to the general rules.
+    taken = decide_for_series(offer("Batman 03 (of 08) (2016)"), series)
+    assert taken[0].accepted and taken[2] == "3"
+    unclear = decide_for_series(offer("Batman 004 (Digital)"), series)
+    assert unclear[2] is None and "which run" in unclear[0].reasons[0]
+    owned = decide_for_series(offer("Batman 005 (2016)"), series)
+    assert not owned[0].accepted

@@ -736,14 +736,6 @@ class MetadataSource(abc.ABC):
     @abc.abstractmethod
     async def get_series(self, external_id: str) -> dict[str, Any]: ...
 
-    async def search_volume(
-        self,
-        series: dict[str, Any],
-        volume: str,
-        limit: int = 10,
-    ) -> list[dict[str, Any]]:
-        return []
-
     async def list_volumes(
         self,
         series: dict[str, Any],
