@@ -1150,6 +1150,8 @@ export type DiscoverList = {
   results: DiscoverTitle[];
   /** Catalogues that did not answer; the rest of the list is still good. */
   unavailable: string[];
+  /** Titles left out until their content rating is known. */
+  unrated?: number;
 };
 
 export type RequestScope = "all" | "volumes" | "future";
@@ -1697,6 +1699,18 @@ export type LibraryRoot = {
   reason: string | null;
   free_bytes: number | null;
   total_bytes: number | null;
+};
+
+/** A series on its way to another library folder. */
+export type LibraryMove = {
+  id: string;
+  manga_id: string;
+  source: string;
+  target: string;
+  state: "queued" | "copying" | "publishing" | "cleaning" | "failed";
+  message: string;
+  bytes_done: number;
+  bytes_total: number;
 };
 
 export type ReadOnlyLibraryRoot = {

@@ -161,15 +161,14 @@ class LibraryRoots:
     def of_series(self, manga: dict[str, Any] | str) -> LibraryRoot | None:
         """The additional folder of one series, or ``None`` for the main library."""
 
-        if isinstance(manga, str) or "library_root_id" not in manga:
-            manga_id = manga if isinstance(manga, str) else str(manga.get("id"))
-            with self.database.connect() as connection:
-                row = connection.execute(
-                    "SELECT library_root_id FROM manga WHERE id=?", (manga_id,)
-                ).fetchone()
-            root_id = row["library_root_id"] if row is not None else None
-        else:
-            root_id = manga.get("library_root_id")
+        known = {"id": manga} if isinstance(manga, str) else manga
+        # The row, not the copy in the caller's hands: the series may have moved
+        # since. The copy only counts for a series that is already deleted.
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT library_root_id FROM manga WHERE id=?", (str(known["id"]),)
+            ).fetchone()
+        root_id = (known if row is None else dict(row)).get("library_root_id")
         if not root_id:
             return None
         try:
@@ -507,6 +506,13 @@ class LibraryRoots:
                 raise LibraryRootError(
                     f"Tankarr is still finishing deletions in {root.label}; try "
                     "again in a few minutes"
+                )
+            if connection.execute(
+                "SELECT 1 FROM library_move WHERE source_root=? OR target_root=?",
+                (root_id, root_id),
+            ).fetchone():
+                raise LibraryRootError(
+                    f"A series is still being moved from or to {root.label}"
                 )
             connection.execute("DELETE FROM library_root WHERE id=?", (root_id,))
         return {"removed": root_id}

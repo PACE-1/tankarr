@@ -655,7 +655,6 @@ export default function SeriesPage({ id }: { id: string }) {
                 <StatusPill kind="muted">{humanize(enriched.work_type)}</StatusPill>
               ) : null}
               <StatusPill kind="muted">{languageName(manga.preferred_language)}</StatusPill>
-              <SeriesFolder rootId={manga.library_root_id} />
               <StatusPill kind={manga.monitored ? "success" : "muted"}>
                 {t("Monitoring: {mode}", { mode: monitorLabel(manga.monitor_mode) })}
               </StatusPill>
@@ -711,6 +710,7 @@ export default function SeriesPage({ id }: { id: string }) {
                 </StatusPill>
               ) : null}
             </div>
+            <SeriesFolder mangaId={manga.id} title={manga.title} rootId={manga.library_root_id} onMoved={() => void load(true)} />
             {counts.count_note ? <p className="muted small">{counts.count_note}</p> : null}
             {enriched?.publishers?.length ? (
               <div className="muted small series-publishers">
