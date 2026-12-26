@@ -179,6 +179,22 @@ def test_safe_mode_lets_an_administrator_take_access_away_only(restored):
     assert admin.delete(f"{KEYS}/1").status_code == 404
 
 
+# --- pictures a content limit may hide
+
+
+def test_a_cover_is_for_the_browser_only(app, monkeypatch):  # noqa: F811
+    add_reader(sign_in(app, LOGIN))
+    provider = next(iter(app.state.providers.values()))
+
+    async def cover(*_):
+        return b"picture", "image/jpeg"
+
+    monkeypatch.setattr(type(provider), "get_cover", cover)
+    answer = sign_in(app, READER).get(f"/api/covers/{provider.name}/series-1/a.jpg")
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"].startswith("private")
+
+
 # --- reader apps where no login is needed
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -55,6 +56,11 @@ END;
 POLL_SECONDS = 60.0
 #: One long list must not keep the others waiting.
 ENTRIES_PER_RUN = 200
+#: With automatic approval, so many a run; an administrator answers the rest.
+AUTOMATIC_PER_RUN = 20
+#: Linking a list again reads it at once, but not after a run that asked for
+#: something: each run may bring many series.
+MIN_PAUSE_SECONDS = 3600.0
 
 
 class ReadingLists:
@@ -74,6 +80,8 @@ class ReadingLists:
         self.requests = requests
         self.transport = transport
         self.lookup_interval_seconds = lookup_interval_seconds
+        # Also after unlinking. A restart forgets it, which no user can cause.
+        self._asked_at: dict[int, float] = {}
 
     def get(self, user_id: int) -> dict[str, Any] | None:
         with self.database.connect() as connection:
@@ -85,7 +93,7 @@ class ReadingLists:
         return dict(row) if row else None
 
     def link(self, user_id: int, username: str) -> None:
-        """Read this list at the next pass, also when it is linked already. What
+        """Read this list soon, also when it is linked already. What
         was asked for once is not asked for again, whatever the list."""
 
         with self.database.connect() as connection:
@@ -117,6 +125,7 @@ class ReadingLists:
 
     def _due(self) -> list[int]:
         interval = timedelta(hours=self.settings.import_list_interval_hours)
+        pause = time.monotonic() - MIN_PAUSE_SECONDS
         with self.database.connect() as connection:
             return [
                 row["user_id"]
@@ -125,18 +134,21 @@ class ReadingLists:
                     "WHERE last_run_at IS NULL OR last_run_at<=? ORDER BY last_run_at",
                     ((datetime.now(UTC) - interval).isoformat(),),
                 )
+                if self._asked_at.get(row["user_id"], pause) <= pause
             ]
 
     async def sync(self, user_id: int) -> None:
         linked = await asyncio.to_thread(self.get, user_id)
         user = self.users.get(user_id)
-        if linked is None or user is None or user.disabled:
+        if linked is None or user is None or not user.active:
             return
+        asked = 0
 
         async def request(catalogue_id: str, language: str, _mode: str) -> str:
+            nonlocal asked
             # A long run must notice a new limit, a block or a deletion.
             current = self.users.get(user_id)
-            if current is None or current.disabled:
+            if current is None or not current.active:
                 raise ImportListPause
             try:
                 await self.requests.create(
@@ -144,6 +156,7 @@ class ReadingLists:
                     f"mb:{catalogue_id}",
                     Wish(language=language),
                     announce=False,
+                    trusted=asked < AUTOMATIC_PER_RUN,
                 )
             except RequestLimit as exc:
                 raise ImportListPause from exc
@@ -153,6 +166,8 @@ class ReadingLists:
                 if exc.status_code < 500:
                     raise ImportListSkip("Not requested") from exc
                 raise
+            asked += 1
+            self._asked_at[user_id] = time.monotonic()
             return ""
 
         reader = AniListImportList(
@@ -186,7 +201,7 @@ class ReadingLists:
         notices = self.requests.store.notices
         if requested and notices is not None:
             name = user.username or self.settings.auth_username or "Administrator"
-            await asyncio.to_thread(notices.reading_list, name, requested)
+            await asyncio.to_thread(notices.reading_list, user_id, name, requested)
 
     def _finish(
         self,

@@ -70,10 +70,10 @@ class RequestNotices:
         for channel in self.outbox.notifier.wanting(notification.event):
             self.outbox.put(channel.name, notification, delay=0)
 
-    def reading_list(self, name: str, count: int) -> None:
+    def reading_list(self, user_id: int, name: str, count: int) -> None:
         """One message for all the requests a reading list made."""
 
-        if not self.settings.ntfy_on_request_created:
+        if not self.settings.ntfy_on_request_created or self._too_many(user_id):
             return
         notification = Notification(
             "request_created",

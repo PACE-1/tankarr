@@ -46,6 +46,18 @@ it("changes and deletes another user, and offers neither for the first administr
   await waitFor(() => expect(remove).toHaveBeenCalledWith(2));
 });
 
+it("warns about automatic approval without a request limit", async () => {
+  vi.spyOn(api, "users").mockResolvedValue(list);
+  vi.mocked(api.requestRules).mockResolvedValue({ rules: { 2: { quota: null, quota_unit: "titles", quota_days: 30, auto_approve: false } } });
+  renderPage();
+  const trusted = await screen.findByLabelText("Approve requests automatically");
+  expect(screen.queryByText(/Without a request limit/)).toBeNull();
+  fireEvent.click(trusted);
+  expect(screen.getByText(/Without a request limit/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Request limit (empty: none)"), { target: { value: "5" } });
+  expect(screen.queryByText(/Without a request limit/)).toBeNull();
+});
+
 it("adds a requester by default and keeps the form when the server refuses", async () => {
   vi.spyOn(api, "users").mockResolvedValue({ ...list, users: [list.users[0]], login_skipped: true });
   const create = vi.spyOn(api, "createUser").mockRejectedValue(new Error("Another user has this name"));

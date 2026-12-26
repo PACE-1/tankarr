@@ -1265,6 +1265,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     translations.acquisition = TranslationAcquisition(translations, torrents)
     torrents.translations = translations.acquisition
     users = UserStore(database)
+    if users.name_taken(settings.auth_username):
+        logger.warning(
+            "The first administrator has the same user name as an added user. Both "
+            "can sign in, but if their passwords are the same too, it is always as "
+            "the added user. Change the name under Settings > Security, or "
+            "TANKARR_AUTH_USERNAME"
+        )
     authentication = AuthenticationManager(settings, users)
     api_keys = ApiKeyStore(database, users, authentication)
     authentication.limited_credentials.append(api_keys.principal)
@@ -3322,7 +3329,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(
             content=content,
             media_type=media_type,
-            headers={"Cache-Control": "public, max-age=86400, immutable"},
+            # Not public: a content limit may hide it from the next user.
+            headers={"Cache-Control": "private, max-age=86400, immutable"},
         )
 
     @app.get(
@@ -5769,6 +5777,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 403, "Only the first administrator can change how people sign in"
             )
+        username = changes.get("auth_username")
+        if (
+            username is not None
+            and username != settings.auth_username
+            and users.name_taken(str(username))
+        ):
+            raise HTTPException(409, "Another user has this name")
         metadata_was_enabled = settings.metadata_enabled
         monitor_was_enabled = settings.monitor_enabled
         try:

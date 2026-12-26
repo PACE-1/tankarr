@@ -19,6 +19,7 @@ import logging
 import secrets
 import sqlite3
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,6 +78,31 @@ def confirmed_since() -> str:
     """The oldest last sign-in that still counts, as it is stored."""
 
     return (datetime.now(UTC) - timedelta(days=CONFIRMED_DAYS)).isoformat()
+
+
+def clean_text(value: str, limit: int) -> str:
+    """Text from a user without control or direction characters."""
+
+    kept = "".join(
+        " " if character in "\r\n\t" else character
+        for character in value
+        if character in "\r\n\t" or unicodedata.category(character)[0] != "C"
+    )
+    return " ".join(kept.split())[:limit]
+
+
+def same_name(one: str | None, other: str | None) -> bool:
+    """Whether two user names would be taken for the same.
+
+    Wider than the sign-in, which only ignores case: spaces and the Unicode
+    forms of a letter cannot be seen either.
+    """
+
+    first, second = (
+        " ".join(unicodedata.normalize("NFKC", name or "").casefold().split())
+        for name in (one, other)
+    )
+    return bool(first) and first == second
 
 
 class UserError(ValueError):
@@ -206,6 +232,33 @@ class UserStore:
         text = f"{wanted}\0{password}".encode("utf-8", "replace")
         return user, stored, hmac.new(self._checked_key, text, hashlib.sha256).digest()
 
+    def name_taken(self, username: str | None) -> bool:
+        """Whether an account that signs in with a password has this name.
+
+        The names from an identity provider are only shown, and may repeat.
+        """
+
+        return any(
+            user.kind == "local" and same_name(user.username, username)
+            for user in list(self._users.values())
+        )
+
+    def shares_login(self, username: str, password: str) -> bool:
+        """Whether this is also the login of an added account, blocked or not.
+
+        Slow only when an account has this name.
+        """
+
+        user, stored, key = self._login(username, password)
+        if user is None:
+            return False
+        known = self._checked.get(key)
+        if known is not None and known[0] == stored:
+            return known[1]
+        self.check_password(username, password)
+        known = self._checked.get(key)
+        return known[1] if known is not None else password_matches(password, stored)
+
     def known_password(self, username: str, password: str) -> tuple[bool, User | None]:
         """Whether the answer needs no computing, and the answer itself."""
 
@@ -249,6 +302,8 @@ class UserStore:
             raise UserError("Enter a user name")
         if ":" in username:
             raise UserError("Enter a user name without a colon")
+        if self.name_taken(username):
+            raise UserError("Another user has this name")
         return self._write(
             "INSERT INTO user_account (kind, username, role, content_limit, "
             "password_hash, session_stamp, created_at) "
@@ -267,6 +322,7 @@ class UserStore:
         the administrator.
         """
 
+        username = clean_text(username, 200) or "OpenID Connect"
         with self.database.connect() as connection:
             row = connection.execute(
                 "SELECT id FROM user_account WHERE identity=?", (identity,)

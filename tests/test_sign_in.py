@@ -13,6 +13,7 @@ from test_security_hardening import FakeClock
 from test_users import LOGIN, READER, add_reader, app, sign_in  # noqa: F401
 
 from tankarr import users as users_module
+from tankarr.app import create_app
 from tankarr.auth import LoginThrottle
 
 DEPUTY = {"username": "deputy", "password": "deputy-password"}
@@ -240,6 +241,65 @@ def test_the_throttle_remembers_a_bounded_number_of_things():
     assert "client" not in throttle._clients
     clock.now += LoginThrottle.FORGET_AFTER_SECONDS + 1
     assert throttle.retry_after("203.0.113.9") == 0.0
+
+
+# --- one name, one person
+
+
+@pytest.mark.parametrize("name", ["READER", " reader", "\uff52eader", "re\u0301ader"])
+def test_two_people_cannot_have_the_same_name(app, name):  # noqa: F811
+    admin = sign_in(app, LOGIN)
+    taken = "r\u00e9ader" if "\u0301" in name else "reader"
+    login = {"username": taken, "password": "reader-password"}
+    assert admin.post("/api/users", json=login).status_code == 201
+    assert admin.post("/api/users", json={**login, "username": name}).status_code == 409
+    answer = admin.put("/api/settings", json={"auth_username": name})
+    assert answer.status_code == 409
+    assert app.state.settings.auth_username == "owner"
+    # Nor can a new user take the first administrator's.
+    app.state.settings.auth_username = "somebody"
+    other = {**login, "username": "Some\uff42ody "}
+    assert app.state.users.name_taken("somebody") is False
+    assert (
+        sign_in(app, {**LOGIN, "username": "somebody"})
+        .post("/api/users", json=other)
+        .status_code
+        == 409
+    )
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_name_from_the_environment_that_a_user_has_opens_the_lesser_account(
+    app,  # noqa: F811
+    caplog,
+    disabled,
+):
+    add_reader(sign_in(app, LOGIN))
+    app.state.users.update(2, disabled=disabled)
+    settings = app.state.settings.model_copy(update={"auth_username": "reader"})
+    server = create_app(settings)
+    assert "same user name as an added user" in caplog.text
+    # Different passwords: everybody is themselves.
+    owner = {"username": "reader", "password": LOGIN["password"]}
+    assert sign_in(server, owner).get("/api/users").status_code == 200
+    assert (
+        TestClient(server, headers=basic(*owner.values())).get("/api/users").status_code
+        == 200
+    )
+    # The same password.
+    settings.auth_password = READER["password"]
+    client = TestClient(server)
+    answer = client.post(SIGN_IN, json=READER)
+    header = TestClient(server, headers=basic(*READER.values())).get("/api/users")
+    if disabled:
+        assert (answer.status_code, header.status_code) == (401, 401)
+    else:
+        assert answer.json()["role"] == "requester"
+        assert header.status_code == 403
+    # Another way in stays: the API key.
+    key = server.state.authentication.api_key()
+    script = TestClient(server, headers={"X-Api-Key": key})
+    assert script.get("/api/users").status_code == 200
 
 
 # --- what belongs to the first administrator

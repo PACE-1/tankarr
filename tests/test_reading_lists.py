@@ -6,11 +6,11 @@ import asyncio
 import json
 
 import httpx
-from test_request_rules import allow, reader_id
+from test_request_rules import allow, reader_id, waiting
 from test_requests import Site
 from test_requests import site as site
 
-from tankarr import reading_lists
+from tankarr import reading_lists, request_notices
 from tankarr.discovery import _card, mark_title_state
 
 
@@ -175,6 +175,12 @@ def run(site: Site) -> None:
     asyncio.run(once())
 
 
+def an_hour_later(site: Site) -> None:
+    asked_at = site.app.state.reading_lists._asked_at
+    for user_id in asked_at:
+        asked_at[user_id] -= reading_lists.MIN_PAUSE_SECONDS
+
+
 def status(client) -> dict | None:
     return client.get("/api/reading-list").json()["list"]
 
@@ -202,7 +208,11 @@ def test_planned_titles_become_requests_within_the_limit(site):
     assert len(anilist.asked) == 1
     allow(site, quota=5)
     anilist.lookups.clear()
+    # Linked again soon after a run that asked for something: not yet either.
     link(site, site.reader, anilist)
+    run(site)
+    assert anilist.lookups == []
+    an_hour_later(site)
     run(site)
     assert anilist.lookups == [103]
     assert (status(site.reader)["requested"], status(site.reader)["waiting"]) == (3, 0)
@@ -231,6 +241,39 @@ def test_a_trusted_user_and_a_list_that_cannot_be_read(site):
     link(site, site.second, anilist)
     run(site)
     assert site.states(site.second) == []
+
+
+def test_a_long_list_is_approved_automatically_in_small_parts(site, monkeypatch):
+    monkeypatch.setattr(reading_lists, "ENTRIES_PER_RUN", 4)
+    monkeypatch.setattr(reading_lists, "AUTOMATIC_PER_RUN", 2)
+    allow(site, auto_approve=True)
+    anilist = AniList(*range(1, 10))
+    for _ in range(3):
+        # Taking the list away and back starts no new run.
+        site.reader.delete("/api/reading-list")
+        link(site, site.reader, anilist)
+        run(site)
+    assert len(site.series()) == 2
+    # An administrator answers the others.
+    assert [group["external_id"] for group in site.queue()] == ["3", "4"]
+    an_hour_later(site)
+    run(site)
+    assert len(site.series()) == 4
+
+
+def test_messages_about_lists_have_the_limit_of_all_messages(site, monkeypatch):
+    monkeypatch.setattr(request_notices, "NOTICES_PER_HOUR", 2)
+    monkeypatch.setattr(reading_lists, "ENTRIES_PER_RUN", 1)
+    settings = site.app.state.settings
+    settings.ntfy_url = "https://ntfy.example"
+    settings.ntfy_on_request_created = True
+    anilist = AniList(1, 2, 3, 4)
+    for _ in range(4):
+        link(site, site.reader, anilist)
+        run(site)
+        an_hour_later(site)
+    assert len(site.queue()) == 4
+    assert len(waiting(site)) == 2
 
 
 def test_a_full_limit_stops_the_lookups(site, monkeypatch):

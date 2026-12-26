@@ -2535,5 +2535,6 @@
   "AniList client ID": "ID client AniList",
   "AniList client secret": "Segreto client AniList",
   "Leave empty to turn this off for everybody.": "Lascia vuoto per disattivarlo per tutti.",
-  "Only the first administrator can change how people sign in, see the API key and download backups, because those give access to the first administrator's account.": "Solo il primo amministratore può cambiare il modo di accedere, vedere la chiave API e scaricare i backup, perché danno accesso all'account del primo amministratore."
+  "Only the first administrator can change how people sign in, see the API key and download backups, because those give access to the first administrator's account.": "Solo il primo amministratore può cambiare il modo di accedere, vedere la chiave API e scaricare i backup, perché danno accesso all'account del primo amministratore.",
+  "Without a request limit, everything this user asks for is added at once, also from an AniList list.": "Senza un limite di richieste, tutto ciò che questo utente chiede viene aggiunto subito, anche da una lista AniList."
 }

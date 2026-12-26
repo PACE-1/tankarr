@@ -474,13 +474,24 @@ page:
 | Settings, backups, logs, users | yes | no |
 | API key, the settings for the login, downloading a backup | only the first administrator | no |
 
+- Two people who sign in with a password cannot have the same user name, also
+  not with other capitals, spaces or forms of a letter. If
+  `TANKARR_AUTH_USERNAME` gives the first administrator the name of a user,
+  Tankarr starts and says so in the log. Both can still sign in with their own
+  password; if the passwords are the same too, that login opens only the user's
+  account.
 - Everybody has their own bookmarks, reading view per series and dismissed
   alerts.
 - A new password, another role or a blocked sign-in ends that user's sessions
   at once.
 - A **content limit** hides series above a content rating from a requester, and
   series that no catalogue has rated. The ratings come from the catalogues and
-  can be wrong: check before you hand an account to a child.
+  can be wrong: check before you hand an account to a child. For a title that is
+  not in the library yet only MangaBaka's rating is known; another catalogue's
+  stricter one hides the series once it is there.
+- Where a user may approve requests automatically, set a request limit as well.
+  Of an AniList list at most 20 titles at a time are approved automatically; an
+  administrator answers the others.
 - Requests let in without a login are the first administrator: an address let
   in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
   method lets in, and an installation without a login. Only the
@@ -686,7 +697,7 @@ the reason, and passes through that service.
 | `TANKARR_TELEGRAM_SKIP_EVENTS` | *empty* | The same for Telegram. |
 | `TANKARR_APPRISE_SKIP_EVENTS` | *empty* | The same for Apprise. |
 | `TANKARR_PERSONAL_NOTIFICATIONS` | `false` | Let every user set an ntfy topic or a Discord webhook of their own for news about their requests. While it is off nothing is sent and stored addresses are not used. Settings → Notifications, once there is a requester. |
-| `TANKARR_PERSONAL_NTFY_URL` | `https://ntfy.sh` | The ntfy server for the topics of users. Users are shown this address and cannot choose another. Settings → Notifications. |
+| `TANKARR_PERSONAL_NTFY_URL` | `https://ntfy.sh` | The ntfy server for the topics of users. Users are shown this address and cannot choose another, but they choose the topic: on your own server set access rules, or they can write to topics of others. Settings → Notifications. |
 | `TANKARR_NTFY_URL` | *unset* | Root address of the ntfy server, for example `https://ntfy.sh` or `http://nas.local:8081`. On iOS it must match the default server of the ntfy app exactly. Settings → Notifications. |
 | `TANKARR_NTFY_TOPIC` | `tankarr` | Topic to publish to; subscribe to the same topic in the ntfy app. Settings → Notifications. |
 | `TANKARR_WEBHOOK_URL` | *unset* | Address that receives one JSON document per event (`event`, `title`, `message`, `priority`, `tags`, `at`, `data`, `application`, `version`) by POST, for Home Assistant, n8n or a script of your own. Settings → Notifications. |

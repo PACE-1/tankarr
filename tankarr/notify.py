@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -51,13 +52,21 @@ def describe_failure(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+def _discord_text(text: str, limit: int) -> str:
+    """Text as it is: Discord would make links and headings of names in it."""
+
+    escaped = re.sub(r"([\\*_~`|<>#]|(?<=\])\(|:(?=//))", r"\\\1", text)[:limit]
+    # Not half of a pair at the end.
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\$", r"\1", escaped)
+
+
 def discord_message(notification: Notification) -> dict[str, Any]:
     return {
         "username": "Tankarr",
         "embeds": [
             {
-                "title": notification.title[:256],
-                "description": notification.message[:4096],
+                "title": _discord_text(notification.title, 256),
+                "description": _discord_text(notification.message, 4096),
                 "color": 0xE74C3C if notification.urgent else 0x3498DB,
                 "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
                 "footer": {"text": f"Tankarr {__version__}"},
