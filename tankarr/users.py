@@ -227,7 +227,9 @@ class UserStore:
         content_limit: str | None = None,
     ) -> User:
         username = username.strip()
-        if not username or ":" in username:
+        if not username:
+            raise UserError("Enter a user name")
+        if ":" in username:
             raise UserError("Enter a user name without a colon")
         return self._write(
             "INSERT INTO user_account (kind, username, role, content_limit, "

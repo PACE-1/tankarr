@@ -50,7 +50,6 @@ export default function AppKeys() {
 
   return (
     <div className="app-keys">
-      <strong>{t("App keys")}</strong>
       <p className="muted small">
         {t("A key lets one application do one part of what you can do. Give each application its own, and delete the key when you stop using the application.")}
       </p>

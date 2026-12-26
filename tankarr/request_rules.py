@@ -133,9 +133,11 @@ class RequestRules:
             return
         needed = size if quota["unit"] == "volumes" else 1
         if needed > quota["left"]:
+            unit = quota["unit"] if needed != 1 else quota["unit"].removesuffix("s")
+            period = "1 day" if quota["days"] == 1 else f"{quota['days']} days"
             raise QuotaReached(
-                f"This asks for {needed} {quota['unit']}. You have {quota['left']} of "
-                f"{quota['limit']} left for {quota['days']} days"
+                f"This asks for {needed} {unit}. You have {quota['left']} of "
+                f"{quota['limit']} left for {period}"
             )
 
 

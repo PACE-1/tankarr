@@ -11,11 +11,13 @@ from test_end_to_end_chain import TITLE, Chain, catalogue_work
 from test_native_reader import seed_reader
 from test_users import LOGIN, READER, SCHEMA_16, add_reader, sign_in
 
-from tankarr import pending_releases
+from tankarr import catalogue_add, pending_releases
 from tankarr.catalogue_add import CatalogueAdds
 from tankarr.database import SCHEMA_VERSION, Database
+from tankarr.failures import SourceUnreachable
+from tankarr.providers.base import ProviderHTTP
 from tankarr.quality_profile import QualityProfile
-from tankarr.requests import MAX_OPEN, clean_text
+from tankarr.requests import MAX_COVERED, MAX_OPEN, clean_text
 from tankarr.service import TankarrService
 
 SECOND = {"username": "second", "password": "reader-password"}
@@ -35,6 +37,9 @@ class Catalogue:
     async def get_series(self, external_id: str) -> dict:
         if self.down:
             raise RuntimeError("http://catalogue.internal/v1 is down")
+        if external_id == "404":
+            request = httpx.Request("GET", "http://catalogue.internal/v1/404")
+            httpx.Response(404, request=request).raise_for_status()
         external_id = self.merged.get(external_id, external_id)
         return {
             "external_id": external_id,
@@ -267,6 +272,74 @@ def test_a_crash_leaves_all_of_an_approval_or_nothing(site, monkeypatch):
     assert len(site.series()) == 1
 
 
+def test_the_first_search_waits_for_the_catalogue(site, monkeypatch):
+    """Also after a restart, and it runs once."""
+
+    monkeypatch.setattr(catalogue_add, "RETRY_SECONDS", (0.0,))
+    adds = site.requests.adds
+    finish, tries = adds.set_up, []
+
+    async def set_up(row: dict) -> None:
+        tries.append(row["manga_id"])
+        if len(tries) == 1:
+            raise asyncio.CancelledError  # Tankarr stops
+        if len(tries) < 5:
+            raise SourceUnreachable("down")
+        await finish(row)
+
+    adds.set_up = set_up
+    request = site.ask(site.reader)
+    site.answer("approve", 1, request["id"])
+
+    async def restart() -> None:
+        adds.start()
+        adds.start()  # and somebody approves more of it meanwhile
+        await asyncio.gather(*adds.tasks)
+
+    asyncio.run(restart())
+    assert (len(tries), len(site.set_up)) == (5, 1)
+
+
+def test_the_library_covers_a_title_once_for_each_wish(site):
+    first = site.ask(site.reader, scope="volumes", volumes=[1, 2])
+    manga_id = site.answer("approve", 1, first["id"])["library_manga_id"]
+    again = {"detail": "You already requested this title"}
+    assert site.ask(site.reader, scope="volumes", volumes=[2], status=409) == again
+    site.answer("approve", 1, site.ask(site.reader)["id"])
+    assert site.ask(site.reader, status=409) == again
+    assert site.ask(site.reader, scope="volumes", volumes=[3], status=409) == again
+
+    site.own(manga_id, "1")
+    # Somebody else's request is their first, and shows at once what is there.
+    second = site.ask(site.second, scope="volumes", volumes=[1, 2])
+    assert second["state"] == "partly_available"
+    assert site.ask(site.second, scope="volumes", volumes=[1, 2], status=409) == again
+    assert site.ask(site.second, scope="volumes", volumes=[3])["state"] == "approved"
+    assert len(site.states(site.reader)) == len(site.states(site.second)) == 2
+
+
+def test_requests_that_the_library_covers_have_an_end(site):
+    site.answer("approve", 1, site.ask(site.reader)["id"])
+    for volume in range(1, MAX_COVERED + 1):
+        site.ask(site.second, scope="volumes", volumes=[volume])
+    site.ask(site.second, scope="volumes", volumes=[MAX_COVERED + 1], status=409)
+
+
+def test_an_unknown_title_is_not_an_outage(site):
+    unknown = site.ask(site.reader, 404, status=404)
+    # Nothing tells it apart from a title that is hidden from this user.
+    assert unknown == site.ask(site.reader, "x", status=404)
+    assert unknown == {"detail": "Title not found"}
+    site.catalogue.down = True
+    site.ask(site.reader, 404, status=502)
+
+
+def test_a_language_that_is_off(site):
+    detail = site.ask(site.reader, language="fr", status=400)["detail"]
+    assert detail == "Requests in this language are not possible"
+    assert "Settings" in site.ask(site.admin, language="fr", status=400)["detail"]
+
+
 def test_a_request_for_a_series_in_the_library_extends_it(site):
     first = site.ask(site.reader, scope="volumes", volumes=[1])
     manga_id = site.answer("approve", 1, first["id"])["library_manga_id"]
@@ -464,6 +537,65 @@ def test_an_approved_volume_is_searched_downloaded_and_shown(tmp_path: Path):
 
         chain.wait("the end of the set-up", set_up)
         assert chain.network.grabs == [release]
+
+
+def test_an_outage_after_the_approval_only_delays_the_search(
+    tmp_path: Path, monkeypatch
+):
+    """The catalogue goes down before the identity is pinned, and Tankarr
+    restarts during the outage."""
+
+    monkeypatch.setattr(catalogue_add, "RETRY_SECONDS", (0.1,))
+    monkeypatch.setattr(ProviderHTTP, "_retry_delay", lambda *_: 0.0)
+    release = f"{TITLE} v02 (2021) (Digital)"
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    chain.settings = {"wanted_search_enabled": False}
+    chain.network.release(release, seeders=5)
+    catalogue, refused, searches = chain.network.catalogue, [], []
+
+    def down(request: httpx.Request) -> httpx.Response:
+        refused.append(request)
+        return httpx.Response(503)
+
+    def waits() -> bool:
+        with chain.database.connect() as connection:
+            [left] = connection.execute("SELECT COUNT(*) FROM series_setup").fetchone()
+        return bool(left)
+
+    with chain.running():
+        adds = chain.client.app.state.requests.adds
+        start, adds.start = adds.start, lambda _ids: None
+        chain.manga_id = chain.client.post(
+            "/api/manga",
+            json={
+                "manga_id": "mb:377",
+                "provider": "catalogue",
+                "language": "en",
+                "monitor_mode": "all",
+                "series_unit": "volumes",
+                "search_now": True,
+            },
+        ).json()["id"]
+        chain.network.catalogue = down
+        chain.client.portal.call(start, [chain.manga_id])
+        chain.wait("a refused look-up", lambda: len(refused) > 8)
+        assert waits()
+    with chain.running():
+        monitor = chain.client.app.state.monitor
+        search = monitor.search_wanted_series
+
+        async def counted(*arguments, **values):
+            searches.append(arguments)
+            return await search(*arguments, **values)
+
+        monitor.search_wanted_series = counted
+        before = len(refused)
+        chain.wait("another look-up", lambda: len(refused) > before + 8)
+        assert waits() and not searches
+        chain.network.catalogue = catalogue
+        chain.wait("the end of the set-up", lambda: not waits())
+        chain.wait_for_status(release, "imported")
+    assert (len(searches), chain.network.grabs) == (1, [release])
 
 
 def test_an_automatic_approval_does_not_wait_for_a_grab(tmp_path: Path, monkeypatch):

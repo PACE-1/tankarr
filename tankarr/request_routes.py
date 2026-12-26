@@ -140,6 +140,10 @@ def register_request_routes(
 
     def refused(exc: Exception, user: Principal) -> HTTPException:
         if isinstance(exc, HTTPException):
+            if exc.status_code == 404:
+                # The catalogue has no such title: the same answer as for a
+                # hidden one.
+                return HTTPException(404, "Title not found")
             # The catalogue did not answer; its error text is for administrators.
             if user.is_admin or exc.status_code < 500:
                 return exc
@@ -150,6 +154,17 @@ def register_request_routes(
             detail = str(exc) if user.is_admin else "Try again in a moment"
             return HTTPException(503, detail)
         return HTTPException(409, str(exc))
+
+    def wished_language(raw: str | None, user: Principal) -> str:
+        try:
+            return enabled_language(raw)
+        except HTTPException as exc:
+            if user.is_admin:
+                raise
+            # The full text points to settings that only administrators have.
+            raise HTTPException(
+                exc.status_code, "Requests in this language are not possible"
+            ) from exc
 
     def own(user: Principal) -> list[dict[str, Any]]:
         rows = store.rows(
@@ -189,7 +204,7 @@ def register_request_routes(
         wish = Wish(
             scope=body.scope,
             volumes=tuple(sorted(set(body.volumes))),
-            language=enabled_language(body.language),
+            language=wished_language(body.language, user),
             note=clean_text(body.note, NOTE_LENGTH),
         )
         try:

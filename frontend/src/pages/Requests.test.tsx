@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api";
-import { AppActionsContext, AppContext } from "../components";
+import { AppActionsContext, AppContext, parseRoute } from "../components";
 import { RequestOptionsContext } from "../components/RequestDialog";
 import { formatVolumes, parseVolumes } from "../requestText";
 import RequesterApp from "../RequesterApp";
@@ -85,6 +85,24 @@ it("gives each search result one state, and sends a request for volumes", async 
   expect(create).toHaveBeenCalledWith({ title_id: "mb:1", scope: "volumes", volumes: [2, 3], language: "it", note: "please" });
 });
 
+it("offers to repeat a search that failed, and keeps the search in the address", async () => {
+  const search = vi.spyOn(api, "search").mockRejectedValueOnce(new Error("The catalogue search failed"));
+  search.mockResolvedValue({ results: [work(1, { status: "ended", genres: ["Slice of Life"] })], errors: [], releases: [], release_matches: {} } as never);
+  mount(<AddPage initialQuery="work" />);
+  const failure = within(await screen.findByRole("alert"));
+  expect(failure.getByText("The catalogue search failed")).toBeTruthy();
+  expect(screen.queryByText("Type a title in any language.")).toBeNull();
+  fireEvent.click(failure.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Ended")).toBeTruthy();
+  expect(screen.getByText(/Slice of Life/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(search.mock.calls.map(([term]) => term)).toEqual(["work", "work"]);
+
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: " other & more " } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(parseRoute(window.location.hash)).toEqual({ page: "add", query: "other & more" });
+});
+
 it("shows my requests with their answers, and withdraws an open one", async () => {
   const list = vi.spyOn(api, "myRequests").mockResolvedValue({
     requests: [
@@ -134,6 +152,26 @@ it("approves with changed monitoring and quality through the Add dialog", async 
     request_ids: [5, 6], language: "en", monitor_mode: "future", volumes: [1, 2],
     series_unit: "volumes", quality_profile_id: 3, library_root: null,
   });
+});
+
+it("leaves an approval that somebody else made needless", async () => {
+  const queue = vi.spyOn(api, "requestQueue").mockResolvedValue({ open: [group()], answered: [] });
+  vi.spyOn(api, "previewManga").mockResolvedValue({} as never);
+  vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [] } as never);
+  vi.spyOn(api, "qualityProfiles").mockResolvedValue([]);
+  vi.spyOn(api, "approveRequests").mockRejectedValue(new Error("These requests were already answered"));
+  mount(<RequestsPage />, null);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve Work 1" }));
+  const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  // While a request is open, another choice in the dialog can still work.
+  fireEvent.click(confirm);
+  await waitFor(() => expect(queue).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  queue.mockResolvedValue({ open: [], answered: [] });
+  fireEvent.click(confirm);
+  expect(await screen.findByText("No open requests")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 it("extends a series in the library, and declines with a reason", async () => {

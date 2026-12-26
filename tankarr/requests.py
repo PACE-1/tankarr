@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 Scope = Literal["all", "volumes", "future"]
 #: How many titles one user can have waiting; more is no use to anybody.
 MAX_OPEN = 100
+#: How many requests for one title a user can have that the library covers.
+MAX_COVERED = 10
 #: How soon a request shows that its files arrived.
 SYNC_SECONDS = 30.0
 
@@ -177,6 +179,18 @@ def asked_for(requests: Iterable[Mapping[str, Any]]) -> tuple[str, tuple[int, ..
     return "future" if "future" in scopes else "none", tuple(sorted(volumes))
 
 
+def _repeats(wish: Wish, earlier: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether approved requests for the title already ask for all of this."""
+
+    earlier = [row for row in earlier if row["language"] == wish.language]
+    scopes = {row["scope"] for row in earlier}
+    if "all" in scopes:
+        return True
+    if wish.scope != "volumes":
+        return wish.scope in scopes
+    return set(wish.volumes) <= {volume for row in earlier for volume in row["volumes"]}
+
+
 def _joined_mode(current: str, wanted: str) -> str:
     """The mode of a series that has to serve one more wish."""
 
@@ -253,6 +267,16 @@ class RequestStore:
                 raise RequestError("You already requested this title")
             if waiting >= MAX_OPEN:
                 raise RequestLimit("Too many of your requests are still waiting")
+            if covered:
+                # It needs no approval and counts for no limit, so nothing else
+                # stops somebody from asking for it again and again.
+                earlier = self.rows(
+                    "request.user_id=? AND request.external_id=? "
+                    "AND request.manga_id=? AND request.state='approved'",
+                    (user_id, external_id, manga_id),
+                )
+                if len(earlier) >= MAX_COVERED or _repeats(wish, earlier):
+                    raise RequestError("You already requested this title")
             automatic = False
             if not covered and not user.is_admin:
                 try:
@@ -263,9 +287,9 @@ class RequestStore:
             try:
                 cursor = connection.execute(
                     "INSERT INTO title_request (user_id, external_id, state, scope, "
-                    "volumes, language, note, work, manga_id, size, automatic, told, "
-                    "created_at, decided_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "volumes, language, note, work, manga_id, progress, size, "
+                    "automatic, told, created_at, decided_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         user_id,
                         external_id,
@@ -276,6 +300,7 @@ class RequestStore:
                         wish.note,
                         json.dumps(dict(work), ensure_ascii=False),
                         manga_id,
+                        progress,
                         size,
                         automatic,
                         _PROGRESS.index(progress),

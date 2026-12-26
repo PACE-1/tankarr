@@ -17,12 +17,14 @@ A user asks for a title; an administrator approves or declines it; the state the
 
 Add New, an approval, an import list and the adoption of files all call `CatalogueAdds.add`. `TankarrService.add_catalogue_series` writes the series and calls `together` in the same transaction: quality profile, single volumes, the `series_setup` row and the answered requests. Afterwards the set-up runs in the background (identity, sources, first search) and deletes its row. Start-up runs every row that is left.
 
+While the catalogue is down, `set_up` raises `SourceUnreachable` before the search, because nothing is known to be missing yet. The row stays, and `CatalogueAdds` tries again after `RETRY_SECONDS`.
+
 ## One request
 
 - A row belongs to one user and one MangaBaka id. The queue groups rows by title.
 - `create` reads the catalogue's own record. It checks the content limit against that record and against a series that is already in the library.
 - `approve` answers the ids the administrator saw, inside the transaction that adds or changes the series. The second of two approvals finds nothing open: 409, and its transaction is undone.
-- A title in the library is extended instead of added: monitor mode, single volumes, search. If the series already follows everything that was asked, the request is approved without a decision.
+- A title in the library is extended instead of added: monitor mode, single volumes, search. If the series already follows everything that was asked, the request is approved without a decision. The same user cannot ask for that again, and has at most `MAX_COVERED` such requests for one title.
 - Any other add of the title settles its open requests. `sync` does so for a series that got its catalogue identity later.
 - `sync` runs every 30 seconds and writes `progress` from the counts of the library page, or per volume from `load_series_units`.
 
@@ -63,6 +65,8 @@ Add New, an approval, an import list and the adoption of files all call `Catalog
 |---|---|
 | Two approvals at the same moment add one series. | `test_two_administrators_approve_at_the_same_moment` |
 | A crash leaves all of an approval or nothing, and the first search is not lost. | `test_a_crash_leaves_all_of_an_approval_or_nothing` |
+| A catalogue that is down delays the first search; it runs once. | `test_the_first_search_waits_for_the_catalogue`, `test_an_outage_after_the_approval_only_delays_the_search` |
+| What the library covers cannot be requested without end. | `test_the_library_covers_a_title_once_for_each_wish` |
 | A user sees and withdraws only their own requests. | `test_a_requester_sees_and_changes_only_their_own` |
 | The content limit holds for a direct call. | `test_a_content_limit_also_holds_for_a_direct_request` |
 | A limit holds for requests at the same moment. | `test_a_limit_holds_for_requests_at_the_same_moment` (`test_request_rules.py`) |

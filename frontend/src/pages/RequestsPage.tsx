@@ -55,10 +55,13 @@ export default function RequestsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setQueue(await api.requestQueue());
+      const current = await api.requestQueue();
+      setQueue(current);
       setError(null);
+      return current;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+      return null;
     } finally {
       setLoading(false);
     }
@@ -69,6 +72,12 @@ export default function RequestsPage() {
     setApproving(null);
     setDeclining(null);
     await Promise.all([load(), refreshHealth()]);
+  };
+  // Withdrawn or answered by somebody else, there is nothing left to approve.
+  const approvalFailed = async () => {
+    const [current] = await Promise.all([load(), refreshHealth()]);
+    const open = new Set(current?.open.flatMap((group) => group.requests.map((request) => request.id)));
+    if (current && !approving?.requests.some((request) => open.has(request.id))) setApproving(null);
   };
   const enabled = health?.search_languages?.length ? health.search_languages : ["en"];
 
@@ -142,6 +151,7 @@ export default function RequestsPage() {
           languageOptions={LANGUAGES.filter(([code]) => enabled.includes(code))}
           onClose={() => setApproving(null)}
           onAdded={answered}
+          onFailed={approvalFailed}
         />
       ) : null}
       {declining ? <DeclineDialog group={declining} onClose={() => setDeclining(null)} onDone={() => void answered()} /> : null}

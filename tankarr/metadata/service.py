@@ -38,7 +38,7 @@ from tankarr.chapter_map import (
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
-from tankarr.failures import LibraryUnavailable
+from tankarr.failures import LibraryUnavailable, SourceUnreachable
 from tankarr.komga import KomgaClient
 from tankarr.library_roots import LibraryRoots, reader_key
 from tankarr.metadata import MetadataSource
@@ -1719,7 +1719,13 @@ class MetadataService:
                 if source.allows_link_only_correlation:
                     normalized[source_name] = correlation
                     continue
-                raise ValueError(
+                state = _source_failure_status(exc, cached=False)["state"]
+                failure = (
+                    SourceUnreachable
+                    if state in {"unavailable", "rate_limited"}
+                    else ValueError
+                )
+                raise failure(
                     f"{correlation['label']} could not load that exact ID "
                     f"({type(exc).__name__})"
                 ) from exc

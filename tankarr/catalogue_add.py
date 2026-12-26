@@ -4,7 +4,8 @@ Add New, an approved request, an import list and the adoption of existing files
 all add a work here. The series, what was chosen for it, the requests it
 answers and the note that its first search is still due (``series_setup``) are
 written in one transaction. Whatever interrupts Tankarr afterwards, the work is
-there once, and the start-up picks up the searches that did not finish.
+there once, and the start-up picks up the searches that did not finish. While
+the catalogue is down, the search waits for it.
 """
 
 from __future__ import annotations
@@ -12,8 +13,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from tankarr.failures import SourceUnreachable
 from tankarr.monitoring import BACKLOG_MONITOR_MODES
 
 if TYPE_CHECKING:
@@ -36,7 +39,11 @@ CREATE TABLE IF NOT EXISTS series_setup (
 );
 """
 
-#: Runs the discovery and the first search of one ``series_setup`` row.
+#: How long a series waits for a catalogue that is down; the last one repeats.
+RETRY_SECONDS = (30.0, 60.0, 300.0, 1800.0)
+
+#: Runs the discovery and the first search of one ``series_setup`` row, or
+#: raises ``SourceUnreachable`` before it does any of it.
 Setup = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -59,6 +66,8 @@ class CatalogueAdds:
         self.set_up = set_up
         #: Cancelled at shutdown, which leaves their rows for the next start.
         self.tasks = tasks
+        #: One set-up of a series at a time.
+        self._locks: dict[str, asyncio.Lock] = {}
 
     async def add(
         self,
@@ -160,15 +169,29 @@ class CatalogueAdds:
                     "SELECT manga_id FROM series_setup ORDER BY created_at"
                 ).fetchall()
             manga_ids = [str(row["manga_id"]) for row in rows]
-        for manga_id in manga_ids:
+        for attempt in count():
+            manga_ids = [
+                manga_id for manga_id in manga_ids if not await self._finish(manga_id)
+            ]
+            if not manga_ids:
+                return
+            await asyncio.sleep(RETRY_SECONDS[min(attempt, len(RETRY_SECONDS) - 1)])
+
+    async def _finish(self, manga_id: str) -> bool:
+        """Carry out the row of a series, if it has one. False: try it later."""
+
+        async with self._locks.setdefault(manga_id, asyncio.Lock()):
             with self.database.connect() as connection:
                 row = connection.execute(
                     "SELECT * FROM series_setup WHERE manga_id=?", (manga_id,)
                 ).fetchone()
             if row is None:
-                continue
+                return True
             try:
                 await self.set_up(dict(row))
+            except SourceUnreachable as exc:
+                logger.info("The first search of %s waits: %s", manga_id, exc)
+                return False
             except Exception:  # noqa: BLE001 - the periodic passes repeat it
                 logger.warning("Setting up series %s failed", manga_id, exc_info=True)
             with self.database.connect() as connection:
@@ -177,3 +200,4 @@ class CatalogueAdds:
                     "DELETE FROM series_setup WHERE manga_id=? AND created_at=?",
                     (manga_id, row["created_at"]),
                 )
+            return True

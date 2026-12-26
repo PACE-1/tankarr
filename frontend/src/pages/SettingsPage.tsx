@@ -2159,7 +2159,7 @@ export default function SettingsPage() {
             ) : null}
             {section.title === "Security" && notFirstAdministrator ? (
               <div className="api-key-block">
-                <Suspense fallback={null}><ReleasePushKey /><AppKeys /></Suspense>
+                <Suspense fallback={null}><ReleasePushKey /><strong>{t("App keys")}</strong><AppKeys /></Suspense>
               </div>
             ) : null}
             {section.title === "Security" && !notFirstAdministrator ? (
