@@ -10,6 +10,7 @@ These small modules decide who a request is from and what it may do.
 | `user_routes.py` | `/api/users`, for administrators. |
 | `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
 | `api_keys.py` | `ApiKeyStore` and `/api/auth/keys`: a user's limited keys. |
+| `api_v1.py` | `/api/v1`: typed routes for other applications. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
 
@@ -77,3 +78,8 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |
 | A key opens the routes of its scope only, and nothing its user may not do now. | `tests/test_api_keys.py` |
 | No key in the database, a list or the log. | `test_a_key_is_shown_once_and_stored_as_a_digest` |
+| The schema of `/api/v1` changes only on purpose. | `test_the_published_schema_only_changes_on_purpose` |
+
+## The versioned API
+
+Register its routes with `@app.get("/api/v1/...")`, not with an `APIRouter`: `AccessMiddleware` reads the routes of the application. Give every route a response model. Never rename or remove a field, a parameter or a path, and never make a parameter required. After an intended addition run `UPDATE_API_V1=1 pytest tests/test_api_v1.py` and read the difference in `tests/fixtures/api-v1.json`.

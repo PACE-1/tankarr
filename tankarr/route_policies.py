@@ -21,6 +21,7 @@ ADMIN = Policy(Access.ADMIN)
 OWNER = Policy(Access.OWNER)
 #: Also open to a key for reading; the route shows it what a requester sees.
 READING = Policy(Access.REQUESTER, scope="reading")
+REQUESTING = Policy(Access.REQUESTER, scope="requests")
 
 ROUTE_POLICIES: dict[str, Policy] = {
     # Pages, API documentation, metrics
@@ -30,7 +31,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /redoc": ADMIN,
     "GET /metrics": Policy(Access.ADMIN, scope="metrics"),
     "MOUNT /assets": PUBLIC,
-    "GET /{full_path:path}": PUBLIC,
+    "GET /{full_path:page}": PUBLIC,
     # /api/acquisition
     "POST /api/acquisition/preview": ADMIN,
     # /api/auth
@@ -318,4 +319,10 @@ ROUTE_POLICIES: dict[str, Policy] = {
     # /api/wanted
     "GET /api/wanted": ADMIN,
     "POST /api/wanted/search": ADMIN,
+    # /api/v1
+    "GET /api/v1/status": Policy(Access.REQUESTER, scope="status"),
+    "GET /api/v1/search": REQUESTING,
+    "GET /api/v1/requests": REQUESTING,
+    "POST /api/v1/requests": REQUESTING,
+    "DELETE /api/v1/requests/{request_id}": REQUESTING,
 }
