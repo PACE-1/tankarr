@@ -27,11 +27,10 @@ from tankarr.requests import (
     TitleHidden,
     Wish,
     asked_for,
-    clean_text,
     shown_state,
 )
 from tankarr.service import RecoveryBlocked
-from tankarr.users import UserStore
+from tankarr.users import UserStore, clean_text
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from tankarr.app import create_app
-from tankarr.auth import AuthenticationManager, authenticate_basic_header
+from tankarr.auth import AuthenticationManager, basic_credentials
 from tankarr.config import Settings
 
 
@@ -224,6 +224,14 @@ def test_auth_password_is_hidden_from_settings_repr(tmp_path: Path):
     assert "do-not-print-this" not in repr(settings)
 
 
+def _opens(header: str | None, username: str, password: str) -> bool:
+    settings = Settings(auth_username=username, auth_password=password)
+    claimed = basic_credentials(header)
+    return claimed is not None and AuthenticationManager(settings).credentials_valid(
+        *claimed
+    )
+
+
 @pytest.mark.parametrize(
     "header",
     [
@@ -237,13 +245,11 @@ def test_auth_password_is_hidden_from_settings_repr(tmp_path: Path):
     ],
 )
 def test_malformed_authorization_headers_fail_closed(header: str | None):
-    assert authenticate_basic_header(header, "user", "password") is False
+    assert _opens(header, "user", "password") is False
 
 
 def test_basic_scheme_is_case_insensitive_and_password_can_contain_colons():
-    assert authenticate_basic_header(
-        _basic("üser", "one:two", scheme="basic"), "üser", "one:two"
-    )
+    assert _opens(_basic("üser", "one:two", scheme="basic"), "üser", "one:two")
 
 
 def test_credential_checks_use_compare_digest_for_both_fields(monkeypatch):
@@ -254,9 +260,7 @@ def test_credential_checks_use_compare_digest_for_both_fields(monkeypatch):
         return left == right
 
     monkeypatch.setattr("tankarr.auth.compare_digest", fake_compare_digest)
-    assert (
-        authenticate_basic_header(_basic("user", "wrong"), "user", "password") is False
-    )
+    assert _opens(_basic("user", "wrong"), "user", "password") is False
     assert compared == [(b"user", b"user"), (b"wrong", b"password")]
 
 

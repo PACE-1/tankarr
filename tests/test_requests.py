@@ -15,8 +15,9 @@ from tankarr import pending_releases
 from tankarr.catalogue_add import CatalogueAdds
 from tankarr.database import SCHEMA_VERSION, Database
 from tankarr.quality_profile import QualityProfile
-from tankarr.requests import MAX_OPEN, clean_text
+from tankarr.requests import MAX_OPEN
 from tankarr.service import TankarrService
+from tankarr.users import clean_text
 
 SECOND = {"username": "second", "password": "reader-password"}
 

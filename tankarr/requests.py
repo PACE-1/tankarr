@@ -17,7 +17,6 @@ import asyncio
 import json
 import logging
 import sqlite3
-import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -110,17 +109,6 @@ class AlreadyDecided(RequestError):
 
 class TitleHidden(LookupError):
     """No such title, or none that this user may ask for: one answer for both."""
-
-
-def clean_text(value: str, limit: int) -> str:
-    """Text from a user without control or direction characters."""
-
-    kept = "".join(
-        " " if character in "\r\n\t" else character
-        for character in value
-        if character in "\r\n\t" or unicodedata.category(character)[0] != "C"
-    )
-    return " ".join(kept.split())[:limit]
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,10 +221,12 @@ class RequestStore:
         covered: bool,
         progress: str,
         announce: bool = True,
+        trusted: bool = True,
     ) -> int:
         """Store a request. ``covered``: the library already looks for all of
         it, so there is nothing to approve or to count. ``progress``: what of
-        it is there already."""
+        it is there already. ``trusted``: whether the user's right to approve
+        automatically applies."""
 
         from tankarr.database import utc_now
 
@@ -259,7 +249,7 @@ class RequestStore:
                     self.rules.check(user_id, size)
                 except QuotaReached as exc:
                     raise RequestLimit(str(exc)) from exc
-                automatic = self.rules.get(user_id).auto_approve
+                automatic = trusted and self.rules.get(user_id).auto_approve
             try:
                 cursor = connection.execute(
                     "INSERT INTO title_request (user_id, external_id, state, scope, "
@@ -471,7 +461,13 @@ class Requests:
     # ------------------------------------------------------------- asking
 
     async def create(
-        self, user: Principal, title: str, wish: Wish, *, announce: bool = True
+        self,
+        user: Principal,
+        title: str,
+        wish: Wish,
+        *,
+        announce: bool = True,
+        trusted: bool = True,
     ) -> int:
         """Ask for a title. The catalogue's own record decides what it is and
         whether this user may have it; nothing about it is taken from them."""
@@ -516,6 +512,7 @@ class Requests:
             covered=covered,
             progress=progress,
             announce=announce,
+            trusted=trusted,
         )
         await self.approve_automatic(request_id)
         return request_id
@@ -613,6 +610,12 @@ class Requests:
             (request_id,),
         )
         for row in rows:
+            if not rating_allowed(
+                row["content_limit"], [row["work"].get("content_rating")]
+            ):
+                # The limit is newer than the request.
+                await asyncio.to_thread(self.store.fail, row["id"])
+                continue
             try:
                 await self.approve(row["external_id"], [row["id"]], Decision(), None)
             except (AlreadyDecided, RecoveryBlocked):

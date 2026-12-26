@@ -106,39 +106,6 @@ class TooManyAttempts(Exception):
         self.retry_after = retry_after
 
 
-def authenticate_basic_header(
-    authorization: str | None,
-    expected_username: str,
-    expected_password: str,
-) -> bool:
-    """Validate one HTTP Basic header without timing-sensitive string equality."""
-
-    if not authorization:
-        return False
-    scheme, separator, encoded = authorization.partition(" ")
-    if not separator or scheme.casefold() != _BASIC_PREFIX.rstrip().casefold():
-        return False
-    if not encoded or len(encoded) > _MAX_ENCODED_CREDENTIAL_LENGTH:
-        return False
-    try:
-        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError, ValueError):
-        return False
-    if ":" not in decoded:
-        return False
-    username, password = decoded.split(":", 1)
-
-    # Evaluate both comparisons so a valid username does not create a distinct
-    # short-circuit path. Bytes also support non-ASCII UTF-8 credentials.
-    username_matches = compare_digest(
-        username.encode("utf-8"), expected_username.encode("utf-8")
-    )
-    password_matches = compare_digest(
-        password.encode("utf-8"), expected_password.encode("utf-8")
-    )
-    return username_matches & password_matches
-
-
 def _query_key(scope: Scope) -> str | None:
     query = scope.get("query_string", b"").decode("latin-1")
     return next(iter(parse_qs(query).get("key", [])), None)
@@ -650,13 +617,24 @@ class AuthenticationManager:
         self._require_no_wait(client, credential)
         user = (
             self.users.first_administrator()
-            if self.credentials_valid(username, password)
+            if self._first_administrators_login(username, password)
             else await self._check_password(client, username, password, credential)
         )
         if user is None:
             raise PermissionError
         self.sign_in_succeeded(client, username)
         return user
+
+    def _first_administrators_login(self, username: str, password: str) -> bool:
+        """Whether this login is the one in Settings, and only that.
+
+        An environment variable may give the first administrator the name of an
+        added user. With the same password as well, it is the lesser account.
+        """
+
+        return self.credentials_valid(username, password) and not (
+            self.users is not None and self.users.shares_login(username, password)
+        )
 
     def sign_in_succeeded(self, client: str, account: str) -> None:
         # With one account nobody else can have been guessing by signing in.
@@ -1079,11 +1057,8 @@ class AuthenticationManager:
             principal = self.session_user(self._session_cookie(headers.get("cookie")))
             if principal is not None:
                 return principal
-        if authenticate_basic_header(
-            headers.get("authorization"),
-            self.settings.auth_username or "",
-            self.settings.auth_password or "",
-        ):
+        claimed = basic_credentials(headers.get("authorization"))
+        if claimed is not None and self._first_administrators_login(*claimed):
             return self.owner()
         if self.api_key_valid(
             headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
