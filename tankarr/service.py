@@ -652,8 +652,13 @@ class TankarrService:
         *,
         series_unit: str = "automatic",
         library_root: str | None = None,
+        together: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Add a work by catalogue identity; release sources are mapped later."""
+        """Add a work by catalogue identity; release sources are mapped later.
+
+        ``together`` is called with the new id inside the transaction that adds
+        the series; an error it raises leaves nothing behind.
+        """
 
         async with self._mutation_lock:
             self.assert_mutations_allowed()
@@ -671,18 +676,21 @@ class TankarrService:
             folder = self.roots.requested(
                 library_root, lambda: series_category(manga, record)
             )
-            saved = self.database.upsert_manga(manga, language, mode)
-            if folder is not None:
-                self.roots.place(saved["id"], folder)
-            chosen_unit = normalize_series_unit(series_unit)
-            if chosen_unit:
-                self.database.update_manga(
-                    saved["id"], {"series_unit_override": chosen_unit}
+            with self.database.write_snapshot():
+                saved = self.database.upsert_manga(manga, language, mode)
+                if folder is not None:
+                    self.roots.place(saved["id"], folder)
+                chosen_unit = normalize_series_unit(series_unit)
+                if chosen_unit:
+                    self.database.update_manga(
+                        saved["id"], {"series_unit_override": chosen_unit}
+                    )
+                self.database.set_future_monitoring_capability(
+                    saved["id"], allowed=allowed, reason=reason
                 )
-            self.database.set_future_monitoring_capability(
-                saved["id"], allowed=allowed, reason=reason
-            )
-            self.database.record_monitor_result(saved["id"])
+                self.database.record_monitor_result(saved["id"])
+                if together is not None:
+                    together(str(saved["id"]))
             return self.database.get_manga(saved["id"])
 
     async def add_manual_series(
