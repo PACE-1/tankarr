@@ -108,6 +108,7 @@ from tankarr.importer import (
     LibraryImporter,
     TorrentImportAmbiguous,
 )
+from tankarr.index_audit import index_findings
 from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
 from tankarr.languages import normalize_language_code
@@ -1515,6 +1516,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     monitor.before_discovery = ensure_official_extensions
 
+    def missing_index_volumes(manga_id: str) -> list[str]:
+        """Books on disk without a chapter index, per the index audit."""
+        for finding in index_findings(database, manga_id).get(manga_id, []):
+            if finding.get("code") == "missing_chapter_index":
+                return [str(number) for number in finding.get("book_numbers") or []]
+        return []
+
     def decorate_manga(item: dict) -> dict:
         item["author_entities"] = database.list_manga_authors(str(item["id"]))
         enriched = database.get_series_metadata(str(item["id"]))
@@ -1544,7 +1552,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             override_map,
             chapter_map=database.chapter_map(str(item["id"])),
         )
-        decorated = decorate_series_summary(item, metadata_data, chapter_index)
+        decorated = decorate_series_summary(
+            item,
+            metadata_data,
+            chapter_index,
+            missing_index_volumes=missing_index_volumes(str(item["id"])),
+        )
         _tell_both_counts(decorated, item, metadata_data, chapter_index)
         return decorated
 
@@ -1599,7 +1612,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             chapter_map=inputs["chapter_map"],
         )
         item.pop("_unit_context", None)
-        decorated = decorate_series_summary(item, metadata_data, chapter_index)
+        decorated = decorate_series_summary(
+            item,
+            metadata_data,
+            chapter_index,
+            missing_index_volumes=inputs.get("missing_index_volumes"),
+        )
         _tell_both_counts(decorated, item, metadata_data, chapter_index)
         effective_unit = chapter_index.get("series_unit")
         decorated["effective_series_unit"] = (
@@ -1619,8 +1637,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def render_library_payload() -> bytes:
         with database.read_snapshot():
+            unindexed = index_findings(database)
+            unindexed_volumes = {
+                mid: [
+                    str(number)
+                    for finding in findings
+                    if finding.get("code") == "missing_chapter_index"
+                    for number in finding.get("book_numbers") or []
+                ]
+                for mid, findings in unindexed.items()
+            }
             revisions = {
-                manga_id: (*revision, str(settings.preferred_unit))
+                manga_id: (
+                    *revision,
+                    str(settings.preferred_unit),
+                    ",".join(unindexed_volumes.get(manga_id, [])),
+                )
                 for manga_id, revision in manga_revisions(database).items()
             }
             now = cache_now()
@@ -1636,6 +1668,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for start in range(0, len(changed), 24):
                 inputs = changed_inputs(database, changed[start : start + 24])
                 for manga_id, entry in inputs.items():
+                    entry["missing_index_volumes"] = unindexed_volumes.get(manga_id, [])
                     card = decorate_library_manga(entry["manga"], entry)
                     library_cards[manga_id] = {
                         "revision": revisions[manga_id],
@@ -1849,7 +1882,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if platform["free"]
         ]
         decorated = decorate_series_summary(
-            manga, metadata_data, manga["chapter_index"]
+            manga,
+            metadata_data,
+            manga["chapter_index"],
+            missing_index_volumes=missing_index_volumes(manga_id),
         )
         _tell_both_counts(decorated, manga, metadata_data, manga["chapter_index"])
         # The acquisition policy is global; the series page states it.
@@ -1878,6 +1914,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             str(settings.enforce_complete_volumes),
             repr(database.source_ranking),
             source_revision,
+            repr(await run_api_blocking(missing_index_volumes, manga_id)),
             cache_time_revision(),
         )
 

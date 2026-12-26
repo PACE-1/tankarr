@@ -15,6 +15,11 @@ export type PublicationSummary = {
   pause_sources?: string[];
 };
 
+export type LibraryStatus = {
+  state: "complete" | "missing_files" | "missing_indexing" | "missing_both";
+  missing_indexing_volumes: string[];
+};
+
 export type LibraryCountSummary = {
   unit: "chapter" | "volume" | "issue" | "book";
   available_count: number;
@@ -609,6 +614,7 @@ export type MangaSummary = {
     publication?: PublicationSummary | null;
     library_count?: LibraryCountSummary | null;
     library_status_override?: LibraryStatusOverride | null;
+    library_status?: LibraryStatus | null;
     status_override?: PublicationStatusOverride | null;
     preferred_language?: string | null;
     monitor_mode?: MonitorMode | null;
@@ -690,6 +696,7 @@ export type Manga = MangaSummary & {
   numbered_chapter_count: number;
   numbered_volume_count: number;
   library_count?: LibraryCountSummary;
+  library_status?: LibraryStatus | null;
   chapters?: Chapter[];
   chapter_index?: ChapterIndex;
   official_platforms?: { name: string; url: string; host: string; pkg_name: string; free: boolean; installed: boolean; mapped: boolean }[];

@@ -2570,5 +2570,9 @@
   "Every {count} minutes": {
     "one": "Ogni minuto",
     "other": "Ogni {count} minuti"
-  }
+  },
+  "Books without a chapter index: {volumes}.": "Libri senza indice dei capitoli: {volumes}.",
+  "{count} missing + index": "{count} mancanti + indice",
+  "Index missing": "Indice mancante",
+  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli."
 }
