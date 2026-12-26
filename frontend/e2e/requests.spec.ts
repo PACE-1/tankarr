@@ -28,6 +28,9 @@ test("requests on a phone: a requester asks from the keyboard and sees the answe
       await route.fulfill({ status: 201, json: asked() });
     } else await route.fulfill({ json: { requests: [asked(), asked({ id: 6, state: "declined", open: false, reason: "Too long ".repeat(20) })] } });
   });
+  await page.route("**/api/requests/options", route => route.fulfill({ json: {
+    languages: ["en"], default_language: "en", discovery_enabled: false, quota: { limit: 5, unit: "volumes", days: 30, left: 2 },
+  } }));
   await page.goto("/#/add?q=long");
   await page.getByRole("button", { name: /^Request A Long/ }).focus();
   await page.keyboard.press("Enter");
@@ -45,6 +48,7 @@ test("requests on a phone: a requester asks from the keyboard and sees the answe
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("dialog", { name: "Navigation" }).getByRole("link", { name: "My requests" }).click();
   await expect(page.getByText(/Answer: Too long/)).toBeVisible();
+  await expect(page.getByText(/You can still request 2 of 5 volumes/)).toBeVisible();
   await fits(page);
   await page.screenshot({ path: test.info().outputPath("my-requests-phone.png") });
 });

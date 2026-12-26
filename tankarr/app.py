@@ -7044,7 +7044,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.discovery = register_discovery_routes(
         app, settings, database, metadata.sources, mark=requests.mark
     )
-    register_request_routes(app, settings, requests, enabled_search_language)
+    register_request_routes(app, settings, requests, users, enabled_search_language)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)

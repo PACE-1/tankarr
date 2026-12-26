@@ -5557,3 +5557,8 @@ select.input option {
     flex: 1 1 130px;
   }
 }
+
+.user-rule {
+  display: grid;
+  gap: 10px;
+}

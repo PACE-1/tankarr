@@ -6,6 +6,7 @@ A user asks for a title; an administrator approves or declines it; the state the
 |---|---|
 | `requests.py` | `RequestStore`: the table `title_request`. `Requests`: create, approve, follow. |
 | `request_routes.py` | `/api/requests` for everybody, `/api/requests/queue` for administrators. |
+| `request_rules.py` | The table `request_rule`: a user's limit and automatic approval. |
 | `catalogue_add.py` | `CatalogueAdds.add`: the one way a catalogue work joins the library, and the table `series_setup`. |
 
 ## Adding a work
@@ -23,6 +24,11 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 - Any other add of the title settles its open requests. `sync` does so for a series that got its catalogue identity later.
 - `sync` runs every 30 seconds and writes `progress` from the counts of the library page, or per volume from `load_series_units`.
 
+## Limits and automatic approval
+
+- `RequestStore.create` checks the limit in the transaction that stores the row. `size` is the number of volumes a request counts for: the named volumes, one for new releases only, otherwise the catalogue's volume count, or its chapters divided by nine, or one when neither is known. A row with size 0 was covered by the library and counts for nothing. Declined and withdrawn requests give their share back.
+- `automatic` marks a request that needs no administrator. `approve_automatic` runs right after `create` and on every `sync`, so a request survives a crash or a catalogue that is down. An error that will not go away makes it `failed`: an administrator answers it.
+
 ## Screens
 
 | File in `frontend/src` | Holds |
@@ -30,6 +36,8 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 | `components/RequestDialog.tsx` | What a requester sends, and `RequestOptionsContext`: set for a requester, null for an administrator. |
 | `components/DiscoverTitles.tsx` | `TitleAction`: the one button of a title. The server's `title_state` decides what a requester sees. |
 | `pages/MyRequestsPage.tsx`, `pages/RequestsPage.tsx` | A user's own requests; the queue. The queue approves through `AddModal`. |
+| `components/RequestQuota.tsx` | What is left of a limit. |
+| `pages/UsersPage.tsx` | The rules of a requester. |
 
 `RequesterApp` has Find a title (`AddPage`), Discover (when on), My requests. The administrator's menu shows Requests only when there is a requester or a request (`health.requests.used`).
 
@@ -43,4 +51,5 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 | What the library covers cannot be requested without end. | `test_the_library_covers_a_title_once_for_each_wish` |
 | A user sees and withdraws only their own requests. | `test_a_requester_sees_and_changes_only_their_own` |
 | The content limit holds for a direct call. | `test_a_content_limit_also_holds_for_a_direct_request` |
+| A limit holds for requests at the same moment. | `test_a_limit_holds_for_requests_at_the_same_moment` (`test_request_rules.py`) |
 | Text from users has no control characters. | `test_clean_text` |
