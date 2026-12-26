@@ -70,6 +70,27 @@ for (const mode of ["manga", "webtoon"] as const) {
   });
 }
 
+for (const mode of ["manga", "webtoon"] as const) {
+  test(`reader ${mode}: a long series title keeps the page and the controls on a tablet's screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.route("**/api/reader/books/wide-book", route => route.fulfill({ json: {
+      release_id: "wide-book", manga_id: "browser-000", series_title: "A Very Long Series Title ".repeat(8), book_title: "Volume 1",
+      display_mode: mode, display_mode_source: "automatic", reading_direction: mode === "manga" ? "rtl" : "ltr", page_count: 5, page_index: 0,
+      bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+    } }));
+    await page.route("**/api/reader/books/wide-book/pages/*", route => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#444"/></svg>',
+    }));
+    await page.goto("/#/reader/wide-book");
+    await expect(page.getByRole("slider", { name: "Current page" })).toHaveValue("1");
+    for (const part of [".native-reader", ".reader-canvas", ".reader-counter", ".reader-footer", '.reader-footer input[type="range"]']) {
+      const box = await page.locator(part).boundingBox();
+      expect(box!.x + box!.width, part).toBeLessThanOrEqual(820);
+    }
+  });
+}
+
 test.describe("mobile reader seek bar", () => {
   test.use({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
 

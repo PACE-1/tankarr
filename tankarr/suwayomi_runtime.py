@@ -47,6 +47,7 @@ import httpx
 
 from tankarr.archive import fsync_directory, publish_without_overwrite
 from tankarr.http import async_client
+from tankarr.redaction import redact_log
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +332,8 @@ SECRET_SERVER_KEYS = frozenset({"authUsername", "authPassword"})
 def _conf_value(key: str, value: str | list[str]) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(json.dumps(item) for item in value) + "]"
+    if key in SECRET_SERVER_KEYS:
+        return json.dumps(value)
     if value in {"true", "false"} or value.lstrip("-").isdigit():
         return value
     if key in CONF_ENUMS:
@@ -646,7 +649,7 @@ class SuwayomiRuntime:
                 text = handle.read().decode("utf-8", "replace")
         except OSError:
             return []
-        return [line.rstrip() for line in text.splitlines()[-lines:]]
+        return [redact_log(line.rstrip()) for line in text.splitlines()[-lines:]]
 
     # ---------------------------------------------------------------- install
 

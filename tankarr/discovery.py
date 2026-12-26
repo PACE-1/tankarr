@@ -567,7 +567,8 @@ def register_discovery_routes(
             raise HTTPException(status_code=404, detail="Title not found") from exc
         except SourceUnavailable as exc:
             raise HTTPException(
-                status_code=502, detail="MangaBaka did not answer"
+                status_code=502,
+                detail="MangaBaka did not answer. Try again in a minute.",
             ) from exc
 
     @app.get("/api/discover/titles/{identifier}/similar")

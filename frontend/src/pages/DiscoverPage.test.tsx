@@ -53,7 +53,7 @@ it("shows four rows, filters them and keeps the filters in the address", async (
 
   // One catalogue is down: its titles stay, matched on their own page.
   expect(screen.getByRole("status").textContent).toContain("MangaBaka did not answer in time");
-  expect(screen.getByRole("status").textContent).toContain("2 titles are hidden until their content rating is known.");
+  expect(screen.getByRole("status").textContent).toContain("2 titles are hidden until their content rating is known. Try again in a minute.");
   const popular = within(screen.getByRole("list", { name: "Popular" }));
   expect(popular.queryByRole("button")).toBeNull();
   expect(popular.getByText("Not matched yet. Open the title first.")).toBeTruthy();

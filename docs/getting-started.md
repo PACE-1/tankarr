@@ -12,7 +12,7 @@ assumes Tankarr is running and reachable; if not, start with
 
 Open `http://<your-server>:8787` and sign in: with the credentials you set in
 `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`, or with the login Tankarr
-created and printed to its log on the first start
+created and printed to the container output on the first start
 (`docker compose logs tankarr | grep "created one"`). Change it under
 **Settings → Security**. Until the checklist is finished, a banner links to the
 **Setup** page, which checks four things in order:

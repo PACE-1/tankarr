@@ -23,6 +23,17 @@ _ENCODED_QUERY_SECRET = re.compile(
     r"(?:(?!%26|%3B|%23)[^&#;\s'\"<>])+"
 )
 _URL_USERINFO = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@")
+# The line about the generated login in log files of earlier versions.
+_GENERATED_LOGIN = re.compile(r"(Tankarr created one\. Username: .*?Password: )\S+")
+# A line of a printed configuration, like ``"authPassword" : "..."``.
+_PRINTED_PASSWORD = re.compile(r"(?i)(password\"?\s*[:=]\s*)\"(?:[^\"\\\n]|\\.)+\"")
+# The same value printed without quotes.
+_PRINTED_LOGIN = re.compile(r"(authPassword\"?\s*[:=]\s*)[^\s\",}\[]+")
+# The name in sign-in lines of earlier versions; lines written now say "account".
+_SIGN_IN_NAME = re.compile(
+    r"((?:Sign-in failed|Local sign-in rejected|Authentication failed) for user )"
+    r"(?:'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")"
+)
 REDACTED = "[redacted]"
 
 
@@ -32,3 +43,14 @@ def redact_secrets(text: str) -> str:
     text = _QUERY_SECRET.sub(rf"\1{REDACTED}", text)
     text = _ENCODED_QUERY_SECRET.sub(rf"\1{REDACTED}", text)
     return _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
+
+
+def redact_log(text: str) -> str:
+    """Log text as it may be shown: also without the passwords older versions
+    and the programs Tankarr runs have written."""
+
+    text = _GENERATED_LOGIN.sub(rf"\1{REDACTED}", text)
+    text = _PRINTED_PASSWORD.sub(rf'\1"{REDACTED}"', text)
+    text = _PRINTED_LOGIN.sub(rf"\1{REDACTED}", text)
+    text = _SIGN_IN_NAME.sub(rf"\1{REDACTED}", text)
+    return redact_secrets(text)

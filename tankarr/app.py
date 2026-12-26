@@ -107,6 +107,7 @@ from tankarr.logs import (
     log_directory,
     log_files,
     normalize_log_level,
+    read_log,
     tail_log,
 )
 from tankarr.maintenance import MaintenanceWorker
@@ -5567,11 +5568,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = log_directory(settings) / name
         if name not in known or not path.is_file():
             raise HTTPException(status_code=404, detail="Unknown log file")
-        return FileResponse(
-            path,
+        return StreamingResponse(
+            read_log(path),
             media_type="text/plain; charset=utf-8",
-            filename=name,
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": f'attachment; filename="{name}"',
+            },
         )
 
     @app.post("/api/system/backup")

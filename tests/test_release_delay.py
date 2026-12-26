@@ -264,8 +264,11 @@ def test_no_lock_is_held_while_the_client_is_asked(tmp_path: Path):
     answer, locked = chain.network.qbittorrent, []
 
     def watched(request):
-        pending = chain.client.app.state.torrents.pending
-        locked.append(pending.series_lock(chain.manga_id).locked())
+        # Only the hand-over: the regular look at the downloads may well meet
+        # another task that holds the lock.
+        if request.url.path.endswith("/torrents/add"):
+            pending = chain.client.app.state.torrents.pending
+            locked.append(pending.series_lock(chain.manga_id).locked())
         return answer(request)
 
     with chain.running():
@@ -276,7 +279,7 @@ def test_no_lock_is_held_while_the_client_is_asked(tmp_path: Path):
     with chain.running():
         an_hour_passes(chain, FIRST)
         chain.wait_for_status(FIRST, "imported")
-        assert locked and not any(locked)
+        assert locked == [False]
 
 
 def settled_between_judgement_and_grab(monkeypatch) -> list[str]:

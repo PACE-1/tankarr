@@ -104,7 +104,10 @@ restart with `TANKARR_RESTORED_SAFE_MODE=false`. See
 
 The database schema only moves forward: a newer version may upgrade it on
 its first start. An older image refuses to start with an upgraded database: it
-changes nothing and logs both schema versions. To roll back:
+changes nothing and logs both schema versions. That also holds for an upgrade
+that was cut off: start the newer version again to finish it, or roll back with
+the backup from before it. However often such an upgrade is retried, this backup
+stays. To roll back:
 
 1. Stop the container.
 2. If the release notes of the version you are leaving mention a database

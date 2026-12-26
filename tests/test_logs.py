@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from tankarr import logs
 from tankarr.app import create_app
 from tankarr.config import Settings
+from tankarr.redaction import redact_log
 
 
 @pytest.fixture
@@ -180,3 +181,89 @@ def test_request_lines_are_logged_only_at_debug(tmp_path: Path, clean_root_logge
     settings.log_level = "debug"
     logs.apply_log_level(settings)
     assert access.filter(record)
+
+
+GENERATED = (
+    "2026-12-01 10:00:00,000 WARNING tankarr.auth: No login was configured, so "
+    "Tankarr created one. Username: admin  Password: fixture-password-_1  Sign in "
+    "and change it under Settings > Security. Until then it is kept in "
+    "/config/generated-login.json."
+)
+
+
+def test_the_log_is_shown_without_passwords(tmp_path: Path, clean_root_logger):
+    """Every administrator reads the log, also the files of earlier versions."""
+
+    settings = _settings(tmp_path)
+    folder = tmp_path / "data" / "logs"
+    folder.mkdir(parents=True)
+    old = (
+        f"first line\n{GENERATED}\n"
+        "2026-12-01 10:00:01,000 ERROR tankarr.test: 403 for "
+        "http://sab.example/api?mode=queue&apikey=fixture-key\nlast line é\n"
+    )
+    for name in ("tankarr.log", "tankarr.log.1"):
+        (folder / name).write_text(old, encoding="utf-8")
+    with TestClient(create_app(settings)) as client:
+        texts = [
+            client.get(f"/api/system/logs/{path}").text
+            for path in (
+                "tail",
+                "tail?level=warning",
+                "tankarr.log/download",
+                "tankarr.log.1/download",
+            )
+        ]
+    for text in texts:
+        assert "fixture-password" not in text and "fixture-key" not in text
+        assert "Username: admin  Password: [redacted]  Sign in" in text
+        assert "mode=queue&apikey=[redacted]" in text
+    assert texts[-1] == old.replace("fixture-password-_1", "[redacted]").replace(
+        "fixture-key", "[redacted]"
+    )
+
+
+def test_a_long_log_is_downloaded_whole(tmp_path: Path):
+    path = tmp_path / "tankarr.log"
+    lines = [f"{number} {'x' * 90}\n" for number in range(3000)]
+    lines[700] = GENERATED + "\r\n"
+    path.write_text("".join(lines), encoding="utf-8", newline="")
+    parts = list(logs.read_log(path))
+    assert len(parts) > 2
+    assert b"".join(parts).decode() == "".join(lines).replace(
+        "fixture-password-_1", "[redacted]"
+    )
+
+
+def test_printed_configuration_keeps_its_passwords():
+    line = 'INFO config: {"authPassword" : "fixture \\" one", "port" : "4567"}'
+    assert redact_log(line) == (
+        'INFO config: {"authPassword" : "[redacted]", "port" : "4567"}'
+    )
+    assert redact_log("The password: it was wrong") == "The password: it was wrong"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['"authPassword" : 4711,', '{"authPassword":4711}', "server.authPassword = 4711"],
+)
+def test_a_printed_login_of_digits_is_masked(line):
+    assert redact_log(line) == line.replace("4711", "[redacted]")
+
+
+def test_names_in_lines_of_earlier_versions_are_masked():
+    for start in (
+        "WARNING tankarr.app: Sign-in failed for user",
+        "WARNING tankarr.app: Local sign-in rejected for user",
+        "WARNING tankarr.auth: Authentication failed for user",
+    ):
+        for name in ("typed", "it's typed", 'it\'s "typed" \\', "a from b"):
+            line = f"{start} {name!r} from 192.0.2.1"
+            assert redact_log(line) == f"{start} [redacted] from 192.0.2.1"
+    for line in (
+        "Sign-in failed for account 'reader' from 192.0.2.1",
+        "Sign-in failed for user (unknown name) from 192.0.2.1",
+        "User 'reader' signed in from 192.0.2.1",
+        "Downloading 4711 pages for user 'reader'; password = 4711 is an example",
+    ):
+        assert redact_log(line) == line

@@ -350,6 +350,7 @@ h3 {
   height: 100dvh;
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: #080808;
   color: #eee;
@@ -4358,6 +4359,16 @@ select.input option {
     border: 0;
   }
 
+  .task-table tr {
+    gap: 4px;
+    padding: 10px 12px;
+  }
+
+  .task-table td + td:not(:last-child)::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+  }
+
   .data-table-frame:has(> .responsive-list-table) {
     overflow: visible;
     border: 0;
@@ -5095,8 +5106,8 @@ select.input option {
   .modal-backdrop:has(.navigation-dialog) { justify-content: flex-start; align-items: stretch; padding: 0; }
   .navigation-dialog { width: min(320px, calc(100vw - 40px)); max-height: 100%; border-radius: 0; }
   .navigation-dialog .modal-body { padding: 8px 0 max(16px, env(safe-area-inset-bottom)); }
-  .navigation-dialog .nav-item { min-height: 48px; font-size: 16px; }
-  .navigation-dialog .nav-badge { position: static; margin-left: auto; transform: none; }
+  .navigation-dialog .nav-item { position: relative; min-height: 48px; font-size: 16px; }
+  .navigation-dialog .nav-badge { position: absolute; right: 18px; margin: 0; }
   .mobile-logout { margin: 20px 18px 0; }
 }
 

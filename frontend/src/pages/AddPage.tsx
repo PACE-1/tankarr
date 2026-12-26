@@ -10,12 +10,13 @@ import {
   Pagination,
   Spinner,
   StatusPill,
-  humanize,
   languageName,
   navigate,
   useApp,
 } from "../components";
+import { LoadError } from "../components/LoadError";
 import { LibraryFolderChoice } from "../components/SeriesFolder";
+import { genreLabel, statusLabel } from "../discoverLabels";
 import type { MangaPreview, MangaSummary, MonitorMode, SeriesUnitChoice } from "../types";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
@@ -28,6 +29,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<MangaSummary[] | null>(null);
   const [errors, setErrors] = useState<{ provider: string; error: string }[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<MangaSummary | null>(null);
   const [resultPage, setResultPage] = useState(1);
@@ -47,21 +49,26 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
       setResults(response.works ?? response.results);
       setResultPage(1);
       setErrors(response.errors);
+      setFailed(null);
     } catch (caught) {
-      notify("error", String(caught));
+      setFailed(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setSearching(false);
     }
   };
 
   useEffect(() => {
+    setQuery(initialQuery);
     if (initialQuery.trim().length >= 2) void runSearch(initialQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void runSearch(query);
+    const term = query.trim();
+    // The address keeps the search for a reload and for the way back.
+    if (term === initialQuery) void runSearch(term);
+    else if (term.length >= 2) navigate(`/add?q=${encodeURIComponent(term)}`);
   };
 
   return (
@@ -96,9 +103,12 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         </div>
       ))}
 
+      {failed !== null ? (
+        <LoadError message={failed} retryLabel={t("Retry")} retry={() => void runSearch(initialQuery)} loading={searching} hasData={results !== null} />
+      ) : null}
       {searching ? (
         <Spinner />
-      ) : results === null ? (
+      ) : results === null && failed !== null ? null : results === null ? (
         <EmptyState
           icon="search"
           title={t("Search the catalogue")}
@@ -125,7 +135,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
                   <h3>{work.title}</h3>
                   {years.label ? <span className="muted" title={years.title ?? undefined}>({years.label})</span> : null}
                   {work.work_type ? <StatusPill kind="muted">{work.work_type}</StatusPill> : null}
-                  {work.status ? <StatusPill kind="muted">{humanize(work.status)}</StatusPill> : null}
+                  {work.status ? <StatusPill kind="muted">{statusLabel(work.status)}</StatusPill> : null}
                   {work.rating ? <StatusPill kind="info">{work.rating.toFixed(1)}</StatusPill> : null}
                   {work.in_library ? <StatusPill kind="muted">{t("In library")}</StatusPill> : null}
                 </div>
@@ -139,7 +149,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
                       : work.latest_release_chapter
                         ? t("{count} chapters so far", { count: work.latest_release_chapter })
                         : null,
-                    work.genres?.length ? work.genres.slice(0, 4).join(" · ") : null,
+                    work.genres?.length ? work.genres.slice(0, 4).map(genreLabel).join(" · ") : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -295,7 +305,7 @@ export function AddModal({
               {preview.status === "ended" ? tn(preview.chapter_count, "{count} chapter", "{count} chapters") : t("{count} chapters so far", { count: preview.chapter_count })}
             </span>
           ) : null}
-          {preview.status ? <span>{humanize(preview.status)}</span> : null}
+          {preview.status ? <span>{statusLabel(preview.status)}</span> : null}
           {ended ? (
             <span className="muted small">
               {t("Ended works are refreshed less often; newly published chapters or volumes are still picked up while monitored.")}
