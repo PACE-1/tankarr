@@ -2328,5 +2328,38 @@
   "Move {title}": "Sposta {title}",
   "Move series": "Sposta serie",
   "New library folder": "Nuova cartella della libreria",
-  "The files are copied and checked first; the originals are deleted last. You can leave this page. Files that Tankarr does not know stay in the old folder. A reader may show the books as new.": "I file vengono prima copiati e verificati; gli originali vengono eliminati per ultimi. Puoi lasciare questa pagina. I file che Tankarr non conosce restano nella vecchia cartella. Un lettore potrebbe mostrare i libri come nuovi."
+  "The files are copied and checked first; the originals are deleted last. You can leave this page. Files that Tankarr does not know stay in the old folder. A reader may show the books as new.": "I file vengono prima copiati e verificati; gli originali vengono eliminati per ultimi. Puoi lasciare questa pagina. I file che Tankarr non conosce restano nella vecchia cartella. Un lettore potrebbe mostrare i libri come nuovi.",
+  "Try again in a minute.": "Riprova tra un minuto.",
+  "Release monitor": "Monitoraggio delle uscite",
+  "Checks monitored series for new chapters and queues them.": "Controlla le serie monitorate, cerca nuovi capitoli e li mette in coda.",
+  "Searches every channel for the releases still missing from the library.": "Cerca in ogni canale le uscite che mancano ancora in libreria.",
+  "Reads the newest releases of the indexers and grabs the wanted ones.": "Legge le uscite più recenti degli indexer e scarica quelle ricercate.",
+  "Metadata refresh": "Aggiornamento dei metadati",
+  "Asks the catalogues again about every series whose record has aged.": "Interroga di nuovo i cataloghi per ogni serie con dati non recenti.",
+  "Adds the works of the AniList list that are not in the library yet.": "Aggiunge le opere della lista AniList che non sono ancora in libreria.",
+  "Download clients": "Client di download",
+  "Follows the downloads handed to qBittorrent, SABnzbd and archive.org and imports the finished ones.": "Segue i download affidati a qBittorrent, SABnzbd e archive.org e importa quelli completati.",
+  "Torrent orphan sweep": "Pulizia dei torrent orfani",
+  "Removes Tankarr's own torrents whose download was deleted; reports foreign ones.": "Rimuove i torrent di Tankarr il cui download è stato eliminato; segnala quelli estranei.",
+  "Nightly maintenance": "Manutenzione notturna",
+  "Backup, then the recycle-bin purge and the library repair check while nothing is downloading.": "Backup, poi svuotamento del cestino e controllo di riparazione della libreria quando non ci sono download in corso.",
+  "Every night between 03:00 and 06:00": "Ogni notte tra le 03:00 e le 06:00",
+  "Komga refresh": "Aggiornamento di Komga",
+  "Scans the linked Komga library and reapplies Tankarr's metadata and covers.": "Scansiona la libreria Komga collegata e riapplica i metadati e le copertine di Tankarr.",
+  "Asks GitHub whether a newer Tankarr release exists.": "Chiede a GitHub se esiste una versione più recente di Tankarr.",
+  "Managed Suwayomi maintenance": "Manutenzione di Suwayomi gestito",
+  "Updates the managed Suwayomi server and its extensions when a release is out.": "Aggiorna il server Suwayomi gestito e le sue estensioni quando esce una nuova versione.",
+  "Every {count} seconds": "Ogni {count} secondi",
+  "Every {count} days": {
+    "one": "Ogni giorno",
+    "other": "Ogni {count} giorni"
+  },
+  "Every {count} hours": {
+    "one": "Ogni ora",
+    "other": "Ogni {count} ore"
+  },
+  "Every {count} minutes": {
+    "one": "Ogni minuto",
+    "other": "Ogni {count} minuti"
+  }
 }

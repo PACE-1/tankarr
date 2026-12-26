@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -282,7 +283,9 @@ def ensure_login(settings: Settings) -> str | None:
     Credentials come from Settings > Security first, then from the
     environment. Without either, Tankarr uses the login it created on an
     earlier start, or creates one now: ``admin`` with a random password, kept
-    in an owner-only file in the data directory and printed once to the log.
+    in an owner-only file in the data directory and printed once to the console,
+    whatever the log level. It is no log record: the log file is for every
+    administrator, this password only for whoever runs the server.
     Credentials configured later in the environment or in Settings take over.
     Returns the password when one was created.
     """
@@ -308,13 +311,19 @@ def ensure_login(settings: Settings) -> str | None:
             temporary.unlink(missing_ok=True)
     settings.auth_username, settings.auth_password = generated
     if created is not None:
+        kept_in = _generated_login_path(settings)
+        print(
+            "No login was configured, so Tankarr created one. "
+            f"Username: {generated[0]}  Password: {created}  "
+            "Sign in and change it under Settings > Security. "
+            f"Until then it is kept in {kept_in}.",
+            file=sys.stderr,
+            flush=True,
+        )
         logger.warning(
-            "No login was configured, so Tankarr created one. Username: %s  "
-            "Password: %s  Sign in and change it under Settings > Security. "
-            "Until then it is kept in %s.",
-            generated[0],
-            created,
-            _generated_login_path(settings),
+            "No login was configured. The generated one is in the console output "
+            "and in %s",
+            kept_in,
         )
     return created
 

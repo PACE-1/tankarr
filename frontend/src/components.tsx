@@ -5,7 +5,7 @@ import { locale, msg, t } from "./i18n";
 
 /* ---------------------------------- icons --------------------------------- */
 
-const ICON_PATHS: Record<string, ReactNode> = {
+const ICON_PATHS = {
   comics: <polygon points="6 3 20 12 6 21 6 3" />,
   library: (
     <>
@@ -167,6 +167,13 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <line x1="12" y1="16" x2="12.01" y2="16" />
     </>
   ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="16" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12.01" y2="8" />
+    </>
+  ),
   upload: (
     <>
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -200,7 +207,7 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M21 19V5a2 2 0 0 0-2-2h-6" />
     </>
   ),
-};
+} satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICON_PATHS;
 

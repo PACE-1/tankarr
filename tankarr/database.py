@@ -1218,6 +1218,10 @@ def clean_release_title(value: object) -> str:
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
 SCHEMA_VERSION = 25
+# While an upgrade runs, the file holds ``new version * this + old version``.
+# Every version that is not the new one refuses such a file, and a start after
+# an interruption knows that the backup from before the upgrade exists.
+UPGRADE_UNDER_WAY = 1000
 
 
 class DatabaseTooNew(RuntimeError):
@@ -1378,6 +1382,8 @@ class Database:
             found = connection.execute("PRAGMA user_version").fetchone()[0]
         finally:
             connection.close()
+        if found >= UPGRADE_UNDER_WAY:
+            found //= UPGRADE_UNDER_WAY
         if found > SCHEMA_VERSION:
             raise DatabaseTooNew(found)
 
@@ -1389,7 +1395,13 @@ class Database:
             existing = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1"
             ).fetchone()
-            if existing and previous_version < SCHEMA_VERSION:
+            interrupted = previous_version >= UPGRADE_UNDER_WAY
+            if interrupted:
+                previous_version %= UPGRADE_UNDER_WAY
+            elif existing and previous_version < SCHEMA_VERSION:
+                # A file that cannot be written fails here, before another
+                # backup pushes out an older one.
+                connection.execute(f"PRAGMA user_version={previous_version}")
                 if before_migration is not None:
                     before_migration()
                 else:
@@ -1398,6 +1410,9 @@ class Database:
                     DatabaseBackups(
                         self.path, self.path.parent / "backups", retain=7
                     ).create()
+            if interrupted or (existing and previous_version < SCHEMA_VERSION):
+                under_way = SCHEMA_VERSION * UPGRADE_UNDER_WAY + previous_version
+                connection.execute(f"PRAGMA user_version={under_way}")
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
             connection.executescript(SLOT_EVENT_TABLE)

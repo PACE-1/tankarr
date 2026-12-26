@@ -142,8 +142,8 @@ lists every value.
 
 Tankarr never serves an installation without a login. On the first start
 without credentials it creates the user `admin` with a random password, prints
-both once to the log and keeps them in `/config/generated-login.json`
-(readable only by the container user). To choose the login yourself, set both
+both once to the container output (`docker logs`, not the log file) and keeps
+them in `/config/generated-login.json` (readable only by the container user). To choose the login yourself, set both
 `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`, or save a login under
 **Settings → Security**: either replaces the generated one. Setting only one of
 the two variables stops Tankarr at startup on purpose. A login saved on the

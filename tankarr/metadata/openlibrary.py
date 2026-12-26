@@ -249,7 +249,11 @@ class OpenLibraryMetadataSource(MetadataSource):
         }
         if authors:
             params["author"] = authors[0]
-        response = await self.api.request("GET", SEARCH_URL, params=params)
+        # The first search of a new series waits for this answer, so a server
+        # that does not respond is asked once; the next refresh asks again.
+        response = await self.api.request(
+            "GET", SEARCH_URL, params=params, retry_timeouts=False
+        )
         payload = response.json()
         docs = payload.get("docs") if isinstance(payload, dict) else None
         if not isinstance(docs, list):
@@ -261,7 +265,9 @@ class OpenLibraryMetadataSource(MetadataSource):
                 "limit": "100",
                 "fields": SEARCH_FIELDS,
             }
-            response = await self.api.request("GET", SEARCH_URL, params=fallback_params)
+            response = await self.api.request(
+                "GET", SEARCH_URL, params=fallback_params, retry_timeouts=False
+            )
             payload = response.json()
             docs = payload.get("docs") if isinstance(payload, dict) else []
             if not isinstance(docs, list):

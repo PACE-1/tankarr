@@ -240,7 +240,7 @@ class Chain:
         self.database = app.state.database
         with respx.mock(assert_all_called=False) as router:
             router.route(url__startswith=CATALOGUE).mock(
-                side_effect=self.network.catalogue
+                side_effect=lambda request: self.network.catalogue(request)
             )
             router.route(url__startswith=PROWLARR).mock(
                 side_effect=self.network.prowlarr

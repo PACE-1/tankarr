@@ -130,7 +130,7 @@ restart Tankarr after changing them.
 | --- | --- | --- |
 | `TANKARR_HOST` | `0.0.0.0` | Address the web server listens on. `0.0.0.0` accepts connections on every interface, `127.0.0.1` only from the same machine. While it is anything other than `127.0.0.1`, `::1` or `localhost`, the Settings page refuses to remove the login. Restart required. |
 | `TANKARR_PORT` | `8787` | Port of the web interface and the API. Restart required. |
-| `TANKARR_LOG_LEVEL` | `info` | Detail of the application log: `debug`, `info`, `warning` or `error`. The console (`docker logs`) and the log file share it; the file, `logs/tankarr.log` in the data directory, rotates at 5 MB and keeps five predecessors, and System → Logs tails and downloads it. `debug` also writes one line per HTTP request. Applies at once. Settings → General (advanced). |
+| `TANKARR_LOG_LEVEL` | `info` | Detail of the application log: `debug`, `info`, `warning` or `error`. The console (`docker logs`) and the log file share it; the file, `logs/tankarr.log` in the data directory, rotates at 5 MB and keeps five predecessors, and System → Logs tails and downloads it with known secrets masked. `debug` also writes one line per HTTP request. Applies at once. Settings → General (advanced). |
 | `TANKARR_URL_BASE` | *empty* | Path Tankarr is served under behind a reverse proxy, for example `/tankarr`: the interface answers at `/tankarr/`, the API at `/tankarr/api/...`, and outside the base only the health checks (`/api/health`, `/api/ready`) answer, so a container runtime need not know it. The proxy must forward the path unchanged. Empty serves everything from the root. Restart required. |
 | `TANKARR_DATA_DIR` | `data`; image: `/config` | Directory for Tankarr's own data: the database, the secrets file, covers, caches, staging space for downloads, login sessions, the managed Suwayomi server and, unless `TANKARR_BACKUP_DIRECTORY` is set, the backups. A relative path starts from the working directory. Must be writable. Restart required. |
 | `TANKARR_LIBRARY_DIR` | `data/library`; image: `/library` | The library Tankarr writes, one folder per series. Point your reader at the same folder. Must be writable. Restart required. More folders can be added in Settings → General → Library folders; see [Library folders](how-it-works.md#library-folders). |
@@ -384,8 +384,8 @@ downloading or importing.
 Tankarr always has a login. A login saved under **Settings → Security** comes
 first, then `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`. With neither,
 the first start creates the user `admin` with a random password, prints it once
-to the log and keeps it in `generated-login.json` in the data directory (mode
-0600) until you save a login on the Settings page or set the two variables.
+to the console (`docker logs`, not the log file) and keeps it in
+`generated-login.json` in the data directory (mode 0600) until you save a login on the Settings page or set the two variables.
 
 Failed sign-ins are logged with the client address and slowed down after five
 attempts from the same address, up to one attempt per minute.
