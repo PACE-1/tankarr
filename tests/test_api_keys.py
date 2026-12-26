@@ -34,7 +34,7 @@ def with_key(app, key: str, header: str = "X-Api-Key") -> TestClient:  # noqa: F
 
 
 class Unlimited(LoginThrottle):
-    def retry_after(self, client: str) -> float:
+    def _wait(self, client: str, credential: str) -> float:
         return 0.0
 
 
@@ -194,11 +194,24 @@ def test_a_wrong_key_is_refused_even_where_no_login_is_needed(app):  # noqa: F81
     assert admin.get("/api/manga", headers={"X-Api-Key": key}).status_code == 401
 
 
-def test_wrong_keys_count_in_the_login_throttle(app):  # noqa: F811
-    client = with_key(app, "tk_" + "a" * 32)
-    codes = [client.get("/api/manga").status_code for _ in range(6)]
-    assert codes == [401] * 5 + [429]
+def test_an_app_with_a_deleted_key_slows_nobody_down(app):  # noqa: F811
+    admin = sign_in(app, LOGIN)
+    old, good = (with_key(app, new_key(admin, "reading")) for _ in range(2))
+    [first, _second] = admin.get(KEYS).json()["keys"]
+    admin.delete(f"{KEYS}/{first['id']}")
+    codes = [old.get("/opds").status_code for _ in range(10)]
+    assert codes == [401] * 10
+    assert good.get("/opds").status_code == 200
+    assert TestClient(app).post("/api/auth/login", json=LOGIN).status_code == 200
+
+
+def test_a_key_works_while_its_address_waits(app):  # noqa: F811
+    phone = with_key(app, new_key(sign_in(app, LOGIN), "reading"))
+    for number in range(5):
+        wrong = {**LOGIN, "password": f"wrong-{number}"}
+        TestClient(app).post("/api/auth/login", json=wrong)
     assert TestClient(app).post("/api/auth/login", json=LOGIN).status_code == 429
+    assert phone.get("/api/manga").status_code == 200
 
 
 def test_an_upgrade_from_the_previous_schema_adds_the_table(app):  # noqa: F811

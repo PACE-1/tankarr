@@ -158,7 +158,7 @@ def test_forms_session_is_invalid_after_password_change_or_tampering(tmp_path: P
         auth_password="initial-password",
     )
     manager = AuthenticationManager(settings)
-    token = manager.create_session(remember=False, now=10_000)
+    token = manager.create_owner_session(remember=False, now=10_000)
 
     assert manager.validate_session(token, now=10_001) is True
     assert manager.validate_session(token + "x", now=10_001) is False
@@ -170,7 +170,7 @@ def test_forms_session_is_invalid_after_password_change_or_tampering(tmp_path: P
 def test_session_survives_restart_but_missing_store_fails_closed(tmp_path: Path):
     settings = _settings(tmp_path, auth_username="user", auth_password="password")
     manager = AuthenticationManager(settings)
-    token = manager.create_session(remember=True, now=10_000)
+    token = manager.create_owner_session(remember=True, now=10_000)
     assert AuthenticationManager(settings).validate_session(token, now=10_001)
     assert manager.session_path.stat().st_mode & 0o077 == 0
     manager.session_path.unlink()
@@ -374,6 +374,9 @@ def test_the_status_page_counts_wrong_credentials(
         assert response.status_code == 200
         assert response.json()["authenticated"] is False
     assert client.get("/api/auth/status", headers=wrong).status_code == 429
+    for number in range(4):
+        other = {"X-Api-Key": str(number) * 64}
+        assert client.get("/api/auth/status", headers=other).status_code == 200
     # The right key waits as well, or the answer would still tell them apart.
     right = {"X-Api-Key": app.state.authentication.api_key()}
     assert client.get("/api/auth/status", headers=right).status_code == 429
