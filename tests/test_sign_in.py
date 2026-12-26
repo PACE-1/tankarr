@@ -145,6 +145,26 @@ def test_wrong_passwords_sent_at_once_wait_like_one_after_another(
     assert (answers.count(401), answers.count(429)) == (5, 55)
 
 
+@pytest.mark.parametrize("way", ["form", "header"])
+def test_a_right_guess_behind_many_wrong_ones_is_not_looked_at(app, way):  # noqa: F811
+    add_reader(sign_in(app, LOGIN))
+    logins = [{**LOGIN, "password": f"wrong-{number}"} for number in range(20)]
+    answers = at_once(
+        app,
+        [
+            {"method": "POST", "url": SIGN_IN, "json": login}
+            if way == "form"
+            else {
+                "method": "GET",
+                "url": "/api/manga",
+                "headers": basic(*login.values()),
+            }
+            for login in [*logins, LOGIN]
+        ],
+    )
+    assert answers == [401] * 5 + [429] * 16
+
+
 def test_a_right_password_sent_many_times_at_once_is_checked_once(
     app,  # noqa: F811
     monkeypatch,

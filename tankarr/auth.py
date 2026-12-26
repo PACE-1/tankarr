@@ -284,10 +284,10 @@ class LoginThrottle:
 
     def _wait(self, client: str, credential: str) -> float:
         now = self._clock()
-        found = (
-            self._current(self._clients, client),
-            self._current(self._repeats, (client, credential)),
-        )
+        own = self._current(self._clients, client)
+        if own and own.checking and own.checking + own.total >= self.FREE_ATTEMPTS:
+            return max(1.0, own.blocked_until - now)
+        found = (own, self._current(self._repeats, (client, credential)))
         return max(0.0, *(entry.blocked_until - now for entry in found if entry), 0.0)
 
     def _count(self, entries: OrderedDict, key: object, account: str) -> None:
@@ -343,8 +343,6 @@ class LoginThrottle:
             if wait > 0:
                 return wait
             entry = self._current(self._clients, client) or _Attempts()
-            if entry.checking and entry.checking + entry.total >= self.FREE_ATTEMPTS:
-                return 1.0
             entry.checking += 1
             self._clients[client] = entry
             return 0.0
@@ -364,7 +362,6 @@ class LoginThrottle:
 # Checking a password is slow on purpose and takes 16 MB. Threads of its own keep
 # it from taking those of the other routes, and two bound what it can cost.
 _PASSWORD_THREADS = ThreadPoolExecutor(2, thread_name_prefix="tankarr-password")
-_MAX_PASSWORD_CHECKS = 64
 
 
 def too_many_attempts(retry_after: float) -> JSONResponse:
@@ -648,6 +645,8 @@ class AuthenticationManager:
 
         client = client_address(scope)
         credential = self._fingerprint(username, password)
+        # Nothing may wait between here and the count of a wrong password: the
+        # first administrator's is compared right away.
         self._require_no_wait(client, credential)
         user = (
             self.users.first_administrator()
@@ -708,8 +707,6 @@ class AuthenticationManager:
             with self._checks_lock:
                 running = self._checks.get(key)
                 if running is None:
-                    if len(self._checks) >= _MAX_PASSWORD_CHECKS:
-                        raise TooManyAttempts(1.0)
                     if counted:
                         wait = self.throttle.begin(client, credential)
                         if wait > 0:

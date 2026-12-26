@@ -388,7 +388,14 @@ to the log and keeps it in `generated-login.json` in the data directory (mode
 0600) until you save a login on the Settings page or set the two variables.
 
 Failed sign-ins are logged with the client address and slowed down after five
-attempts from the same address, up to one attempt per minute.
+attempts from the same address, up to one attempt per minute. Attempts are
+counted per address and never for a name alone, so nobody who knows your name
+can lock you out from elsewhere. A sign-in takes back only the failed attempts
+of its own account. An application that keeps sending the same outdated password
+or key is only slowed down itself.
+
+When several people reach Tankarr through a reverse proxy, let Tankarr see their
+own addresses (`FORWARDED_ALLOW_IPS`); otherwise they all count as one.
 
 Other applications (dashboards, scripts, a mobile client) authenticate with the
 **API key** instead of the login: they send it in the `X-Api-Key` header, or as
@@ -442,8 +449,8 @@ account may do at that moment:
   change keys.
 - An administrator sees and can delete everybody's keys, without the key itself.
 - A wrong or deleted key is refused even where
-  `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` needs no login, and it counts as a
-  failed sign-in: delete it in the application too.
+  `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` needs no login. It does not count as a
+  failed sign-in.
 
 ### Users and roles
 
@@ -459,7 +466,8 @@ page:
 | Approve or decline requests | yes | no |
 | Add, delete, import, queue | yes | no |
 | Own [app keys](#app-keys) | yes | for reading and requests |
-| Settings, API key, backups, logs, users | yes | no |
+| Settings, backups, logs, users | yes | no |
+| API key, the settings for the login, downloading a backup | only the first administrator | no |
 
 - Everybody has their own bookmarks, reading view per series and dismissed
   alerts.
@@ -473,7 +481,9 @@ page:
   method lets in, and an installation without a login. Leave that setting on
   `true` when requesters use your network: without signing in they would be
   administrators.
-- An administrator knows the API key. Regenerate it, and the release push key,
+- The API key, the login and a backup, which contains the login, would make
+  anybody the first administrator. That is why other administrators do not get
+  them. They do see the release push key and the calendar address: replace those
   after you demote or delete one.
 - A backup holds the users and app keys of its day. After restoring an old one,
   look at the **Users** page and the app keys: a deleted user, an old password or
