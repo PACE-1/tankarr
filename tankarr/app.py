@@ -3310,7 +3310,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(
             content=content,
             media_type=media_type,
-            headers={"Cache-Control": "public, max-age=86400, immutable"},
+            # Not public: a content limit may hide it from the next user.
+            headers={"Cache-Control": "private, max-age=86400, immutable"},
         )
 
     @app.get(

@@ -811,6 +811,11 @@ itself is withdrawn in the user's AniList settings. The access tokens are in
 `anilist-tokens.json` in the data directory, readable by Tankarr's user only.
 They are not part of a backup, so after a restore each user connects again.
 
+Whoever Tankarr lets in without a login is the first administrator, and can
+connect or disconnect that account too. For a user of an identity provider
+sending pauses when the last sign-in is more than 30 days ago, or when your
+lists no longer allow them.
+
 ## Discovery
 
 Turn it on under **Settings → Metadata**, panel **Discovery**

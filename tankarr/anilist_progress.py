@@ -24,7 +24,8 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,7 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tankarr import USER_AGENT
 from tankarr.access import CurrentUser, Principal
-from tankarr.auth import _read_secret, _write_secret
+from tankarr.auth import LoginThrottle, _read_secret, _write_secret
 from tankarr.config import ANILIST_LIST_STATUSES
 from tankarr.content_limit import visible_series
 from tankarr.http import async_client
@@ -889,6 +890,20 @@ def register_anilist_progress_routes(
         next(source for source in sources if source.name == "anilist"),
     )
     users.on_delete.append(progress.forget_removed)
+    # AniList sets one pace for the whole installation, and these requests go
+    # ahead of the catalogue's: one at a time for each user.
+    asking: set[int] = set()
+    wrong_codes = LoginThrottle()
+
+    @contextmanager
+    def one_at_a_time(user: Principal) -> Iterator[None]:
+        if user.user_id in asking:
+            raise HTTPException(429, "Wait for the answer to the last request")
+        asking.add(user.user_id)
+        try:
+            yield
+        finally:
+            asking.discard(user.user_id)
 
     def require_configured() -> None:
         if not progress.configured:
@@ -904,11 +919,20 @@ def register_anilist_progress_routes(
         code = request.code.strip()
         if not 0 < len(code) <= 4096:
             raise HTTPException(400, "Paste the code AniList shows")
+        wait = wrong_codes.retry_after(str(user.user_id))
+        if wait > 0:
+            raise HTTPException(
+                429,
+                "Too many codes did not work; try again in a minute",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
         try:
-            await progress.connect(user.user_id, code)
+            with one_at_a_time(user):
+                await progress.connect(user.user_id, code)
         except RateLimited as exc:
             raise HTTPException(503, str(exc)) from None
         except AniListError as exc:
+            wrong_codes.failed(str(user.user_id))
             logger.info("Connecting user %d to AniList failed: %s", user.user_id, exc)
             raise HTTPException(
                 502, f"{exc}. A code works once: get a new one and try again."
@@ -924,7 +948,8 @@ def register_anilist_progress_routes(
     async def anilist_preview(user: CurrentUser):
         require_configured()
         try:
-            return await progress.preview(user)
+            with one_at_a_time(user):
+                return await progress.preview(user)
         except TokenRejected as exc:
             raise HTTPException(409, str(exc)) from None
         except AniListError as exc:

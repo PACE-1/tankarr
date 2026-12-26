@@ -29,7 +29,7 @@ from tankarr.anilist_progress import (
     reading_unit,
 )
 from tankarr.backups import ApplicationBackups, restore_bundle
-from tankarr.database import SCHEMA_VERSION, Database
+from tankarr.database import SCHEMA_VERSION, Database, utc_now
 from tankarr.providers.base import RateLimiter
 
 PAGE = "/api/anilist-progress"
@@ -641,3 +641,54 @@ def test_an_upgrade_adds_the_tables_and_keeps_everything(tmp_path: Path, version
             assert found == SCHEMA_VERSION
             assert not connection.execute("PRAGMA foreign_key_check").fetchall()
         database.close()
+
+
+def test_a_user_asks_anilist_one_thing_at_a_time(app, anilist):  # noqa: F811
+    client = sign_in(app, LOGIN)
+    connect(client, start=False)
+    nested = []
+
+    def ask_again(_kind):
+        if not nested:
+            nested.append(0)
+            nested[0] = client.post(f"{PAGE}/preview").status_code
+
+    identify(app.state.database, "101")
+    app.state.anilist_progress.bookmarked = lambda _user: {
+        "series-1": {"title": "x", "chapters": 1}
+    }
+    anilist.before_answer = ask_again
+    assert client.post(f"{PAGE}/preview").status_code == 200
+    assert nested == [429]
+    assert client.post(f"{PAGE}/preview").status_code == 200
+
+
+def test_codes_that_do_not_work_make_only_their_user_wait(app, anilist):  # noqa: F811
+    admin = sign_in(app, LOGIN)
+    add_reader(admin)
+    reader = sign_in(app, READER)
+    codes = [
+        reader.post(f"{PAGE}/connection", json={"code": "wrong"}).status_code
+        for _ in range(6)
+    ]
+    assert codes == [502] * 5 + [429]
+    connect(admin, start=False)
+
+
+def test_nothing_is_sent_for_a_user_the_provider_no_longer_confirms(app, anilist):  # noqa: F811
+    identify(app.state.database, "101")
+    add_reader(sign_in(app, LOGIN))
+    reader = sign_in(app, READER)
+    connect(reader, "code-reader")
+    finish(reader, "book-2")
+    with app.state.database.connect() as connection:
+        connection.execute(
+            "UPDATE user_account SET kind='oidc', last_login_at=NULL WHERE id=2"
+        )
+    progress = app.state.anilist_progress
+    with app.state.database.connect() as connection:
+        connection.execute("UPDATE anilist_progress SET due_at=0")
+    assert progress._users_due() == []
+    with app.state.database.connect() as connection:
+        connection.execute("UPDATE user_account SET last_login_at=?", (utc_now(),))
+    assert progress._users_due() == [2]

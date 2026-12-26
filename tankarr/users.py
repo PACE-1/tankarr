@@ -19,6 +19,7 @@ import logging
 import secrets
 import sqlite3
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,6 +78,17 @@ def confirmed_since() -> str:
     """The oldest last sign-in that still counts, as it is stored."""
 
     return (datetime.now(UTC) - timedelta(days=CONFIRMED_DAYS)).isoformat()
+
+
+def clean_text(value: str, limit: int) -> str:
+    """Text from a user without control or direction characters."""
+
+    kept = "".join(
+        " " if character in "\r\n\t" else character
+        for character in value
+        if character in "\r\n\t" or unicodedata.category(character)[0] != "C"
+    )
+    return " ".join(kept.split())[:limit]
 
 
 class UserError(ValueError):
@@ -265,6 +277,7 @@ class UserStore:
         the administrator.
         """
 
+        username = clean_text(username, 200) or "OpenID Connect"
         with self.database.connect() as connection:
             row = connection.execute(
                 "SELECT id FROM user_account WHERE identity=?", (identity,)

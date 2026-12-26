@@ -8,10 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from test_requests import Site
 from test_requests import site as site
 
 from tankarr import notification_outbox, notify
+from tankarr import requests as requests_module
 from tankarr.config import normalize_notification_events, normalize_personal_ntfy_url
 from tankarr.database import Database
 from tankarr.notification_outbox import MAX_ATTEMPTS
@@ -428,3 +430,56 @@ def test_the_first_version_of_the_table_is_kept(site):
     with database.connect() as connection:
         row = connection.execute("SELECT * FROM title_request").fetchone()
         assert (row["id"], row["automatic"], row["told"]) == (request["id"], 0, 0)
+
+
+def test_what_the_library_covers_is_asked_for_once(site, monkeypatch):
+    site.ask(site.admin, 1)
+    site.answer("approve", 1, site.queue()[0]["requests"][0]["id"])
+    allow(site, quota=1)
+    assert site.ask(site.reader, 1)["state"] == "approved"
+    assert "already" in site.ask(site.reader, 1, status=409)["detail"]
+    assert site.ask(site.second, 1)["state"] == "approved"
+    monkeypatch.setattr(requests_module, "MAX_COVERED", 3)
+    wishes = [{"scope": "volumes", "volumes": [number]} for number in (1, 2, 3)]
+    answers = [
+        site.reader.post("/api/requests", json={"title_id": "mb:1", **wish})
+        for wish in wishes
+    ]
+    assert [answer.status_code for answer in answers] == [201, 201, 409]
+
+
+def test_automatic_approval_follows_a_new_content_limit(site, monkeypatch):
+    allow(site, auto_approve=True)
+
+    async def blocked(*_args, **_options):
+        raise RecoveryBlocked("not now")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(site.requests.adds, "add", blocked)
+        site.ask(site.reader, 1)
+        site.ask(site.reader, 66)
+    site.admin.patch(site.reader_path, json={"content_limit": "safe"})
+    site.sync()
+    assert [series["title"] for series in site.series()] == ["Work 1"]
+    # An administrator decides about the other.
+    [left] = site.queue()
+    assert (left["external_id"], left["requests"][0]["state"]) == ("66", "failed")
+
+
+def test_a_name_from_an_identity_provider_is_plain_text(site, outside):
+    settings = site.app.state.settings
+    settings.ntfy_on_request_created = True
+    settings.webhook_url = "http://hook.example.test/"
+    settings.discord_webhook_url = DISCORD
+    users = site.app.state.users
+    name = "bob\n# [here](http://192.0.2.1)\u202egnp"
+    user = users.oidc_user("issuer\nsubject", name, role=None)
+    assert user.username == "bob # [here](http://192.0.2.1)gnp"
+    assert users.oidc_user("issuer\nother", "\u202e", role=None).username
+    session = site.app.state.authentication.create_session(remember=False, user=user)
+    site.ask(TestClient(site.app, cookies={"tankarr_session": session}), 1)
+    deliver(site)
+    [embed] = [sent["embeds"][0] for _url, sent in outside.sent if "embeds" in sent]
+    assert embed["description"].startswith(
+        r"bob \# [here]\(http\://192.0.2.1)gnp asks for"
+    )
