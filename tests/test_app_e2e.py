@@ -437,7 +437,7 @@ def test_artwork_hash_resolver_is_shared_by_library_series_and_volumes(
         assert series_artwork.content == series_content
         assert (
             series_artwork.headers["cache-control"]
-            == "public, max-age=31536000, immutable"
+            == "private, max-age=31536000, immutable"
         )
         assert series_artwork.headers["etag"] == f'"sha256-{series_digest}"'
         for url in (expected_series_url, expected_volume_url):

@@ -23,8 +23,10 @@ from fastapi.responses import Response
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
+from tankarr.access import CurrentUser
 from tankarr.archive import is_junk_name
 from tankarr.config import Settings
+from tankarr.content_limit import visible_series
 from tankarr.database import ADOPTED_PROVIDER, Database
 from tankarr.library_roots import LibraryRoots
 from tankarr.reader_index import (
@@ -35,6 +37,7 @@ from tankarr.reader_index import (
 )
 from tankarr.reader_page_cache import ReaderPageCache
 from tankarr.reading_direction import infer_reading_direction
+from tankarr.requester_view import requester_book
 from tankarr.series_form import _is_webtoon
 
 IMAGE_SUFFIXES = {".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"}
@@ -337,6 +340,7 @@ def native_reader_link(database: Database, manga_id: str) -> dict[str, Any]:
         {
             "chapter_id": str(item["id"]),
             "book_id": str(item["id"]),
+            "label": _book_label(item),
             "url": f"#/reader/{item['id']}",
         }
         for item in releases
@@ -374,7 +378,8 @@ def register_native_reader_routes(
     smaller = ReaderPageCache(settings.data_dir / "cache" / "reader-pages", settings)
 
     @app.get("/api/reader/bookmarks")
-    def list_bookmarks():
+    def list_bookmarks(user: CurrentUser):
+        visible = visible_series(database, user)
         return [
             {
                 "manga_id": item["manga_id"],
@@ -387,6 +392,7 @@ def register_native_reader_routes(
                 "url": f"#/reader/{item['chapter_id']}?page={item['page_index'] + 1}",
             }
             for item in database.list_reader_bookmarks()
+            if visible is None or str(item["manga_id"]) in visible
         ]
 
     def library_claim(release_id: str) -> tuple[Any, ...] | None:
@@ -654,8 +660,9 @@ def register_native_reader_routes(
             ) from exc
 
     @app.get("/api/reader/books/{release_id}")
-    def read_book(release_id: str):
-        return read_settled(release_id, lambda: reader_book(release_id))
+    def read_book(release_id: str, user: CurrentUser):
+        book = read_settled(release_id, lambda: reader_book(release_id))
+        return book if user.is_admin else requester_book(book)
 
     @app.get("/api/reader/books/{release_id}/pages/{page_index}")
     async def read_page(release_id: str, page_index: int, request: Request):

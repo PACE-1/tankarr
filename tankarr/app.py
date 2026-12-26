@@ -35,6 +35,12 @@ from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
 
 from tankarr import __version__, fastjson, series_unit
+from tankarr.access import (
+    AccessMiddleware,
+    CurrentUser,
+    Role,
+    scope_principal,
+)
 from tankarr.artwork_thumbnails import (
     ARTWORK_THUMBNAIL_VERSION,
     SUPPORTED_ARTWORK_THUMBNAIL_WIDTHS,
@@ -73,6 +79,7 @@ from tankarr.catalogue import (
 )
 from tankarr.chapter_mapping import build_chapter_index, canonical_number
 from tankarr.config import Settings, get_settings
+from tankarr.content_limit import parameters_visible, visible_titles
 from tankarr.database import (
     ActiveDownloadJobsError,
     AdoptedFileProtected,
@@ -151,7 +158,11 @@ from tankarr.models import (
 )
 from tankarr.monitor import ReleaseMonitor
 from tankarr.monitoring import BACKLOG_MONITOR_MODES
-from tankarr.native_reader import NativeReaderLibrary, register_native_reader_routes
+from tankarr.native_reader import (
+    NativeReaderLibrary,
+    native_reader_link,
+    register_native_reader_routes,
+)
 from tankarr.notify import CHANNEL_SETTINGS, Notifier
 from tankarr.official_platforms import extensions_to_install, official_platforms_for
 from tankarr.oidc import register_oidc_routes
@@ -184,7 +195,13 @@ from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
+from tankarr.requester_view import (
+    RequesterLibrary,
+    requester_reader_link,
+    requester_series_payload,
+)
 from tankarr.response_snapshots import ResponseSnapshots
+from tankarr.route_policies import ROUTE_POLICIES
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
 from tankarr.series_summary import decorate_series_summary
 from tankarr.series_units import load_series_units
@@ -2510,6 +2527,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(RestoreSafetyMiddleware, settings=settings)
+    app.add_middleware(
+        AccessMiddleware,
+        policies=ROUTE_POLICIES,
+        visible=partial(parameters_visible, database),
+    )
     app.add_middleware(AuthenticationMiddleware, manager=authentication)
     app.add_middleware(CrossOriginProtectionMiddleware)
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
@@ -2521,8 +2543,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(LibraryRootUnavailable)
-    async def library_folder_away(_request: Request, exc: LibraryRootUnavailable):
-        return JSONResponse(status_code=503, content={"detail": str(exc)})
+    async def library_folder_away(request: Request, exc: LibraryRootUnavailable):
+        user = scope_principal(request.scope)
+        # The message names the folder.
+        detail = (
+            str(exc)
+            if user is not None and user.is_admin
+            else "A library folder is not available"
+        )
+        return JSONResponse(status_code=503, content={"detail": detail})
 
     if settings.url_base:
         # Outermost: every other middleware and route sees the base as the
@@ -2599,6 +2628,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "authenticated": True,
                 "method": authentication.method,
                 "username": settings.auth_username,
+                "role": Role.ADMIN,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -2938,7 +2968,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"queued": queued}
 
     @app.get("/api/search")
-    async def search(q: str = Query(min_length=2, max_length=2_000)):
+    async def search(user: CurrentUser, q: str = Query(min_length=2, max_length=2_000)):
         parsed_query = urlsplit(q.strip())
         query_mode = (
             "url"
@@ -2963,14 +2993,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         except Exception as exc:  # noqa: BLE001 - surface upstream state
             raise HTTPException(
-                status_code=502, detail=f"MangaBaka search failed: {exc}"
+                status_code=502,
+                detail=f"MangaBaka search failed: {exc}"
+                if user.is_admin
+                else "The catalogue search failed",
             ) from exc
         # A work already in the library must not be offered again: Add would
         # either duplicate it or fail on the identity conflict.
         cards = mark_title_state(
-            [catalogue_card(record) for record in records if record.get("external_id")],
+            [
+                {
+                    **catalogue_card(record),
+                    "content_rating": record.get("content_rating"),
+                }
+                for record in records
+                if record.get("external_id")
+            ],
             database.catalogue_identity_owners(),
         )
+        cards = visible_titles(database, user, cards)
         return {
             "results": cards,
             "works": cards,
@@ -3074,8 +3115,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=502, detail=f"MangaBaka author refresh failed: {exc}"
             ) from exc
 
+    requester_library = RequesterLibrary(database)
+
     @app.get("/api/manga")
-    async def list_manga(request: Request, fresh: bool = False, cached: bool = False):
+    async def list_manga(
+        request: Request,
+        user: CurrentUser,
+        fresh: bool = False,
+        cached: bool = False,
+    ):
         if cached and not fresh and library_cache["payload"] is not None:
             # The UI follows its initial paint with an exact freshness read.
             # Source refreshes invalidate counts even without active downloads.
@@ -3087,6 +3135,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if fresh
                 else await cached_library_payload()
             )
+        if not user.is_admin:
+            shown = await run_api_blocking(requester_library.render, payload, user)
+            return await snapshot_response("library-requester", shown, request)
         return await snapshot_response("library", payload, request)
 
     @app.get("/api/manga/{manga_id}/preview")
@@ -3217,7 +3268,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(
             content=content,
             media_type=media_type,
-            headers={"Cache-Control": "public, max-age=86400, immutable"},
+            # Not public: a content limit may hide it from the next user.
+            headers={"Cache-Control": "private, max-age=86400, immutable"},
         )
 
     @app.get(
@@ -3230,12 +3282,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_manga(
         manga_id: str,
         request: Request,
+        user: CurrentUser,
         compact: bool = Query(default=False),
         fresh: bool = Query(default=False),
     ):
+        # A requester's page is a different document with its own validator.
+        variant = f"compact={compact}" if user.is_admin else "requester"
         try:
             revision = await current_series_revision(manga_id)
-            current_etag = series_etag((*revision, f"compact={compact}"))
+            current_etag = series_etag((*revision, variant))
             requested_etag = request.headers.get("if-none-match")
             if requested_etag == current_etag:
                 return Response(
@@ -3246,14 +3301,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     },
                 )
             payload, payload_revision = await cached_series_payload(
-                manga_id, revision, compact, fresh=fresh
+                manga_id, revision, compact or not user.is_admin, fresh=fresh
             )
-            etag = series_etag((*payload_revision, f"compact={compact}"))
+            etag = series_etag((*payload_revision, variant))
             if requested_etag == etag:
                 return Response(
                     status_code=304,
                     headers={"ETag": etag, "Cache-Control": "private, no-cache"},
                 )
+            if not user.is_admin:
+                payload = await run_api_blocking(requester_series_payload, payload)
             return Response(
                 content=payload,
                 media_type="application/json",
@@ -3263,6 +3320,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
 
     @app.get("/api/manga/{manga_id}/reader-link")
+    async def manga_reader_link(manga_id: str, user: CurrentUser):
+        if user.is_admin:
+            return await get_manga_reader_link(manga_id)
+        # Requesters read here; another reader server is the operator's.
+        try:
+            link = await run_api_blocking(native_reader_link, database, manga_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Manga not found") from exc
+        return requester_reader_link(link)
+
     async def get_manga_reader_link(manga_id: str):
         """Resolve the optional reader shortcut for one series."""
 

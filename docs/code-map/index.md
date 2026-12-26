@@ -9,6 +9,7 @@ of these files.
 | --- | --- |
 | [app.py](app.md) | Startup, shutdown, background tasks, every route |
 | [service.py](service.md) | Library changes, downloads, deletion journal, organizer |
+| [Users and access](access.md) | Who a request is from, roles, the content limit |
 | [database.py](database.md) | Every table, migrations, caches, release selection |
 | [metadata/service.py](metadata-service.md) | Catalogue matching, refresh, artwork, book maps |
 | [Numbering](numbering.md) | How a series' unit, book map and Wanted set are decided |

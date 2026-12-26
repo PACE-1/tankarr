@@ -23,8 +23,10 @@ from typing import Any, Literal
 import httpx
 from fastapi import FastAPI, HTTPException
 
+from tankarr.access import CurrentUser
 from tankarr.catalogue import catalogue_card, mark_title_state, parse_catalogue_id
 from tankarr.config import CATALOGUE_RATINGS, Settings
+from tankarr.content_limit import rating_allowed, visible_titles
 from tankarr.database import Database
 from tankarr.published_works import rows_from_work
 from tankarr.redaction import redact_secrets
@@ -546,23 +548,53 @@ def register_discovery_routes(
                 detail="Discovery is off. Turn it on under Settings, Metadata.",
             )
 
+    async def shown(answer: dict[str, Any], user: CurrentUser) -> dict[str, Any]:
+        titles = await asyncio.to_thread(
+            visible_titles, database, user, answer["results"]
+        )
+        return {**answer, "results": titles}
+
+    async def require_allowed(identifier: str, user: CurrentUser) -> None:
+        """``LookupError`` for a title above the user's own content limit."""
+
+        if user.content_limit is None:
+            return
+        try:
+            rating = (await discovery.title_card(identifier)).get("content_rating")
+        except SourceUnavailable:
+            rating = None
+        if not rating_allowed(user.content_limit, [rating]):
+            raise LookupError(identifier)
+
     @app.get("/api/discover/{row}")
-    async def discover_row(row: Row):
+    async def discover_row(row: Row, user: CurrentUser):
         require_enabled()
-        return await discovery.row(row)
+        return await shown(await discovery.row(row), user)
 
     @app.get("/api/discover/genres/{genre}")
-    async def discover_genre(genre: str):
+    async def discover_genre(genre: str, user: CurrentUser):
         require_enabled()
         if genre not in GENRES:
             raise HTTPException(status_code=404, detail="Unknown genre")
-        return await discovery.genre(genre)
+        return await shown(await discovery.genre(genre), user)
 
     @app.get("/api/discover/titles/{identifier}")
-    async def discover_title(identifier: str):
+    async def discover_title(identifier: str, user: CurrentUser):
         require_enabled()
         try:
-            return await discovery.title(identifier)
+            await require_allowed(identifier, user)
+            title = await discovery.title(identifier)
+            # The title first, then the related ones, if the catalogue answered.
+            [shown_title, *related] = await asyncio.to_thread(
+                visible_titles,
+                database,
+                user,
+                [title, *(title["relations"] or [])],
+            )
+            return {
+                **shown_title,
+                "relations": None if title["relations"] is None else related,
+            }
         except LookupError as exc:
             raise HTTPException(status_code=404, detail="Title not found") from exc
         except SourceUnavailable as exc:
@@ -572,10 +604,11 @@ def register_discovery_routes(
             ) from exc
 
     @app.get("/api/discover/titles/{identifier}/similar")
-    async def discover_similar(identifier: str):
+    async def discover_similar(identifier: str, user: CurrentUser):
         require_enabled()
         try:
-            return await discovery.similar(identifier)
+            await require_allowed(identifier, user)
+            return await shown(await discovery.similar(identifier), user)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail="Title not found") from exc
 

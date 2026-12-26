@@ -82,6 +82,7 @@ nav:
       - Code map:
           - Overview: code-map/index.md
           - app.py: code-map/app.md
+          - Users and access: code-map/access.md
           - service.py: code-map/service.md
           - database.py: code-map/database.md
           - metadata/service.py: code-map/metadata-service.md

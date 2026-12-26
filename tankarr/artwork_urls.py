@@ -34,7 +34,11 @@ def volume_artwork_url(manga_id: str, volume: str, artwork_sha256: object) -> st
 def artwork_cache_headers(
     requested_version: object, artwork_sha256: object
 ) -> dict[str, str]:
-    """Cache forever only when the requested URL names the current content."""
+    """Cache forever only when the requested URL names the current content.
+
+    By the browser, not by a shared cache: a content limit may hide the series
+    from the next user.
+    """
 
     digest = normalized_artwork_sha256(artwork_sha256)
     requested = normalized_artwork_sha256(requested_version)
@@ -42,5 +46,5 @@ def artwork_cache_headers(
     if digest:
         headers["ETag"] = f'"sha256-{digest}"'
     if digest and requested == digest:
-        headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        headers["Cache-Control"] = "private, max-age=31536000, immutable"
     return headers

@@ -3,13 +3,15 @@
   "configured": true,
   "authenticated": true,
   "method": "forms",
-  "username": "fixture-user"
+  "username": "fixture-user",
+  "role": "admin"
  },
  "authStatus": {
   "configured": true,
   "method": "forms",
   "authenticated": true,
-  "username": "fixture-user"
+  "username": "fixture-user",
+  "role": "admin"
  },
  "library": [
   {
