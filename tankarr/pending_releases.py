@@ -168,7 +168,19 @@ class PendingReleases:
                 # Something waited for exactly this moment: the best is taken.
                 await self._settle(manga_id)
             return None
-        return job if fresh is None else await self.torrents.hand_over(job, fresh)
+        if fresh is None:
+            return job
+        try:
+            return await self.torrents.hand_over(job, fresh)
+        except Exception as exc:
+            job = self.database.get_torrent_download(job["id"])
+            if not only_wanted or job["failure_scope"] not in {LOCAL, SERVICE}:
+                raise
+            # A feed shows a release once, and its client is down just now: it
+            # waits until a failed download may be tried again.
+            _log_failure(release, exc)
+            self._add(manga_id, release, books, chapter)
+            return None
 
     async def run_once(self) -> None:
         now = datetime.now(UTC)

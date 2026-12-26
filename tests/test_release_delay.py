@@ -234,6 +234,30 @@ def test_a_client_that_is_down_does_not_use_up_what_waits(tmp_path: Path):
         assert chain.network.grabs == [BETTER]
 
 
+def test_a_feed_release_waits_for_a_client_that_is_down(tmp_path: Path):
+    """Without any delay: the feed shows it once and would not try it again."""
+
+    chain = delayed(tmp_path)
+    chain.settings["torrent_delay_minutes"] = 0
+    answer, down = chain.network.qbittorrent, [True]
+    chain.network.qbittorrent = lambda r: Response(503) if down[0] else answer(r)
+    chain.network.release(FIRST, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait("the release", lambda: waiting(chain) == [FIRST])
+        chain.wait_for_status(FIRST, "failed")
+        later_reads(chain)
+        assert waiting(chain) == [FIRST]
+        down[0] = False
+        with chain.database.connect() as connection:  # an hour later
+            connection.execute(
+                "UPDATE torrent_download SET updated_at='2000-01-01T00:00:00+00:00'"
+            )
+        chain.wait_for_status(FIRST, "imported")
+        later_reads(chain)
+        assert chain.network.grabs == [FIRST] and waiting(chain) == []
+
+
 def test_no_lock_is_held_while_the_client_is_asked(tmp_path: Path):
     chain = delayed(tmp_path)
     chain.network.release(FIRST, seeders=5)
