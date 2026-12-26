@@ -94,7 +94,7 @@ from tankarr.database import (
     ReleaseSourceOwned,
 )
 from tankarr.discovery import register_discovery_routes
-from tankarr.failures import LibraryRootUnavailable
+from tankarr.failures import LibraryRootUnavailable, SourceUnreachable
 from tankarr.grimmory import GrimmoryLibraryClient
 from tankarr.http import async_client
 from tankarr.import_lists import (
@@ -785,6 +785,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         catalogue identity is pinned first, so that enrichment chains MU and
         AniList by ID and the chapter map exists before any source is searched.
         That is slow, so none of this runs on the request path.
+
+        Raises ``SourceUnreachable`` when the catalogue is down, before
+        anything else is done: without its record there is nothing to search.
         """
 
         if catalogue_id is not None:
@@ -792,6 +795,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await metadata.update_manual_correlations(
                     manga_id, {CATALOGUE_SOURCE: catalogue_id}
                 )
+            except SourceUnreachable:
+                raise
             except Exception:  # noqa: BLE001 - enrichment retries on its own
                 logging.getLogger(__name__).warning(
                     "Catalogue identity pin failed for %s", manga_id, exc_info=True
@@ -2900,6 +2905,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             record = await catalogue_source().get_series(external_id)
         except Exception as exc:  # noqa: BLE001 - upstream failure is the answer
+            if (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code == 404
+            ):
+                raise HTTPException(
+                    status_code=404, detail="Catalogue record not found"
+                ) from exc
             raise HTTPException(
                 status_code=502, detail=f"MangaBaka lookup failed: {exc}"
             ) from exc
