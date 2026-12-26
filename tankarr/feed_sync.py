@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tankarr.database import Database, utc_now
-from tankarr.pending_releases import grab_or_wait
+from tankarr.pending_releases import SlotFilled, grab_or_wait
 from tankarr.prowlarr import FEED_PAGE_SIZE, ProwlarrClient
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
@@ -354,6 +354,8 @@ class FeedSync:
                         manga_id, release, books, chapter, origin="from the feed"
                     ):
                         grabbed.append(str(release["title"])[:200])
+                except SlotFilled:
+                    continue  # taken since the series was judged
                 except Exception as exc:  # noqa: BLE001 - the next one may work
                     errors.append(
                         redact_secrets(f"{release['title']}: {exc}")[:200],
@@ -477,7 +479,12 @@ class FeedSync:
         )
 
         job = await grab_or_wait(
-            self.torrents, manga_id, release, volumes=books, chapter=chapter
+            self.torrents,
+            manga_id,
+            release,
+            volumes=books,
+            chapter=chapter,
+            only_wanted=True,
         )
         if chapter is not None:
             if job is not None:

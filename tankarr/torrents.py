@@ -871,6 +871,7 @@ class TorrentManager:
             for release in releases
             if str(release["info_hash"]).casefold() not in existing
         )
+        dropped = self.pending.dropped(manga_id) if self.pending else frozenset()
         for release in releases:
             block = blocked.get(str(release["info_hash"]).casefold())
             # Automatic grabs skip a blocklisted release; interactive search
@@ -880,6 +881,7 @@ class TorrentManager:
                 if block
                 else None
             )
+            release["dropped"] = str(release["info_hash"]) in dropped
             self._release_cache[(manga_id, release["provider"], release["id"])] = (
                 now,
                 dict(release),
@@ -1025,6 +1027,30 @@ class TorrentManager:
         bin once the new one is ready; without it owned files are left alone.
         """
 
+        job, release = self.reserve(
+            manga_id, provider, release_id, translation=translation, replaces=replaces
+        )
+        return job if release is None else await self.hand_over(job, release)
+
+    def reserve(
+        self,
+        manga_id: str,
+        provider: str,
+        release_id: str,
+        *,
+        translation: dict | None = None,
+        replaces: Held | None = None,
+        volume: int | None = None,
+        chapter: str | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """The part of a grab before the first request: the job that takes the slot.
+
+        From here on every search sees the book or chapter as on its way. The
+        release still has to be handed over; it is ``None`` when its job is
+        live already. ``volume`` and ``chapter`` say what the caller knows and
+        the name of the release may not.
+        """
+
         self.service.assert_mutations_allowed()
         if (memo := current_memo()) is not None:
             memo.forget_answers()
@@ -1064,9 +1090,15 @@ class TorrentManager:
             # asking for this release again, with a reference that works now.
             # Anything still live is returned as it stands.
             if existing["status"] != "failed":
-                return existing
+                return existing, None
 
         job = self.database.create_torrent_download(manga_id, release)
+        if chapter is not None:
+            job = self.database.update_torrent_download(job["id"], chapter_hint=chapter)
+        elif volume is not None:
+            job = self.database.update_torrent_download(
+                job["id"], volume_hint=str(volume)
+            )
         if translation is not None:
             job = self.database.update_torrent_download(
                 job["id"], language_evidence={"translation_request": translation}
@@ -1078,6 +1110,13 @@ class TorrentManager:
                 volume_hint=str(replaces.volume) if replaces.volume else None,
                 chapter_hint=replaces.chapter,
             )
+        return job, release
+
+    async def hand_over(
+        self, job: dict[str, Any], release: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Give a reserved release to its client; a failure frees the slot."""
+
         if str(release.get("protocol") or "torrent") == DIRECT_PROTOCOL:
             self.database.set_torrent_download_protocol(job["id"], DIRECT_PROTOCOL)
             job = self.database.update_torrent_download(
