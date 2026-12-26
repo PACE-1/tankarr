@@ -176,7 +176,7 @@ yourself ignores it.
 | `TANKARR_USENET_DELAY_MINUTES` | `0` | How long a new Usenet release waits for a better one, in minutes from its posting: 0 to 20160 (14 days). When the first waiting release of a book or chapter is due, the best one is taken. Waiting releases are listed under Activity, where each can be grabbed or dropped. `0` grabs at once. Settings → General (advanced). |
 | `TANKARR_TORRENT_DELAY_MINUTES` | `0` | The same for torrents. Give torrents a delay and Usenet none to prefer Usenet when both appear within that time. Settings → General (advanced). |
 | `TANKARR_RELEASE_REVISION_UPGRADES_ENABLED` | `false` | Replace an owned book or chapter when the same group posts a corrected version of it (`v2`, `repack`, `proper`). Needs the indexers' feed (`TANKARR_FEED_SYNC_ENABLED`). The old file goes to the recycle bin when the new one is imported. Only files whose release Tankarr recorded at import. Settings → General (advanced). |
-| `TANKARR_TORRENT_STALLED_TIMEOUT_MINUTES` | `0` | Give up a torrent that qBittorrent reports as stalled and that has made no progress for this long, in minutes: 0 to 43200. The torrent and its unfinished files are removed from qBittorrent and the release is blocklisted. `0` waits forever. Settings → General (advanced). |
+| `TANKARR_TORRENT_STALLED_TIMEOUT_MINUTES` | `0` | Give up a torrent that qBittorrent reports as stalled and that has made no progress for this long, in minutes: 0 to 43200. The torrent and its unfinished files are removed from qBittorrent and the release is blocklisted. Counting starts again when Tankarr starts. `0` waits forever. Settings → General (advanced). |
 
 ## Sources and acquisition preferences
 

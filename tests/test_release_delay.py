@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
+from httpx import Response
 
-from tankarr import pending_releases
+from tankarr import feed_sync, pending_releases
+from tankarr.chapter_map import MapEntry
+from tankarr.feed_sync import FeedSync
 from tankarr.release_decision import SeriesWanted
 from tankarr.release_upgrade import (
     Held,
@@ -53,6 +57,19 @@ def an_hour_passes(chain: Chain, title: str) -> None:
         )
 
 
+def later_reads(chain: Chain) -> None:
+    asked = len(chain.network.queries)
+    chain.wait("later reads", lambda: len(chain.network.queries) > asked + 2)
+
+
+def wait_for_a_search_to_find(chain: Chain, title: str) -> None:
+    def found() -> bool:
+        chain.let_a_week_pass()
+        return waiting(chain) == [title]
+
+    chain.wait(f"a search that finds {title}", found)
+
+
 def test_the_best_waiting_release_is_taken_when_the_first_is_due(tmp_path: Path):
     chain = delayed(tmp_path)
     chain.network.release(FIRST, seeders=5)
@@ -92,20 +109,236 @@ def test_a_waiting_release_can_be_dropped_or_grabbed_by_hand(tmp_path: Path):
         assert chain.client.delete(path).status_code == 404
         assert chain.client.post(f"{path}/grab").status_code == 404
 
-        # Later reads of the feed still find it. It is not taken again.
-        asked = len(chain.network.queries)
-        chain.wait("later reads", lambda: len(chain.network.queries) > asked + 2)
-        assert BETTER not in waiting(chain) and chain.network.grabs == []
-
-        chain.network.releases = [
-            item for item in chain.network.releases if item["name"] != BETTER
-        ]
+        # Later reads of the feed still find it. The next best waits instead.
         chain.wait("the other one", lambda: waiting(chain) == [FIRST])
+        later_reads(chain)
+        assert waiting(chain) == [FIRST] and chain.network.grabs == []
+
         (row,) = chain.get("/api/pending-releases")
         grabbed = chain.client.post(f"/api/pending-releases/{row['id']}/grab")
         assert grabbed.status_code == 200, grabbed.text
         chain.wait_for_status(FIRST, "imported")
         assert waiting(chain) == []
+
+
+@pytest.mark.parametrize("delay", [60, 0])
+def test_the_wanted_search_goes_on_after_a_drop(tmp_path: Path, delay: int):
+    """Also when the delay has been turned off since."""
+
+    chain = delayed(tmp_path)
+    chain.settings |= {"feed_sync_enabled": False, "wanted_search_enabled": True}
+    chain.network.release(FIRST, seeders=5)
+    chain.network.release(BETTER, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [BETTER])
+        (row,) = chain.get("/api/pending-releases")
+        chain.client.delete(f"/api/pending-releases/{row['id']}")
+    chain.settings["torrent_delay_minutes"] = delay
+    with chain.running():
+        if delay:
+            wait_for_a_search_to_find(chain, FIRST)
+        else:
+            chain.wait_for_a_later_search(FIRST, "imported")
+        assert BETTER not in chain.network.grabs
+
+
+@pytest.mark.parametrize("change", ["ignored", "future", "source"])
+def test_a_book_nobody_waits_for_any_more_is_not_grabbed(tmp_path: Path, change: str):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [FIRST])
+        series = f"/api/manga/{chain.manga_id}"
+        if change == "ignored":
+            answer = chain.client.patch(
+                f"{series}/volumes/1/monitoring", json={"state": "ignored"}
+            )
+            assert answer.status_code == 200, answer.text
+        elif change == "future":
+            answer = chain.client.patch(series, json={"monitor_mode": "future"})
+            assert answer.status_code == 200, answer.text
+        else:
+            a_source_downloads_the_book(chain)
+            # Not by hand either, while it is on its way.
+            (row,) = chain.get("/api/pending-releases")
+            path = f"/api/pending-releases/{row['id']}"
+            assert chain.client.post(f"{path}/grab").status_code == 409
+        an_hour_passes(chain, FIRST)
+        chain.wait("a decision", lambda: not waiting(chain))
+        later_reads(chain)
+        assert chain.network.grabs == [] and waiting(chain) == []
+
+
+def a_source_downloads_the_book(chain: Chain) -> None:
+    now = "2026-01-01T00:00:00+00:00"
+    with chain.database.connect() as connection:
+        connection.execute(
+            "INSERT INTO chapter_release (id, manga_id, volume, release_unit, "
+            "language, monitored, first_seen_at, updated_at, provider, source_url) "
+            "VALUES ('source-1', ?, '1', 'volume', 'en', 1, ?, ?, 'archive', '')",
+            (chain.manga_id, now, now),
+        )
+        connection.execute(
+            "INSERT INTO download_job (manga_id, chapter_id, requested_language, "
+            "status, created_at, updated_at) "
+            "VALUES (?, 'source-1', 'en', 'downloading', ?, ?)",
+            (chain.manga_id, now, now),
+        )
+
+
+def test_a_waiting_book_that_holds_a_missing_chapter_is_still_wanted(tmp_path: Path):
+    """The Wanted list names the chapters; only a search asks for their book."""
+
+    chain = Chain(tmp_path, catalogue_work(status="releasing", final_volume=1))
+    chain.settings = {"torrent_delay_minutes": 60, "wanted_search_enabled": True}
+    chain.network.release(FIRST, seeders=5)
+    with chain.running():
+        chain.add(chapters=2)
+        chain.database.replace_chapter_map(
+            chain.manga_id, "official", [MapEntry(("1",), ("1", "2"), True, "official")]
+        )
+        wait_for_a_search_to_find(chain, FIRST)
+        monitor = chain.client.app.state.torrents.pending.monitor
+        assert monitor.series_wanted(chain.manga_id).volumes == frozenset()
+        an_hour_passes(chain, FIRST)
+        chain.wait_for_status(FIRST, "imported")
+
+
+def test_a_client_that_is_down_does_not_use_up_what_waits(tmp_path: Path):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    answer, down = chain.network.qbittorrent, [False]
+    chain.network.qbittorrent = lambda r: Response(503) if down[0] else answer(r)
+    with chain.running():
+        chain.add()
+        chain.wait("the first release", lambda: waiting(chain) == [FIRST])
+    chain.network.release(BETTER, seeders=5)
+    with chain.running():
+        both = sorted([FIRST, BETTER])
+        chain.wait("both", lambda: waiting(chain) == both)
+        down[0] = True
+        an_hour_passes(chain, FIRST)
+        chain.wait_for_status(BETTER, "failed")
+        chain.wait_for_status(FIRST, "failed")
+        later_reads(chain)
+        assert waiting(chain) == both
+        down[0] = False
+        with chain.database.connect() as connection:  # an hour later
+            connection.execute(
+                "UPDATE torrent_download SET updated_at='2000-01-01T00:00:00+00:00'"
+            )
+        chain.wait_for_status(BETTER, "imported")
+        chain.wait("an empty list", lambda: not waiting(chain))
+        assert chain.network.grabs == [BETTER]
+
+
+def test_no_lock_is_held_while_the_client_is_asked(tmp_path: Path):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    answer, locked = chain.network.qbittorrent, []
+
+    def watched(request):
+        pending = chain.client.app.state.torrents.pending
+        locked.append(pending._series_lock(chain.manga_id).locked())
+        return answer(request)
+
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [FIRST])
+    chain.settings["feed_sync_enabled"] = False  # it would take the lock meanwhile
+    chain.network.qbittorrent = watched
+    with chain.running():
+        an_hour_passes(chain, FIRST)
+        chain.wait_for_status(FIRST, "imported")
+        assert locked and not any(locked)
+
+
+def settled_between_judgement_and_grab(monkeypatch) -> list[str]:
+    """The waiting releases are settled after the feed judged what it read."""
+
+    monkeypatch.setattr(pending_releases, "CHECK_SECONDS", 3600)
+    real, met = FeedSync.take, []
+
+    async def take(self, manga_id, release, *args, **kwargs):
+        pending = self.torrents.pending
+        if any(pending.due_at(row["release"]).year == 2000 for row in pending._rows()):
+            met.append(release["title"])
+            await pending.run_once()
+        return await real(self, manga_id, release, *args, **kwargs)
+
+    monkeypatch.setattr(FeedSync, "take", take)
+    return met
+
+
+def test_a_taken_release_does_not_wait_again(tmp_path: Path, monkeypatch):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    chain.network.release(BETTER, seeders=5)
+    met = settled_between_judgement_and_grab(monkeypatch)
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [BETTER])
+        an_hour_passes(chain, BETTER)
+        chain.wait("the overlap", lambda: met)
+        chain.wait_for_status(BETTER, "imported")
+        assert chain.network.grabs == [BETTER] and waiting(chain) == []
+
+
+def test_a_second_release_of_a_taken_book_is_not_grabbed(tmp_path: Path, monkeypatch):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    met = settled_between_judgement_and_grab(monkeypatch)
+    answer = chain.network.prowlarr
+
+    def dated(request):
+        """The better one was posted long ago, so its delay is over when found."""
+
+        response = answer(request)
+        if request.url.path != "/api/v1/search":
+            return response
+        rows = response.json()
+        for row in rows:
+            if row["title"] == BETTER:
+                row["publishDate"] = "2020-01-01T00:00:00Z"
+        return Response(200, json=rows)
+
+    chain.network.prowlarr = dated
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [FIRST])
+        an_hour_passes(chain, FIRST)
+        chain.network.release(BETTER, seeders=5)
+        chain.wait("the overlap", lambda: met)
+        chain.wait("a grab", lambda: chain.network.grabs)
+        later_reads(chain)
+        assert len(chain.network.grabs) == 1
+
+
+def test_a_slow_read_of_the_feed_leaves_nothing_waiting(tmp_path: Path, monkeypatch):
+    """The overlap without forcing it: only a busy disk while the feed judges."""
+
+    real = feed_sync.record_judgements
+
+    def slow(*args, **kwargs):
+        time.sleep(0.5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(feed_sync, "record_judgements", slow)
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    chain.network.release(BETTER, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait("a release", lambda: waiting(chain) == [BETTER])
+        asked = len(chain.network.queries)
+        chain.wait("a read", lambda: len(chain.network.queries) > asked)
+        time.sleep(0.15)  # it is judging now
+        an_hour_passes(chain, BETTER)
+        chain.wait_for_status(BETTER, "imported")
+        later_reads(chain)
+        assert chain.network.grabs == [BETTER] and waiting(chain) == []
 
 
 def test_a_release_older_than_the_delay_does_not_wait(tmp_path: Path):
