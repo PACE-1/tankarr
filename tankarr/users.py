@@ -22,6 +22,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from tankarr.access import OWNER_ID, Principal, Role
@@ -67,6 +68,15 @@ INSERT OR IGNORE INTO user_account
 USER_KEY_PREFIX = "tk_"
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 _MAX_CHECKED = 256
+#: An identity provider tells nothing when it removes somebody. So what works
+#: without a sign-in, like keys, ends this long after the last one.
+CONFIRMED_DAYS = 30
+
+
+def confirmed_since() -> str:
+    """The oldest last sign-in that still counts, as it is stored."""
+
+    return (datetime.now(UTC) - timedelta(days=CONFIRMED_DAYS)).isoformat()
 
 
 class UserError(ValueError):
@@ -87,6 +97,14 @@ class User:
     session_stamp: str
     created_at: str
     last_login_at: str | None
+
+    @property
+    def active(self) -> bool:
+        """Whether something may be done for this user while they are away."""
+
+        if self.disabled:
+            return False
+        return self.kind != "oidc" or (self.last_login_at or "") >= confirmed_since()
 
     def principal(self) -> Principal:
         return Principal(
@@ -256,8 +274,8 @@ class UserStore:
         if row is None:
             return self._write(
                 "INSERT INTO user_account (kind, username, role, identity, "
-                "session_stamp, created_at) "
-                "VALUES ('oidc', :username, :role, :identity, :stamp, :now)",
+                "session_stamp, created_at, last_login_at) "
+                "VALUES ('oidc', :username, :role, :identity, :stamp, :now, :now)",
                 username=username,
                 role=role or Role.REQUESTER,
                 identity=identity,
@@ -266,6 +284,29 @@ class UserStore:
         if user.username != username or (role is not None and user.role != role):
             user = self.update(user.id, username=username, role=role or user.role)
         return user
+
+    def provider_refused(self, identity: str) -> None:
+        """The provider no longer lets this identity in: end what it has here.
+
+        The account stays, and everything works again after a new sign-in, so a
+        mistake at the provider blocks nobody for good.
+        """
+
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT id, username FROM user_account WHERE identity=?", (identity,)
+            ).fetchone()
+        if row is not None:
+            self._write(
+                "UPDATE user_account SET last_login_at=NULL, session_stamp=:stamp "
+                "WHERE id=:id",
+                id=row["id"],
+            )
+            logger.warning(
+                "The identity provider no longer lets %r in: their sessions and "
+                "keys do not work until they can sign in again",
+                row["username"],
+            )
 
     def update(self, user_id: int, **changes: Any) -> User:
         """Change an account. A new role or password, or disabling the account,

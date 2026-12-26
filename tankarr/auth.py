@@ -1095,6 +1095,10 @@ class AuthenticationManager:
         """Without a login, whoever is trusted by address is the first
         administrator, as they were before there were more accounts."""
 
+        if is_opds_path(route_path(scope)):
+            # A reader app sends its key only when it is asked for one. Let in
+            # without asking, it would show everything to whoever has a limit.
+            return None
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return self.owner()
         if self.method == "external" and self.trusted_proxy(client_address(scope)):
@@ -1353,6 +1357,11 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+_TAKES_ACCESS_AWAY = re.compile(
+    r"DELETE /api/auth/keys/[0-9]+|(DELETE|PATCH) /api/users/[0-9]+"
+)
+
+
 class RestoreSafetyMiddleware:
     """A restored installation is inspectable but cannot resume old work."""
 
@@ -1368,9 +1377,15 @@ class RestoreSafetyMiddleware:
             "/api/library/repair/preview",
             "/api/system/backup",
         }
+        # A backup may bring back somebody who was removed since. Routes with
+        # a choice, like a changed account, check it themselves.
+        takes_access_away = _TAKES_ACCESS_AWAY.fullmatch(
+            f"{scope.get('method')} {path}"
+        )
         if (
             scope["type"] == "http"
             and self.settings.restored_safe_mode
+            and not takes_access_away
             and scope.get("method") not in {"GET", "HEAD", "OPTIONS"}
             and path not in PUBLIC_AUTH_PATHS
             and path not in inspections

@@ -627,6 +627,10 @@ and stream single pages. The catalogue is read-only. Its address is
 1. Create an [app key](configuration.md#app-keys) for **reading**.
 2. In the app, add an OPDS catalogue (OPDS 1.2) with this address, your user name,
    and the key as the password. The password of your account is refused here.
+   The key is needed at home too, also where
+   `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` or a reverse proxy skips the login:
+   the app shows what the key's user may see. Only an installation without any
+   login is open.
 
 | Part | What an app gets |
 | --- | --- |

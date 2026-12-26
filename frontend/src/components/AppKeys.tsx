@@ -57,6 +57,9 @@ export default function AppKeys() {
         {t("A reader app with OPDS uses this address, your user name, and a key for reading as the password:")}{" "}
         <code>{window.location.origin + serverUrl("/opds")}</code>
       </p>
+      {list?.sign_in_days ? (
+        <p className="muted small">{t("Your keys work for {days} days after your last sign-in here. Sign in again to keep them working.", { days: list.sign_in_days })}</p>
+      ) : null}
       {created ? (
         <div className="banner">
           <span>{t("Copy the key now. It is not shown again.")}</span>
