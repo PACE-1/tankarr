@@ -43,6 +43,7 @@ from tankarr.access import (
     CurrentUser,
     scope_principal,
 )
+from tankarr.anilist_progress import register_anilist_progress_routes
 from tankarr.api_keys import ApiKeyStore, register_api_key_routes
 from tankarr.api_v1 import register_api_v1_routes
 from tankarr.artwork_thumbnails import (
@@ -2499,6 +2500,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     asyncio.create_task(requests.run(), name="tankarr-title-requests"),
                     asyncio.create_task(outbox.run(), name="tankarr-notifications"),
                     asyncio.create_task(
+                        anilist_progress.run(), name="tankarr-anilist-progress"
+                    ),
+                    asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
                     ),
                     asyncio.create_task(updates.run(), name="tankarr-update-check"),
@@ -2638,6 +2642,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     end_shared_keys(settings, api_keys)
     end_former_owners_keys(settings, api_keys)
     register_user_routes(app, settings, users, api_keys)
+    anilist_progress = register_anilist_progress_routes(
+        app, settings, database, users, metadata.sources
+    )
+    app.state.anilist_progress = anilist_progress
     register_api_key_routes(app, api_keys)
     app.state.api_executor = api_executor
     app.state.revision_executor = revision_executor
