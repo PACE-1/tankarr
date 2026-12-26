@@ -437,6 +437,8 @@ page:
 | --- | --- | --- |
 | See the library and search the catalogue | yes | yes, without file paths and sources |
 | Read, with own bookmarks and reading view | yes | yes |
+| Request titles, see and withdraw own requests | adds them directly | yes |
+| Approve or decline requests | yes | no |
 | Add, delete, import, queue | yes | no |
 | Settings, backups, logs, users | yes | no |
 | API key, the settings for the login, downloading a backup | only the first administrator | no |

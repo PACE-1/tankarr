@@ -34,6 +34,7 @@ const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
 const TitlePage = lazy(() => import("./pages/TitlePage"));
 const BookmarksPage = lazy(() => import("./pages/BookmarksPage"));
 const ImportPage = lazy(() => import("./pages/ImportPage"));
+const RequestsPage = lazy(() => import("./pages/RequestsPage"));
 const SetupPage = lazy(() => import("./pages/SetupPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const HistoryPage = lazy(() => import("./pages/HistoryPage"));
@@ -222,6 +223,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: "#/add", page: "add", label: msg("Add New"), icon: "add", subitem: true },
   { path: "#/import", page: "import", label: msg("Library Import"), icon: "upload", subitem: true },
   { path: "#/discover", page: "discover", label: msg("Discover"), icon: "discover", activePages: ["discover", "title"] },
+  { path: "#/requests", page: "requests", label: msg("Requests"), icon: "user" },
   { path: "#/calendar", page: "calendar", label: msg("Calendar"), icon: "calendar" },
   { path: "#/bookmarks", page: "bookmarks", label: msg("Bookmarks"), icon: "bookmark" },
   {
@@ -257,6 +259,8 @@ const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Rou
       return <TitlePage key={route.id} id={route.id} />;
     case "calendar":
       return <CalendarPage />;
+    case "requests":
+      return <RequestsPage />;
     case "import":
       return <ImportPage />;
     case "settings":
@@ -393,7 +397,9 @@ export default function App({
   );
 
   const activeCount = queueActive ?? 0;
-  const navItems = NAV_ITEMS.filter((item) => item.page !== "discover" || health?.discovery_enabled);
+  const navItems = NAV_ITEMS.filter((item) =>
+    item.page === "discover" ? health?.discovery_enabled : item.page !== "requests" || health?.requests?.used);
+  const openRequests = health?.requests?.open ?? 0;
   const blocked =
     health?.deletion_recovery?.recovery_blocked || health?.library_organization?.organization_blocked;
   const libraryDown = health !== null && !health.library.available;
@@ -433,6 +439,9 @@ export default function App({
                 <span>{t(item.label)}</span>
                 {item.page === "activity" && activeCount > 0 ? (
                   <span className="nav-badge">{activeCount}</span>
+                ) : null}
+                {item.page === "requests" && openRequests > 0 ? (
+                  <span className="nav-badge">{openRequests}</span>
                 ) : null}
                 {item.page === "system" && systemIssueCount > 0 ? (
                   <span className="nav-badge">{systemIssueCount}</span>
@@ -478,6 +487,7 @@ export default function App({
                 onClick={() => setMobileNavOpen(false)}>
                 {item.icon ? <Icon name={item.icon} /> : null}<span>{t(item.label)}</span>
                 {item.page === "activity" && activeCount > 0 ? <span className="nav-badge">{activeCount}</span> : null}
+                {item.page === "requests" && openRequests > 0 ? <span className="nav-badge">{openRequests}</span> : null}
                 {item.page === "system" && systemIssueCount > 0 ? <span className="nav-badge">{systemIssueCount}</span> : null}
               </a>)}
             </nav>

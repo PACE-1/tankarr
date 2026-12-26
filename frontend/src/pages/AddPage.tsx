@@ -14,10 +14,13 @@ import {
   navigate,
   useApp,
 } from "../components";
+import { TitleAction } from "../components/DiscoverTitles";
 import { LoadError } from "../components/LoadError";
+import { RequestDialog, VolumesInput, useRequestOptions } from "../components/RequestDialog";
 import { LibraryFolderChoice } from "../components/SeriesFolder";
 import { genreLabel, statusLabel } from "../discoverLabels";
-import type { MangaPreview, MangaSummary, MonitorMode, SeriesUnitChoice } from "../types";
+import { formatVolumes, parseVolumes } from "../requestText";
+import type { DiscoverTitle, MangaPreview, MangaSummary, MonitorMode, QualityProfile, RequestGroup, SeriesUnitChoice } from "../types";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
 
@@ -25,7 +28,8 @@ const CATALOGUE = "catalogue";
 const RESULT_PAGE_SIZE = 20;
 
 export default function AddPage({ initialQuery }: { initialQuery: string }) {
-  const { health, notify, refreshJobs } = useApp();
+  const { health, refreshJobs } = useApp();
+  const requester = useRequestOptions();
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<MangaSummary[] | null>(null);
   const [errors, setErrors] = useState<{ provider: string; error: string }[]>([]);
@@ -93,7 +97,9 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
       <div className="provider-scope-note">
         <Icon name="info" size={16} />
         <span>
-          {t("Search by title, then choose the language you want to read. Download sources are matched automatically.")}
+          {requester
+            ? t("Search by title and send a request. An administrator decides about it.")
+            : t("Search by title, then choose the language you want to read. Download sources are matched automatically.")}
         </span>
       </div>
 
@@ -112,7 +118,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         <EmptyState
           icon="search"
           title={t("Search the catalogue")}
-          hint={t("Type a title in any language. The translation language is chosen per series when you add it.")}
+          hint={requester ? t("Type a title in any language.") : t("Type a title in any language. The translation language is chosen per series when you add it.")}
         />
       ) : results.length === 0 ? (
         <EmptyState
@@ -137,7 +143,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
                   {work.work_type ? <StatusPill kind="muted">{work.work_type}</StatusPill> : null}
                   {work.status ? <StatusPill kind="muted">{statusLabel(work.status)}</StatusPill> : null}
                   {work.rating ? <StatusPill kind="info">{work.rating.toFixed(1)}</StatusPill> : null}
-                  {work.in_library ? <StatusPill kind="muted">{t("In library")}</StatusPill> : null}
+                  {work.in_library && !requester ? <StatusPill kind="muted">{t("In library")}</StatusPill> : null}
                 </div>
                 {work.native_title ? <div className="muted small">{work.native_title}</div> : null}
                 {work.authors.length ? <div className="muted">{work.authors.join(", ")}</div> : null}
@@ -157,7 +163,9 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
                 <p className="result-description">{work.description || t("No description available.")}</p>
               </div>
               <div className="result-actions">
-                {work.in_library ? (
+                {requester ? (
+                  <TitleAction work={work as DiscoverTitle} onAdd={() => setSelected(work)} />
+                ) : work.in_library ? (
                   <a className="btn" href={`#/series/${work.library_manga_id}`}>
                     <Icon name="library" /> {t("Open")}
                   </a>
@@ -182,7 +190,17 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         </>
       )}
 
-      {selected ? (
+      {selected && requester ? (
+        <RequestDialog
+          work={selected as DiscoverTitle}
+          options={requester}
+          onClose={() => setSelected(null)}
+          onRequested={(request) => {
+            setResults((current) => current?.map((work) => work.id === selected.id ? { ...work, title_state: request.state } : work) ?? null);
+            setSelected(null);
+          }}
+        />
+      ) : selected ? (
         <AddModal
           work={selected}
           initialLanguage={configuredDefault}
@@ -199,24 +217,32 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
   );
 }
 
+/** Adds a title. With `approval` it answers the requests for it that way. */
 export function AddModal({
   work,
+  approval,
   initialLanguage,
   languageOptions,
   onClose,
   onAdded,
+  onFailed,
 }: {
   work: MangaSummary;
+  approval?: RequestGroup;
   initialLanguage: string;
   languageOptions: readonly (readonly [string, string])[];
   onClose: () => void;
   onAdded: (id: string) => Promise<void>;
+  onFailed?: () => Promise<void>;
 }) {
   const { notify } = useApp();
   const [language, setLanguage] = useState(initialLanguage);
-  const [mode, setMode] = useState<MonitorMode>("all");
+  const [mode, setMode] = useState<MonitorMode>(approval?.monitor_mode ?? "all");
+  const [volumes, setVolumes] = useState(formatVolumes(approval?.volumes ?? []));
+  const [profiles, setProfiles] = useState<QualityProfile[]>([]);
+  const [profile, setProfile] = useState("");
   const [searchNow, setSearchNow] = useState(true);
-  const [seriesUnit, setSeriesUnit] = useState<SeriesUnitChoice>("automatic");
+  const [seriesUnit, setSeriesUnit] = useState<SeriesUnitChoice>(approval?.volumes.length ? "volumes" : "automatic");
   const [libraryRoot, setLibraryRoot] = useState("");
   const [preview, setPreview] = useState<MangaPreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -240,10 +266,37 @@ export function AddModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [work.id, language]);
 
+  useEffect(() => {
+    if (approval) api.qualityProfiles().then(setProfiles).catch(() => undefined); // the default profile applies
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const ended = preview?.status === "ended";
+  // More of a series that is there: its language, unit and folder stay.
+  const extending = Boolean(approval?.library_manga_id);
+  const chosenVolumes = parseVolumes(volumes);
 
   const save = async () => {
     setSaving(true);
+    if (approval) {
+      try {
+        const { library_manga_id } = await api.approveRequests(approval.external_id, {
+          request_ids: approval.requests.map((request) => request.id),
+          // Untouched, the server joins the wish with how the series is followed now.
+          monitor_mode: extending && mode === approval.monitor_mode ? undefined : mode,
+          volumes: chosenVolumes ?? [],
+          quality_profile_id: profile ? Number(profile) : null,
+          ...(extending ? {} : { language, series_unit: seriesUnit, library_root: libraryRoot || null }),
+        });
+        notify("success", t("{title} approved.", { title: work.title }));
+        await onAdded(library_manga_id);
+      } catch (caught) {
+        notify("error", caught instanceof Error ? caught.message : String(caught));
+        await onFailed?.();
+        setSaving(false);
+      }
+      return;
+    }
     try {
       const added = await api.addManga(work.id, CATALOGUE, language, mode, { searchNow, seriesUnit, libraryRoot });
       notify("success", t("{title} added. Metadata and download sources are being fetched in the background.", { title: work.title }));
@@ -256,7 +309,7 @@ export function AddModal({
 
   return (
     <Modal
-      title={t("Add {title}", { title: work.title })}
+      title={approval ? t("Approve {title}", { title: work.title }) : t("Add {title}", { title: work.title })}
       onClose={onClose}
       footer={
         <>
@@ -267,15 +320,15 @@ export function AddModal({
             type="button"
             className="btn btn-primary"
             onClick={() => void save()}
-            disabled={saving || loading}
+            disabled={saving || loading || chosenVolumes === null}
             aria-busy={saving}
           >
-            {saving ? <Spinner /> : <Icon name="add" />} {saving ? t("Adding…") : t("Add to library")}
+            {saving ? <Spinner /> : <Icon name="add" />} {saving ? t("Adding…") : approval ? t("Approve") : t("Add to library")}
           </button>
         </>
       }
     >
-      <div className="form-row">
+      {extending ? null : <div className="form-row">
         <label htmlFor="add-series-language">{t("Reading language")}</label>
         <select id="add-series-language" className="input" value={language} onChange={(event) => setLanguage(event.target.value)}>
           {languageOptions.map(([code, label]) => (
@@ -287,7 +340,7 @@ export function AddModal({
         <p className="muted small">
           {t("Chapters are searched in {language} on every enabled source; the language belongs to the release, not to the series.", { language: languageName(language) })}
         </p>
-      </div>
+      </div>}
       {loading ? (
         <div className="preview-loading">
           <Spinner />
@@ -331,7 +384,22 @@ export function AddModal({
           ))}
         </div>
       </div>
-      <div className="form-row">
+      {approval ? (
+        <div className="form-row">
+          <label htmlFor="approve-volumes">{t("Single volumes to follow as well")}</label>
+          <VolumesInput id="approve-volumes" value={volumes} onChange={setVolumes} count={approval.volume_count} />
+        </div>
+      ) : null}
+      {approval && profiles.length ? (
+        <div className="form-row">
+          <label htmlFor="approve-profile">{t("Quality profile")}</label>
+          <select id="approve-profile" className="input" value={profile} onChange={(event) => setProfile(event.target.value)}>
+            <option value="">{extending ? t("Leave as it is") : t("None (general settings)")}</option>
+            {profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </div>
+      ) : null}
+      {extending ? null : <div className="form-row">
         <label htmlFor="add-series-unit">{t("Follow in")}</label>
         <select id="add-series-unit" className="input" value={seriesUnit} onChange={(event) => setSeriesUnit(event.target.value as SeriesUnitChoice)}>
           <option value="automatic">{t("Automatic")}</option>
@@ -345,9 +413,9 @@ export function AddModal({
             : t("Tankarr follows the work in whole books or in single chapters, never both, choosing from what the sources actually offer.")}{" "}
           {t("Extras, omakes and side stories are left out of the index; find them through the manual release search.")}
         </p>
-      </div>
-      <LibraryFolderChoice value={libraryRoot} onChange={setLibraryRoot} />
-      <div className="form-row add-options">
+      </div>}
+      {extending ? null : <LibraryFolderChoice value={libraryRoot} onChange={setLibraryRoot} />}
+      {approval ? null : <div className="form-row add-options">
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -357,7 +425,7 @@ export function AddModal({
           />
           {t("Search for missing chapters as soon as the work is added")}
         </label>
-      </div>
+      </div>}
     </Modal>
   );
 }
