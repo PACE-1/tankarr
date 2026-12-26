@@ -90,6 +90,28 @@ def books_in_progress(
     return taken
 
 
+def books_held_as_chapters(
+    database: Database, settings: Settings, service: TankarrService, manga_id: str
+) -> list[int]:
+    """The books of a series that the book upgrade may search for now."""
+
+    books = service.chapter_covered_books(manga_id)
+    if not books:
+        return []
+    # The same books the missing-volume hunt leaves alone: a live
+    # download, a queued volume job, an automatic assembly. A book
+    # the operator ignored is not wanted in any form.
+    taken = books_in_progress(
+        database, settings, manga_id, database.preferred_missing_releases(manga_id)
+    )
+    taken.update(
+        str(item["volume_key"])
+        for item in database.list_volume_monitor_overrides(manga_id)
+        if item.get("state") == "ignored"
+    )
+    return [book for book in books if str(book) not in taken]
+
+
 class ReleaseMonitor:
     """Periodically refresh monitored titles and safely queue only new releases."""
 
@@ -1510,24 +1532,9 @@ class ReleaseMonitor:
                 or now - attempts.get(manga_id, -1e12) < cooldown_hours * 3600
             ):
                 continue
-            books = self.service.chapter_covered_books(manga_id)
-            if not books:
-                continue
-            # The same books the missing-volume hunt leaves alone: a live
-            # download, a queued volume job, an automatic assembly. A book
-            # the operator ignored is not wanted in any form.
-            taken = books_in_progress(
-                self.database,
-                self.settings,
-                manga_id,
-                self.database.preferred_missing_releases(manga_id),
+            books = books_held_as_chapters(
+                self.database, self.settings, self.service, manga_id
             )
-            taken.update(
-                str(item["volume_key"])
-                for item in self.database.list_volume_monitor_overrides(manga_id)
-                if item.get("state") == "ignored"
-            )
-            books = [book for book in books if str(book) not in taken]
             if not books:
                 continue
             attempts[manga_id] = now
@@ -2027,7 +2034,7 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
-        from tankarr.pending_releases import grab_or_wait
+        from tankarr.pending_releases import SlotFilled, grab_or_wait
         from tankarr.series_summary import publication_summary
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
@@ -2134,6 +2141,15 @@ class ReleaseMonitor:
                     detail=str(chosen.get("title") or "")[:200],
                 )
                 return {"grabbed": 1}
+            except SlotFilled as exc:
+                self.database.record_wanted_attempt(
+                    manga_id,
+                    slot_key,
+                    channel=CHANNEL_INDEXER_CHAPTER,
+                    outcome=PENDING,
+                    detail=str(exc),
+                )
+                return {"grabbed": 0}
             except Exception as exc:  # noqa: BLE001 - the book rung still runs
                 self.database.record_wanted_attempt(
                     manga_id,
