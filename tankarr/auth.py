@@ -1118,9 +1118,12 @@ class AuthenticationManager:
                         self.signing_secret_path
                     )
         password = (self.settings.auth_password or "").encode("utf-8")
+        # Deciding differently who is the first administrator ends sessions too.
+        roles = (self.settings.oidc_admin_groups, self.settings.oidc_owner_subjects)
+        mapping = b"\0" + json.dumps(roles).encode("utf-8") if any(roles) else b""
         return hmac.new(
             self._signing_secret,
-            b"tankarr-session-v2\0" + password,
+            b"tankarr-session-v2\0" + password + mapping,
             hashlib.sha256,
         ).digest()
 

@@ -67,10 +67,12 @@ export type UserRole = "admin" | "requester";
 
 export type User = {
   id: number;
-  /** The login from the settings, or an account with its own password. */
-  kind: "owner" | "local";
+  /** The login from the settings, an account with its own password, or a sign-in service. */
+  kind: "owner" | "local" | "oidc";
   username: string;
   role: UserRole;
+  /** The groups of the sign-in service set the role. */
+  role_managed: boolean;
   content_limit: string | null;
   disabled: boolean;
   created_at: string;

@@ -5,11 +5,39 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import respx
 from fastapi.testclient import TestClient
-from test_users import LOGIN, READER, add_reader, app, sign_in  # noqa: F401
+from test_oidc import mock_provider, settings_at
+from test_users import LOGIN, READER, add_reader, app, oidc_sign_in, sign_in  # noqa: F401
 
 from tankarr.app import create_app
 from tankarr.backups import ApplicationBackups, restore_bundle
+
+FAMILY = {"oidc_allowed_groups": "family", "oidc_owner_subjects": "fixture-owner"}
+
+
+# --- users of an identity provider
+
+
+@respx.mock
+def test_a_refusal_by_the_provider_ends_sessions_until_it_is_lifted(
+    tmp_path: Path,
+):
+    server = create_app(settings_at(tmp_path, **FAMILY))
+    provider = mock_provider()
+    reader, _ = oidc_sign_in(server, provider, sub="s1", groups=["family"])
+    other, _ = oidc_sign_in(server, provider, sub="s2", groups=["family"])
+    assert oidc_sign_in(server, provider, sub="s1", groups=[])[1] == 401
+    assert reader.get("/api/manga").status_code == 401
+    assert other.get("/api/manga").status_code == 200
+    # Somebody unknown leaves nothing behind.
+    assert oidc_sign_in(server, provider, sub="s3", groups=[])[1] == 401
+    assert len(server.state.users.list()) == 3
+
+    again, status = oidc_sign_in(server, provider, sub="s1", groups=["family"])
+    assert status == 303
+    assert again.get("/api/manga").status_code == 200
+
 
 # --- a restored backup
 

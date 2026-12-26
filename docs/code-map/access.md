@@ -29,7 +29,7 @@ An installation without a required login has one user, the first administrator (
 - Nobody can change their own account on `/api/users`, and the first administrator cannot be changed at all. That is why an administrator always remains.
 - A valid session counts before the local address: a requester who signed in at home stays a requester.
 - It also counts before a password or key in the same request. Otherwise a requester could try the administrator's password from their own session without the throttle counting it.
-- `oidc.py` signs every approved identity in as the first administrator.
+- `oidc.py` finds the account by issuer and subject. Only with admin groups or owner subjects configured are there separate accounts; changing these settings signs everybody out.
 
 ## Personal data
 
