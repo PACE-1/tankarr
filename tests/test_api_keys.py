@@ -75,7 +75,7 @@ def test_what_each_scope_opens_is_a_reviewed_list():
         "calendar": 1,
         "metrics": 1,
         "release-push": 1,
-        "reading": 13,
+        "reading": 20,
         "requests": 4,
         "status": 1,
     }
@@ -203,9 +203,9 @@ def test_an_app_with_a_deleted_key_slows_nobody_down(app):  # noqa: F811
     old, good = (with_key(app, new_key(admin, "reading")) for _ in range(2))
     [first, _second] = admin.get(KEYS).json()["keys"]
     admin.delete(f"{KEYS}/{first['id']}")
-    codes = [old.get("/api/manga").status_code for _ in range(10)]
+    codes = [old.get("/opds").status_code for _ in range(10)]
     assert codes == [401] * 10
-    assert good.get("/api/manga").status_code == 200
+    assert good.get("/opds").status_code == 200
     assert TestClient(app).post("/api/auth/login", json=LOGIN).status_code == 200
 
 

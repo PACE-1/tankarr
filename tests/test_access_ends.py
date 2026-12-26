@@ -1,4 +1,4 @@
-"""Access that was taken away stays away: keys and restored backups."""
+"""Access that was taken away stays away: keys, restored backups, reader apps."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from test_access import rate
 from test_api_keys import KEYS, new_key, with_key
 from test_oidc import mock_provider, settings_at
 from test_users import LOGIN, READER, add_reader, app, oidc_sign_in, sign_in  # noqa: F401
@@ -232,3 +233,32 @@ def test_a_cover_is_for_the_browser_only(app, monkeypatch):  # noqa: F811
     answer = sign_in(app, READER).get(f"/api/covers/{provider.name}/series-1/a.jpg")
     assert answer.status_code == 200
     assert answer.headers["cache-control"].startswith("private")
+
+
+# --- reader apps where no login is needed
+
+
+@pytest.mark.parametrize("method", ["forms", "external"])
+def test_a_reader_app_is_asked_for_its_key_where_no_login_is_needed(app, method):  # noqa: F811
+    admin = sign_in(app, LOGIN)
+    add_reader(admin, content_limit="safe")
+    key = new_key(sign_in(app, READER), "reading")
+    rate(app, "series-1", "mangabaka", "erotica")
+    settings = app.state.settings
+    settings.auth_method = method
+    settings.auth_trusted_proxies = "10.0.0.20"
+    settings.auth_required_for_local = method == "external"
+    phone = TestClient(app, client=("10.0.0.20", 5000))
+    assert phone.get("/api/settings").status_code == 200
+    for path in ("/opds", "/opds/series/series-1", "/opds/books/book-1/file/x.cbz"):
+        answer = phone.get(path)
+        assert answer.status_code == 401
+        assert answer.headers["www-authenticate"].startswith("Basic ")
+    catalogue = phone.get("/opds", auth=("reader", key))
+    assert catalogue.status_code == 200
+    assert "Reader Example" not in catalogue.text
+
+
+def test_without_any_login_the_catalogue_stays_open(app):  # noqa: F811
+    app.state.settings.auth_username = app.state.settings.auth_password = None
+    assert "Reader Example" in TestClient(app).get("/opds").text

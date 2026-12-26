@@ -436,14 +436,14 @@ account may do at that moment:
 
 | A key for | Opens | Who can create it |
 | --- | --- | --- |
-| Reading | The library, covers, the built-in reader and your own bookmarks, as a requester sees them | everybody |
+| Reading | The library, covers, the built-in reader and your own bookmarks, as a requester sees them; the [OPDS catalogue](integrations.md#reader-apps-opds) | everybody |
 | Requests | Catalogue search and your own requests in the [versioned API](integrations.md#versioned-api) | everybody |
 | Metrics | `GET /metrics` | administrators |
 | Release push | `POST /api/release/push` | administrators |
 
 - The key is shown once, when you create it. Tankarr stores only a digest.
 - It is sent like the API key: in the `X-Api-Key` header or as a bearer token,
-  never in an address.
+  never in an address. Only the OPDS catalogue also takes it as a password.
 - Deleting it stops it at once. So does blocking or deleting its user; another
   role or content limit applies to the next request. A new password that an
   administrator sets for a user deletes that user's keys. A new password under
@@ -492,7 +492,8 @@ page:
 - Where a user may approve requests automatically, set a request limit as well.
 - Requests let in without a login are the first administrator: an address let
   in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
-  method lets in, and an installation without a login. Leave that setting on
+  method lets in, and an installation without a login. Only the
+  [OPDS catalogue](integrations.md#reader-apps-opds) asks for a key even then. Leave that setting on
   `true` when requesters use your network: without signing in they would be
   administrators.
 - The API key, the login and a backup, which contains the login, would make
