@@ -40,6 +40,12 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /opds/books/{release_id}/file/{filename}": READING,
     # /api/acquisition
     "POST /api/acquisition/preview": ADMIN,
+    # /api/anilist-progress: every user's own AniList account
+    "GET /api/anilist-progress": REQUESTER,
+    "PUT /api/anilist-progress": REQUESTER,
+    "POST /api/anilist-progress/connection": REQUESTER,
+    "DELETE /api/anilist-progress/connection": REQUESTER,
+    "POST /api/anilist-progress/preview": REQUESTER,
     # /api/auth
     "GET /api/auth/oidc/login": PUBLIC,
     "GET /api/auth/oidc/callback": PUBLIC,
@@ -221,6 +227,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "PUT /api/reader/books/{release_id}/index": ADMIN,
     "GET /api/reader/books/{release_id}": READING,
     "GET /api/reader/books/{release_id}/pages/{page_index}": READING,
+    "PUT /api/reader/books/{release_id}/finished": REQUESTER,
     "PUT /api/reader/series/{manga_id}/bookmark": READING,
     "DELETE /api/reader/series/{manga_id}/bookmark": READING,
     "PUT /api/reader/series/{manga_id}/preference": REQUESTER,

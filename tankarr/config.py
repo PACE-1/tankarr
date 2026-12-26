@@ -481,6 +481,10 @@ class Settings(BaseSettings):
     import_list_anilist_statuses: str = "CURRENT,PLANNING"
     import_list_monitor_mode: str = "future"
     import_list_interval_hours: int = Field(default=12, ge=1, le=168)
+    # Reading progress to AniList: every user connects their own account. Off
+    # until an administrator enters the client of an AniList application.
+    anilist_client_id: str | None = None
+    anilist_client_secret: str | None = Field(default=None, repr=False)
     # Discovery: trending, popular, upcoming and similar titles, read from
     # MangaBaka and AniList when somebody opens them. Opt-in.
     discovery_enabled: bool = False

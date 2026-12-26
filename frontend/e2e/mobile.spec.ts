@@ -102,3 +102,29 @@ test("mobile: the pages of a requester stay inside the viewport", async ({ page 
     await page.screenshot({ path: test.info().outputPath(`requester-${route.replace(/[^a-z0-9-]/gi, "-") || "library"}-phone.png`) });
   }
 });
+
+test("mobile: AniList progress is connected, previewed and started with the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const off = { available: true, authorize_url: "https://anilist.co/api/v2/oauth/authorize?client_id=1", connected: false };
+  const connected = { ...off, connected: true, name: "Reader", enabled: false, stopped: false, last_sent_at: null, waiting: 0, failed: 0 };
+  await page.route("**/api/anilist-progress", route => route.fulfill({
+    json: route.request().method() === "PUT" ? { ...connected, enabled: true } : off,
+  }));
+  await page.route("**/api/anilist-progress/connection", route => route.fulfill({ json: connected }));
+  await page.route("**/api/anilist-progress/preview", route => route.fulfill({ json: {
+    changes: [{ manga_id: "a", title: "A Long Series Title That Must Remain Readable on a Small Phone", unit: "chapters", before: 3, after: 112 }],
+    unchanged: [{ manga_id: "b", title: "Another Series", reason: "not_listed" }],
+  } }));
+  await page.goto("/#/bookmarks");
+  await page.locator(".anilist-progress > summary").focus();
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Paste the code here").fill("fixture-code");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Show what would change" }).press("Enter");
+  await expect(page.getByText("chapter 3 → 112")).toBeVisible();
+  const sizes = await page.locator(".content").evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }));
+  expect(sizes.scroll).toBeLessThanOrEqual(sizes.width + 1);
+  await page.screenshot({ path: test.info().outputPath("anilist-progress-phone.png") });
+  await page.getByRole("button", { name: "Start sending" }).press("Enter");
+  await expect(page.getByText("Nothing has been sent yet.")).toBeVisible();
+});
