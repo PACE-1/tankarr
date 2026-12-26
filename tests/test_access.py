@@ -102,7 +102,7 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
         "GET /api/system/backups/{name}/download",
     }
     # Whoever adds a route for requesters should see it in review.
-    assert len(allowed) == 41
+    assert len(allowed) == 47
 
     app.state.authentication.signed_in_user = lambda _scope: None
     for key, policy in ROUTE_POLICIES.items():

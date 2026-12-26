@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from tankarr.access import CurrentUser
+from tankarr.anilist_progress import reader_state
 from tankarr.archive import is_junk_name
 from tankarr.config import Settings
 from tankarr.content_limit import visible_series
@@ -611,6 +612,7 @@ def register_native_reader_routes(
             "preference": preference,
             "page_count": len(pages),
             "page_index": page_index,
+            "anilist_progress": reader_state(database, user_id),
             "bookmarked": bool(bookmark and bookmark.get("chapter_id") == release_id),
             "bookmark_page_index": int(bookmark["page_index"])
             if bookmark and bookmark.get("chapter_id") == release_id
