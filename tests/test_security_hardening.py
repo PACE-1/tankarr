@@ -43,28 +43,32 @@ class FakeClock:
 
 
 def test_first_start_without_a_login_creates_one_and_keeps_it(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ):
     settings = _settings(tmp_path, auth_required=True)
-    with caplog.at_level(logging.WARNING, logger="tankarr.auth"):
+    with caplog.at_level(logging.DEBUG):
         client = TestClient(create_app(settings))
 
     assert settings.auth_username == GENERATED_USERNAME
     password = settings.auth_password
     assert password and len(password) >= 20
-    assert password in caplog.text
+    # On the console of whoever runs the server, and in no log record.
+    [line] = [x for x in capsys.readouterr().err.splitlines() if "created one" in x]
+    assert f"Username: {GENERATED_USERNAME}  Password: {password}  " in line
+    assert password not in caplog.text
+    assert "generated-login.json" in caplog.text
     stored = settings.data_dir / "generated-login.json"
     assert stored.stat().st_mode & 0o077 == 0
     assert client.get("/api/manga").status_code == 401
     assert client.get("/api/manga", auth=("admin", password)).status_code == 200
     client.close()
 
-    caplog.clear()
     restarted = _settings(tmp_path, auth_required=True)
-    with caplog.at_level(logging.WARNING, logger="tankarr.auth"):
-        TestClient(create_app(restarted)).close()
+    TestClient(create_app(restarted)).close()
     assert (restarted.auth_username, restarted.auth_password) == ("admin", password)
-    assert "created one" not in caplog.text
+    assert "created one" not in capsys.readouterr().err
 
 
 def test_credentials_configured_later_replace_the_generated_login(tmp_path: Path):

@@ -134,6 +134,11 @@ def test_a_download_is_the_book_and_can_be_resumed(app, reader):  # noqa: F811
     assert rest.content == whole.content[100:]
     beyond = reader.get(link.get("href"), headers={"Range": "bytes=99999999-"})
     assert beyond.status_code == 416
+    # The size alone, for whoever may read the book.
+    size = reader.head(link.get("href"))
+    assert (size.status_code, size.content) == (200, b"")
+    assert size.headers["content-length"] == whole.headers["content-length"]
+    assert TestClient(app).head(link.get("href")).status_code == 401
     # Whatever name the app asks for, it gets this book.
     odd = reader.get("/opds/books/book-1/file/..%5C..%5Capi-key")
     assert odd.content == whole.content
@@ -237,6 +242,7 @@ def test_the_content_limit_holds_in_every_address(app, reader):  # noqa: F811
     admin.patch("/api/users/2", json={"content_limit": "safe"})
     rate(app, "series-1", "mangabaka", "erotica")
     assert [reader.get(path).status_code for path in paths] == [404] * 5
+    assert reader.head(paths[-1]).status_code == 404
     for path in ("/opds", "/opds?q=example"):
         assert not parse(reader.get(path)).findall(f"{A}entry")
         assert "Reader Example" not in reader.get(path).text

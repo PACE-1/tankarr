@@ -47,6 +47,7 @@ import httpx
 
 from tankarr.archive import fsync_directory, publish_without_overwrite
 from tankarr.http import async_client
+from tankarr.redaction import redact_log
 
 logger = logging.getLogger(__name__)
 
@@ -646,7 +647,7 @@ class SuwayomiRuntime:
                 text = handle.read().decode("utf-8", "replace")
         except OSError:
             return []
-        return [line.rstrip() for line in text.splitlines()[-lines:]]
+        return [redact_log(line.rstrip()) for line in text.splitlines()[-lines:]]
 
     # ---------------------------------------------------------------- install
 

@@ -410,8 +410,10 @@ def register_opds_routes(
         key = copies.key(manga_id, 0, digest, width)
         return await picture(request, content, media_type, key, width)
 
-    @app.get(
+    # Some apps ask for the size first.
+    @app.api_route(
         f"{OPDS_PATH}/books/{{release_id}}/file/{{filename}}",
+        methods=["GET", "HEAD"],
         include_in_schema=False,
     )
     def book_file(release_id: str, filename: str):

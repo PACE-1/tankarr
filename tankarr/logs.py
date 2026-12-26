@@ -11,12 +11,13 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from tankarr.config import Settings
-from tankarr.redaction import redact_secrets
+from tankarr.redaction import redact_log, redact_secrets
 
 LEVELS = ("debug", "info", "warning", "error")
 _ALIASES = {"warn": "warning", "critical": "error", "fatal": "error", "trace": "debug"}
@@ -173,6 +174,14 @@ def _read_last_lines(path: Path, count: int) -> list[str]:
     return lines[-count:]
 
 
+def read_log(path: Path) -> Iterator[bytes]:
+    """A log file for a download, in parts of whole lines and without secrets."""
+
+    with path.open(encoding="utf-8", errors="replace", newline="") as handle:
+        while lines := handle.readlines(64 * 1024):
+            yield redact_log("".join(lines)).encode("utf-8")
+
+
 def tail_log(
     settings: Settings, lines: int = 200, minimum_level: str | None = None
 ) -> list[str]:
@@ -190,7 +199,7 @@ def tail_log(
     # Filtering discards most lines, so read more than asked and trim after.
     raw = _read_last_lines(path, count if minimum_level is None else count * 20)
     if minimum_level is None:
-        return raw
+        return [redact_log(line) for line in raw]
     allowed = {
         level.upper()
         for level in LEVELS[LEVELS.index(normalize_log_level(minimum_level)) :]
@@ -205,4 +214,4 @@ def tail_log(
             keeping = level_token in allowed or level_token == "CRITICAL"
         if keeping:
             kept.append(line)
-    return kept[-count:]
+    return [redact_log(line) for line in kept[-count:]]
