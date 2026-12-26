@@ -2654,6 +2654,39 @@ select.input option {
   }
 }
 
+.anilist-progress {
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+
+.anilist-progress summary {
+  cursor: pointer;
+}
+
+.anilist-progress ol,
+.anilist-preview {
+  margin: 10px 0;
+  padding-left: 22px;
+}
+
+.anilist-progress li {
+  margin-bottom: 8px;
+}
+
+.anilist-progress .input {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  margin-top: 6px;
+}
+
+.anilist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
 /* --------------------------------- banners --------------------------------- */
 
 .banner {

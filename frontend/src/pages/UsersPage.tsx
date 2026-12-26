@@ -162,6 +162,7 @@ function UserCard({ user, rule, self, limits, onChanged }: {
                 const question = [
                   t("Delete {name}? Their bookmarks, reading settings and app keys are deleted too.", { name: user.username }),
                   user.kind === "oidc" ? t("The identity provider may still let them in. Then they get a new account without a content limit or request limit. To keep them out, block the sign-in instead.") : null,
+                  t("If they connected AniList, Tankarr forgets that connection, but it stays valid at AniList until they remove it there."),
                 ].filter(Boolean).join("\n\n");
                 if (window.confirm(question)) {
                   void run(() => api.deleteUser(user.id), t("User deleted"));

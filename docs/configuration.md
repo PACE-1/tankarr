@@ -659,12 +659,13 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 ## Reading progress to AniList
 
 Off until both values are set. Each user then connects their own AniList
-account.
+account on the **Bookmarks** page; see
+[Reading progress to AniList](integrations.md#reading-progress-to-anilist).
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TANKARR_ANILIST_CLIENT_ID` | *empty* | Client ID of an AniList application with the redirect URL `https://anilist.co/api/v2/oauth/pin`. Empty turns the feature off for everybody. |
-| `TANKARR_ANILIST_CLIENT_SECRET` | *empty* | Client secret of the same application. |
+| `TANKARR_ANILIST_CLIENT_ID` | *empty* | Client ID of an AniList application with the redirect URL `https://anilist.co/api/v2/oauth/pin`. Empty turns the feature off for everybody. Settings → Metadata. |
+| `TANKARR_ANILIST_CLIENT_SECRET` | *empty* | Client secret of the same application. Settings → Metadata. |
 
 ## Notifications
 

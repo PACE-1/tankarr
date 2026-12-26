@@ -1682,10 +1682,34 @@ export type ReaderBook = ChapterNavigation & {
   preference?: ReaderPreference;
   page_count: number;
   page_index: number;
+  /** This user sends finished books to AniList; "stopped" asks to connect again. */
+  anilist_progress?: "on" | "stopped" | null;
   bookmarked: boolean;
   bookmark_page_index: number | null;
   previous_release_id: string | null;
   next_release_id: string | null;
+};
+
+export type AniListStatus = {
+  available: boolean;
+  authorize_url: string | null;
+  connected: boolean;
+  name?: string;
+  enabled?: boolean;
+  stopped?: boolean;
+  expires_at?: string;
+  last_sent_at?: string | null;
+  waiting?: number;
+  failed?: number;
+};
+
+export type AniListPreview = {
+  changes: { manga_id: string; title: string; unit: "chapters" | "volumes"; before: number; after: number }[];
+  unchanged: {
+    manga_id: string;
+    title: string;
+    reason: "no_id" | "unknown" | "not_listed" | "private" | "finished" | "numbering" | "up_to_date";
+  }[];
 };
 
 export type KomgaConnectionTest = {

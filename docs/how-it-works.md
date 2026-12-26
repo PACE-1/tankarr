@@ -824,10 +824,11 @@ language, the reader defaults to right to left. The reader's toolbar switches
 between paged and vertical display for the current session and between
 **Fit page** and **Fit width**.
 
-Turning pages records nothing. **Save bookmark** in the reader records one
-resume point per series and [user](configuration.md#users-and-roles), the book
-and the page, and the series page then offers
-**Continue from bookmark**. The **Bookmarks** page lists them all.
+Turning pages records nothing, unless you [send your progress to
+AniList](integrations.md#reading-progress-to-anilist). **Save bookmark** in the
+reader records one resume point per series and
+[user](configuration.md#users-and-roles), the book and the page, and the series
+page then offers **Continue from bookmark**. The **Bookmarks** page lists them all.
 
 **Maximum page width** in **Settings → Reader** (advanced, off by default)
 makes large pages load faster on a slow connection. A page wider than the limit
