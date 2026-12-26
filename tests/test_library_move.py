@@ -393,6 +393,103 @@ async def test_a_file_in_the_way_is_never_overwritten(
 
 
 @pytest.mark.asyncio
+async def test_a_poster_left_without_its_book_does_not_block_the_move(tmp_path: Path):
+    world = shelf(tmp_path)
+    books = tree(world.main)
+    folder = world.comics / world.files["chapter-1"].parent.relative_to(world.main)
+    folder.mkdir(parents=True)
+    poster = folder / world.files["chapter-1"].with_suffix(".jpg").name
+    poster.write_bytes(b"old poster")
+    (folder / "cover.jpg").write_bytes(b"old cover")
+
+    request(world)
+    await world.moves.run_pending()
+
+    assert world.moves.listing() == []
+    recycled = list(world.comics.glob(".tankarr-delete-*/*.quarantined"))
+    assert {path.read_bytes() for path in recycled} == {b"old poster", b"old cover"}
+    assert world.service.roots.folder_of_series("manga-1") == world.comics
+    assert {name: (world.comics / name).read_bytes() for name in books} == books
+    assert tree(world.main) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["poster", "cover"])
+async def test_the_poster_of_another_book_stays_in_the_way(tmp_path: Path, name: str):
+    world = shelf(tmp_path)
+    books = tree(world.main)
+    folder = world.comics / world.files["chapter-1"].parent.relative_to(world.main)
+    folder.mkdir(parents=True)
+    path = folder / (
+        "cover.jpg"
+        if name == "cover"
+        else world.files["chapter-1"].with_suffix(".jpg").name
+    )
+    path.write_bytes(b"theirs")
+    path.with_suffix(".pdf").write_bytes(b"a book Tankarr does not know")
+
+    request(world)
+    await world.moves.run_pending()
+
+    (journal,) = world.moves.listing()
+    assert journal["state"] == "failed" and "already there" in journal["message"]
+    assert path.read_bytes() == b"theirs"
+    assert tree(world.main) == books
+
+
+@pytest.mark.asyncio
+async def test_a_target_that_goes_away_during_the_copy_only_delays_the_move(
+    tmp_path: Path, monkeypatch
+):
+    world = shelf(tmp_path)
+    books = tree(world.main)
+    real, disks = world.moves._copy, []
+
+    def copy(move_id, source, stage):
+        if not disks and any(stage.parent.iterdir()):
+            disks.append(unmount(world.comics))
+        return real(move_id, source, stage)
+
+    monkeypatch.setattr(world.moves, "_copy", copy)
+    request(world)
+    await world.moves.run_pending()
+
+    (journal,) = world.moves.listing()
+    assert journal["state"] == "queued"
+    assert "Comics" in journal["message"] and ".part" not in journal["message"]
+    assert tree(world.main) == books and tree(world.comics) == {}
+
+    mount(world.comics, disks[0])
+    due_now(world)
+    await world.moves.run_pending()
+    assert_in(world, world.comics, books)
+
+
+@pytest.mark.asyncio
+async def test_copies_of_a_failed_move_are_cleared_when_its_folder_is_back(
+    tmp_path: Path, monkeypatch
+):
+    world = shelf(tmp_path)
+
+    def cannot_clear(_move):
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(library_move, "_read_back", lambda _path: "something else")
+        patched.setattr(world.moves, "_start", lambda move_id: None)
+        patched.setattr(world.moves, "_wipe_staging", cannot_clear)
+        request(world)
+        await world.moves.run_pending()
+    (journal,) = world.moves.listing()
+    assert journal["state"] == "failed"
+    assert list(world.comics.glob(f"{STAGING_PREFIX}*"))
+
+    await world.moves.run_pending()
+    assert not list(world.comics.glob(f"{STAGING_PREFIX}*"))
+    assert [move["state"] for move in world.moves.listing()] == ["failed"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("where", ["book", "folder", "target"])
 async def test_a_symbolic_link_stops_the_move(tmp_path: Path, where: str):
     world = shelf(tmp_path)

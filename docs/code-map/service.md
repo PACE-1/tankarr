@@ -95,7 +95,7 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 
 After `failed`, the worker calls `failover_failed_release` (S:3447). A `release` failure blocks that release and queues the next one. A `service` failure only counts against the source. A `review` failure does neither: `create_job` refuses that release until an operator retries or forces it.
 
-`failures.py` decides whose fault an exception is. A local fault that every download would meet (`pauses_downloads`: full disk, missing library, unusable database) requeues the job, and `note_local_fault` holds the worker and the torrent imports for 60 s, doubling to 15 minutes. Any other local fault, and any error after publishing, backs off through `next_retry_at` and becomes `review` at the fifth failure. The pause is kept in memory, so a restart retries at once.
+`failures.py` decides whose fault an exception is. A local fault that every download would meet (`pauses_downloads`: full disk, missing library, unusable database) requeues the job, and `note_local_fault` holds the worker and the torrent imports for 60 s, doubling to 15 minutes. An additional folder that is away or full (`blame_full_folder`) holds up only the series in it. Any other local fault, and any error after publishing, backs off through `next_retry_at` and becomes `review` at the fifth failure. The pause is kept in memory, so a restart retries at once.
 
 ## 4. State and locks
 

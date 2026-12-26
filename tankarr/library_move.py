@@ -242,7 +242,12 @@ class LibraryMoves:
     def _sweep(self) -> None:
         """Delete copies that no journal row knows. They are never originals."""
 
-        known = {f"{STAGING_PREFIX}{move['id']}" for move in self._rows()}
+        # A move that failed keeps its message, but starts over with new copies.
+        known = {
+            f"{STAGING_PREFIX}{move['id']}"
+            for move in self._rows()
+            if move["state"] != "failed"
+        }
         folders = [None, *(root.id for root in self.roots.additional())]
         self._sweep_due = False
         for root_id in folders:
@@ -281,6 +286,12 @@ class LibraryMoves:
             # No file may change now, so not even the copies are cleared.
             self._save(move_id, message=str(exc), retry_after=retry_at)
         except Exception as exc:  # noqa: BLE001 - reported on the series page
+            if isinstance(exc, OSError) and (
+                away := await asyncio.to_thread(self._folder_away, move)
+            ):
+                # Its disk went away in the middle: wait for it.
+                await self._settle(move_id, "queued", away, retry_at)
+                return
             logger.exception("Library move %s stopped", move_id)
             message = f"{type(exc).__name__}: {exc}"
             if isinstance(exc, OSError) and exc.errno in {errno.ENOSPC, errno.EDQUOT}:
@@ -369,6 +380,16 @@ class LibraryMoves:
             raise MoveError("That library folder does not exist") from exc
         return self.service._additional_root(root)
 
+    def _folder_away(self, move: dict[str, Any]) -> str:
+        """Why one of the two folders cannot be used now, or nothing."""
+
+        try:
+            self._folder(move["source_root"])
+            self._folder(move["target_root"])
+        except LibraryUnavailable as exc:
+            return str(exc)
+        return ""
+
     def _staging(self, move: dict[str, Any]) -> Path:
         return self._folder(move["target_root"]) / f"{STAGING_PREFIX}{move['id']}"
 
@@ -437,9 +458,22 @@ class LibraryMoves:
             destination = service._confined_regular_file(
                 target_root / item.relative, target_root
             )
-            if os.path.lexists(destination):
+            if os.path.lexists(destination) and not self._is_leftover(destination):
                 raise MoveError(f"A file is already there: {destination}")
         return files, source_root, target_root
+
+    @staticmethod
+    def _is_leftover(path: Path) -> bool:
+        """A poster whose book is gone, left behind in the new folder."""
+
+        if path.suffix.lower() not in MANAGED_ARTWORK_SUFFIXES or not path.is_file():
+            return False
+        return not any(
+            path.stem in {"cover", other.stem}
+            for other in path.parent.iterdir()
+            if other.suffix.lower() not in MANAGED_ARTWORK_SUFFIXES
+            and not other.name.startswith(".")
+        )
 
     @staticmethod
     def _entry(path: Path, source_root: Path) -> MovedFile:
@@ -535,6 +569,13 @@ class LibraryMoves:
         missing = sum(item.original[0] for item in pending)
         self._progress[move_id] = (total - missing, total)
         if not pending:
+            leftovers = [
+                path
+                for path in (target_root / item.relative for item in files)
+                if self._is_leftover(path)
+            ]
+            if leftovers:
+                self.service.recycle_leftover_artwork(leftovers)
             self._publish(move, files, source_root, target_root)
             self._clean(move_id, fresh=True)
             return None, target_root
