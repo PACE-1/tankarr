@@ -41,8 +41,12 @@ An installation without a required login has one user, the first administrator (
 | `reader_bookmark` | user, series | One reading position per series |
 | `reader_preference` | user, series | Reading view; null follows the series |
 | `dismissed_alert` | user, alert | Alerts of the System page |
+| `anilist_account` | user | The connected AniList account, without its token |
+| `anilist_progress` | user, series | Finished books that wait to be sent |
 
 The `Database` methods for them require `user_id`. A new personal table references `user_account(id) ON DELETE CASCADE`. When books are merged or split, `reset_chapter_files` moves the bookmarks of every user.
+
+`anilist_progress.py` holds everything about the last two. The tokens are in `anilist-tokens.json` (mode 0600), under the random key that the account row names, so they are in no backup. Something personal that is not in the database is removed by a function in `UserStore.on_delete`.
 
 ## Adding a route
 

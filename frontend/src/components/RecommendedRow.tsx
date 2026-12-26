@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Icon, Spinner, useApp } from "../components";
 import type { DiscoverList, DiscoverTitle } from "../types";
@@ -30,7 +30,7 @@ export function RecommendedRow({ select, onAdd, onLoaded }: {
   }, []);
   useEffect(() => { if (list || failed) onLoaded("recommended"); }, [list, failed, onLoaded]);
   // The button that was pressed is gone, so the keyboard goes on at Undo.
-  useEffect(() => { if (hidden) undo.current?.focus(); }, [hidden]);
+  useLayoutEffect(() => { if (hidden) undo.current?.focus(); }, [hidden]);
 
   const change = async (work: DiscoverTitle, dismissed: boolean) => {
     try {

@@ -196,7 +196,7 @@ it("says why a title is recommended, and hides one with a way back", async () =>
   fireEvent.click(row.getByRole("button", { name: "Do not suggest Work 1" }));
   const undo = await screen.findByRole("button", { name: "Undo" });
   expect(dismiss).toHaveBeenCalledWith("mb:1", true);
-  expect(document.activeElement).toBe(undo);
+  await waitFor(() => expect(document.activeElement).toBe(undo));
   expect(row.queryByText("Because you read First, Second")).toBeNull();
   fireEvent.click(undo);
   expect(await screen.findByText("Because you read First, Second")).toBeTruthy();

@@ -20,6 +20,7 @@ import secrets
 import sqlite3
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -139,6 +140,8 @@ class UserStore:
         self._checked: OrderedDict[bytes, tuple[str, bool]] = OrderedDict()
         self._checked_lock = threading.Lock()
         self._checked_key = secrets.token_bytes(32)
+        #: Called after an account was removed, for what is not in the database.
+        self.on_delete: list[Callable[[], None]] = []
         self._load()
 
     def _load(self) -> None:
@@ -276,6 +279,8 @@ class UserStore:
             with self.database.connect() as connection:
                 connection.execute("DELETE FROM user_account WHERE id=?", (user_id,))
             self._load()
+        for forget in self.on_delete:
+            forget()
 
     def signed_in(self, user_id: int) -> None:
         try:

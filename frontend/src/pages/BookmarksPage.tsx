@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { AniListProgress } from "../components/AniListProgress";
 import { Cover, EmptyState, Icon, Spinner, formatDate, seriesPath } from "../components";
 import { LoadError } from "../components/LoadError";
 import type { ReaderBookmark } from "../types";
@@ -65,6 +66,7 @@ export default function BookmarksPage() {
           </button>
         </div>
       </div>
+      <AniListProgress />
       {error ? <LoadError message={error} retryLabel={t("Retry bookmarks")} retry={() => void load()} loading={loading} hasData={bookmarks !== null} /> : null}
       {bookmarks?.length ? (
         <div className="list-controls" aria-label={t("Sort bookmarks")}>

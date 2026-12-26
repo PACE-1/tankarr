@@ -618,6 +618,17 @@ Opt-in: nothing is imported while the AniList user name is empty. See
 | `TANKARR_DISCOVERY_ENABLED` | `false` | Lists of trending, popular, upcoming and similar titles, and suggestions from what a user reads, read from MangaBaka and AniList when somebody opens them. While it is off neither is asked. Settings → Metadata. |
 | `TANKARR_DISCOVERY_MAX_RATING` | `suggestive` | The strongest content rating discovery shows, in MangaBaka's words: `safe`, `suggestive`, `erotica` or `pornographic`. The server applies it. A title without a rating is shown only with `pornographic`. Settings → Metadata. |
 
+## Reading progress to AniList
+
+Off until both values are set. Each user then connects their own AniList
+account on the **Bookmarks** page; see
+[Reading progress to AniList](integrations.md#reading-progress-to-anilist).
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TANKARR_ANILIST_CLIENT_ID` | *empty* | Client ID of an AniList application with the redirect URL `https://anilist.co/api/v2/oauth/pin`. Empty turns the feature off for everybody. Settings → Metadata. |
+| `TANKARR_ANILIST_CLIENT_SECRET` | *empty* | Client secret of the same application. Settings → Metadata. |
+
 ## Notifications
 
 Tankarr sends its events to every channel that is configured, unless the

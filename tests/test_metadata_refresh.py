@@ -321,6 +321,9 @@ async def test_a_released_volume_is_announced_once_when_wanted(
     database.update_manga(
         "manga-1", {"series_unit_override": "volumes", "monitor_mode": mode}
     )
+    # Only a book dated after the series was added is new for "future".
+    with database.connect() as connection:
+        connection.execute("UPDATE manga SET created_at=?", (NOW.isoformat(),))
     notices = Notices()
     service.notifier = notices  # type: ignore[assignment]
     works = [work("1", "2026-01-01"), work("2", tomorrow.isoformat())]
