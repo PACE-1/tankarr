@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import App from "./App";
 import { api } from "./api";
-import { Logo } from "./components";
+import { Logo, Spinner } from "./components";
+import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import LoginPage from "./pages/LoginPage";
 import type { AuthStatus } from "./types";
 import { t } from "./i18n";
+
+const RequesterApp = lazy(() => import("./RequesterApp"));
 
 export default function AuthGate() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
@@ -86,5 +89,14 @@ export default function AuthGate() {
     );
   }
 
+  if (status.role === "requester") {
+    return (
+      <RouteErrorBoundary>
+        <Suspense fallback={<Spinner />}>
+          <RequesterApp authentication={status} onLogout={logout} />
+        </Suspense>
+      </RouteErrorBoundary>
+    );
+  }
   return <App authentication={status} onLogout={logout} />;
 }

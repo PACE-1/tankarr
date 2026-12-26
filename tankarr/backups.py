@@ -530,7 +530,7 @@ def restore_bundle(bundle: Path, destination: Path) -> dict[str, Any]:
         **verified,
         "destination": str(destination),
         "started": False,
-        "next_step": "Set TANKARR_DATA_DIR to the restored directory; verify mounts and source engine before enabling automation",
+        "next_step": "Check on the Users page who may sign in, also before leaving safe mode. Set TANKARR_DATA_DIR to the restored directory; verify mounts and source engine before enabling automation",
     }
 
 

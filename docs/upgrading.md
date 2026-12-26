@@ -53,7 +53,7 @@ Your current login becomes the first administrator and keeps its bookmarks,
 reading settings and dismissed alerts. Nothing has to be configured, and an
 installation with one login works as before. The database is backed up first;
 an older Tankarr cannot open the upgraded one, so restore that backup to go
-back.
+back. See [Users and roles](configuration.md#users-and-roles).
 
 ### Update the image
 
@@ -104,8 +104,8 @@ docker run --rm -v /srv/backups:/backups -v /srv/restore:/restore \
 
 Then point the `/config` mount at the restored directory. A restored
 installation starts in *safe mode*: no worker, monitor, recovery or write
-operation runs. Check mounts, jobs and paths on the **System** page, then
-restart with `TANKARR_RESTORED_SAFE_MODE=false`. See
+operation runs. Check mounts, jobs and paths on the **System** page and who may
+sign in on the **Users** page, then restart with `TANKARR_RESTORED_SAFE_MODE=false`. See
 [Operations and safety](operations-safety.md) for the details.
 
 ## Rolling back

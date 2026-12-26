@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { api, type ReaderDiscoveryMatch } from "../api";
+import { ApiError, api, type ReaderDiscoveryMatch } from "../api";
 import { ReaderVisionModel } from "../components/ReaderVisionModel";
 import { SuwayomiManager } from "../components/SuwayomiManager";
 import { Icon, LANGUAGES, MONITOR_OPTIONS, Spinner, StatusPill, useApp } from "../components";
@@ -1219,6 +1219,7 @@ export default function SettingsPage() {
   const [prowlarrIndexers, setProwlarrIndexers] = useState<ProwlarrIndexer[]>([]);
   const [prowlarrCategories, setProwlarrCategories] = useState<ProwlarrCategory[]>([]);
   const [apiKey, setApiKey] = useState<string | null>(null);
+  const [notFirstAdministrator, setNotFirstAdministrator] = useState(false);
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [apiKeyBusy, setApiKeyBusy] = useState(false);
   useEffect(() => {
@@ -1228,8 +1229,10 @@ export default function SettingsPage() {
       .then((result) => {
         if (!cancelled) setApiKey(result.api_key);
       })
-      .catch(() => {
-        if (!cancelled) setApiKey(null);
+      .catch((caught) => {
+        if (cancelled) return;
+        setApiKey(null);
+        setNotFirstAdministrator(caught instanceof ApiError && caught.status === 403);
       });
     return () => {
       cancelled = true;
@@ -1737,7 +1740,11 @@ export default function SettingsPage() {
                 ? t("Processing: external service. Open Advanced settings to change it or clear its URL to use this computer.")
                 : t("Processing: this computer. No processor URL or access token is required. Basic lettering uses white text boxes; complex pages may need an external processor in Advanced settings.")}
             </p></> : null}
+            {section.title === "Security" && notFirstAdministrator ? (
+              <p className="muted">{t("Only the first administrator can change how people sign in, see the API key and download backups, because those give access to the first administrator's account.")}</p>
+            ) : null}
             {section.fields.map((field) => {
+              if (notFirstAdministrator && field.key.startsWith("auth_")) return null;
               if (
                 field.visibleWhen
                 && (values[field.visibleWhen.key] ?? "") !== field.visibleWhen.equals
@@ -2061,7 +2068,12 @@ export default function SettingsPage() {
                 ) : null}
               </div>
             ) : null}
-            {section.title === "Security" ? (
+            {section.title === "Security" && notFirstAdministrator ? (
+              <div className="api-key-block">
+                <Suspense fallback={null}><ReleasePushKey /></Suspense>
+              </div>
+            ) : null}
+            {section.title === "Security" && !notFirstAdministrator ? (
               <div className="api-key-block">
                 <strong>{t("API key")}</strong>
                 <p className="muted small">

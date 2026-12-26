@@ -74,6 +74,7 @@ export default function BackupPanel() {
           <li>{t("Keep a current backup and stop the target Tankarr instance before switching its configuration.")}</li>
           <li>{t("Restore to a new directory that does not exist yet:")} <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>python -m tankarr.backups --restore /backups/tankarr-backup.zip --destination /data/tankarr-restored</pre>{t("Replace the bundle path with the downloaded backup.")}</li>
           <li>{t("Start with")} <code>TANKARR_DATA_DIR=/data/tankarr-restored</code>{t(", verify the restored configuration and library in safe mode, then explicitly re-enable automation.")}</li>
+          <li>{t("Check on the Users page who may sign in; you can block or delete somebody in safe mode.")}</li>
         </ol>
         <p className="muted">{t("This dialog never overwrites the running database. Media and the Suwayomi runtime need separate recovery.")}</p>
       </> : null}

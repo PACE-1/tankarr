@@ -23,7 +23,8 @@ def restored(app, tmp_path: Path):  # noqa: F811
     backups = ApplicationBackups(app.state.settings, tmp_path / "backups")
     bundle = backups.export_path(backups.create()["name"])
     target = tmp_path / "restored"
-    restore_bundle(bundle, target)
+    result = restore_bundle(bundle, target)
+    assert "Users page" in result["next_step"]
     changes = {"data_dir": target, "restored_safe_mode": True}
     return create_app(app.state.settings.model_copy(update=changes))
 
