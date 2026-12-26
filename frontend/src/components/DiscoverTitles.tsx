@@ -174,6 +174,8 @@ export function ListState({ list, error, retry, empty }: {
     list?.unrated
       ? tn(list.unrated, "{count} title is hidden until its content rating is known.", "{count} titles are hidden until their content rating is known.")
       : null,
+    // After a failure the server waits a minute before it asks again (RETRY_AFTER in tankarr/discovery.py).
+    list?.unavailable.length ? t("Try again in a minute.") : null,
   ].filter(Boolean).join(" ");
   return (
     <>

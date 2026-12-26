@@ -9,6 +9,7 @@ import SystemIntegrationHealth from "../components/SystemIntegrationHealth";
 import type { MaintenanceStatus } from "../operationTypes";
 import { Icon, Spinner, StatusPill, formatBytes, formatDate, useApp, Cover, seriesPath } from "../components";
 import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview } from "../types";
+import { scheduleLabel } from "../taskLabels";
 import { t, tn } from "../i18n";
 
 export default function SystemPage() {
@@ -55,8 +56,8 @@ export default function SystemPage() {
     setTaskBusy(id);
     try {
       const outcome = await api.runSystemTask(id);
-      if (outcome.ok) notify("success", t("{task} finished.", { task: outcome.task.name }));
-      else notify("error", t("{task} failed: {error}", { task: outcome.task.name, error: outcome.error ?? t("unknown error") }));
+      if (outcome.ok) notify("success", t("{task} finished.", { task: t(outcome.task.name) }));
+      else notify("error", t("{task} failed: {error}", { task: t(outcome.task.name), error: outcome.error ?? t("unknown error") }));
       await loadTasks();
     } catch (caught) {
       notify("error", String(caught));
@@ -324,7 +325,7 @@ export default function SystemPage() {
           <h2>{t("Scheduled tasks")}</h2>
           <p className="muted small">{t("What runs on its own, when it last ran and when it is due next. Run now starts one pass without waiting; a task that is already running is left alone.")}</p>
           <div className="data-table-frame">
-            <table className="table responsive-list-table">
+            <table className="table responsive-list-table task-table">
               <thead>
                 <tr>
                   <th>{t("Task")}</th>
@@ -338,10 +339,10 @@ export default function SystemPage() {
                 {(tasks ?? []).map((task) => (
                   <tr key={task.id}>
                     <td data-label={t("Task")}>
-                      <strong>{task.name}</strong>
-                      <div className="muted small">{task.description}</div>
+                      <strong>{t(task.name)}</strong>
+                      <div className="muted small">{t(task.description)}</div>
                     </td>
-                    <td data-label={t("Schedule")}>{task.enabled ? task.schedule : t("Disabled")}</td>
+                    <td data-label={t("Schedule")}>{task.enabled ? scheduleLabel(task) : t("Disabled")}</td>
                     <td data-label={t("Last run")}>
                       {task.last_run_at ? formatDate(task.last_run_at) : t("Never")}
                       {task.last_error ? <div className="warn-text small">{task.last_error}</div> : null}

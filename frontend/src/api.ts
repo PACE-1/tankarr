@@ -138,6 +138,8 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+  /** For people: the message without the class name. */
+  toString() { return this.message; }
 }
 
 // Keep navigation snapshots in memory, without retaining every series or
