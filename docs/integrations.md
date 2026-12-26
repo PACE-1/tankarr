@@ -617,6 +617,29 @@ a page, so it costs milliseconds.
 An [app key](configuration.md#app-keys) for metrics opens this page and nothing
 else in Tankarr; it is a better choice here than the API key.
 
+## Reader apps (OPDS)
+
+A reader app with OPDS can browse the library, search it by title, download books
+and stream single pages. The catalogue is read-only. Its address is
+`http://localhost:8787/opds`, behind a URL base `/<base>/opds`.
+
+1. Create an [app key](configuration.md#app-keys) for **reading**.
+2. In the app, add an OPDS catalogue (OPDS 1.2) with this address, your user name,
+   and the key as the password. The password of your account is refused here.
+
+| Part | What an app gets |
+| --- | --- |
+| Series | Every series with a readable book that your account may see, by title, 50 on a page |
+| Books | A series' books in reading order, 25 on a page, with covers |
+| Download | The CBZ file as it is in the library; an interrupted download can continue |
+| Page streaming | Single pages, for apps with OPDS-PSE. A WebP, AVIF or BMP page is sent as JPEG |
+
+- Books adopted as a folder of pages can be streamed but not downloaded.
+- The place where you stop in an app is not sent back to Tankarr.
+- Use HTTPS when the app is not on your own network: the key travels with every
+  request.
+- JPEG copies are kept in `cache/opds-images` in the data directory, up to 512 MB.
+
 ## Versioned API
 
 Applications can rely on the addresses below `/api/v1`: later versions only add

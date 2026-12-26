@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { appKeysApi } from "../appKeysApi";
 import { Icon, formatDate, useAppActions } from "../components";
 import { t } from "../i18n";
+import { serverUrl } from "../serverUrl";
 import type { AppKeyList, AppKeyScope } from "../types";
 
 function scopeLabel(scope: AppKeyScope) {
@@ -52,6 +53,10 @@ export default function AppKeys() {
       <strong>{t("App keys")}</strong>
       <p className="muted small">
         {t("A key lets one application do one part of what you can do. Give each application its own, and delete the key when you stop using the application.")}
+      </p>
+      <p className="muted small">
+        {t("A reader app with OPDS uses this address, your user name, and a key for reading as the password:")}{" "}
+        <code>{window.location.origin + serverUrl("/opds")}</code>
       </p>
       {created ? (
         <div className="banner">

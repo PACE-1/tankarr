@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -65,6 +66,8 @@ from tankarr.service import LocalImportConflict
 
 # EPUBs require conversion to CBZ and are excluded from read-only libraries.
 READONLY_ARCHIVE_SUFFIXES = frozenset(ARCHIVE_SUFFIXES - EPUB_SUFFIXES)
+
+logger = logging.getLogger(__name__)
 
 # Book formats the built-in reader streams from a read-only library.
 READER_FORMATS = frozenset({"zip", "folder"})
@@ -1258,7 +1261,11 @@ def adopted_book_location_with_root(
         resolved_root = root.resolve(strict=True)
         path = ReadOnlyLibraries._confined(resolved_root, str(row["relative_path"]))
     except (OSError, ReadOnlyLibraryError) as exc:
-        raise AdoptedBookUnavailable(403, str(exc)) from exc
+        # The reason names the path, which a requester must not see.
+        logger.warning("Adopted book %s refused: %s", chapter_id, exc)
+        raise AdoptedBookUnavailable(
+            403, "This book cannot be opened safely in its read-only library"
+        ) from exc
     try:
         info = path.lstat()
     except OSError:
