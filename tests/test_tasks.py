@@ -142,6 +142,12 @@ def test_the_system_page_lists_the_tasks_and_runs_one(tmp_path: Path):
         assert by_id["release_monitor"]["enabled"] is False
         assert by_id["nightly_maintenance"]["schedule"].startswith("Every night")
         assert by_id["update_check"]["schedule"] == "Every day"
+        # The page translates these texts; one it does not list stays English.
+        labels = Path(__file__).parents[1] / "frontend" / "src" / "taskLabels.ts"
+        texts = [task[key] for task in listing for key in ("name", "description")]
+        texts.append(by_id["nightly_maintenance"]["schedule"])
+        listed = labels.read_text(encoding="utf-8")
+        assert [text for text in texts if f'msg("{text}")' not in listed] == []
 
         ran = client.post("/api/system/tasks/update_check/run")
         assert ran.status_code == 200

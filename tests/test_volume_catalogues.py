@@ -16,6 +16,7 @@ from tankarr.metadata.openlibrary import (
     normalize_openlibrary_volumes,
 )
 from tankarr.metadata.service import MetadataService
+from tankarr.providers.base import ProviderUnavailableError
 
 
 def _cover_jpeg(color: tuple[int, int, int] = (40, 120, 200)) -> bytes:
@@ -154,6 +155,21 @@ async def test_mangadex_matches_base36_mangaupdates_id():
 
     assert len(volumes) == 1
     assert volumes[0]["volume_number"] == "2"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_openlibrary_is_asked_once_when_it_does_not_answer():
+    # The first search of a new series waits for this answer.
+    route = respx.get("https://openlibrary.org/search.json")
+    route.side_effect = httpx.ReadTimeout("slow")
+    source = OpenLibraryMetadataSource(Settings())
+    try:
+        with pytest.raises(ProviderUnavailableError):
+            await source.list_volumes({"title": "Example", "authors": ["Author"]})
+    finally:
+        await source.aclose()
+    assert route.call_count == 1
 
 
 def test_openlibrary_filters_bundles_spinoffs_novels_and_wrong_authors():

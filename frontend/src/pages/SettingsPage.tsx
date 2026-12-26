@@ -2184,7 +2184,7 @@ export default function SettingsPage() {
                     <Icon name="refresh" size={14} /> {t("Regenerate")}
                   </button>
                 </div>
-                <Suspense fallback={null}><ReleasePushKey /><AppKeys /></Suspense>
+                <Suspense fallback={null}><ReleasePushKey /><strong>{t("App keys")}</strong><AppKeys /></Suspense>
               </div>
             ) : null}
             {section.notificationChannel ? (
