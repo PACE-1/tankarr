@@ -2466,6 +2466,27 @@
   "Within days": "Entro giorni",
   "Approve requests automatically": "Approva le richieste automaticamente",
   "Save request rules": "Salva regole di richiesta",
+  "Reading list": "Lista di lettura",
+  "Name your public AniList list, and the titles you plan to read become requests, as far as your limit allows. Tankarr reads the list and changes nothing on AniList.": "Indica la tua lista AniList pubblica: i titoli che hai in programma di leggere diventano richieste, fin dove il tuo limite lo consente. Tankarr legge la lista e non modifica nulla su AniList.",
+  "Last read {date}": "Ultima lettura {date}",
+  "Will be read within a few minutes": "Sarà letta entro pochi minuti",
+  "Read it again": "Rileggi",
+  "Remove list": "Rimuovi lista",
+  "Use this list": "Usa questa lista",
+  "{count} titles requested.": {
+    "one": "{count} titolo richiesto.",
+    "other": "{count} titoli richiesti."
+  },
+  "{count} titles wait.": {
+    "one": "{count} titolo in attesa.",
+    "other": "{count} titoli in attesa."
+  },
+  "Because you read": "Perché hai letto",
+  "{title} is not suggested any more.": "{title} non viene più suggerito.",
+  "Undo": "Annulla azione",
+  "Because you read {titles}": "Perché hai letto {titles}",
+  "Do not suggest {title}": "Non suggerire {title}",
+  "Not for me": "Non fa per me",
   "AniList progress": "Progressi su AniList",
   "No AniList ID is stored for this series": "Per questa serie non è salvato alcun ID AniList",
   "AniList does not list this title as a manga": "AniList non elenca questo titolo come manga",

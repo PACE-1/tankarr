@@ -39,6 +39,7 @@ beforeEach(() => {
   notify.mockClear();
   refreshHealth.mockClear();
   vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  vi.spyOn(api, "readingList").mockResolvedValue({ list: null });
   vi.spyOn(api, "personalNotifications").mockResolvedValue({ enabled: false, ntfy_server: null, channels: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.location.hash = ""; });
@@ -205,4 +206,19 @@ it("shows what is left of a limit, and offers personal notifications when they a
   await waitFor(() => expect((discord.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(discord.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(save).toHaveBeenLastCalledWith("discord", "", []));
+});
+
+it("links and removes an AniList list", async () => {
+  vi.spyOn(api, "myRequests").mockResolvedValue({ requests: [] });
+  const linked = { username: "example", last_run_at: "2026-01-01T00:00:00Z", error: null, requested: 1, waiting: 4 };
+  const link = vi.spyOn(api, "linkReadingList").mockResolvedValue({ list: linked });
+  const unlink = vi.spyOn(api, "unlinkReadingList").mockResolvedValue();
+  mount(<MyRequestsPage />);
+  fireEvent.change(await screen.findByLabelText("AniList user name"), { target: { value: " example " } });
+  fireEvent.click(screen.getByRole("button", { name: "Use this list" }));
+  expect(await screen.findByText("1 title requested. 4 titles wait.")).toBeTruthy();
+  expect(link).toHaveBeenCalledWith("example");
+  fireEvent.click(screen.getByRole("button", { name: "Remove list" }));
+  expect(await screen.findByLabelText("AniList user name")).toBeTruthy();
+  expect(unlink).toHaveBeenCalled();
 });

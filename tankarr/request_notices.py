@@ -70,6 +70,21 @@ class RequestNotices:
         for channel in self.outbox.notifier.wanting(notification.event):
             self.outbox.put(channel.name, notification, delay=0)
 
+    def reading_list(self, name: str, count: int) -> None:
+        """One message for all the requests a reading list made."""
+
+        if not self.settings.ntfy_on_request_created:
+            return
+        notification = Notification(
+            "request_created",
+            "Requests from a reading list",
+            f"{name[:100]} asks for {count} titles of their AniList list.",
+            tags=("books", "raised_hand"),
+            data={"user": name, "count": count},
+        )
+        for channel in self.outbox.notifier.wanting(notification.event):
+            self.outbox.put(channel.name, notification, delay=0)
+
     def requester(self, row: Mapping[str, Any], event: str) -> None:
         """``event``: ``approved``, ``declined``, ``part`` or ``complete``."""
 

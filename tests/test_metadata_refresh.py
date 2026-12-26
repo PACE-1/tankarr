@@ -309,7 +309,9 @@ class Notices:
 async def test_a_released_volume_is_announced_once_when_wanted(
     tmp_path: Path, monkeypatch, mode, expected
 ):
-    today = NOW.date()
+    # The real day: the series remembers when it was added.
+    today = datetime.now(UTC).date()
+    tomorrow = today + timedelta(days=1)
     monkeypatch.setattr("tankarr.release_slots.today_utc", lambda: today)
     monkeypatch.setattr("tankarr.metadata.service.today_utc", lambda: today)
     source = Catalogue(
@@ -324,7 +326,7 @@ async def test_a_released_volume_is_announced_once_when_wanted(
         connection.execute("UPDATE manga SET created_at=?", (NOW.isoformat(),))
     notices = Notices()
     service.notifier = notices  # type: ignore[assignment]
-    works = [work("1", "2026-01-01"), work("2", "2026-12-26")]
+    works = [work("1", "2026-01-01"), work("2", tomorrow.isoformat())]
     replace_works(database, "manga-1", "1", works)
     try:
         # The first look at a series reports none of the books already out.
@@ -332,13 +334,15 @@ async def test_a_released_volume_is_announced_once_when_wanted(
         await service.run_cycle()
         assert notices.sent == []
 
-        today = (NOW + timedelta(days=1)).date()
+        today = tomorrow
         await service.run_cycle()
         await service.run_cycle()
         assert notices.sent == expected
 
         # A book the catalogue lists only once it is out is news as well.
-        replace_works(database, "manga-1", "1", [*works, work("3", "2026-12-26")])
+        replace_works(
+            database, "manga-1", "1", [*works, work("3", tomorrow.isoformat())]
+        )
         await service.enrich_series("manga-1")
         assert notices.sent == [*expected, *([["3"]] if expected else [])]
     finally:

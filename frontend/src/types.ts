@@ -1158,6 +1158,8 @@ export type DiscoverTitle = Omit<MangaSummary, "external_id"> & {
   external_id: string | null;
   next_volume?: { number: string; language: string; release_date: string };
   relation?: string;
+  /** The series the user reads that led to this title. */
+  because?: { manga_id: string; title: string }[];
 };
 
 export type DiscoverList = {
@@ -1178,6 +1180,16 @@ export type RequestOptions = {
   discovery_enabled: boolean;
   /** The user's limit; null without one. */
   quota: RequestQuota | null;
+};
+
+/** The AniList list whose planned titles become requests. */
+export type ReadingList = {
+  username: string;
+  last_run_at: string | null;
+  error: string | null;
+  requested: number;
+  /** Planned titles that do not fit in the user's limit yet. */
+  waiting: number;
 };
 
 export type RequestQuota = { limit: number; unit: "titles" | "volumes"; days: number; left: number };
