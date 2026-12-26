@@ -1937,6 +1937,11 @@ select.input option {
   align-items: start;
 }
 
+/* Five columns, the last with the buttons, need the whole width. */
+.system-grid > .system-tasks {
+  grid-column: 1 / -1;
+}
+
 .panel {
   min-width: 0;
   background: var(--bg-panel);
@@ -5538,6 +5543,14 @@ select.input option {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+
+/* A date is the last word of the line: it wraps instead of being cut off. */
+.discover-card .poster-author {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .discover-card .btn {

@@ -71,6 +71,7 @@ from tankarr.failures import (
     LibraryRootUnavailable,
     LibraryUnavailable,
     UnsafeLibraryPath,
+    disk_full,
     failure_scope,
     needs_person,
     pauses_downloads,
@@ -467,6 +468,8 @@ class TankarrService:
         self.komga = komga
         self.notifier = notifier or Notifier(settings)
         self._local_fault: dict[str, Any] | None = None
+        # When an import met a full additional folder, and the room it had.
+        self._full_folders: dict[str, tuple[float, int]] = {}
         self._mutation_lock = MutationLock()
         self._komga_reconciliation_lock = asyncio.Lock()
         self._komga_refresh_lock = asyncio.Lock()
@@ -3525,6 +3528,43 @@ class TankarrService:
             message=f"Waiting for the library folder: {exc}"[:300],
         )
 
+    def blame_full_folder(self, exc: Exception, manga_id: str) -> Exception:
+        """A full disk of an additional folder stops only the series in it.
+
+        The error does not say which disk was full: it is the folder's when
+        that has less room left than the disks every download needs.
+        """
+
+        folder = self.roots.of_series(manga_id)
+        if folder is None or not disk_full(exc):
+            return exc
+        try:
+            free = shutil.disk_usage(folder.path).free
+            if any(
+                shutil.disk_usage(path).free <= free
+                for path in (self.settings.library_dir, self.settings.data_dir)
+            ):
+                return exc
+        except OSError:
+            return exc
+        self._full_folders[folder.id] = (monotonic(), free)
+        return self._folder_full(folder)
+
+    @staticmethod
+    def _folder_full(folder: LibraryRoot) -> LibraryRootUnavailable:
+        return LibraryRootUnavailable(
+            f"Library folder {folder.label} is full: {folder.path}"
+        )
+
+    def assert_folder_not_full(self, folder: LibraryRoot) -> None:
+        """Do not try again at once, unless room was made meanwhile."""
+
+        since, free = self._full_folders.get(folder.id, (None, 0))
+        if since is None or monotonic() - since > self.FOLDER_RETRY_SECONDS:
+            return
+        if shutil.disk_usage(folder.path).free <= free:
+            raise self._folder_full(folder)
+
     def note_local_fault(self, exc: BaseException) -> None:
         """Pause downloads for a fault of this host and report it in System."""
 
@@ -3538,6 +3578,13 @@ class TankarrService:
                 self.LOCAL_PAUSE_SECONDS * 2 ** min(fault["failures"] - 1, 10),
             )
         fault["detail"] = redact_secrets(f"{type(exc).__name__}: {exc}")[:300]
+        if disk_full(exc):
+            with suppress(OSError):
+                fullest = min(
+                    (self.settings.library_dir, self.settings.data_dir),
+                    key=lambda path: shutil.disk_usage(path).free,
+                )
+                fault["detail"] += f" ({fullest})"
         self._local_fault = fault
         logger.warning("Downloads paused by a local fault: %s", fault["detail"])
 
@@ -6508,6 +6555,17 @@ class TankarrService:
         result = self._commit_file_quarantine(quarantine)
         self.invalidate_orphan_summary()
         return {**result, "moved": [original for original, _ in quarantine.moved]}
+
+    def recycle_leftover_artwork(self, paths: list[Path]) -> None:
+        """Set aside posters without a book. Needs the library lock."""
+
+        targets = {
+            path: identity
+            for path in paths
+            if (identity := self._archive_identity(path)) is not None
+        }
+        claims = set(self.database.list_tracked_library_paths())
+        self._remove_untracked_cbz_files(targets, claims, disposition="retain")
 
     async def recycle_library_orphans(self, reviewed: dict[str, str]) -> dict[str, Any]:
         """Recycle the untracked files of folders the operator reviewed.
@@ -9839,6 +9897,8 @@ class TankarrService:
                 return
             try:
                 library_root = self._series_root(manga)
+                if (folder := self.roots.of_series(manga)) is not None:
+                    self.assert_folder_not_full(folder)
             except LibraryRootUnavailable as exc:
                 self._wait_for_folder(job_id, exc)
                 return
@@ -10100,7 +10160,8 @@ class TankarrService:
                     progress=0.0,
                     message="Paused for deletion recovery",
                 )
-        except Exception as exc:  # noqa: BLE001 - persist every worker failure
+        except Exception as raised:  # noqa: BLE001 - persist every worker failure
+            exc = self.blame_full_folder(raised, str(manga["id"]))
             failure_detail = redact_secrets(f"{type(exc).__name__}: {exc}")
             scope = failure_scope(exc)
             if scope != LOCAL and isinstance(

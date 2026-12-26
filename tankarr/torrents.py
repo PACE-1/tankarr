@@ -5,7 +5,7 @@ import logging
 import os
 import shutil
 import uuid
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1031,9 +1031,18 @@ class TorrentManager:
         bin once the new one is ready; without it owned files are left alone.
         """
 
-        job, release = self.reserve(
-            manga_id, provider, release_id, translation=translation, replaces=replaces
-        )
+        # An automatic search that is about to take the same book has to see
+        # this job, or finish first.
+        async with (
+            self.pending.series_lock(manga_id) if self.pending else nullcontext()
+        ):
+            job, release = self.reserve(
+                manga_id,
+                provider,
+                release_id,
+                translation=translation,
+                replaces=replaces,
+            )
         return job if release is None else await self.hand_over(job, release)
 
     def reserve(
@@ -1180,6 +1189,18 @@ class TorrentManager:
                 failure_scope=_handover_scope(exc),
             )
             raise
+
+    def _wait_for_folder(
+        self, job: dict[str, Any], exc: LibraryRootUnavailable
+    ) -> dict[str, Any]:
+        """The download is fine and so are the other folders: it is tried again."""
+
+        return self.database.update_torrent_download(
+            job["id"],
+            status="completed",
+            message=f"Waiting for the library folder: {exc}",
+            failure_scope=LOCAL,
+        )
 
     def _imports_held(self) -> bool:
         return bool((self.service.local_fault() or {}).get("paused"))
@@ -1811,14 +1832,9 @@ class TorrentManager:
             )
             if folder is not None:
                 self.service._additional_root(folder)
+                self.service.assert_folder_not_full(folder)
         except LibraryRootUnavailable as exc:
-            # The download is fine and so are the other folders: wait here.
-            return self.database.update_torrent_download(
-                job["id"],
-                status="completed",
-                message=f"Waiting for the library folder: {exc}",
-                failure_scope=LOCAL,
-            )
+            return self._wait_for_folder(job, exc)
         if selected_paths is None and assigned is None:
             conflict = self._edition_conflict(job)
             if conflict:
@@ -1852,7 +1868,9 @@ class TorrentManager:
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: no unambiguous numbered books remain after automatic selection.",
+                "Import refused: no unambiguous numbered books remain after automatic selection."
+                if exc.skip_decisions
+                else f"Import refused: {exc}",
                 evidence={
                     "import_decisions": {
                         "imported_paths": [],
@@ -1865,8 +1883,11 @@ class TorrentManager:
             return await self._refuse_import(
                 job, content, f"No useful books could be imported: {exc}"
             )
-        except Exception as exc:
-            held = pauses_downloads(exc) or isinstance(exc, LibraryRootUnavailable)
+        except Exception as raised:
+            exc = self.service.blame_full_folder(raised, str(job["manga_id"]))
+            if isinstance(exc, LibraryRootUnavailable):
+                return self._wait_for_folder(job, exc)
+            held = pauses_downloads(exc)
             self.database.update_torrent_download(
                 job["id"],
                 # The download itself is fine: import it once this host is.

@@ -320,7 +320,7 @@ export default function SystemPage() {
           }}>{t("Download diagnostics")}</button>
         </section>
 
-        <section className="panel">
+        <section className="panel system-tasks">
           <h2>{t("Scheduled tasks")}</h2>
           <p className="muted small">{t("What runs on its own, when it last ran and when it is due next. Run now starts one pass without waiting; a task that is already running is left alone.")}</p>
           <div className="data-table-frame">

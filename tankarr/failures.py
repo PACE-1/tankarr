@@ -73,6 +73,13 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
         current = current.__cause__
 
 
+def disk_full(exc: BaseException) -> bool:
+    return any(
+        isinstance(item, OSError) and item.errno in {errno.ENOSPC, errno.EDQUOT}
+        for item in _chain(exc)
+    )
+
+
 def pauses_downloads(exc: BaseException) -> bool:
     """True for a full disk, a missing library or an unusable database."""
 

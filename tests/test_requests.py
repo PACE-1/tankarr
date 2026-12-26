@@ -638,7 +638,7 @@ def test_an_automatic_approval_does_not_wait_for_a_grab(tmp_path: Path, monkeypa
         approve(2)
         wait_for_waiting(second)
         [series_id] = {item["manga_id"] for item in chain.get("/api/pending-releases")}
-        lock = chain.client.app.state.torrents.pending._series_lock(series_id)
+        lock = chain.client.app.state.torrents.pending.series_lock(series_id)
         call(lock.acquire)
         approve(1)
         call(_release, lock)

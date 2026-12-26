@@ -550,6 +550,11 @@ Account → API key. Tankarr uses the key to find the Kavita series that holds a
 Tankarr series' files, matched by their paths in the library, and links to it.
 It does not start Kavita scans.
 
+In the settings of the Kavita library, open the file types and switch **Images**
+off. Kavita has it on by default for a Manga library, reads the covers that
+Tankarr stores beside the books as books of their own and then shows every
+series twice.
+
 ### URL template
 
 **Series URL template** builds a series link from a template, for example

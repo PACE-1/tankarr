@@ -54,8 +54,8 @@ uses the variable names in lower case without the prefix (`downloads_paused`
 for `TANKARR_DOWNLOADS_PAUSED`). The API also accepts some settings that have no
 field on the page: `downloads_paused`, `provider_priority`,
 `page_quality_recovery_enabled`,
-`metadata_enabled`, `suwayomi_language`, `suwayomi_public_url`,
-`setup_completed_at`, `komga_link_enabled`, `komga_url`, `komga_library_id`,
+`suwayomi_language`, `suwayomi_public_url`,
+`setup_completed_at`, `komga_link_enabled`, `komga_url`, `komga_internal_url`, `komga_library_id`,
 `komga_auth_method`, `komga_api_key`, `komga_username`, `komga_password` and
 `komga_refresh_interval_minutes`. Values saved through the API apply
 immediately and are stored like the ones saved on the page. Tankarr saves some
@@ -634,7 +634,7 @@ addresses are listed under [Advanced](#advanced).
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `TANKARR_METADATA_ENABLED` | `true` | Look up series in the metadata catalogues. Settings → Metadata shows it as always on and cannot change it; set it to `false` only to stop every catalogue request. Restart required. |
+| `TANKARR_METADATA_ENABLED` | `true` | Look up series in the metadata catalogues. Settings → Metadata shows it as always on and offers the switch only while it is off; set it to `false` only to stop every catalogue request. Restart required. |
 | `TANKARR_METADATA_REFRESH_INTERVAL_HOURS` | `168` | How long the metadata of a finished series is kept before the catalogues are asked again, in hours: 1 to 8760 (168 is one week). A series that can still change is read at least every 24 hours, and every 12 hours within two days of a book's release date. New series are looked up within minutes. Settings → Metadata (advanced). |
 | `TANKARR_VIZ_ENABLED` | `true` | Read the public chapter page of a series on viz.com when a catalogue links to it. VIZ is a secondary check: it confirms how many English books are out, gives the chapters of each book, and lists the chapters no book collects yet. `false` stops every request to VIZ; dates and volumes still come from MangaBaka, and a book map VIZ gave earlier stays until another source replaces it. Restart required. |
 | `TANKARR_AUTHOR_REFRESH_INTERVAL_HOURS` | `24` | How often each author's list of works is refreshed from MangaBaka, in hours: 1 to 720. Restart required. |
@@ -773,7 +773,7 @@ Internal settings and service addresses that rarely need changing.
 | `TANKARR_LEGACY_LIBRARY_ROOTS` | *empty* | Comma-separated absolute paths where an earlier setup of this installation kept its library, for example a host path used before moving to Docker. Files recorded under them are looked up at the same relative path inside the current library directory; `/library` is always treated this way. Restart required. |
 | `TANKARR_SETUP_COMPLETED_AT` | *unset* | When the first-run setup checklist was completed: an ISO 8601 timestamp with a time zone, stored in UTC. The checklist writes it; while it is unset and a required check fails, the web interface opens the checklist. |
 | `TANKARR_UPDATE_CHECK_ENABLED` | `true` | Ask GitHub once a day whether a newer Tankarr release exists and show it on the System page, under About and in Needs attention. Nothing is downloaded or installed, and the request carries only the running version in its user agent. `false` disables it, for hosts without internet access. Restart required. |
-| `TANKARR_RESTORED_SAFE_MODE` | `false` | Safe mode of a restored backup. Restoring writes `restored-settings.json` into the new data directory with this set to `true`, and with the monitor, the Wanted search, metadata lookups, automatic import and duplicate cleanup saved as off; that file fills in whatever the environment does not set. In safe mode no background automation runs and the web interface and API refuse changes, so the restored installation can be checked first. Restart with `false` to leave it. Restart required. |
+| `TANKARR_RESTORED_SAFE_MODE` | `false` | Safe mode of a restored backup. Restoring writes `restored-settings.json` into the new data directory with this set to `true`, and with the monitor, the Wanted search, automatic import and duplicate cleanup saved as off; that file fills in whatever the environment does not set. In safe mode no background automation runs and the web interface and API refuse changes, so the restored installation can be checked first. Restart with `false` to leave it. Restart required. |
 | `TANKARR_MANGABAKA_API_URL` | `https://api.mangabaka.org/v1` | Base URL of the MangaBaka API, the catalogue that identifies works. Restart required. |
 | `TANKARR_MANGAUPDATES_API_URL` | `https://api.mangaupdates.com/v1` | Base URL of the MangaUpdates API. Restart required. |
 | `TANKARR_ANILIST_API_URL` | `https://graphql.anilist.co` | AniList GraphQL endpoint. Restart required. |

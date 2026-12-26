@@ -578,6 +578,9 @@ def test_the_complete_wanted_payload_is_rendered_only_when_asked_for(
         return original()
 
     monkeypatch.setattr(service, "list_wanted", counting)
+    # The clock is part of the revision: a 30 s step between two requests
+    # would render once more.
+    monkeypatch.setattr("tankarr.app.cache_time_revision", lambda: "same step")
     with TestClient(app) as client:
         compact = client.get("/api/wanted?compact=true&fresh=true")
         assert compact.status_code == 200 and len(compact.json()) == 2
