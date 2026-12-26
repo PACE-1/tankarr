@@ -166,11 +166,13 @@ from tankarr.native_reader import (
     native_reader_link,
     register_native_reader_routes,
 )
+from tankarr.notification_outbox import NotificationOutbox
 from tankarr.notify import CHANNEL_SETTINGS, Notifier
 from tankarr.official_platforms import extensions_to_install, official_platforms_for
 from tankarr.oidc import register_oidc_routes
 from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
+from tankarr.personal_notification_routes import register_personal_notification_routes
 from tankarr.providers import build_providers, replace_configurable_providers
 from tankarr.providers.suwayomi import SuwayomiProvider, suwayomi_id_is_current
 from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
@@ -198,6 +200,7 @@ from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
+from tankarr.request_notices import RequestNotices
 from tankarr.request_routes import register_request_routes
 from tankarr.requester_view import (
     RequesterLibrary,
@@ -2478,6 +2481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         import_list_loop(), name="tankarr-import-lists"
                     ),
                     asyncio.create_task(requests.run(), name="tankarr-title-requests"),
+                    asyncio.create_task(outbox.run(), name="tankarr-notifications"),
                     asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
                     ),
@@ -2901,7 +2905,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             catalogue_id=row["catalogue_id"],
         )
 
+    outbox = NotificationOutbox(settings, database, service.notifier)
+    app.state.notification_outbox = outbox
     request_store = RequestStore(database)
+    request_store.notices = RequestNotices(outbox)
     adds = CatalogueAdds(
         service,
         request_store,
@@ -7045,6 +7052,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app, settings, database, metadata.sources, mark=requests.mark
     )
     register_request_routes(app, settings, requests, users, enabled_search_language)
+    register_personal_notification_routes(app, settings, outbox)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)

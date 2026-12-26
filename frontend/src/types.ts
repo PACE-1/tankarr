@@ -1177,6 +1177,20 @@ export type RequestRule = {
   auto_approve: boolean;
 };
 
+export type PersonalEvent = "approved" | "declined" | "available";
+export type PersonalChannel = {
+  channel: "ntfy" | "discord";
+  configured: boolean;
+  /** The end of the stored address, which itself is never sent. */
+  hint: string | null;
+  events: PersonalEvent[];
+};
+export type PersonalNotifications = {
+  enabled: boolean;
+  ntfy_server: string | null;
+  channels: PersonalChannel[];
+};
+
 export type NewTitleRequest = {
   title_id: string;
   scope: RequestScope;

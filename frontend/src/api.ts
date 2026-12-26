@@ -14,6 +14,9 @@ import type {
   RequestOptions,
   RequestQueue,
   RequestRule,
+  PersonalChannel,
+  PersonalEvent,
+  PersonalNotifications,
   TitleDetails,
   TitleRequest,
   PendingRelease,
@@ -384,6 +387,11 @@ export const api = {
   requestRules: () => request<{ rules: Record<string, RequestRule> }>("/api/requests/rules"),
   setRequestRule: (userId: number, rule: RequestRule) =>
     request<RequestRule>(`/api/requests/rules/${userId}`, { method: "PUT", body: JSON.stringify(rule) }),
+  personalNotifications: () => request<PersonalNotifications>("/api/notifications"),
+  setPersonalChannel: (channel: PersonalChannel["channel"], address: string | null, events: PersonalEvent[]) =>
+    request<PersonalNotifications>(`/api/notifications/${channel}`, { method: "PUT", body: JSON.stringify({ address, events }) }),
+  testPersonalChannel: (channel: PersonalChannel["channel"]) =>
+    request<{ ok: boolean }>(`/api/notifications/${channel}/test`, { method: "POST" }),
   requestQueue: () => request<RequestQueue>("/api/requests/queue"),
   approveRequests: (externalId: string, approval: RequestApproval) =>
     request<{ library_manga_id: string }>(`/api/requests/queue/${encodeURIComponent(externalId)}/approve`, {

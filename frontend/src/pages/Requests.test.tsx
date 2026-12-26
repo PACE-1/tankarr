@@ -39,6 +39,7 @@ beforeEach(() => {
   notify.mockClear();
   refreshHealth.mockClear();
   vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  vi.spyOn(api, "personalNotifications").mockResolvedValue({ enabled: false, ntfy_server: null, channels: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.location.hash = ""; });
 
@@ -210,9 +211,36 @@ it("offers a requester only their pages, with a menu on a phone", async () => {
   expect(screen.queryByText("Users")).toBeNull();
 });
 
-it("shows what is left of a limit", async () => {
+it("shows what is left of a limit, and offers personal notifications when they are allowed", async () => {
   vi.spyOn(api, "myRequests").mockResolvedValue({ requests: [] });
   vi.spyOn(api, "requestOptions").mockResolvedValue({ ...options, quota: { limit: 5, unit: "volumes", days: 7, left: 2 } });
+  const channels = {
+    enabled: true, ntfy_server: "https://ntfy.example",
+    channels: [
+      { channel: "ntfy" as const, configured: false, hint: null, events: ["approved" as const, "declined" as const] },
+      { channel: "discord" as const, configured: true, hint: "\u20261234", events: [] },
+    ],
+  };
+  vi.spyOn(api, "personalNotifications").mockResolvedValue(channels);
+  const save = vi.spyOn(api, "setPersonalChannel").mockResolvedValue(channels);
+  const test = vi.spyOn(api, "testPersonalChannel").mockResolvedValue({ ok: false });
   mount(<MyRequestsPage />);
   expect((await screen.findByText(/You can still request 2 of 5 volumes/)).textContent).toContain("last 7 days");
+
+  const ntfy = within(await screen.findByRole("form", { name: "ntfy" }));
+  expect(ntfy.getByText(/https:\/\/ntfy.example/)).toBeTruthy();
+  expect((ntfy.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(ntfy.queryByRole("button", { name: "Remove" })).toBeNull();
+  fireEvent.change(ntfy.getByLabelText("Topic"), { target: { value: " my-own-topic " } });
+  fireEvent.click(ntfy.getByLabelText("A request is approved"));
+  fireEvent.click(ntfy.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith("ntfy", "my-own-topic", ["declined"]));
+
+  const discord = within(screen.getByRole("form", { name: "Discord" }));
+  fireEvent.click(discord.getByRole("button", { name: "Send test" }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith("error", "Discord did not accept the test."));
+  expect(test).toHaveBeenCalledWith("discord");
+  await waitFor(() => expect((discord.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(discord.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith("discord", "", []));
 });

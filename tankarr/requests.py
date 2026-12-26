@@ -32,6 +32,7 @@ from tankarr.request_rules import QuotaReached, RequestRules, wish_size
 if TYPE_CHECKING:
     from tankarr.catalogue_add import CatalogueAdds
     from tankarr.database import Database
+    from tankarr.request_notices import RequestNotices
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,8 @@ CREATE TABLE IF NOT EXISTS title_request (
     size INTEGER NOT NULL DEFAULT 0,
     -- Approved without asking an administrator.
     automatic INTEGER NOT NULL DEFAULT 0,
+    -- The best progress the user heard of: 1 part, 2 complete.
+    told INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     decided_at TEXT,
     decided_by INTEGER REFERENCES user_account(id) ON DELETE SET NULL
@@ -75,7 +78,8 @@ CREATE INDEX IF NOT EXISTS idx_title_request_series ON title_request(manga_id);
 """
 
 #: Columns the first version of the table did not have.
-REQUEST_COLUMNS = ("size", "automatic")
+REQUEST_COLUMNS = ("size", "automatic", "told")
+_PROGRESS = ("none", "part", "complete")
 
 _WORK_FIELDS = (
     "title",
@@ -188,6 +192,8 @@ class RequestStore:
     def __init__(self, database: Database) -> None:
         self.database = database
         self.rules = RequestRules(database)
+        #: Set by the application; without it nobody is told.
+        self.notices: RequestNotices | None = None
 
     def rows(self, where: str, values: Iterable[Any] = ()) -> list[dict[str, Any]]:
         with self.database.connect() as connection:
@@ -195,7 +201,7 @@ class RequestStore:
                 _decode(row)
                 for row in connection.execute(
                     "SELECT request.*, account.username, account.kind AS user_kind, "
-                    "account.content_limit, "
+                    "account.content_limit, account.disabled AS user_disabled, "
                     "(SELECT COALESCE(NULLIF(trim(title_override), ''), "
                     "NULLIF(trim(metadata_title), ''), title) FROM manga "
                     "WHERE id=request.manga_id) AS series_title "
@@ -265,8 +271,8 @@ class RequestStore:
                 cursor = connection.execute(
                     "INSERT INTO title_request (user_id, external_id, state, scope, "
                     "volumes, language, note, work, manga_id, progress, size, "
-                    "automatic, created_at, decided_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "automatic, told, created_at, decided_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         user_id,
                         external_id,
@@ -280,6 +286,7 @@ class RequestStore:
                         progress,
                         size,
                         automatic,
+                        _PROGRESS.index(progress),
                         now,
                         now if covered else None,
                     ),
@@ -287,17 +294,26 @@ class RequestStore:
             except sqlite3.IntegrityError as exc:
                 # The account or the series was deleted a moment ago.
                 raise RequestError("The request could not be saved") from exc
-            return int(cursor.lastrowid or 0)
+            request_id = int(cursor.lastrowid or 0)
+            if not covered:
+                self._tell_administrators(request_id)
+            return request_id
+
+    def _tell_administrators(self, request_id: int) -> None:
+        if self.notices is not None:
+            for row in self.rows("request.id=?", (request_id,)):
+                self.notices.administrators(row)
 
     def fail(self, request_id: int) -> None:
         """An automatic approval did not work: an administrator decides."""
 
-        with self.database.connect() as connection:
-            connection.execute(
+        with self.database.write_snapshot(), self.database.connect() as connection:
+            if connection.execute(
                 "UPDATE title_request SET state='failed', automatic=0 "
                 "WHERE id=? AND state='pending' AND automatic=1",
                 (request_id,),
-            )
+            ).rowcount:
+                self._tell_administrators(request_id)
 
     def withdraw(self, user_id: int, request_id: int) -> bool:
         with self.database.connect() as connection:
@@ -373,13 +389,26 @@ class RequestStore:
                     for request_id in request_ids
                 ],
             )
+            if self.notices is not None:
+                for request_id in request_ids:
+                    for row in self.rows("request.id=?", (request_id,)):
+                        self.notices.requester(row, state)
 
     def set_progress(self, request_id: int, progress: str) -> None:
-        with self.database.connect() as connection:
-            connection.execute(
-                "UPDATE title_request SET progress=? WHERE id=? AND state='approved'",
-                (progress, request_id),
-            )
+        """Also tells the user, once when something arrived and once when
+        everything did."""
+
+        level = _PROGRESS.index(progress)
+        with self.database.write_snapshot(), self.database.connect() as connection:
+            for row in self.rows(
+                "request.id=? AND request.state='approved'", (request_id,)
+            ):
+                connection.execute(
+                    "UPDATE title_request SET progress=?, told=MAX(told, ?) WHERE id=?",
+                    (progress, level, request_id),
+                )
+                if level > row["told"] and self.notices is not None:
+                    self.notices.requester(row, progress)
 
     def link_added(self, owners: Mapping[str, str]) -> None:
         """Answer requests whose title joined the library some other way, for

@@ -31,6 +31,10 @@ test("requests on a phone: a requester asks from the keyboard and sees the answe
   await page.route("**/api/requests/options", route => route.fulfill({ json: {
     languages: ["en"], default_language: "en", discovery_enabled: false, quota: { limit: 5, unit: "volumes", days: 30, left: 2 },
   } }));
+  await page.route("**/api/notifications", route => route.fulfill({ json: {
+    enabled: true, ntfy_server: "https://ntfy.example",
+    channels: ["ntfy", "discord"].map(channel => ({ channel, configured: true, hint: "\u20261234", events: ["approved"] })),
+  } }));
   await page.goto("/#/add?q=long");
   await page.getByRole("button", { name: /^Request A Long/ }).focus();
   await page.keyboard.press("Enter");
@@ -49,6 +53,7 @@ test("requests on a phone: a requester asks from the keyboard and sees the answe
   await page.getByRole("dialog", { name: "Navigation" }).getByRole("link", { name: "My requests" }).click();
   await expect(page.getByText(/Answer: Too long/)).toBeVisible();
   await expect(page.getByText(/You can still request 2 of 5 volumes/)).toBeVisible();
+  await expect(page.getByRole("form", { name: "Discord" }).getByRole("button", { name: "Send test" })).toBeVisible();
   await fits(page);
   await page.screenshot({ path: test.info().outputPath("my-requests-phone.png") });
 });
