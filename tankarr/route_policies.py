@@ -19,6 +19,8 @@ REQUESTER = Policy(Access.REQUESTER)
 ADMIN = Policy(Access.ADMIN)
 #: Shows or replaces a credential of the first administrator.
 OWNER = Policy(Access.OWNER)
+#: Also open to a key for reading; the route shows it what a requester sees.
+READING = Policy(Access.REQUESTER, scope="reading")
 
 ROUTE_POLICIES: dict[str, Policy] = {
     # Pages, API documentation, metrics
@@ -26,7 +28,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /docs": ADMIN,
     "GET /docs/oauth2-redirect": ADMIN,
     "GET /redoc": ADMIN,
-    "GET /metrics": ADMIN,
+    "GET /metrics": Policy(Access.ADMIN, scope="metrics"),
     "MOUNT /assets": PUBLIC,
     "GET /{full_path:path}": PUBLIC,
     # /api/acquisition
@@ -39,6 +41,9 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/auth/logout": PUBLIC,
     "GET /api/auth/api-key": OWNER,
     "POST /api/auth/api-key/regenerate": OWNER,
+    "GET /api/auth/keys": REQUESTER,
+    "POST /api/auth/keys": REQUESTER,
+    "DELETE /api/auth/keys/{key_id}": REQUESTER,
     "GET /api/auth/release-push-key": ADMIN,
     "POST /api/auth/release-push-key": ADMIN,
     "DELETE /api/auth/release-push-key": ADMIN,
@@ -57,7 +62,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     # /api/chapters
     "POST /api/chapters/{chapter_id}/download": ADMIN,
     # /api/covers
-    "GET /api/covers/{provider_name}/{manga_id}/{filename}": REQUESTER,
+    "GET /api/covers/{provider_name}/{manga_id}/{filename}": READING,
     # /api/discover
     "GET /api/discover/{row}": REQUESTER,
     "GET /api/discover/genres/{genre}": REQUESTER,
@@ -111,12 +116,12 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "DELETE /api/library/moves/{move_id}": ADMIN,
     "POST /api/manga/{manga_id}/move": ADMIN,
     # /api/manga
-    "GET /api/manga": REQUESTER,
+    "GET /api/manga": READING,
     "GET /api/manga/{manga_id}/preview": ADMIN,
     "POST /api/manga/manual": ADMIN,
     "POST /api/manga": ADMIN,
-    "GET /api/manga/{manga_id}": REQUESTER,
-    "GET /api/manga/{manga_id}/reader-link": REQUESTER,
+    "GET /api/manga/{manga_id}": READING,
+    "GET /api/manga/{manga_id}/reader-link": READING,
     "GET /api/manga/{manga_id}/metadata": ADMIN,
     "POST /api/manga/{manga_id}/metadata/refresh": ADMIN,
     "GET /api/manga/{manga_id}/metadata/correlations": ADMIN,
@@ -179,10 +184,10 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/metadata/status": ADMIN,
     "GET /api/metadata/audit": ADMIN,
     "POST /api/metadata/refresh": ADMIN,
-    "GET /api/metadata/artwork/{manga_id}/series": REQUESTER,
-    "GET /api/metadata/artwork/{manga_id}/series/thumbnail/{width}": REQUESTER,
-    "GET /api/metadata/artwork/{manga_id}/volumes/{volume}": REQUESTER,
-    "GET /api/metadata/artwork/{manga_id}/volumes/{volume}/thumbnail/{width}": REQUESTER,
+    "GET /api/metadata/artwork/{manga_id}/series": READING,
+    "GET /api/metadata/artwork/{manga_id}/series/thumbnail/{width}": READING,
+    "GET /api/metadata/artwork/{manga_id}/volumes/{volume}": READING,
+    "GET /api/metadata/artwork/{manga_id}/volumes/{volume}/thumbnail/{width}": READING,
     # /api/monitor
     "GET /api/monitor/status": ADMIN,
     "POST /api/monitor/run": ADMIN,
@@ -202,15 +207,15 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "PUT /api/quality-profiles/{profile_id}": ADMIN,
     "DELETE /api/quality-profiles/{profile_id}": ADMIN,
     # /api/reader
-    "GET /api/reader/bookmarks": REQUESTER,
+    "GET /api/reader/bookmarks": READING,
     "POST /api/reader/index/claim": ADMIN,
     "POST /api/reader/index/proposal": ADMIN,
     "GET /api/reader/index": ADMIN,
     "PUT /api/reader/books/{release_id}/index": ADMIN,
-    "GET /api/reader/books/{release_id}": REQUESTER,
-    "GET /api/reader/books/{release_id}/pages/{page_index}": REQUESTER,
-    "PUT /api/reader/series/{manga_id}/bookmark": REQUESTER,
-    "DELETE /api/reader/series/{manga_id}/bookmark": REQUESTER,
+    "GET /api/reader/books/{release_id}": READING,
+    "GET /api/reader/books/{release_id}/pages/{page_index}": READING,
+    "PUT /api/reader/series/{manga_id}/bookmark": READING,
+    "DELETE /api/reader/series/{manga_id}/bookmark": READING,
     "PUT /api/reader/series/{manga_id}/preference": REQUESTER,
     "GET /api/reader/vision": ADMIN,
     "POST /api/reader/vision/download": ADMIN,

@@ -144,7 +144,7 @@ function UserCard({ user, rule, self, limits, onChanged }: {
                   <input className="input" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} />
                 </label>
                 <button type="submit" className="btn" disabled={busy || password.length < 8}>{t("Set password")}</button>
-                <p className="muted small">{t("Signs this user out.")}</p>
+                <p className="muted small">{t("Signs this user out and deletes their app keys.")}</p>
               </form>
             ) : null}
           </div>
@@ -160,7 +160,7 @@ function UserCard({ user, rule, self, limits, onChanged }: {
               disabled={busy}
               onClick={() => {
                 const question = [
-                  t("Delete {name}? Their bookmarks and reading settings are deleted too.", { name: user.username }),
+                  t("Delete {name}? Their bookmarks, reading settings and app keys are deleted too.", { name: user.username }),
                   user.kind === "oidc" ? t("The identity provider may still let them in. Then they get a new account without a content limit or request limit. To keep them out, block the sign-in instead.") : null,
                 ].filter(Boolean).join("\n\n");
                 if (window.confirm(question)) {

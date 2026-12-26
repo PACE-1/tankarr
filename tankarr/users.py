@@ -22,6 +22,7 @@ import threading
 import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from tankarr.access import OWNER_ID, Principal, Role
@@ -48,14 +49,34 @@ CREATE TABLE IF NOT EXISTS user_account (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_account_local_name
     ON user_account(username) WHERE kind='local';
+CREATE TABLE IF NOT EXISTS api_key (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES user_account(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_key_user ON api_key(user_id);
 INSERT OR IGNORE INTO user_account
     (id, kind, username, role, session_stamp, created_at)
     VALUES ({OWNER_ID}, 'owner', '', 'admin', '',
             strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'));
 """
 
+#: How a user's limited key begins (``api_keys.py``).
+USER_KEY_PREFIX = "tk_"
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 _MAX_CHECKED = 256
+#: An identity provider tells nothing when it removes somebody. So what works
+#: without a sign-in, like keys, ends this long after the last one.
+CONFIRMED_DAYS = 30
+
+
+def confirmed_since() -> str:
+    """The oldest last sign-in that still counts, as it is stored."""
+
+    return (datetime.now(UTC) - timedelta(days=CONFIRMED_DAYS)).isoformat()
 
 
 def clean_text(value: str, limit: int) -> str:
@@ -101,6 +122,14 @@ class User:
     session_stamp: str
     created_at: str
     last_login_at: str | None
+
+    @property
+    def active(self) -> bool:
+        """Whether something may be done for this user while they are away."""
+
+        if self.disabled:
+            return False
+        return self.kind != "oidc" or (self.last_login_at or "") >= confirmed_since()
 
     def principal(self) -> Principal:
         return Principal(
@@ -327,7 +356,8 @@ class UserStore:
                 id=row["id"],
             )
             logger.warning(
-                "The identity provider no longer lets %r in: their sessions ended",
+                "The identity provider no longer lets %r in: their sessions and "
+                "keys do not work until they can sign in again",
                 row["username"],
             )
 

@@ -619,6 +619,9 @@ Behind a URL base the path is `/<base>/metrics`. A scrape reads a few SQL
 aggregates and the state the background loops already keep; it never renders
 a page, so it costs milliseconds.
 
+An [app key](configuration.md#app-keys) for metrics opens this page and nothing
+else in Tankarr; it is a better choice here than the API key.
+
 ## Metadata catalogues
 
 Tankarr identifies works through public catalogues that need no account and no
