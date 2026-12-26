@@ -23,15 +23,17 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings, normalize_anilist_statuses
-from tankarr.database import Database
 from tankarr.http import async_client
 from tankarr.redaction import redact_secrets
+
+if TYPE_CHECKING:
+    from tankarr.database import Database
 
 logger = logging.getLogger(__name__)
 
