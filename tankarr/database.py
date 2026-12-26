@@ -1235,7 +1235,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 # While an upgrade runs, the file holds ``new version * this + old version``.
 # Every version that is not the new one refuses such a file, and a start after
 # an interruption knows that the backup from before the upgrade exists.

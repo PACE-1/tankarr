@@ -5,6 +5,7 @@ import { AppContext } from "../components";
 import type { SettingsPayload } from "../types";
 import SettingsPage from "./SettingsPage";
 
+vi.mock("../components/AppKeys", () => ({ default: () => null }));
 vi.mock("../components/ReleasePushKey", () => ({ default: () => null }));
 
 function settingsFor(mode: string): SettingsPayload {

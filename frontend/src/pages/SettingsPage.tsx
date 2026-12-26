@@ -66,6 +66,7 @@ const skippedEvents = (channel: string): FieldDef => ({
 const BackupPanel = lazy(() => import("../components/BackupPanel"));
 const LibraryFolders = lazy(() => import("../components/LibraryFolders"));
 const QualityProfiles = lazy(() => import("../components/QualityProfiles"));
+const AppKeys = lazy(() => import("../components/AppKeys"));
 const ReleasePushKey = lazy(() => import("../components/ReleasePushKey"));
 
 /** The interface language is a browser preference, not a server setting: each
@@ -2150,7 +2151,7 @@ export default function SettingsPage() {
             ) : null}
             {section.title === "Security" && notFirstAdministrator ? (
               <div className="api-key-block">
-                <Suspense fallback={null}><ReleasePushKey /></Suspense>
+                <Suspense fallback={null}><ReleasePushKey /><strong>{t("App keys")}</strong><AppKeys /></Suspense>
               </div>
             ) : null}
             {section.title === "Security" && !notFirstAdministrator ? (
@@ -2174,7 +2175,7 @@ export default function SettingsPage() {
                     <Icon name="refresh" size={14} /> {t("Regenerate")}
                   </button>
                 </div>
-                <Suspense fallback={null}><ReleasePushKey /></Suspense>
+                <Suspense fallback={null}><ReleasePushKey /><strong>{t("App keys")}</strong><AppKeys /></Suspense>
               </div>
             ) : null}
             {section.notificationChannel ? (

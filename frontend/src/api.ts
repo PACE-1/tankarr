@@ -277,7 +277,7 @@ async function performRequest<T>(
   }
 }
 
-function request<T>(path: string, options?: RequestInit, cacheKey?: string): Promise<T> {
+export function request<T>(path: string, options?: RequestInit, cacheKey?: string): Promise<T> {
   // Explicitly cancellable requests have their own lifetime; other concurrent
   // reads (the header and Library, or overlapping badge refreshes) share work.
   if ((options?.method ?? "GET") !== "GET" || options?.signal) {

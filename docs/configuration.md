@@ -427,6 +427,35 @@ anything or change a setting. There is none until you create it under
 in `release-push-key` in the data directory (mode 0600). See
 [Release push](integrations.md#release-push).
 
+### App keys
+
+The API key above can do everything. For one application, create an **app key**
+instead: administrators under **Settings → Security**, requesters on their
+**App keys** page. A key does only what you tick, and never more than your own
+account may do at that moment:
+
+| A key for | Opens | Who can create it |
+| --- | --- | --- |
+| Reading | The library, covers, the built-in reader and your own bookmarks, as a requester sees them | everybody |
+| Metrics | `GET /metrics` | administrators |
+| Release push | `POST /api/release/push` | administrators |
+
+- The key is shown once, when you create it. Tankarr stores only a digest.
+- It is sent like the API key: in the `X-Api-Key` header or as a bearer token,
+  never in an address.
+- Deleting it stops it at once. So does blocking or deleting its user; another
+  role or content limit applies to the next request. A new password that an
+  administrator sets for a user deletes that user's keys. A new password under
+  **Settings → Security** changes no keys: check the list there.
+- The keys of a user from an identity provider work for 30 days after the last
+  sign-in, because a provider does not tell Tankarr when it removes somebody.
+  Signing in again is enough to keep them. A sign-in that the provider allows
+  but your lists refuse stops them, and the user's sessions, at once.
+- An administrator sees and can delete everybody's keys, without the key itself.
+- A wrong or deleted key is refused even where
+  `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` needs no login. It does not count as a
+  failed sign-in.
+
 ### Users and roles
 
 The login above is the first administrator. It cannot be deleted, blocked or
@@ -440,6 +469,7 @@ page:
 | Request titles, see and withdraw own requests | adds them directly | yes |
 | Approve or decline requests | yes | no |
 | Add, delete, import, queue | yes | no |
+| Own [app keys](#app-keys) | yes | for reading |
 | Settings, backups, logs, users | yes | no |
 | API key, the settings for the login, downloading a backup | only the first administrator | no |
 
@@ -470,7 +500,8 @@ page:
   after you demote or delete one.
 - A backup holds the users of its day. After restoring an old one, look at the
   **Users** page: a deleted user or an old password may be back. In safe mode you
-  can already block or delete a user and set a new password.
+  can already block or delete a user and set a new password. A restore deletes
+  all app keys: create new ones for your applications.
 - Deleting a user of an identity provider does not keep them out: if your lists
   still allow them, their next sign-in creates a new account without a content
   limit or request limit. Block the user instead.
@@ -537,10 +568,14 @@ get a new account without your bookmarks. A role taken away at the provider
 counts from the next sign-in; block the user on the **Users** page to end the
 session at once.
 
-When you set one of the two for the first time, or take a `sub` out of
-`TANKARR_OIDC_OWNER_SUBJECTS`, regenerate the API key under
-**Settings → Security**: whoever was the first administrator until then could
-read it.
+When you set one of the two for the first time, Tankarr deletes the app keys of
+the first administrator: until then everybody from the provider could create
+them. Create new ones for your own applications. Everybody could read the API
+key as well, so regenerate it under **Settings → Security**.
+
+Taking a `sub` out of `TANKARR_OIDC_OWNER_SUBJECTS` deletes the app keys of the
+first administrator at the next start, because a key does not say who created
+it. Regenerate the API key then too. Adding a `sub` deletes nothing.
 
 ## Reader, Komga and Stump
 

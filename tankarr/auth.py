@@ -76,6 +76,14 @@ _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 CALENDAR_FEED_PATH = "/api/calendar.ics"
 
 
+class RefusedCredential(Exception):
+    """A limited key that is wrong or revoked; nothing else lets the request in.
+
+    A key has too many random bits to be guessed, and an app keeps sending one
+    that was deleted: that must not slow down anybody else at its address.
+    """
+
+
 class TooManyAttempts(Exception):
     """No password or key is looked at for this many seconds."""
 
@@ -532,7 +540,8 @@ class AuthenticationManager:
         self._fingerprint_key = secrets.token_bytes(32)
         # Credentials for part of what a user may do. Each entry recognises
         # its own credential in a request and returns the user with
-        # ``Principal.scopes`` set, or None quickly for any other request.
+        # ``Principal.scopes`` set, or None quickly for any other request. It
+        # raises ``RefusedCredential`` for one of its own that is not valid.
         # Which routes accept a scope is decided in ``route_policies.py``.
         self.limited_credentials: list[Callable[[Scope], Principal | None]] = [
             self._release_push_principal
@@ -976,7 +985,11 @@ class AuthenticationManager:
         claimed = basic_credentials(authorization)
         account = claimed[0] if claimed is not None else ""
         credential = self._fingerprint(authorization, api_key)
-        principal = self.limited_user(scope)
+        try:
+            principal = self.limited_user(scope)
+        except RefusedCredential:
+            self._log_refused(client, account)
+            return None
         if principal is not None:
             return principal
         self._require_no_wait(client, credential)
@@ -1032,7 +1045,7 @@ class AuthenticationManager:
         return True
 
     def limited_user(self, scope: Scope) -> Principal | None:
-        """The user of a limited key."""
+        """The user of a limited key. Raises ``RefusedCredential``."""
 
         for recognise in self.limited_credentials:
             principal = recognise(scope)
@@ -1044,7 +1057,10 @@ class AuthenticationManager:
         """The user behind a request without a password of an added account."""
 
         if self.configured:
-            principal = self.limited_user(scope)
+            try:
+                principal = self.limited_user(scope)
+            except RefusedCredential:
+                return None
             if principal is not None:
                 return principal
         return self.signed_in_user(scope)
@@ -1337,7 +1353,9 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
-_TAKES_ACCESS_AWAY = re.compile(r"(DELETE|PATCH) /api/users/[0-9]+")
+_TAKES_ACCESS_AWAY = re.compile(
+    r"DELETE /api/auth/keys/[0-9]+|(DELETE|PATCH) /api/users/[0-9]+"
+)
 
 
 class RestoreSafetyMiddleware:

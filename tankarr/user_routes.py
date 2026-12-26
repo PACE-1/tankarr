@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from tankarr.access import CurrentUser, Role
+from tankarr.api_keys import ApiKeyStore
 from tankarr.config import Settings
 from tankarr.content_limit import CONTENT_LIMITS
 from tankarr.users import User, UserError, UserStore, same_name
@@ -49,7 +50,9 @@ def _only_takes_access_away(user: User, changes: dict[str, Any]) -> bool:
     return all(less(*change) for change in changes.items() if change[0] != "password")
 
 
-def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> None:
+def register_user_routes(
+    app: FastAPI, settings: Settings, users: UserStore, keys: ApiKeyStore
+) -> None:
     def public(user: User) -> dict[str, Any]:
         return {
             "id": user.id,
@@ -121,6 +124,9 @@ def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> 
             )
         try:
             user = users.update(user_id, **changes)
+            if "password" in changes:
+                # Whoever knew the old one may have made a key.
+                keys.delete_all(user_id)
         except KeyError as exc:
             raise HTTPException(404, "User not found") from exc
         except UserError as exc:

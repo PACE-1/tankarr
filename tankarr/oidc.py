@@ -6,6 +6,7 @@ The provider's tokens and PKCE verifier never enter the browser session.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -19,7 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
-from tankarr.access import Role
+from tankarr.access import OWNER_ID, Role
+from tankarr.api_keys import ApiKeyStore
 from tankarr.auth import (
     SESSION_COOKIE,
     AuthenticationManager,
@@ -209,6 +211,58 @@ def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) ->
     if user.disabled:
         raise ValueError("The account is disabled")
     return user
+
+
+_EVERYBODY_IS_OWNER = "__oidc_everybody_is_owner"
+_OWNER_SUBJECTS = "__oidc_owner_subjects"
+
+
+def end_former_owners_keys(settings: Settings, keys: ApiKeyStore) -> None:
+    """Delete the first administrator's keys when an identity is no longer that.
+
+    A key does not say who created it. New identities change nothing, and the
+    first start with this version only takes the list down.
+    """
+
+    database = keys.database
+    now = sorted(_csv(settings.oidc_owner_subjects))
+    stored = database.get_setting(_OWNER_SUBJECTS)
+    before = json.loads(stored) if stored is not None else []
+    if now == before:
+        return
+    if set(before) - set(now) and (count := keys.delete_all(OWNER_ID)):
+        logger.warning(
+            "TANKARR_OIDC_OWNER_SUBJECTS no longer names everybody it did. %d app "
+            "keys of the first administrator were deleted: create new ones, and "
+            "regenerate the API key",
+            count,
+        )
+    database.save_setting(_OWNER_SUBJECTS, json.dumps(now))
+
+
+def end_shared_keys(settings: Settings, keys: ApiKeyStore) -> None:
+    """Delete the first administrator's keys when roles are mapped at last.
+
+    Until then everybody from the provider was the first administrator, so
+    nobody can tell whose those keys are. Their sessions end as well.
+    """
+
+    if not settings.oidc_enabled:
+        return
+    database = keys.database
+    mapped = _csv(settings.oidc_admin_groups) or _csv(settings.oidc_owner_subjects)
+    before = database.get_setting(_EVERYBODY_IS_OWNER) is not None
+    if not mapped and not before:
+        database.save_setting(_EVERYBODY_IS_OWNER, "true")
+    elif mapped and before:
+        if count := keys.delete_all(OWNER_ID):
+            logger.warning(
+                "OpenID Connect users have their own accounts now. %d app keys from "
+                "the time when everybody was the first administrator were deleted: "
+                "create new ones, and regenerate the API key",
+                count,
+            )
+        database.delete_setting(_EVERYBODY_IS_OWNER)
 
 
 def register_oidc_routes(

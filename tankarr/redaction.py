@@ -23,6 +23,8 @@ _ENCODED_QUERY_SECRET = re.compile(
     r"(?:(?!%26|%3B|%23)[^&#;\s'\"<>])+"
 )
 _URL_USERINFO = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+@")
+# A user's limited key (``api_keys.py``), wherever it was typed.
+_LIMITED_KEY = re.compile(r"(?i)\btk_[a-z2-7]{32}\b")
 # The line about the generated login in log files of earlier versions.
 _GENERATED_LOGIN = re.compile(r"(Tankarr created one\. Username: .*?Password: )\S+")
 # A line of a printed configuration, like ``"authPassword" : "..."``.
@@ -38,10 +40,12 @@ REDACTED = "[redacted]"
 
 
 def redact_secrets(text: str) -> str:
-    """Mask query-string credentials and ``user:password@`` in any URL."""
+    """Mask query-string credentials and ``user:password@`` in any URL, and
+    limited keys anywhere."""
 
     text = _QUERY_SECRET.sub(rf"\1{REDACTED}", text)
     text = _ENCODED_QUERY_SECRET.sub(rf"\1{REDACTED}", text)
+    text = _LIMITED_KEY.sub(REDACTED, text)
     return _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
 
 

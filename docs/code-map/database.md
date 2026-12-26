@@ -208,6 +208,7 @@ Owner is the module that writes the table in normal use; "database" means this f
 | `book_page_signatures` | database | Page signatures by file hash | `record_book_page_signatures` | `book_page_signatures` |
 | `chapter_content_alignment` | database | Whether chapter pages occur in a book | `record_`/`forget_content_alignment`; cascade | `content_alignment` |
 | `user_account` | `users.py` | Accounts, password hashes, session stamps | `UserStore`; first administrator at start-up | `UserStore` |
+| `api_key` | `users.py` | Limited keys: user, name, scopes, digest | `ApiKeyStore`; cascade | `ApiKeyStore` |
 | `title_request` | `requests.py` | Who asked for which title, and the answer | `RequestStore` | `Requests` |
 | `series_setup` | `catalogue_add.py` | Added series whose first search did not finish | `CatalogueAdds` | start-up |
 | `reader_bookmark` | database | Reading position per user | `save_`/`clear_reader_bookmark`; cascade | `reader_bookmark`, `list_reader_bookmarks` |
