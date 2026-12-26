@@ -145,6 +145,8 @@ class TorrentManager:
         self.last_orphan_sweep: dict[str, Any] | None = None
         self._last_orphan_sweep_at: float | None = None
         self._operation_lock = asyncio.Lock()
+        # Jobs seen without progress since the start: time off does not count.
+        self._stalled_jobs: set[int] = set()
         #: Set by the application: what lets new releases wait for better ones.
         self.pending: PendingReleases | None = None
         self._release_cache: dict[
@@ -408,10 +410,12 @@ class TorrentManager:
         if not stalled or float(current.get("progress") or 0) > float(
             job.get("progress") or 0
         ):
+            self._stalled_jobs.discard(job["id"])
             if job.get("stalled_since"):
                 self.database.update_torrent_download(job["id"], stalled_since="")
             return False
-        if not job.get("stalled_since"):
+        if not job.get("stalled_since") or job["id"] not in self._stalled_jobs:
+            self._stalled_jobs.add(job["id"])
             self.database.update_torrent_download(
                 job["id"], stalled_since=datetime.now(UTC).isoformat()
             )

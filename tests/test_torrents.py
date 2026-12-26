@@ -1958,6 +1958,15 @@ async def test_a_torrent_without_progress_is_given_up_only_when_asked_for(
         database, service, ReviewingImporter(), FakeMetadata(), FakeProwlarr(), qbit
     )
 
+    # What passed while Tankarr was off does not count.
+    await manager.poll_once()
+    after = database.get_torrent_download(job["id"])
+    assert after["status"] != "failed" and not qbit.deleted
+    if after["stalled_since"]:
+        database.update_torrent_download(
+            job["id"], stalled_since="2026-01-01T00:00:00+00:00"
+        )
+
     await manager.poll_once()
     after = database.get_torrent_download(job["id"])
 

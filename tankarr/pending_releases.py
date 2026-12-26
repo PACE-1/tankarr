@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, utc_now
+from tankarr.failures import LOCAL, SERVICE
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import SeriesWanted, TitleRules, decide_for_series
 from tankarr.series_summary import automatic_updates_paused
@@ -177,15 +178,21 @@ class PendingReleases:
         """Take the best release of every slot that has waited long enough."""
 
         while (taken := await self._take_next(manga_id)) is not None:
-            job, release = taken
+            job, release, row = taken
             try:
                 await self.torrents.hand_over(job, release)
             except Exception as exc:  # noqa: BLE001 - the next best one may work
                 _log_failure(release, exc)
+                job = self.database.get_torrent_download(job["id"])
+                if job["failure_scope"] in {LOCAL, SERVICE}:
+                    # The others would meet the same client. This one waits on
+                    # until a failed download may be tried again.
+                    self._restore(row)
+                    return
 
     async def _take_next(
         self, manga_id: str
-    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
         """Reserve the best release of one slot that is due, if there is any."""
 
         async with self._series_lock(manga_id):
@@ -200,6 +207,10 @@ class PendingReleases:
             )
             choices = []
             for row, release in zip(waiting, releases, strict=True):
+                # Its client was away, and it is too early to try again.
+                resting = (release["download"] or {}).get("retryable") is False
+                if resting:
+                    release["download"] = None
                 decision, books, chapter = decide_for_series(
                     # Its family was judged when it was found.
                     release,
@@ -208,6 +219,8 @@ class PendingReleases:
                 )
                 if not decision.accepted or rules.refusal(release):
                     self._delete(row["id"])  # filled meanwhile, or not wanted
+                    continue
+                if resting:
                     continue
                 slots = {chapter} if chapter else set(books)
                 choices.append((decision.score, slots, row, release, books, chapter))
@@ -231,7 +244,7 @@ class PendingReleases:
                     continue
                 self._delete(row["id"])
                 if fresh is not None:
-                    return job, fresh
+                    return job, fresh, row
             return None
 
     def _wanted(self, manga_id: str, found: Iterable[int]) -> SeriesWanted:
@@ -453,6 +466,22 @@ class PendingReleases:
                     json.dumps(volumes),
                     chapter,
                     json.dumps(stored, ensure_ascii=False, default=str),
+                ),
+            )
+
+    def _restore(self, row: dict[str, Any]) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO pending_release "
+                "(id, manga_id, info_hash, volumes_json, chapter, release_json) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    row["id"],
+                    row["manga_id"],
+                    str(row["release"]["info_hash"]),
+                    json.dumps(row["volumes"]),
+                    row["chapter"],
+                    json.dumps(row["release"], ensure_ascii=False, default=str),
                 ),
             )
 

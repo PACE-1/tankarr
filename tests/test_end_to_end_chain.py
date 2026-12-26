@@ -8,14 +8,17 @@ reader serves its pages. Only the network is fake.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import sqlite3
 import time
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -581,6 +584,31 @@ def test_failed_releases_are_replaced_at_once_but_not_without_end(
         time.sleep(1)
         assert bad[3] not in chain.network.grabs
         assert sorted(chain.network.grabs) == sorted([*bad[:3], broken, good])
+
+
+@pytest.mark.asyncio
+async def test_a_locked_database_at_start_does_not_end_the_retries(monkeypatch):
+    settings = SimpleNamespace(failed_download_retry_enabled=True, monitor_enabled=True)
+    retry = failed_retry.FailedRetry(None, SimpleNamespace(settings=settings))
+    monkeypatch.setattr(failed_retry, "CHECK_SECONDS", 0)
+    monkeypatch.setattr(failed_retry, "latest_event", lambda _database: 7)
+    monkeypatch.setattr(retry, "_state", dict)
+    saved, ran = [], asyncio.Event()
+
+    def save(state):
+        saved.append(state)
+        if len(saved) == 1:
+            raise sqlite3.OperationalError("database is locked")
+
+    async def run_once():
+        ran.set()
+
+    monkeypatch.setattr(retry, "_save", save)
+    monkeypatch.setattr(retry, "run_once", run_once)
+    await retry.start()
+    await asyncio.wait_for(ran.wait(), 5)
+    await retry.stop()
+    assert saved[:2] == [{"last": 7}] * 2
 
 
 def test_a_failure_of_this_host_starts_no_search(tmp_path: Path):

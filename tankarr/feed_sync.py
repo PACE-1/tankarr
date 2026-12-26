@@ -194,6 +194,7 @@ class FeedSync:
         releases, seen, result = await self._read()
         entries = await self.wanted_entries()
         result.update(await self._grab_wanted(releases, entries))
+        left = result.pop("left")
         result["upgrades"] = await self._grab_upgrades(
             releases,
             {*result.pop("claimed")},
@@ -203,6 +204,13 @@ class FeedSync:
         await asyncio.to_thread(self.database.record_feed_releases, seen)
         if result["gaps"]:
             self._state["gap"] = {"at": utc_now(), "searched": []}
+        elif left:
+            # The next read may not reach back to them: searched for as well.
+            gap = self._state.get("gap") or {"searched": list(entries)}
+            self._state["gap"] = {
+                "at": utc_now(),
+                "searched": [item for item in gap["searched"] if item not in left],
+            }
         result["gap_searches"] = await self._search_after_gap(entries)
         logger.info("Feed sync: %s", result)
         return result
@@ -335,11 +343,10 @@ class FeedSync:
 
         grabbed: list[str] = []
         errors: list[str] = []
+        left: set[str] = set()
         for manga_id, choices in accepted.items():
             choices.sort(key=lambda item: item[0].score, reverse=True)
             for _decision, release in choices:
-                if len(grabbed) + len(errors) >= MAX_GRABS_PER_CYCLE:
-                    break  # the rest is still in the feed next time
                 if len(takers[str(release["info_hash"])]) > 1:
                     continue  # two wanted works share the name: a guess
                 # Judged again against what is left: an earlier choice may
@@ -349,6 +356,9 @@ class FeedSync:
                 )
                 if not decision.accepted:
                     continue
+                if len(grabbed) + len(errors) >= MAX_GRABS_PER_CYCLE:
+                    left.add(manga_id)
+                    break
                 try:
                     if await self.take(
                         manga_id, release, books, chapter, origin="from the feed"
@@ -371,6 +381,7 @@ class FeedSync:
             "grabbed": grabbed,
             "errors": errors,
             "claimed": list(takers),
+            "left": left,
         }
 
     async def _grab_upgrades(

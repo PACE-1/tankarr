@@ -100,6 +100,19 @@ def assert_in(world, folder: Path, books: dict[str, bytes]) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_failed_move_of_a_deleted_series_does_not_keep_its_folder(tmp_path):
+    world = shelf(tmp_path)
+    world.files["chapter-2"].unlink()  # missing on disk: the move stops
+    request(world)
+    await world.moves.run_pending()
+    assert [move["state"] for move in world.moves.listing()] == ["failed"]
+    await world.service.delete_manga("manga-1")
+    await world.moves.run_pending()
+    assert world.moves.listing() == []
+    world.service.roots.remove(world.root_id)
+
+
+@pytest.mark.asyncio
 async def test_a_move_takes_books_covers_and_job_history_along(tmp_path: Path):
     world = shelf(tmp_path)
     books = tree(world.main)
