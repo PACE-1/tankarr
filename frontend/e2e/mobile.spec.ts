@@ -93,10 +93,10 @@ test("mobile: the pages of a requester stay inside the viewport", async ({ page 
   await page.route("**/api/auth/status", route => route.fulfill({
     json: { configured: true, method: "forms", authenticated: true, username: "reader", role: "requester" },
   }));
-  for (const [route, visible] of [["", "Browser Series 001"], ["series/browser-001", "Nothing to read here yet"], ["bookmarks", "No bookmarks saved"]]) {
+  for (const [route, visible] of [["", "Browser Series 001"], ["series/browser-001", "Nothing to read here yet"], ["bookmarks", "No bookmarks saved"], ["add", "Search the catalogue"], ["requests", "No requests yet"]]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator(".content").getByText(visible).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open navigation" })).toBeVisible();
     const sizes = await page.locator(".content").evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }));
     expect(sizes.scroll, route).toBeLessThanOrEqual(sizes.width + 1);
     await page.screenshot({ path: test.info().outputPath(`requester-${route.replace(/[^a-z0-9-]/gi, "-") || "library"}-phone.png`) });
