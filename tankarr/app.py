@@ -240,7 +240,11 @@ from tankarr.suwayomi_runtime import (
     default_java_executable,
 )
 from tankarr.tasks import ScheduledTask, TaskBusy, TaskNotRunnable, TaskRegistry
-from tankarr.torrents import ORPHAN_SWEEP_INTERVAL_SECONDS, TorrentManager
+from tankarr.torrents import (
+    ORPHAN_SWEEP_INTERVAL_SECONDS,
+    POLLABLE_STATUSES,
+    TorrentManager,
+)
 from tankarr.translation_policy import source_mapping_language
 from tankarr.translation_strip_audit import (
     StripScanStore,
@@ -320,6 +324,8 @@ logger = logging.getLogger(__name__)
 # How long a finished system-status snapshot is reused. The request itself
 # never runs the chapter scan, the metadata overview, or the job list.
 STATUS_SNAPSHOT_SECONDS = 30.0
+# A pass over the downloads that lasts longer is reported in System.
+SLOW_IMPORT_PASS = timedelta(minutes=10)
 EMPTY_METADATA_COVERAGE: dict[str, int] = {
     "series_total": 0,
     "series_enriched": 0,
@@ -5180,6 +5186,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "href": "#/activity",
                     # A new outage shows again after an earlier one was dismissed.
                     "signature": f"{fault['since']}",
+                }
+            )
+        started = torrents.pass_started_at
+        if started and datetime.now(UTC) - started > SLOW_IMPORT_PASS:
+            waiting = database.count_torrent_downloads(statuses=POLLABLE_STATUSES)
+            alerts.append(
+                {
+                    "level": "warn",
+                    "key": "imports_wait",
+                    "title": f"{waiting} downloads wait for the imports before them",
+                    "detail": (
+                        "Finished downloads are imported one after the other, and "
+                        f"the current pass began at {started:%H:%M} UTC. A very "
+                        "large book can take this long. If it does not end, look "
+                        "in the log and restart Tankarr; nothing is lost."
+                    ),
+                    "href": "#/activity",
+                    "signature": started.isoformat(),
                 }
             )
         # An individual source failure feeds ranking and retries. Only a
