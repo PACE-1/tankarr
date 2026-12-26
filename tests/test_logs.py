@@ -241,3 +241,29 @@ def test_printed_configuration_keeps_its_passwords():
         'INFO config: {"authPassword" : "[redacted]", "port" : "4567"}'
     )
     assert redact_log("The password: it was wrong") == "The password: it was wrong"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['"authPassword" : 4711,', '{"authPassword":4711}', "server.authPassword = 4711"],
+)
+def test_a_printed_login_of_digits_is_masked(line):
+    assert redact_log(line) == line.replace("4711", "[redacted]")
+
+
+def test_names_in_lines_of_earlier_versions_are_masked():
+    for start in (
+        "WARNING tankarr.app: Sign-in failed for user",
+        "WARNING tankarr.app: Local sign-in rejected for user",
+        "WARNING tankarr.auth: Authentication failed for user",
+    ):
+        for name in ("typed", "it's typed", 'it\'s "typed" \\', "a from b"):
+            line = f"{start} {name!r} from 192.0.2.1"
+            assert redact_log(line) == f"{start} [redacted] from 192.0.2.1"
+    for line in (
+        "Sign-in failed for account 'reader' from 192.0.2.1",
+        "Sign-in failed for user (unknown name) from 192.0.2.1",
+        "User 'reader' signed in from 192.0.2.1",
+        "Downloading 4711 pages for user 'reader'; password = 4711 is an example",
+    ):
+        assert redact_log(line) == line

@@ -332,6 +332,8 @@ SECRET_SERVER_KEYS = frozenset({"authUsername", "authPassword"})
 def _conf_value(key: str, value: str | list[str]) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(json.dumps(item) for item in value) + "]"
+    if key in SECRET_SERVER_KEYS:
+        return json.dumps(value)
     if value in {"true", "false"} or value.lstrip("-").isdigit():
         return value
     if key in CONF_ENUMS:

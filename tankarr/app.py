@@ -2682,7 +2682,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.oidc_disable_local_login:
             # Hiding the form is not the control: this endpoint must refuse too.
             logger.warning(
-                "Local sign-in rejected for user %s from %s; local login is disabled",
+                "Local sign-in rejected for account %s from %s; local login is disabled",
                 authentication.loggable_name(credentials.username),
                 client,
             )
@@ -2695,7 +2695,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return too_many_attempts(exc.retry_after)
         except PermissionError:
             logger.warning(
-                "Sign-in failed for user %s from %s",
+                "Sign-in failed for account %s from %s",
                 authentication.loggable_name(credentials.username),
                 client,
             )

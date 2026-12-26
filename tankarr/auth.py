@@ -1044,7 +1044,7 @@ class AuthenticationManager:
     def _log_refused(self, client: str, account: str) -> None:
         if account:
             logger.warning(
-                "Authentication failed for user %s from %s",
+                "Authentication failed for account %s from %s",
                 self.loggable_name(account),
                 client,
             )
