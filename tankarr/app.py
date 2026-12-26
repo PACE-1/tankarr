@@ -173,6 +173,7 @@ from tankarr.notification_outbox import NotificationOutbox
 from tankarr.notify import CHANNEL_SETTINGS, Notifier
 from tankarr.official_platforms import extensions_to_install, official_platforms_for
 from tankarr.oidc import register_oidc_routes
+from tankarr.opds import register_opds_routes
 from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
 from tankarr.personal_notification_routes import register_personal_notification_routes
@@ -365,9 +366,10 @@ EMPTY_METADATA_COVERAGE: dict[str, int] = {
 
 
 class PagePathConvertor(PathConvertor):
-    """Any path that is not the API's, so that an unknown one there is a 404."""
+    """Any path that is not the API's or the catalogue's, so that an unknown one
+    there is a 404."""
 
-    regex = r"(?!api(?:/|$)).*"
+    regex = r"(?!(?:api|opds)(?:/|$)).*"
 
 
 register_url_convertor("page", PagePathConvertor())
@@ -6980,7 +6982,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
     register_library_root_routes(app, service, library_moves)
-    register_native_reader_routes(app, settings, database)
+    books = register_native_reader_routes(app, settings, database)
+    register_opds_routes(app, settings, database, metadata, books)
     reader_text.queue = app.state.reader_workers
     app.state.reader_workers.local = reader_text
     register_reader_vision_routes(app, reader_vision)

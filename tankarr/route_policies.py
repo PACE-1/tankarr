@@ -30,6 +30,14 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /metrics": Policy(Access.ADMIN, scope="metrics"),
     "MOUNT /assets": PUBLIC,
     "GET /{full_path:page}": PUBLIC,
+    # Reader apps
+    "GET /opds": READING,
+    "GET /opds/search.xml": READING,
+    "GET /opds/series/{manga_id}": READING,
+    "GET /opds/series/{manga_id}/cover": READING,
+    "GET /opds/books/{release_id}/cover": READING,
+    "GET /opds/books/{release_id}/pages/{page_index}": READING,
+    "GET /opds/books/{release_id}/file/{filename}": READING,
     # /api/acquisition
     "POST /api/acquisition/preview": ADMIN,
     # /api/anilist-progress: every user's own AniList account

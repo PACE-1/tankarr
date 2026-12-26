@@ -29,8 +29,11 @@ from tankarr.auth import (
     API_KEY_HEADER,
     AuthenticationManager,
     RefusedCredential,
+    basic_credentials,
     bearer_token,
+    is_opds_path,
 )
+from tankarr.url_base import route_path
 from tankarr.users import USER_KEY_PREFIX, UserStore
 
 if TYPE_CHECKING:
@@ -107,7 +110,17 @@ class ApiKeyStore:
         presented = headers.get(API_KEY_HEADER) or bearer_token(
             headers.get("authorization")
         )
-        return self.identify(presented) if presented else None
+        if presented:
+            return self.identify(presented)
+        if is_opds_path(route_path(scope)):
+            credentials = basic_credentials(headers.get("authorization"))
+            if credentials is not None:
+                principal = self.identify(credentials[1])
+                if principal is None:
+                    # The password of an account does not belong in an app.
+                    raise RefusedCredential
+                return principal
+        return None
 
     def identify(self, presented: str) -> Principal | None:
         """None for something that is no such key. A wrong or revoked key is
