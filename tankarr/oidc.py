@@ -19,7 +19,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
-from tankarr.access import Role
+from tankarr.access import OWNER_ID, Role
+from tankarr.api_keys import ApiKeyStore
 from tankarr.auth import (
     SESSION_COOKIE,
     AuthenticationManager,
@@ -166,6 +167,12 @@ def identity_allowed(claims: dict[str, Any], settings: Settings) -> bool:
     )
 
 
+def _identity(claims: dict[str, Any], settings: Settings) -> str:
+    """A subject is only unique within its provider."""
+
+    return f"{settings.oidc_issuer_url}\n{claims.get('sub')}"
+
+
 def _in_group(claims: dict[str, Any], allowed: str) -> bool:
     groups = claims.get("groups")
     return isinstance(groups, list) and any(
@@ -199,13 +206,38 @@ def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) ->
         ),
         subject,
     )
-    # A subject is only unique within its provider.
-    user = users.oidc_user(
-        f"{settings.oidc_issuer_url}\n{subject}", name.strip()[:200], role=role
-    )
+    user = users.oidc_user(_identity(claims, settings), name.strip()[:200], role=role)
     if user.disabled:
         raise ValueError("The account is disabled")
     return user
+
+
+_EVERYBODY_IS_OWNER = "__oidc_everybody_is_owner"
+
+
+def end_shared_keys(settings: Settings, keys: ApiKeyStore) -> None:
+    """Delete the first administrator's keys when roles are mapped at last.
+
+    Until then everybody from the provider was the first administrator, so
+    nobody can tell whose those keys are. Their sessions end as well.
+    """
+
+    if not settings.oidc_enabled:
+        return
+    database = keys.database
+    mapped = _csv(settings.oidc_admin_groups) or _csv(settings.oidc_owner_subjects)
+    before = database.get_setting(_EVERYBODY_IS_OWNER) is not None
+    if not mapped and not before:
+        database.save_setting(_EVERYBODY_IS_OWNER, "true")
+    elif mapped and before:
+        if count := keys.delete_all(OWNER_ID):
+            logger.warning(
+                "OpenID Connect users have their own accounts now. %d app keys from "
+                "the time when everybody was the first administrator were deleted: "
+                "create new ones, and regenerate the API key",
+                count,
+            )
+        database.delete_setting(_EVERYBODY_IS_OWNER)
 
 
 def register_oidc_routes(
@@ -291,11 +323,12 @@ def register_oidc_routes(
                 leeway=30,
             )
             claims = token.get("userinfo")
-            if (
-                not token.get("id_token")
-                or not isinstance(claims, dict)
-                or not identity_allowed(claims, settings)
-            ):
+            if not token.get("id_token") or not isinstance(claims, dict):
+                raise ValueError("No identity")
+            if not identity_allowed(claims, settings):
+                await run_in_threadpool(
+                    users.provider_refused, _identity(claims, settings)
+                )
                 raise ValueError("Identity is not allowed")
             user = await run_in_threadpool(account_for, claims, settings, users)
             session = authentication.create_session(remember=False, user=user)

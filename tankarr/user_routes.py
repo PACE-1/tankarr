@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from tankarr.access import CurrentUser, Role
+from tankarr.api_keys import ApiKeyStore
 from tankarr.config import Settings
 from tankarr.content_limit import CONTENT_LIMITS
 from tankarr.users import User, UserError, UserStore
@@ -34,7 +35,24 @@ class UserChange(UserFields):
     password: str | None = Field(default=None, min_length=8, max_length=300)
 
 
-def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> None:
+def _only_takes_access_away(user: User, changes: dict[str, Any]) -> bool:
+    def less(name: str, value: Any) -> bool:
+        before = getattr(user, name)
+        if name == "content_limit" and value in CONTENT_LIMITS:
+            allowed = CONTENT_LIMITS.index(value)
+            return before is None or allowed <= CONTENT_LIMITS.index(before)
+        return value == before or (name, value) in {
+            ("disabled", True),
+            ("role", Role.REQUESTER),
+        }
+
+    # A new password replaces the one that the backup brought back.
+    return all(less(*change) for change in changes.items() if change[0] != "password")
+
+
+def register_user_routes(
+    app: FastAPI, settings: Settings, users: UserStore, keys: ApiKeyStore
+) -> None:
     def public(user: User) -> dict[str, Any]:
         return {
             "id": user.id,
@@ -101,8 +119,17 @@ def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> 
             del changes["password"]
         if public(user)["role_managed"] and changes.get("role", user.role) != user.role:
             raise HTTPException(409, "The identity provider's groups set this role")
+        if settings.restored_safe_mode and not _only_takes_access_away(user, changes):
+            raise HTTPException(
+                409,
+                "Restored safe mode: you can only take access away, like blocking or "
+                "deleting a user, or set a new password",
+            )
         try:
             user = users.update(user_id, **changes)
+            if "password" in changes:
+                # Whoever knew the old one may have made a key.
+                keys.delete_all(user_id)
         except KeyError as exc:
             raise HTTPException(404, "User not found") from exc
         except UserError as exc:

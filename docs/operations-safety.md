@@ -72,6 +72,11 @@ jobs keep their references but are moved to failed or review, with a
 diagnostic; finished ones keep their state. The import journal is kept as `restored-import-operation.json` and
 is never replayed automatically without its payload.
 
+A restore deletes all [app keys](configuration.md#app-keys), so that a key you
+deleted after the backup does not work again. Safe mode still lets you take
+access away: block or delete a user who should no longer be there, set a new
+password, narrow a content limit or delete a key.
+
 Check mounts, library identity, the source engine, jobs and paths. Only after
 that review, restart with `TANKARR_RESTORED_SAFE_MODE=false` and explicitly
 re-enable the automations you want. Do not rename the journal blindly.

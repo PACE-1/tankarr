@@ -102,7 +102,12 @@ export type AppKey = {
   own: boolean;
 };
 
-export type AppKeyList = { keys: AppKey[]; scopes: AppKeyScope[] };
+export type AppKeyList = {
+  keys: AppKey[];
+  scopes: AppKeyScope[];
+  /** How long own keys work after a sign-in with an identity provider. */
+  sign_in_days: number | null;
+};
 
 export type CountConfidence = "agreed" | "lone" | "conflict" | "unconfirmed";
 

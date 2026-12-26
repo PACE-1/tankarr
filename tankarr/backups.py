@@ -475,6 +475,7 @@ def restore_bundle(bundle: Path, destination: Path) -> dict[str, Any]:
         with sqlite3.connect(work / "tankarr.sqlite3") as connection:
             if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise ValueError("Restored database integrity check failed")
+            removed_keys = 0
             tables = {
                 row[0]
                 for row in connection.execute(
@@ -497,6 +498,10 @@ def restore_bundle(bundle: Path, destination: Path) -> dict[str, Any]:
                     "UPDATE download_job SET status='failed', message=? WHERE status IN ('queued','running','downloading','packaging','importing')",
                     (diagnostic,),
                 )
+            if "api_key" in tables:
+                # Like the API key, which no backup holds: one that was
+                # deleted since must not work again.
+                removed_keys = connection.execute("DELETE FROM api_key").rowcount
             if "torrent_download" in tables:
                 connection.execute(
                     "UPDATE torrent_download SET status='review', message=? WHERE status NOT IN ('completed','failed','review','imported')",
@@ -530,7 +535,8 @@ def restore_bundle(bundle: Path, destination: Path) -> dict[str, Any]:
         **verified,
         "destination": str(destination),
         "started": False,
-        "next_step": "Set TANKARR_DATA_DIR to the restored directory; verify mounts and source engine before enabling automation",
+        "removed_app_keys": removed_keys,
+        "next_step": "Applications need new app keys: a restore deletes them. Check on the Users page who may sign in, also before leaving safe mode. Set TANKARR_DATA_DIR to the restored directory; verify mounts and source engine before enabling automation",
     }
 
 

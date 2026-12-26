@@ -104,7 +104,8 @@ docker run --rm -v /srv/backups:/backups -v /srv/restore:/restore \
 
 Then point the `/config` mount at the restored directory. A restored
 installation starts in *safe mode*: no worker, monitor, recovery or write
-operation runs. Check mounts, jobs and paths on the **System** page, then
+operation runs. App keys are deleted and have to be created again. Check mounts,
+jobs and paths on the **System** page and who may sign in on the **Users** page, then
 restart with `TANKARR_RESTORED_SAFE_MODE=false`. See
 [Operations and safety](operations-safety.md) for the details.
 
