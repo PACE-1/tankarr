@@ -76,12 +76,26 @@ _API_KEY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 CALENDAR_FEED_PATH = "/api/calendar.ics"
 
 
+# Reader apps offer a user name and a password and nothing else. Below this path
+# the password is a limited key; the account's own password is refused.
+OPDS_PATH = "/opds"
+
+
+def is_opds_path(path: str) -> bool:
+    return path == OPDS_PATH or path.startswith(f"{OPDS_PATH}/")
+
+
 class RefusedCredential(Exception):
     """A limited key that is wrong or revoked; nothing else lets the request in.
 
-    A key has too many random bits to be guessed, and an app keeps sending one
-    that was deleted: that must not slow down anybody else at its address.
+    ``guess`` says whether it may be somebody trying passwords. A key has too
+    many random bits to be guessed, and an app keeps sending one that was
+    deleted: that must not slow down anybody else at its address.
     """
+
+    def __init__(self, *, guess: bool = False) -> None:
+        super().__init__()
+        self.guess = guess
 
 
 class TooManyAttempts(Exception):
@@ -987,7 +1001,10 @@ class AuthenticationManager:
         credential = self._fingerprint(authorization, api_key)
         try:
             principal = self.limited_user(scope)
-        except RefusedCredential:
+        except RefusedCredential as refused:
+            if refused.guess:
+                self._require_no_wait(client, credential)
+                self.throttle.failed(client, account, credential)
             self._log_refused(client, account)
             return None
         if principal is not None:
@@ -1095,6 +1112,10 @@ class AuthenticationManager:
         """Without a login, whoever is trusted by address is the first
         administrator, as they were before there were more accounts."""
 
+        if is_opds_path(route_path(scope)):
+            # A reader app sends its key only when it is asked for one. Let in
+            # without asking, it would show everything to whoever has a limit.
+            return None
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return self.owner()
         if self.method == "external" and self.trusted_proxy(client_address(scope)):
@@ -1255,7 +1276,7 @@ class AuthenticationMiddleware:
             logger.warning("Calendar feed refused: wrong key from %s", client)
 
         headers = {"Cache-Control": "no-store"}
-        if self.manager.method == "basic":
+        if self.manager.method == "basic" or is_opds_path(path):
             headers["WWW-Authenticate"] = 'Basic realm="Tankarr", charset="UTF-8"'
         response = JSONResponse(
             {"detail": "Authentication required"},
