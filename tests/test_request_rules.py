@@ -103,6 +103,12 @@ def test_a_limit_counts_titles_and_gives_back(site):
 
 
 def test_a_limit_counts_volumes(site):
+    allow(site, quota=1, quota_unit="volumes", quota_days=1)
+    site.ask(site.reader, 9, scope="volumes", volumes=[1])
+    assert site.ask(site.reader, 8, scope="volumes", volumes=[1], status=409) == {
+        "detail": "This asks for 1 volume. You have 0 of 1 left for 1 day"
+    }
+    site.answer("decline", 9, site.queue()[0]["requests"][0]["id"])
     allow(site, quota=4, quota_unit="volumes", quota_days=7)
     site.ask(site.reader, 1, scope="volumes", volumes=[1, 2, 2])
     # The catalogue says three volumes.

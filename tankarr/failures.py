@@ -177,3 +177,7 @@ def stored_failure_blames_no_release(reason: object) -> bool:
     ):
         return True
     return text.startswith("ProviderRequestError: Suwayomi ") and source_outage(text)
+
+
+class SourceUnreachable(ValueError):
+    """A catalogue is down or out of quota: the same call can work later."""
