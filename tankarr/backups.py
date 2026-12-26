@@ -36,7 +36,6 @@ BUNDLE_FILES = frozenset(
 MAX_BUNDLE_BYTES = 4 * 1024**3
 RESTORE_DISABLED_SETTINGS = (
     "monitor_enabled",
-    "metadata_enabled",
     "torrent_auto_import",
     "wanted_search_enabled",
     "duplicate_cleanup_enabled",

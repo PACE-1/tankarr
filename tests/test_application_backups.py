@@ -62,6 +62,13 @@ def test_application_bundle_is_private_verified_and_restores_in_safe_mode(
         assert config.restored_safe_mode is True
         assert config.auth_password == settings.auth_password
         assert config.monitor_enabled is False
+        # The catalogue is a source, not an automation. Settings calls it
+        # "always on", so a restore must not switch it off for good.
+        assert config.metadata_enabled is True
+        assert (
+            "metadata_enabled"
+            not in Database(config.database_path).get_setting_overrides()
+        )
     finally:
         get_settings.cache_clear()
 

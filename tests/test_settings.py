@@ -663,3 +663,68 @@ def test_wanted_reports_the_locked_share_of_unmapped_items():
     # the official source" instead of "offered by nobody".
     assert int(index["dropped_releases"].get("locked", 0)) == 1
     assert all(slot["chapter"] != "6" for slot in index["slots"])
+
+
+def _reader_client(tmp_path: Path) -> TestClient:
+    return TestClient(
+        create_app(
+            Settings(
+                data_dir=tmp_path / "data",
+                library_dir=tmp_path / "library",
+                monitor_enabled=False,
+                metadata_enabled=False,
+                _env_file=None,
+            )
+        )
+    )
+
+
+KOMGA_READER = {
+    "reader_kind": "komga",
+    "reader_url": "https://komga.example.test",
+    "reader_internal_url": "http://komga:25600",
+    "reader_api_key": "secret",
+}
+
+
+def test_komga_reader_with_an_internal_url_is_saved_and_linked(tmp_path: Path):
+    client = _reader_client(tmp_path)
+
+    saved = client.put("/api/settings", json=KOMGA_READER)
+
+    assert saved.status_code == 200, saved.text
+    settings = client.app.state.settings
+    assert settings.komga_link_enabled is True
+    assert settings.komga_url == "https://komga.example.test"
+    assert settings.komga_internal_url == "http://komga:25600"
+    assert settings.komga_api_key == "secret"
+    assert client.app.state.service.komga is client.app.state.komga_links
+
+    # The masked key of the form means "keep it"; an emptied address is cleared.
+    client.put(
+        "/api/settings",
+        json={"reader_internal_url": "", "reader_api_key": "••••••••"},
+    )
+    assert settings.komga_internal_url is None
+    assert settings.komga_api_key == "secret"
+    assert settings.komga_link_enabled is True
+
+    client.put("/api/settings", json={"reader_kind": "kavita"})
+    assert settings.komga_link_enabled is False
+
+
+def test_a_komga_reader_that_cannot_be_linked_stores_nothing(tmp_path: Path):
+    client = _reader_client(tmp_path)
+    database = client.app.state.database
+    before = database.get_setting_overrides()
+
+    refused = client.put(
+        "/api/settings",
+        json={**KOMGA_READER, "reader_internal_url": "http://komga.example.com"},
+    )
+
+    assert refused.status_code == 400, refused.text
+    assert "komga_internal_url" in refused.json()["detail"]
+    assert database.get_setting_overrides() == before
+    assert client.app.state.settings.reader_kind != "komga"
+    assert client.app.state.settings.reader_api_key is None
