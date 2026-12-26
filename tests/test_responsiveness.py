@@ -78,7 +78,7 @@ async def test_health_and_reader_answer_during_a_library_scan(tmp_path, monkeypa
         await asyncio.gather(scan, return_exceptions=True)
     assert [r.status_code for r in (health, system, book, page, bookmark)] == [200] * 5
     assert page.content == image_bytes((800, 1200), "red")
-    assert database.reader_bookmark("series-1")["page_index"] == 1
+    assert database.reader_bookmark("series-1", user_id=1)["page_index"] == 1
 
 
 @pytest.mark.asyncio

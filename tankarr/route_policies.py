@@ -207,6 +207,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/reader/books/{release_id}/pages/{page_index}": REQUESTER,
     "PUT /api/reader/series/{manga_id}/bookmark": REQUESTER,
     "DELETE /api/reader/series/{manga_id}/bookmark": REQUESTER,
+    "PUT /api/reader/series/{manga_id}/preference": REQUESTER,
     "GET /api/reader/vision": ADMIN,
     "POST /api/reader/vision/download": ADMIN,
     # /api/readonly-libraries

@@ -133,7 +133,7 @@ def test_a_database_with_the_first_job_table_migrates(tmp_path):
 SCHEMA_16 = Path(__file__).parent / "fixtures" / "schema-16.sql"
 
 
-@pytest.mark.parametrize("place", ["install_slot_history"])
+@pytest.mark.parametrize("place", ["_migrate_personal_tables", "install_slot_history"])
 def test_an_upgrade_cut_off_many_times_keeps_the_backups(tmp_path, monkeypatch, place):
     """One step is cut off at its end, again and again, then it works."""
 
@@ -191,7 +191,7 @@ def test_an_upgrade_cut_off_many_times_keeps_the_backups(tmp_path, monkeypatch, 
     # The version from before the upgrade refuses the file and leaves it alone.
     before = path.read_bytes()
     with monkeypatch.context() as patch:
-        patch.setattr(database_module, "SCHEMA_VERSION", 24)
+        patch.setattr(database_module, "SCHEMA_VERSION", 25)
         with pytest.raises(DatabaseTooNew, match=f"schema version {SCHEMA_VERSION}, "):
             start()
     assert path.read_bytes() == before

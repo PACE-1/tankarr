@@ -1363,13 +1363,19 @@ def test_dismissed_alert_returns_when_its_content_changes(tmp_path: Path):
     database = Database(tmp_path / "tankarr.sqlite3")
     database.initialize()
 
-    database.dismiss_alert("failed_jobs", "12 failed downloads")
+    database.dismiss_alert("failed_jobs", "12 failed downloads", user_id=1)
 
-    assert database.dismissed_alerts() == {"failed_jobs": "12 failed downloads"}
-    assert database.dismissed_alerts().get("failed_jobs") != "13 failed downloads"
+    assert database.dismissed_alerts(user_id=1) == {
+        "failed_jobs": "12 failed downloads"
+    }
+    assert (
+        database.dismissed_alerts(user_id=1).get("failed_jobs") != "13 failed downloads"
+    )
 
-    database.dismiss_alert("failed_jobs", "13 failed downloads")
-    assert database.dismissed_alerts() == {"failed_jobs": "13 failed downloads"}
+    database.dismiss_alert("failed_jobs", "13 failed downloads", user_id=1)
+    assert database.dismissed_alerts(user_id=1) == {
+        "failed_jobs": "13 failed downloads"
+    }
 
 
 @respx.mock

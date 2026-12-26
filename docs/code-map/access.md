@@ -6,6 +6,7 @@ These small modules decide who a request is from and what it may do.
 |---|---|
 | `auth.py` | Checks credentials: login, session, API key, local address, trusted proxy. Produces a `Principal`. |
 | `access.py` | `Principal`, `Role`, `Policy`, `CurrentUser`, `AccessMiddleware`. |
+| `users.py` | `UserStore`: accounts, password hashes, session stamps. The first administrator is row 1 without a password; its login stays in the settings. |
 | `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
@@ -20,7 +21,22 @@ These small modules decide who a request is from and what it may do.
 
 An installation without a required login has one user, the first administrator (`OWNER_ID`), and so has every request that is let in by its local address, by the trusted proxy or by the API key.
 
-Every request comes from the first administrator until there are more accounts.
+## Accounts
+
+- `UserStore.get(user_id)` answers from memory; every write reloads it. `User.principal()` is what a request carries.
+- `UserStore.update` renews the `session_stamp` for a new role, a new password or a blocked sign-in. Ids are never used again.
+- The first administrator cannot be changed or deleted here. That is why an administrator always remains.
+- No route or sign-in uses the store yet: every request comes from the first administrator.
+
+## Personal data
+
+| Table | Key | Holds |
+|---|---|---|
+| `reader_bookmark` | user, series | One reading position per series |
+| `reader_preference` | user, series | Reading view; null follows the series |
+| `dismissed_alert` | user, alert | Alerts of the System page |
+
+The `Database` methods for them require `user_id`. A new personal table references `user_account(id) ON DELETE CASCADE`. When books are merged or split, `reset_chapter_files` moves the bookmarks of every user.
 
 ## Adding a route
 
@@ -49,4 +65,5 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A requester reaches only the routes marked `REQUESTER`. | `test_the_matrix_holds_for_every_route` |
 | The release push key and the calendar key each open one route. | `test_the_installation_keys_open_exactly_one_route` |
 | No paths or operational data for a requester. | `test_a_requester_reads_the_library_without_paths_or_operational_data` |
+| The first administrator keeps bookmarks after an upgrade from schema 16 and 25, and after a restore. | `tests/test_users.py` |
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |
