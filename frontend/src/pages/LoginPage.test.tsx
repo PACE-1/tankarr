@@ -34,3 +34,14 @@ it("hides the local form when local login is disabled", () => {
   const oidc = screen.getByRole("link", { name: "Sign in with OpenID Connect" });
   expect(oidc.getAttribute("href")).toBe("/api/auth/oidc/login");
 });
+
+it.each([true, false])("says once that the identity provider's sign-in failed (local login: %s)", (localLoginEnabled) => {
+  window.history.replaceState(null, "", "/?signin=failed");
+  const page = <LoginPage onAuthenticated={() => undefined} oidcLoginUrl="/api/auth/oidc/login" localLoginEnabled={localLoginEnabled} />;
+  render(page);
+  expect(screen.getByRole("alert").textContent).toContain("The sign-in did not work");
+  expect(window.location.search).toBe("");
+  cleanup();
+  render(page);
+  expect(screen.queryByRole("alert")).toBeNull();
+});

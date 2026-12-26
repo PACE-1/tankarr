@@ -361,10 +361,13 @@ def register_oidc_routes(
             request.session.clear()
             authentication.throttle.failed(address, _THROTTLED_AS)
             logger.warning("OpenID Connect sign-in rejected (%s)", type(exc).__name__)
-            raise HTTPException(
-                401,
-                _with_local_login(settings, "OpenID Connect sign-in failed"),
-            ) from None
+            # A person is waiting in the browser: back to the sign-in page, which
+            # says that it failed. Why is only in the log.
+            return RedirectResponse(
+                f"{settings.url_base}/?signin=failed",
+                status_code=303,
+                headers={"Cache-Control": "no-store"},
+            )
         request.session.clear()
         authentication.sign_in_succeeded(address, _THROTTLED_AS)
         response = RedirectResponse(

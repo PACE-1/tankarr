@@ -384,8 +384,8 @@ downloading or importing.
 Tankarr always has a login. A login saved under **Settings → Security** comes
 first, then `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`. With neither,
 the first start creates the user `admin` with a random password, prints it once
-to the console (`docker logs`, not the log file) and keeps it in `generated-login.json` in the data directory (mode
-0600) until you save a login on the Settings page or set the two variables.
+to the console (`docker logs`, not the log file) and keeps it in
+`generated-login.json` in the data directory (mode 0600) until you save a login on the Settings page or set the two variables.
 
 Failed sign-ins are logged with the client address and slowed down after five
 attempts from the same address, up to one attempt per minute. Attempts are

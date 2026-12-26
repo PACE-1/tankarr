@@ -111,7 +111,8 @@ def test_oidc_validates_signed_identity_and_keeps_local_login(
             f"/api/auth/oidc/callback?code=fixture-code&state={params['state'][0]}"
         )
         response = client.get(callback, follow_redirects=False)
-        assert response.status_code == (401 if invalid else 303)
+        assert response.status_code == 303
+        assert response.headers["location"] == ("/?signin=failed" if invalid else "/")
         if invalid:
             assert SESSION_COOKIE not in client.cookies
             assert client.get("/api/manga").status_code == 401
@@ -126,7 +127,8 @@ def test_oidc_validates_signed_identity_and_keeps_local_login(
                 domain="tankarr.example.test",
                 path="/",
             )
-            assert client.get(callback, follow_redirects=False).status_code == 401
+            again = client.get(callback, follow_redirects=False)
+            assert again.headers["location"] == "/?signin=failed"
             client.post("/api/auth/logout")
             assert client.get("/api/manga").status_code == 401
         local = client.post(
@@ -151,8 +153,11 @@ def test_oidc_callback_requires_the_browser_that_started_login(tmp_path):
     with TestClient(app, base_url=BASE) as original:
         start = original.get("/api/auth/oidc/login", follow_redirects=False)
         state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        response = other.get(f"/api/auth/oidc/callback?code=fixture-code&state={state}")
-        assert response.status_code == 401
+        response = other.get(
+            f"/api/auth/oidc/callback?code=fixture-code&state={state}",
+            follow_redirects=False,
+        )
+        assert response.headers["location"] == "/?signin=failed"
         assert SESSION_COOKIE not in other.cookies
         assert not token_endpoint.called
     other.close()

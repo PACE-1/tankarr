@@ -303,7 +303,9 @@ def oidc_sign_in(app, key, **claims) -> tuple[TestClient, int]:
         f"/api/auth/oidc/callback?code=c&state={params['state'][0]}",
         follow_redirects=False,
     )
-    return client, answer.status_code
+    # A refusal sends the browser back to the sign-in page.
+    refused = answer.headers.get("location", "").endswith("/?signin=failed")
+    return client, 401 if refused else answer.status_code
 
 
 @respx.mock
