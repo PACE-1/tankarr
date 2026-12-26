@@ -204,7 +204,7 @@ def test_repeated_wrong_passwords_are_slowed_down_and_logged(
         for number in range(LoginThrottle.FREE_ATTEMPTS):
             wrong = {"username": "fixture-user", "password": f"wrong-{number}"}
             assert client.post("/api/auth/login", json=wrong).status_code == 401
-    assert "Sign-in failed for user 'fixture-user' from testclient" in caplog.text
+    assert "Sign-in failed for account 'fixture-user' from testclient" in caplog.text
 
     blocked = client.post(
         "/api/auth/login",

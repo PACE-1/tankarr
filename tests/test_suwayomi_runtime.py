@@ -260,6 +260,11 @@ def test_render_server_conf_rewrites_managed_keys_and_appends_missing_ones():
     assert "server.webUIEnabled = true" in lines
     # Idempotent.
     assert render_server_conf(rendered, managed) == rendered
+    # A login of digits is text too.
+    managed["authUsername"], managed["authPassword"] = "1234", "5678"
+    lines = render_server_conf(rendered, managed).splitlines()
+    assert 'server.authUsername = "1234"' in lines
+    assert 'server.authPassword = "5678"' in lines
     # Without a configured repository the server has no store at all.
     assert server_settings(port=4567)["extensionStores"] == []
 

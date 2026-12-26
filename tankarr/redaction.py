@@ -29,6 +29,13 @@ _LIMITED_KEY = re.compile(r"(?i)\btk_[a-z2-7]{32}\b")
 _GENERATED_LOGIN = re.compile(r"(Tankarr created one\. Username: .*?Password: )\S+")
 # A line of a printed configuration, like ``"authPassword" : "..."``.
 _PRINTED_PASSWORD = re.compile(r"(?i)(password\"?\s*[:=]\s*)\"(?:[^\"\\\n]|\\.)+\"")
+# The same value printed without quotes.
+_PRINTED_LOGIN = re.compile(r"(authPassword\"?\s*[:=]\s*)[^\s\",}\[]+")
+# The name in sign-in lines of earlier versions; lines written now say "account".
+_SIGN_IN_NAME = re.compile(
+    r"((?:Sign-in failed|Local sign-in rejected|Authentication failed) for user )"
+    r"(?:'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")"
+)
 REDACTED = "[redacted]"
 
 
@@ -48,4 +55,6 @@ def redact_log(text: str) -> str:
 
     text = _GENERATED_LOGIN.sub(rf"\1{REDACTED}", text)
     text = _PRINTED_PASSWORD.sub(rf'\1"{REDACTED}"', text)
+    text = _PRINTED_LOGIN.sub(rf"\1{REDACTED}", text)
+    text = _SIGN_IN_NAME.sub(rf"\1{REDACTED}", text)
     return redact_secrets(text)

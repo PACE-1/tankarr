@@ -133,11 +133,11 @@ def test_a_typed_name_is_neither_kept_nor_logged(app, caplog):  # noqa: F811
     assert failures == 2 and len(kept) == 32
     state = repr(throttle._clients) + repr(throttle._repeats)
     assert "fixture-password" not in (state + caplog.text).casefold()
-    assert caplog.text.count("for user (unknown name) from") == 2
+    assert caplog.text.count("for account (unknown name) from") == 2
     # The names of accounts stay in the log.
     for name in ("owner", "READER"):
         client.post(SIGN_IN, json={"username": name, "password": "x"})
-        assert f"Sign-in failed for user {name!r} from" in caplog.text
+        assert f"Sign-in failed for account {name!r} from" in caplog.text
 
 
 def test_with_one_account_a_sign_in_takes_back_everything(app):  # noqa: F811
