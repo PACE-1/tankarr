@@ -177,6 +177,9 @@ class FakeService:
     def clear_local_fault(self):
         self.fault = None
 
+    def blame_full_folder(self, exc, manga_id):
+        return exc
+
     async def refresh_komga_library(self, *, reason: str):
         self.komga_refreshes.append(reason)
         return {"ready": True}
@@ -2324,3 +2327,24 @@ async def test_a_damaged_archive_is_reported_as_damaged(tmp_path: Path):
         "Import refused: The archive is damaged"
         in (database.get_torrent_download(job["id"])["message"])
     )
+
+
+@pytest.mark.asyncio
+async def test_a_grab_by_hand_waits_for_a_search_that_is_choosing(tmp_path: Path):
+    """Otherwise both take the same book: the search does not see this job."""
+
+    from tankarr.pending_releases import PendingReleases
+
+    database, _qbit, manager, job = _seeded_manager(tmp_path, "seed")
+    item = {**release(info_hash="c" * 40), "id": "by-hand", "provider": "prowlarr"}
+    manager._release_cache[("kamui", "prowlarr", item["id"])] = (
+        asyncio.get_running_loop().time(),
+        item,
+    )
+    manager.pending = PendingReleases(database, SimpleNamespace(), manager)
+    async with manager.pending.series_lock("kamui"):
+        grab = asyncio.create_task(manager.grab("kamui", "prowlarr", item["id"]))
+        await asyncio.sleep(0.05)
+        assert [row["id"] for row in database.list_torrent_downloads()] == [job["id"]]
+    grabbed = await grab
+    assert grabbed["info_hash"] == item["info_hash"]

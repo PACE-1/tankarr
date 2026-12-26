@@ -2728,6 +2728,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library = await run_api_blocking(service.library_status)
         if not library["available"]:
             raise HTTPException(status_code=503, detail=library["reason"])
+        if settings.restored_safe_mode:
+            # Nothing else starts until safe mode is left, so there is nothing
+            # to wait for: the installation can be opened and checked.
+            return {"status": "ready", "library": library, "restored_safe_mode": True}
         recovery = service.last_deletion_recovery
         if recovery is None:
             raise HTTPException(
@@ -4470,7 +4474,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 "blocked": False,
                             }
                         ],
-                    }
+                    },
+                    by_hand=True,
                 )
                 grabbed = len(hunted.get("grabbed") or [])
                 errors = [str(error) for error in hunted.get("errors") or []]

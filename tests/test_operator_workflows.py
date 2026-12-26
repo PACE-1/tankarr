@@ -18,6 +18,7 @@ from tankarr.operations import (
     register_operations_routes,
 )
 from tankarr.read_model_cache import SnapshotValidators
+from tests.test_deletion import provision_library_identity
 
 
 @pytest.fixture
@@ -286,6 +287,7 @@ def test_restored_safe_mode_keeps_api_open_but_never_starts_workers(tmp_path):
     with TestClient(app) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/api/system/health").json()["restored_safe_mode"] is True
+        # Its library folder is not there.
         assert client.get("/api/ready").status_code == 503
         assert app.state.worker.task is None and app.state.monitor.task is None
         assert client.post("/api/monitor/run").status_code == 409
@@ -347,3 +349,22 @@ def test_preflight_connections_link_to_their_configuration_step(context):
         "connection_SABnzbd": "indexers",
         "connection_suwayomi": "sources",
     }
+
+
+def test_restored_safe_mode_is_ready_once_its_library_is_there(tmp_path):
+    from tankarr.app import create_app
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        restored_safe_mode=True,
+    )
+    provision_library_identity(settings)
+    with TestClient(create_app(settings)) as client:
+        # Nothing more will start, so the installation can be opened and checked.
+        assert client.get("/api/ready").status_code == 200
+        assert client.get("/api/system/ready").json()["restored_safe_mode"] is True
+
+        settings.library_dir.rename(tmp_path / "away")
+        assert client.get("/api/ready").status_code == 503
+        assert client.get("/api/health").status_code == 200
