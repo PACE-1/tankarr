@@ -1,9 +1,9 @@
 """Notifications to the operator: ntfy, a generic webhook, Discord, Telegram, Apprise.
 
-Every configured channel receives every event, and the three event switches
-(chapter imported, download failed, decision needed) gate all of them, like
-the Connections of the other *arr applications. Delivery is best effort: a
-failing channel never fails the import or the job that triggered it, and no
+Every configured channel receives every event, except the ones it is told to
+skip (``<channel>_skip_events``); the event switches (``ntfy_on_*``) gate all of
+them. Delivery is best effort: a failing channel never fails the import or the
+job that triggered it (``NotificationOutbox`` tries it again later), and no
 secret (a Discord webhook URL, a Telegram bot token) reaches a log line or an
 API response; failures are described by their type and HTTP status only.
 """
@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -42,12 +44,35 @@ class Notification:
         return self.priority.casefold() in _URGENT
 
 
-def _describe(exc: BaseException) -> str:
+def describe_failure(exc: BaseException) -> str:
     """A failure without the URL httpx puts in its messages (it may hold a token)."""
 
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     return type(exc).__name__
+
+
+def _discord_text(text: str, limit: int) -> str:
+    """Text as it is: Discord would make links and headings of names in it."""
+
+    escaped = re.sub(r"([\\*_~`|<>#]|(?<=\])\(|:(?=//))", r"\\\1", text)[:limit]
+    # Not half of a pair at the end.
+    return re.sub(r"(?<!\\)((?:\\\\)*)\\$", r"\1", escaped)
+
+
+def discord_message(notification: Notification) -> dict[str, Any]:
+    return {
+        "username": "Tankarr",
+        "embeds": [
+            {
+                "title": _discord_text(notification.title, 256),
+                "description": _discord_text(notification.message, 4096),
+                "color": 0xE74C3C if notification.urgent else 0x3498DB,
+                "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+                "footer": {"text": f"Tankarr {__version__}"},
+            }
+        ],
+    }
 
 
 class Channel:
@@ -151,17 +176,10 @@ class DiscordChannel(Channel):
         return bool(self.settings.discord_webhook_url)
 
     async def deliver(self, notification: Notification) -> httpx.Response:
-        embed = {
-            "title": notification.title[:256],
-            "description": notification.message[:4096],
-            "color": 0xE74C3C if notification.urgent else 0x3498DB,
-            "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
-            "footer": {"text": f"Tankarr {__version__}"},
-        }
         async with async_client(timeout=10, follow_redirects=False) as client:
             response = await client.post(
                 str(self.settings.discord_webhook_url),
-                json={"username": "Tankarr", "embeds": [embed]},
+                json=discord_message(notification),
                 headers={"User-Agent": USER_AGENT},
             )
             response.raise_for_status()
@@ -255,6 +273,8 @@ class Notifier:
         self.channels: tuple[Channel, ...] = tuple(
             channel(settings) for channel in CHANNELS
         )
+        #: Receives what a channel did not accept (``NotificationOutbox.put``).
+        self.on_failure: Callable[[str, Notification], None] | None = None
 
     @property
     def configured(self) -> bool:
@@ -262,6 +282,17 @@ class Notifier:
 
     def configured_channels(self) -> dict[str, bool]:
         return {channel.name: channel.configured for channel in self.channels}
+
+    def wanting(self, event: str) -> list[Channel]:
+        """The configured channels that do not skip this event."""
+
+        return [
+            channel
+            for channel in self.channels
+            if channel.configured
+            and event
+            not in getattr(self.settings, f"{channel.name}_skip_events").split(",")
+        ]
 
     def channel(self, name: str) -> Channel | None:
         for channel in self.channels:
@@ -272,7 +303,7 @@ class Notifier:
     async def deliver(self, notification: Notification) -> bool:
         """True when at least one channel accepted the notification."""
 
-        active = [channel for channel in self.channels if channel.configured]
+        active = self.wanting(notification.event)
         if not active:
             return False
         outcomes = await asyncio.gather(
@@ -286,8 +317,15 @@ class Notifier:
             return True
         except Exception as exc:  # noqa: BLE001 - notifications are advisory
             logger.warning(
-                "Unable to send the %s notification (%s)", channel.label, _describe(exc)
+                "Unable to send the %s notification (%s)",
+                channel.label,
+                describe_failure(exc),
             )
+            if self.on_failure is not None:
+                try:
+                    await asyncio.to_thread(self.on_failure, channel.name, notification)
+                except Exception:  # noqa: BLE001 - notifications are advisory
+                    logger.warning("The notification is not tried again", exc_info=True)
             return False
 
     async def send(

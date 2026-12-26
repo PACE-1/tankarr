@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Cover, EmptyState, Icon, Spinner, StatusPill, formatDate, seriesPath, useAppActions } from "../components";
 import { LoadError } from "../components/LoadError";
+import { PersonalNotifications } from "../components/PersonalNotifications";
 import { RequestQuota } from "../components/RequestQuota";
 import { describeWish, requestStateLabel } from "../requestText";
 import type { TitleRequest } from "../types";
@@ -76,6 +77,7 @@ export default function MyRequestsPage() {
           })}
         </ul>
       )}
+      <PersonalNotifications />
     </div>
   );
 }

@@ -47,6 +47,7 @@ from tankarr.monitoring import (
     MONITOR_MODES,
     ON_COMPLETION_MONITOR_MODE,
 )
+from tankarr.notification_outbox import OUTBOX_TABLES
 from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.quality_profile import QUALITY_PROFILE_TABLE, QualityProfile
 from tankarr.redaction import redact_secrets
@@ -1442,6 +1443,7 @@ class Database:
                     connection, "title_request", column, "INTEGER NOT NULL DEFAULT 0"
                 )
             connection.executescript(RULE_TABLE)
+            connection.executescript(OUTBOX_TABLES)
             connection.executescript(SERIES_SETUP_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(
