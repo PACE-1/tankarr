@@ -331,6 +331,8 @@ def decide(release: dict[str, Any], wanted: Wanted) -> Decision:
     if release.get("blocklisted"):
         # Failed before; only the operator grabs it again.
         return _reject("blocklisted after an earlier failure")
+    if release.get("dropped"):
+        return _reject("dropped from the waiting releases")
     if wanted.chapter is not None:
         if wanted.comic:
             return _decide_issue(release, wanted)

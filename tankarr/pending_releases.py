@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any
 
 from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, utc_now
+from tankarr.failures import LOCAL, SERVICE
 from tankarr.redaction import redact_secrets
-from tankarr.release_decision import TitleRules, decide_for_series
+from tankarr.release_decision import SeriesWanted, TitleRules, decide_for_series
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.service import RecoveryBlocked
 
@@ -36,6 +37,10 @@ CHECK_SECONDS = 60.0
 DROPPED_DAYS = 180
 
 
+class SlotFilled(ValueError):
+    """The book or chapter was taken after the release was chosen for it."""
+
+
 async def grab_or_wait(
     torrents: Any,
     manga_id: str,
@@ -43,14 +48,24 @@ async def grab_or_wait(
     *,
     volumes: Iterable[int] = (),
     chapter: str | None = None,
+    only_wanted: bool = False,
 ) -> dict[str, Any] | None:
-    """Grab a release an automatic search chose, or ``None`` when it waits."""
+    """Grab a release an automatic search chose, or ``None`` when it waits.
+
+    Raises ``SlotFilled`` when something else brings the book in meanwhile.
+    ``only_wanted`` also refuses what Wanted has stopped asking for; a search
+    does not set it, because a person can search for any book.
+    """
 
     pending: PendingReleases | None = getattr(torrents, "pending", None)
-    if pending is not None and await pending.holds(
-        manga_id, release, volumes=volumes, chapter=chapter
-    ):
-        return None
+    if pending is not None:
+        return await pending.take(
+            manga_id,
+            release,
+            volumes=volumes,
+            chapter=chapter,
+            only_wanted=only_wanted,
+        )
     return await torrents.grab(manga_id, str(release["provider"]), str(release["id"]))
 
 
@@ -62,6 +77,16 @@ class PendingReleases:
         self.monitor = monitor
         self.torrents = torrents
         self.task: asyncio.Task | None = None
+        self._series_locks: dict[str, asyncio.Lock] = {}
+
+    def _series_lock(self, manga_id: str) -> asyncio.Lock:
+        """Held from "is this still missing?" to the job that takes the slot.
+
+        No other lock is taken under it and no request is made: the release is
+        handed to its client after it.
+        """
+
+        return self._series_locks.setdefault(manga_id, asyncio.Lock())
 
     async def start(self) -> None:
         if self.monitor.settings.monitor_enabled and self.task is None:
@@ -96,27 +121,47 @@ class PendingReleases:
             posted = min(published, found)
         return posted + timedelta(minutes=minutes)
 
-    async def holds(
+    async def take(
         self,
         manga_id: str,
         release: dict[str, Any],
         *,
         volumes: Iterable[int],
         chapter: str | None,
-    ) -> bool:
-        """Whether this release is not to be grabbed by the caller now."""
+        only_wanted: bool,
+    ) -> dict[str, Any] | None:
+        """Grab this release, or store it and return ``None``."""
 
-        if self.dropped(manga_id, release):
-            return True
-        waiting = self._rows(manga_id)
-        due = self.due_at(release) <= datetime.now(UTC)
-        if due and not waiting:
-            return False
-        self._add(manga_id, release, sorted(volumes), chapter)
-        if due:
-            # Something was waiting for exactly this moment: the best is taken.
-            await self._settle(manga_id)
-        return True
+        books = sorted(volumes)
+        async with self._series_lock(manga_id):
+            # The caller judged it before other work, maybe minutes ago.
+            if await asyncio.to_thread(self._filled, manga_id, books, chapter):
+                raise SlotFilled("already in the library or on its way")
+            due = self.due_at(release) <= datetime.now(UTC)
+            waits = not due or any(
+                chapter == row["chapter"]
+                if chapter
+                else not set(books).isdisjoint(row["volumes"])
+                for row in self._rows(manga_id)
+            )
+            if not waits and only_wanted:
+                series = await asyncio.to_thread(self._wanted, manga_id, books)
+                if chapter not in {None, *series.chapters} or not (
+                    series.volumes.issuperset(books)
+                ):
+                    raise SlotFilled("no longer wanted")
+            if str(release["info_hash"]) in self.dropped(manga_id):
+                raise SlotFilled("dropped from the waiting releases")
+            if waits:
+                self._add(manga_id, release, books, chapter)
+            else:
+                job, fresh = self._reserve(manga_id, release, books, chapter)
+        if waits:
+            if due:
+                # Something waited for exactly this moment: the best is taken.
+                await self._settle(manga_id)
+            return None
+        return job if fresh is None else await self.torrents.hand_over(job, fresh)
 
     async def run_once(self) -> None:
         now = datetime.now(UTC)
@@ -132,23 +177,40 @@ class PendingReleases:
     async def _settle(self, manga_id: str) -> None:
         """Take the best release of every slot that has waited long enough."""
 
-        self.monitor.service.assert_mutations_allowed()
-        series = await asyncio.to_thread(self.monitor.series_wanted, manga_id)
-        waiting = self._rows(manga_id)
-        volumes, chapters = await asyncio.to_thread(self._open, manga_id, waiting)
-        series = replace(
-            series,
-            volumes=series.volumes | volumes,
-            chapters=series.chapters | chapters,
-        )
-        rules = TitleRules.from_settings(self.monitor.settings, series.profile)
-        while waiting:
+        while (taken := await self._take_next(manga_id)) is not None:
+            job, release, row = taken
+            try:
+                await self.torrents.hand_over(job, release)
+            except Exception as exc:  # noqa: BLE001 - the next best one may work
+                _log_failure(release, exc)
+                job = self.database.get_torrent_download(job["id"])
+                if job["failure_scope"] in {LOCAL, SERVICE}:
+                    # The others would meet the same client. This one waits on
+                    # until a failed download may be tried again.
+                    self._restore(row)
+                    return
+
+    async def _take_next(
+        self, manga_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+        """Reserve the best release of one slot that is due, if there is any."""
+
+        async with self._series_lock(manga_id):
+            self.monitor.service.assert_mutations_allowed()
+            found = {book for row in self._rows(manga_id) for book in row["volumes"]}
+            series = await asyncio.to_thread(self._wanted, manga_id, found)
+            rules = TitleRules.from_settings(self.monitor.settings, series.profile)
+            waiting = self._rows(manga_id)
             now = datetime.now(UTC)
             releases = self.torrents.prepare(
                 manga_id, [rules.apply(row["release"]) for row in waiting]
             )
             choices = []
             for row, release in zip(waiting, releases, strict=True):
+                # Its client was away, and it is too early to try again.
+                resting = (release["download"] or {}).get("retryable") is False
+                if resting:
+                    release["download"] = None
                 decision, books, chapter = decide_for_series(
                     # Its family was judged when it was found.
                     release,
@@ -158,97 +220,143 @@ class PendingReleases:
                 if not decision.accepted or rules.refusal(release):
                     self._delete(row["id"])  # filled meanwhile, or not wanted
                     continue
+                if resting:
+                    continue
                 slots = {chapter} if chapter else set(books)
                 choices.append((decision.score, slots, row, release, books, chapter))
-            due = next(
+            while due := next(
                 (item for item in choices if self.due_at(item[2]["release"]) <= now),
                 None,
-            )
-            if due is None:
-                return
-            rivals = [item for item in choices if item[1] & due[1]]
-            _score, _slots, row, release, books, chapter = max(
-                rivals, key=lambda item: item[0]
-            )
-            self._delete(row["id"])
-            waiting = [item[2] for item in choices if item[2]["id"] != row["id"]]
-            try:
-                await self._grab(manga_id, release, books, chapter)
-            except Exception as exc:  # noqa: BLE001 - the next best one may work
-                logger.warning(
-                    "Waiting release %s not grabbed: %s",
-                    release["title"],
-                    redact_secrets(f"{type(exc).__name__}: {exc}")[:200],
+            ):
+                best = max(
+                    (item for item in choices if item[1] & due[1]),
+                    key=lambda item: item[0],
                 )
-                continue
-            series = replace(
-                series,
-                volumes=series.volumes - set(books),
-                chapters=series.chapters - {chapter},
-            )
+                choices.remove(best)
+                _score, _slots, row, release, books, chapter = best
+                try:
+                    job, fresh = self._reserve(manga_id, release, books, chapter)
+                except RecoveryBlocked:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the next best one may work
+                    self._delete(row["id"])
+                    _log_failure(release, exc)
+                    continue
+                self._delete(row["id"])
+                if fresh is not None:
+                    return job, fresh, row
+            return None
 
-    def _open(
-        self, manga_id: str, waiting: list[dict[str, Any]]
-    ) -> tuple[frozenset[int], frozenset[str]]:
-        """What the waiting releases were found for and nothing has filled.
+    def _wanted(self, manga_id: str, found: Iterable[int]) -> SeriesWanted:
+        """What the series is missing now, as a waiting release is judged.
 
-        A search can ask for a book that the Wanted list does not name: the
-        one that holds a missing chapter.
+        A search can ask for a book that ``series_wanted`` leaves out: one that
+        holds a missing chapter, one held only as chapters, or one of which
+        every source release was refused. Of the books in ``found``, these
+        count for as long as their reason does.
         """
 
+        from tankarr.monitor import books_held_as_chapters
+
         manga = self.database.get_manga(manga_id)
-        if not manga.get("monitored") or automatic_updates_paused(manga):
-            return frozenset(), frozenset()
+        entry = next(
+            (
+                item
+                for item in self.monitor.service.list_wanted()
+                if str(item["manga"]["id"]) == manga_id
+            ),
+            {"manga": manga, "chapters": []},
+        )
+        series = self.monitor.series_wanted(manga_id, entry)
+        books = set(series.volumes)
+        others = set(found) - books
+        if others and manga.get("monitored") and not automatic_updates_paused(manga):
+            rows = [{**row, "blocked": False} for row in entry["chapters"]]
+            reasons = set(
+                self.monitor._missing_books(
+                    {**entry, "chapters": rows}, manga, chapter_fallback=True
+                )[0]
+            )
+            if self.monitor.settings.book_upgrade_enabled:
+                reasons.update(
+                    books_held_as_chapters(
+                        self.database,
+                        self.monitor.settings,
+                        self.monitor.service,
+                        manga_id,
+                    )
+                )
+            books |= others & reasons
+        ignored = {
+            str(item["volume_key"])
+            for item in self.database.list_volume_monitor_overrides(manga_id)
+            if item.get("state") == "ignored"
+        }
+        return replace(
+            series,
+            volumes=frozenset(book for book in books if str(book) not in ignored),
+        )
+
+    def _filled(self, manga_id: str, books: list[int], chapter: str | None) -> bool:
+        """Whether one of these is in the library or being brought in."""
+
+        from tankarr.monitor import books_in_progress
+
+        current = self.database.preferred_missing_releases(manga_id)
         owned = [
             row
             for row in self.database.list_chapters(
-                manga_id, str(manga["preferred_language"])
+                manga_id, str(self.database.get_manga(manga_id)["preferred_language"])
             )
             if row["downloaded"]
         ]
-        books = {
-            canonical_number(row["volume"])
-            for row in owned
-            if row.get("release_unit") == "volume"
-        } | {
-            str(number)
-            for number in self.database.pending_book_volumes([manga_id]).get(
-                manga_id, set()
+        if chapter is not None:
+            number = canonical_number(chapter)
+            if number is None:
+                return False
+            busy = self.database.pending_chapters(manga_id) | {
+                canonical_number(row["chapter"])
+                for row in current
+                if row.get("chapter") and row.get("queue_status")
+            }
+            if number in busy:
+                return True
+            return number in {canonical_number(row["chapter"]) for row in owned} and (
+                chapter not in self._wanted(manga_id, ()).chapters
             )
+        numbers = {str(book) for book in books}
+        if numbers & books_in_progress(
+            self.database, self.monitor.settings, manga_id, current
+        ):
+            return True
+        held = {
+            book
+            for book in books
+            if str(book)
+            in {
+                canonical_number(row["volume"])
+                for row in owned
+                if row.get("release_unit") == "volume"
+            }
         }
-        numbers = {
-            canonical_number(row["chapter"]) for row in owned if row["chapter"]
-        } | self.database.pending_chapters(manga_id)
-        return (
-            frozenset(
-                volume
-                for row in waiting
-                for volume in row["volumes"]
-                if str(volume) not in books
-            ),
-            frozenset(
-                row["chapter"]
-                for row in waiting
-                if row["chapter"] and canonical_number(row["chapter"]) not in numbers
-            ),
-        )
+        # Wanted can ask for an owned book: one built by hand, to be replaced.
+        return bool(held and not held <= self._wanted(manga_id, held).volumes)
 
-    async def _grab(
+    def _reserve(
         self,
         manga_id: str,
         release: dict[str, Any],
-        volumes: Iterable[int],
+        books: Iterable[int],
         chapter: str | None,
-    ) -> dict[str, Any]:
-        job = await self.torrents.grab(
-            manga_id, str(release["provider"]), str(release["id"])
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        books = list(books)
+        return self.torrents.reserve(
+            manga_id,
+            str(release["provider"]),
+            str(release["id"]),
+            volume=books[0] if len(books) == 1 else None,
+            chapter=chapter,
         )
-        books = list(volumes)
-        if chapter:
-            self.database.update_torrent_download(job["id"], chapter_hint=chapter)
-        elif len(books) == 1:
-            self.database.update_torrent_download(job["id"], volume_hint=str(books[0]))
-        return job
 
     # -- by hand ---------------------------------------------------------
 
@@ -273,10 +381,18 @@ class PendingReleases:
         return sorted(rows, key=lambda row: row["due_at"])
 
     async def grab_now(self, pending_id: int) -> dict[str, Any]:
-        row = self._row(pending_id)
+        manga_id = self._row(pending_id)["manga_id"]
         self.monitor.service.assert_mutations_allowed()
-        (release,) = self.torrents.prepare(row["manga_id"], [row["release"]])
-        job = await self._grab(row["manga_id"], release, row["volumes"], row["chapter"])
+        async with self._series_lock(manga_id):
+            row = self._row(pending_id)
+            slot = (row["volumes"], row["chapter"])
+            if await asyncio.to_thread(self._filled, manga_id, *slot):
+                raise SlotFilled("This is already in the library or on its way")
+            self._row(pending_id)  # not dropped meanwhile
+            (release,) = self.torrents.prepare(manga_id, [row["release"]])
+            job, fresh = self._reserve(manga_id, release, *slot)
+        if fresh is not None:
+            job = await self.torrents.hand_over(job, fresh)
         self._delete(pending_id)
         return job
 
@@ -312,17 +428,17 @@ class PendingReleases:
             raise KeyError(pending_id)
         return _decode(row)
 
-    def dropped(self, manga_id: str, release: dict[str, Any]) -> bool:
+    def dropped(self, manga_id: str) -> frozenset[str]:
+        """The releases that a person dropped, by hash."""
+
         since = datetime.now(UTC) - timedelta(days=DROPPED_DAYS)
         with self.database.connect() as connection:
-            return (
-                connection.execute(
-                    "SELECT 1 FROM pending_release WHERE manga_id=? AND info_hash=? "
-                    "AND dropped_at > ?",
-                    (manga_id, str(release["info_hash"]), since.isoformat()),
-                ).fetchone()
-                is not None
-            )
+            rows = connection.execute(
+                "SELECT info_hash FROM pending_release WHERE manga_id=? "
+                "AND dropped_at > ?",
+                (manga_id, since.isoformat()),
+            ).fetchall()
+        return frozenset(str(row["info_hash"]) for row in rows)
 
     def _add(
         self,
@@ -353,9 +469,33 @@ class PendingReleases:
                 ),
             )
 
+    def _restore(self, row: dict[str, Any]) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO pending_release "
+                "(id, manga_id, info_hash, volumes_json, chapter, release_json) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    row["id"],
+                    row["manga_id"],
+                    str(row["release"]["info_hash"]),
+                    json.dumps(row["volumes"]),
+                    row["chapter"],
+                    json.dumps(row["release"], ensure_ascii=False, default=str),
+                ),
+            )
+
     def _delete(self, pending_id: int) -> None:
         with self.database.connect() as connection:
             connection.execute("DELETE FROM pending_release WHERE id=?", (pending_id,))
+
+
+def _log_failure(release: dict[str, Any], exc: Exception) -> None:
+    logger.warning(
+        "Waiting release %s not grabbed: %s",
+        release["title"],
+        redact_secrets(f"{type(exc).__name__}: {exc}")[:200],
+    )
 
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -376,4 +516,4 @@ def _moment(value: object) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-__all__ = ["PendingReleases", "grab_or_wait"]
+__all__ = ["PendingReleases", "SlotFilled", "grab_or_wait"]

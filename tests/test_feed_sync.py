@@ -13,7 +13,7 @@ import respx
 
 from tankarr.config import Settings
 from tankarr.database import Database
-from tankarr.feed_sync import MAX_PAGES, FeedSync, WantedIndex
+from tankarr.feed_sync import MAX_GRABS_PER_CYCLE, MAX_PAGES, FeedSync, WantedIndex
 from tankarr.prowlarr import FEED_PAGE_SIZE, ProwlarrClient, ProwlarrError
 from tankarr.release_decision import SeriesWanted
 
@@ -210,6 +210,26 @@ def test_a_release_two_wanted_series_could_claim_is_not_taken(tmp_path):
     home = Installation(tmp_path, first, second)
     home.post("River Birds v01 (Digital)")
     assert home.cycle()["grabbed"] == []
+
+
+def test_what_exceeds_the_grabs_of_one_read_is_searched_for(tmp_path):
+    names = [f"Work Number{n}x" for n in range(MAX_GRABS_PER_CYCLE + 5)]
+    home = Installation(
+        tmp_path, *(series(name, 1) for name in names), series("River Birds", 1)
+    )
+    home.post_others(10)
+    home.cycle()
+    home.post(*(f"{name} v01 (Digital)" for name in names))
+    home.post_others(FEED_PAGE_SIZE + 10)  # the wanted ones are on page 2
+    home.cycle()
+    assert len(home.grabs) == MAX_GRABS_PER_CYCLE
+    taken = {title.removesuffix(" v01 (Digital)") for title in home.grabs}
+    for _ in range(3):
+        home.restart()  # what is still to be searched for survives this
+        home.cycle()
+    # Only those, and each once.
+    assert sorted(home.searches) == sorted(set(names) - taken)
+    assert len(home.grabs) == MAX_GRABS_PER_CYCLE
 
 
 def test_a_release_that_was_tried_before_is_left_to_the_wanted_search(tmp_path):

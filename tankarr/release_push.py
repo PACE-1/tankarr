@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from tankarr.pending_releases import SlotFilled
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
     Decision,
@@ -120,11 +121,6 @@ class ReleasePush:
             )
         if found.get("download"):
             return _answer("rejected", "tried before", manga_id=manga_id)
-        pending = self.torrents.pending
-        if pending is not None and pending.dropped(manga_id, found):
-            return _answer(
-                "rejected", "dropped from the waiting releases", manga_id=manga_id
-            )
         # What the indexer says of it counts, not what the push said.
         decision, books, chapter = await self._judge(manga_id, entries[manga_id], found)
         if not decision.accepted:
@@ -133,6 +129,8 @@ class ReleasePush:
             grabbed = await self.feed.take(
                 manga_id, found, books, chapter, origin="pushed"
             )
+        except SlotFilled as exc:
+            return _answer("rejected", str(exc), manga_id=manga_id)
         except Exception as exc:  # noqa: BLE001 - told to the caller
             return _failed(manga_id, exc)
         return _answer(
