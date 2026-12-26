@@ -36,7 +36,7 @@ Does NOT belong here: SQL (`database.py`), file and library rules (`service.py`)
 | 2402-2446 | `FastAPI`, middleware, `app.state`, OIDC | Builds the app object. |
 | 2447-2535 | authentication routes | Login, logout, API key. |
 | 2536-2656 | `reader_alignment_status`, `render_health`, `system_ready` | Health and readiness. |
-| 2657-2794 | `catalogue_source`, `catalogue_record`, `adds`, `import_list` | Shared add path (`catalogue_add.py`); import-list routes. |
+| 2657-2794 | `catalogue_source`, `catalogue_record`, `adds`, `requests`, `import_list` | Shared add path (`catalogue_add.py`); import-list routes. |
 | 2795-2935 | `search`, author routes | Catalogue search and authors. |
 | 2936-3131 | `list_manga`, `add_manga`, `_proxy_cover`, `get_manga` | Library, add, covers, series page. |
 | 3132-3401 | metadata and artwork routes, `adopt_catalogue` | Correlations, covers, thumbnails. |
@@ -214,7 +214,7 @@ One-off tasks: author refresh 696, add-time discovery 758, library 1571, series 
 | Feature | Hook |
 |---|---|
 | Users | See [Users and access](access.md): one line per route in `route_policies.py`, the user through `CurrentUser`. |
-| Requests | New `requests_routes.py`, registered near 6498. Approval calls `CatalogueAdds.add` (`catalogue_add.py`), as `import_list_add_work` 2718 does. |
+| Requests | See [Requests](requests.md). |
 | Releases per language | Data in `database.py`; tracking in `monitor.py` and `ReleaseSourceManager`. Today one `preferred_language` drives `render_series_snapshot` 1663, `update_manga` 3624 and `add_release_source` 3838. Add new fields to the series revision. |
 | Feed sync | New module, constructed near 663. Start it in the `lifespan` list (2324) and add a `ScheduledTask` (6624). Match through `release_sources`; queue through `monitor`. |
 | Quality profiles | Rules in `selection.py`. Copy settings to `database` at 551 and again at 5272. Accept a profile in `add_manga` 2995 and `update_manga` 3624. |

@@ -51,6 +51,7 @@ from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.quality_profile import QUALITY_PROFILE_TABLE, QualityProfile
 from tankarr.redaction import redact_secrets
 from tankarr.release_slots import VolumeGate
+from tankarr.requests import REQUEST_TABLES
 from tankarr.series_category import known_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import is_volume_release, select_releases
@@ -1434,6 +1435,7 @@ class Database:
             connection.executescript(QUALITY_PROFILE_TABLE)
             connection.executescript(USER_TABLES)
             self._migrate_personal_tables(connection)
+            connection.executescript(REQUEST_TABLES)
             connection.executescript(SERIES_SETUP_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(

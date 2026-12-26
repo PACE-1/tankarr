@@ -176,7 +176,7 @@ The service starts no permanent task. `DownloadWorker`, the monitor, `maintenanc
 
 | Feature | Hook |
 |---|---|
-| Users and requests | See [Users and access](access.md). On approval, call `CatalogueAdds.add` (`catalogue_add.py`). "Already in the library" is a plain `ValueError` (S:598) and needs its own type. Store requests outside this file |
+| Users and requests | See [Users and access](access.md) and [Requests](requests.md). |
 | Release tracking per language | Replace the single `preferred_language` in `refresh_manga` (S:2100), `create_manual_download_job` (S:2174), `create_missing_download_jobs` (S:2984), `_list_wanted_snapshot` (S:3535) and the import check (S:1054), together with DB:4199. Slot identity already includes language |
 | Feed sync | New module. Match entries, save releases with `database.upsert_chapters`, then call `monitor.queue_missing(manga_id, chapter_ids)`. Do not create jobs directly |
 | Quality profiles | Selection: `SourceRanking.sort_key` (`tankarr/source_ranking.py:399`) and DB:4199. Acceptance: `_settle_degraded_download` (S:2257). Upgrades: `source_upgrade.py`, called at `tankarr/monitor.py:1400`. Also align `_rank_replacement` (S:2832), `_wanted_ranking_revision` (S:391) and the Wanted cache key |

@@ -92,8 +92,8 @@ def mark_title_state(
 ) -> list[dict[str, Any]]:
     """What this installation already knows about each title, by catalogue ID.
 
-    Every list of catalogue titles (Add New and discovery) gets its state here:
-    the state of a request belongs here too.
+    Every list of catalogue titles (Add New and discovery) gets its state here.
+    What differs per user, such as a request, is added by ``Requests.mark``.
     """
 
     marked = []

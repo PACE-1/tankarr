@@ -23,7 +23,7 @@ from typing import Any, Literal
 import httpx
 from fastapi import FastAPI, HTTPException
 
-from tankarr.access import CurrentUser
+from tankarr.access import CurrentUser, Principal
 from tankarr.catalogue import catalogue_card, mark_title_state, parse_catalogue_id
 from tankarr.config import CATALOGUE_RATINGS, Settings
 from tankarr.content_limit import rating_allowed, visible_titles
@@ -536,8 +536,15 @@ class Discovery:
 
 
 def register_discovery_routes(
-    app: FastAPI, settings: Settings, database: Database, sources: list[Any]
+    app: FastAPI,
+    settings: Settings,
+    database: Database,
+    sources: list[Any],
+    *,
+    mark: Callable[[Principal, list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]],
 ) -> Discovery:
+    """``mark`` adds the state of each title for one user."""
+
     by_name = {source.name: source for source in sources}
     discovery = Discovery(settings, database, by_name["mangabaka"], by_name["anilist"])
 
@@ -549,10 +556,12 @@ def register_discovery_routes(
             )
 
     async def shown(answer: dict[str, Any], user: CurrentUser) -> dict[str, Any]:
-        titles = await asyncio.to_thread(
-            visible_titles, database, user, answer["results"]
+        return {**answer, "results": await seen(user, answer["results"])}
+
+    async def seen(user: CurrentUser, titles: list[Any]) -> list[dict[str, Any]]:
+        return await mark(
+            user, await asyncio.to_thread(visible_titles, database, user, titles)
         )
-        return {**answer, "results": titles}
 
     async def require_allowed(identifier: str, user: CurrentUser) -> None:
         """``LookupError`` for a title above the user's own content limit."""
@@ -585,11 +594,8 @@ def register_discovery_routes(
             await require_allowed(identifier, user)
             title = await discovery.title(identifier)
             # The title first, then the related ones, if the catalogue answered.
-            [shown_title, *related] = await asyncio.to_thread(
-                visible_titles,
-                database,
-                user,
-                [title, *(title["relations"] or [])],
+            [shown_title, *related] = await seen(
+                user, [title, *(title["relations"] or [])]
             )
             return {
                 **shown_title,
