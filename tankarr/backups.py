@@ -274,6 +274,7 @@ class ApplicationBackups:
                         "Library media and covers",
                         "Suwayomi engine database/JAR/extensions",
                         "Upload and staging payloads",
+                        "Access keys (API, release push, calendar address)",
                     ],
                     "restore_requires": [
                         "Matching library identity/mount",

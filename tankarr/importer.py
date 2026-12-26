@@ -467,6 +467,12 @@ def _zip_image_count(path: Path) -> int:
         return 0
 
 
+def _no_pages_reason(path: Path) -> str:
+    if not zipfile.is_zipfile(path) and not is_rar_file(path):
+        return "The archive is damaged"
+    return "No images found in archive"
+
+
 def _rar_image_count(path: Path) -> int:
     names = _rar_list(path)
     if names is None:
@@ -988,9 +994,7 @@ class LibraryImporter:
             else:
                 images = _zip_image_count(child)
             if images <= 0:
-                skipped.append(
-                    {"path": relative, "reason": "No images found in archive"}
-                )
+                skipped.append({"path": relative, "reason": _no_pages_reason(child)})
                 continue
             items.append(self._archive_item(child, relative, images))
         if loose_images:
@@ -1784,9 +1788,7 @@ class LibraryImporter:
             else:
                 images = _zip_image_count(content)
             if images <= 0:
-                raise TorrentImportAmbiguous(
-                    "The completed torrent archive contains no image pages"
-                )
+                raise TorrentImportAmbiguous(_no_pages_reason(content))
             items.append(self._archive_item(content, relative, images))
         else:
             raise TorrentImportAmbiguous("Torrent content is not a file or directory")

@@ -1805,7 +1805,7 @@ def test_scan_reports_every_file_it_leaves_out(tmp_path):
     assert reasons.pop("Short").startswith("Loose images not imported: 2.")
     assert reasons == {
         "Saga v01.cb7": "Unsupported format: .cb7",
-        "Saga v02.cbz": "No images found in archive",
+        "Saga v02.cbz": "The archive is damaged",
     }
 
 

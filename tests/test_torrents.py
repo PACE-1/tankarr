@@ -2305,3 +2305,22 @@ def test_contents_report_a_missing_download_and_an_unreachable_client(tmp_path: 
     assert missing.status_code == 409
     assert "missing from qBittorrent" in missing.json()["detail"]
     assert unreachable.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_archive_is_reported_as_damaged(tmp_path: Path):
+    database, _qbit, manager, job = _seeded_manager(tmp_path, "seed")
+    importer = LibraryImporter.__new__(LibraryImporter)
+    damaged = tmp_path / "Kamui v01.cbz"
+    damaged.write_bytes(b"not an archive")
+
+    class Scanning:
+        async def import_torrent_download(self, *_args, **_kwargs):
+            importer.scan_torrent_content(damaged)
+
+    manager.importer = Scanning()
+    await manager.poll_once()
+    assert (
+        "Import refused: The archive is damaged"
+        in (database.get_torrent_download(job["id"])["message"])
+    )

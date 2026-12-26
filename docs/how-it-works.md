@@ -693,13 +693,27 @@ and free disk space (512 MiB kept in reserve), all adjustable in
 Files retired from the library, for example with **Audit files** or
 **Retire duplicate chapter files**, go to a recycle bin. So does a file that a
 new download replaces, by hand or automatically, so a replacement that turns
-out worse can be undone. If the old file is not the one Tankarr imported (you
+out worse can be [undone by hand](#bring-a-file-back). If the old file is not the one Tankarr imported (you
 edited it), the replacement is refused and your file stays. Retired files are kept for the
 **Recycle bin retention (days)** set in **Settings → Data** (seven by default,
 `TANKARR_RECYCLE_BIN_RETENTION_DAYS`) and then removed by the nightly
 maintenance. Every removal, recycled or not, is journalled: files are first
 moved into a quarantine with a manifest, so an interruption is recovered on the
 next start instead of leaving a half-finished deletion.
+
+#### Bring a file back
+
+There is no button for this. While the retention period lasts:
+
+1. In the library folder, find the hidden folders named `.tankarr-delete-`
+   followed by an identifier. The `manifest.json` in each one lists the original
+   name of every file (`original`) and its name there (`staged`, for example
+   `000000.quarantined`).
+2. Copy the file to a place outside the library and give the copy its original
+   name. Leave the hidden folder as it is.
+3. If a newer file has taken its place, retire that one first with
+   **Audit files**.
+4. Add the copy with **Library Import**.
 
 **System → Untracked library files** lists files on disk that no series claims,
 usually left by a series removed without its files. **Move to recycle bin**

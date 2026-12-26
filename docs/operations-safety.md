@@ -38,12 +38,18 @@ The bundle explicitly excludes:
 - library media and covers;
 - the Suwayomi database, JAR and extensions;
 - upload and staging payloads;
-- authentication sessions.
+- authentication sessions;
+- the access keys: the API key, the release push key and the key in the calendar
+  address (`api-key`, `release-push-key` and `calendar-feed-key` in the data
+  directory).
 
 The first three need separate backups: the bundle is complete for Tankarr's
 control plane, but it is **not** a complete backup of all media or of the
 databases of external services. Sessions are excluded on purpose: previous
-login tokens are not reactivated by a restore.
+login tokens are not reactivated by a restore. For the same reason a restored
+installation has new keys: enter the new API key in your scripts, create the
+release push key again and subscribe to the new calendar address. To keep the old
+keys, copy the three files into the restored data directory before you start it.
 
 ## Verify and restore offline
 
