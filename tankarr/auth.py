@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -37,9 +38,8 @@ from tankarr.access import (
     set_principal,
 )
 from tankarr.config import Settings
-from tankarr.redaction import redact_secrets
 from tankarr.url_base import route_path
-from tankarr.users import User, UserStore
+from tankarr.users import User, UserStore, same_name
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +219,8 @@ class LoginThrottle:
     * The same wrong ``credential`` again is no new guess. Repeats only slow
       down themselves, so an application with an old password does not keep
       everybody else at its address out.
+    * Accounts are kept as a short digest: people type passwords into the name
+      field, and a typed name can be long.
     * A check that takes time is announced with ``begin`` and counts as a
       failure until ``finish``, so sending guesses at once gains nothing.
     """
@@ -234,6 +236,18 @@ class LoginThrottle:
         self._lock = threading.Lock()
         self._clients: OrderedDict[str, _Attempts] = OrderedDict()
         self._repeats: OrderedDict[tuple[str, str], _Attempts] = OrderedDict()
+        self._digest_key = secrets.token_bytes(32)
+
+    def _digest(self, account: str) -> str:
+        """The account without its name; "" stays what belongs to none."""
+
+        if not account:
+            return ""
+        return hashlib.blake2b(
+            account.casefold().encode("utf-8", "replace"),
+            key=self._digest_key,
+            digest_size=16,
+        ).hexdigest()
 
     def _current(self, entries: OrderedDict, key: object) -> _Attempts | None:
         """What is known of a key, without failures from long ago."""
@@ -278,7 +292,7 @@ class LoginThrottle:
             self._count(self._repeats, (client, credential), "")
             if repeat:
                 return
-        self._count(self._clients, client, account.casefold())
+        self._count(self._clients, client, self._digest(account))
 
     def retry_after(self, client: str, credential: str = "") -> float:
         with self._lock:
@@ -299,7 +313,7 @@ class LoginThrottle:
                 entry.failures.clear()
                 entry.blocked_until = 0.0
             else:
-                entry.failures.pop(account.casefold(), None)
+                entry.failures.pop(self._digest(account), None)
             self._current(self._clients, client)
 
     def begin(self, client: str, credential: str = "") -> float:
@@ -389,7 +403,9 @@ def ensure_login(settings: Settings) -> str | None:
     Credentials come from Settings > Security first, then from the
     environment. Without either, Tankarr uses the login it created on an
     earlier start, or creates one now: ``admin`` with a random password, kept
-    in an owner-only file in the data directory and printed once to the log.
+    in an owner-only file in the data directory and printed once to the console,
+    whatever the log level. It is no log record: the log file is for every
+    administrator, this password only for whoever runs the server.
     Credentials configured later in the environment or in Settings take over.
     Returns the password when one was created.
     """
@@ -415,13 +431,19 @@ def ensure_login(settings: Settings) -> str | None:
             temporary.unlink(missing_ok=True)
     settings.auth_username, settings.auth_password = generated
     if created is not None:
+        kept_in = _generated_login_path(settings)
+        print(
+            "No login was configured, so Tankarr created one. "
+            f"Username: {generated[0]}  Password: {created}  "
+            "Sign in and change it under Settings > Security. "
+            f"Until then it is kept in {kept_in}.",
+            file=sys.stderr,
+            flush=True,
+        )
         logger.warning(
-            "No login was configured, so Tankarr created one. Username: %s  "
-            "Password: %s  Sign in and change it under Settings > Security. "
-            "Until then it is kept in %s.",
-            generated[0],
-            created,
-            _generated_login_path(settings),
+            "No login was configured. The generated one is in the console output "
+            "and in %s",
+            kept_in,
         )
     return created
 
@@ -622,8 +644,18 @@ class AuthenticationManager:
         )
         if user is None:
             raise PermissionError
-        self.sign_in_succeeded(client, username)
+        if user.kind == "owner" or not self._first_administrators_name(username):
+            self.sign_in_succeeded(client, username)
         return user
+
+    def _first_administrators_name(self, username: str) -> bool:
+        """Whether wrong passwords for this name may have been meant for them.
+
+        An environment variable may give them the name of an added user. That
+        user's own sign-in then takes nothing back; failures still expire.
+        """
+
+        return username.casefold() == (self.settings.auth_username or "").casefold()
 
     def _first_administrators_login(self, username: str, password: str) -> bool:
         """Whether this login is the one in Settings, and only that.
@@ -997,13 +1029,23 @@ class AuthenticationManager:
             self._log_refused(client, account)
         return let_in
 
-    @staticmethod
-    def _log_refused(client: str, account: str) -> None:
+    def loggable_name(self, typed: str) -> str:
+        """A typed user name for the log, only when an account has it.
+
+        Anything else may be a password or a key in the wrong field.
+        """
+
+        name = typed[:256]
+        known = same_name(name, self.settings.auth_username) or (
+            self.users is not None and self.users.name_taken(name)
+        )
+        return repr(name[:64]) if known else "(unknown name)"
+
+    def _log_refused(self, client: str, account: str) -> None:
         if account:
             logger.warning(
-                "Authentication failed for user %r from %s",
-                # People put a key in the wrong field.
-                redact_secrets(account)[:64],
+                "Authentication failed for user %s from %s",
+                self.loggable_name(account),
                 client,
             )
         else:

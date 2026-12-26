@@ -79,7 +79,7 @@ If it stays unhealthy, check that the library folder is mounted and writable.
 ### What is my password? / Tankarr refuses to start
 
 Unless you set `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`, the first
-start creates the user `admin` with a random password and prints it to the log:
+start creates the user `admin` with a random password and prints it to the container output:
 `docker logs tankarr 2>&1 | grep "created one"`. Until you save your own login
 under **Settings → Security**, it is also in `/config/generated-login.json`. A
 login saved on the Settings page is stored in `/config/metadata.env`. The two
