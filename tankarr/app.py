@@ -198,11 +198,13 @@ from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
 from tankarr.release_slots import refresh_volume_releases, today_utc
 from tankarr.release_sources import ReleaseSourceManager
+from tankarr.request_routes import register_request_routes
 from tankarr.requester_view import (
     RequesterLibrary,
     requester_reader_link,
     requester_series_payload,
 )
+from tankarr.requests import Requests, RequestStore
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.route_policies import ROUTE_POLICIES
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
@@ -2475,6 +2477,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     asyncio.create_task(
                         import_list_loop(), name="tankarr-import-lists"
                     ),
+                    asyncio.create_task(requests.run(), name="tankarr-title-requests"),
                     asyncio.create_task(
                         suwayomi_maintenance_loop(), name="tankarr-suwayomi-maintenance"
                     ),
@@ -2778,6 +2781,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "monitor": monitor.status(),
             "metadata": cached_metadata_status(),
             "torrents": torrents.status(),
+            "requests": requests.status(),
         }
 
     @app.get("/api/health")
@@ -2897,14 +2901,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             catalogue_id=row["catalogue_id"],
         )
 
+    request_store = RequestStore(database)
     adds = CatalogueAdds(
         service,
+        request_store,
         authors,
         refresh_authors=schedule_author_refresh,
         set_up=set_up_series,
         tasks=discovery_tasks,
     )
-    app.state.catalogue_adds = adds
+    requests = Requests(
+        database,
+        request_store,
+        adds,
+        catalogue_record=catalogue_record,
+        library_payload=cached_library_payload,
+    )
+    app.state.requests = requests
 
     async def import_list_add_work(
         catalogue_id: str, language: str, monitor_mode: str
@@ -3027,7 +3040,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
             database.catalogue_identity_owners(),
         )
-        cards = visible_titles(database, user, cards)
+        cards = await requests.mark(user, visible_titles(database, user, cards))
         return {
             "results": cards,
             "works": cards,
@@ -7029,8 +7042,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.book_assembly = assembly_batch
     app.state.series_audit = register_audit_routes(app, database, service)
     app.state.discovery = register_discovery_routes(
-        app, settings, database, metadata.sources
+        app, settings, database, metadata.sources, mark=requests.mark
     )
+    register_request_routes(app, settings, requests, enabled_search_language)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)

@@ -140,6 +140,12 @@ class FutureMonitoringUnavailable(ValueError):
     pass
 
 
+class AlreadyInLibrary(ValueError):
+    def __init__(self, manga: dict[str, Any]):
+        super().__init__(f"{manga['title']} is already in the library")
+        self.manga_id = str(manga["id"])
+
+
 class _FileReferenceSnapshot:
     """Validate a single guard's file claims with one listing per directory.
 
@@ -670,7 +676,7 @@ class TankarrService:
                     existing.get("provider") == CATALOGUE_PROVIDER
                     and str(existing.get("source_id") or "") == manga["source_id"]
                 ):
-                    raise ValueError(f"{existing['title']} is already in the library")
+                    raise AlreadyInLibrary(existing)
             if mode in FUTURE_MONITOR_MODES and not allowed:
                 raise FutureMonitoringUnavailable(reason)
             folder = self.roots.requested(

@@ -229,6 +229,14 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/release-blocklist": ADMIN,
     "DELETE /api/release-blocklist": ADMIN,
     "DELETE /api/release-blocklist/{info_hash}": ADMIN,
+    # /api/requests
+    "GET /api/requests": REQUESTER,
+    "GET /api/requests/options": REQUESTER,
+    "POST /api/requests": REQUESTER,
+    "DELETE /api/requests/{request_id}": REQUESTER,
+    "GET /api/requests/queue": ADMIN,
+    "POST /api/requests/queue/{external_id}/approve": ADMIN,
+    "POST /api/requests/queue/{external_id}/decline": ADMIN,
     # /api/reviews
     "GET /api/reviews": ADMIN,
     "POST /api/reviews/{review_id}/accept": ADMIN,

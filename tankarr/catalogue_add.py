@@ -1,8 +1,9 @@
 """The one way a catalogue work joins the library.
 
-Add New, an import list and the adoption of existing files all add a work here.
-The series and the note that its first search is still due (``series_setup``)
-are written in one transaction. Whatever interrupts Tankarr afterwards, the work is
+Add New, an approved request, an import list and the adoption of existing files
+all add a work here. The series, what was chosen for it, the requests it
+answers and the note that its first search is still due (``series_setup``) are
+written in one transaction. Whatever interrupts Tankarr afterwards, the work is
 there once, and the start-up picks up the searches that did not finish. While
 the catalogue is down, the search waits for it.
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ from tankarr.monitoring import BACKLOG_MONITOR_MODES
 if TYPE_CHECKING:
     from tankarr.authors import AuthorRegistry
     from tankarr.database import Database
+    from tankarr.requests import RequestStore
     from tankarr.service import TankarrService
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ class CatalogueAdds:
     def __init__(
         self,
         service: TankarrService,
+        requests: RequestStore,
         authors: AuthorRegistry,
         *,
         refresh_authors: Callable[[list[str]], None],
@@ -57,6 +60,7 @@ class CatalogueAdds:
     ) -> None:
         self.service = service
         self.database: Database = service.database
+        self.requests = requests
         self.authors = authors
         self.refresh_authors = refresh_authors
         self.set_up = set_up
@@ -74,18 +78,37 @@ class CatalogueAdds:
         series_unit: str = "automatic",
         search_now: bool = False,
         library_root: str | None = None,
+        quality_profile_id: int | None = None,
+        volumes: Iterable[int] = (),
+        settle: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Add a work and start its set-up in the background."""
+        """Add a work and start its set-up in the background.
+
+        ``volumes`` are followed one by one, whatever the monitor mode says.
+        ``settle`` answers requests inside the transaction and may raise to
+        undo it all; without one every open request for the work is answered.
+        """
 
         catalogue_id = str(record["external_id"])
+        volumes = tuple(volumes)
 
         def together(manga_id: str) -> None:
+            if quality_profile_id is not None:
+                self.database.update_manga(
+                    manga_id, {"quality_profile_id": quality_profile_id}
+                )
+            self.follow(manga_id, volumes)
             self.note_setup(
                 manga_id,
                 catalogue_id=catalogue_id,
                 monitor_new=monitor_mode in BACKLOG_MONITOR_MODES,
-                search=search_now and monitor_mode in BACKLOG_MONITOR_MODES,
+                search=search_now
+                and (bool(volumes) or monitor_mode in BACKLOG_MONITOR_MODES),
             )
+            if settle is None:
+                self.requests.settle(manga_id, catalogue_id)
+            else:
+                settle(manga_id)
 
         manga = await self.service.add_catalogue_series(
             record,
@@ -99,6 +122,10 @@ class CatalogueAdds:
         self.refresh_authors(self.authors.register_catalogue_series(manga_id, record))
         self.start([manga_id])
         return manga
+
+    def follow(self, manga_id: str, volumes: Iterable[int]) -> None:
+        for volume in volumes:
+            self.database.set_volume_monitor_override(manga_id, volume, "monitored")
 
     def note_setup(
         self,
@@ -168,7 +195,7 @@ class CatalogueAdds:
             except Exception:  # noqa: BLE001 - the periodic passes repeat it
                 logger.warning("Setting up series %s failed", manga_id, exc_info=True)
             with self.database.connect() as connection:
-                # A row renewed meanwhile runs again.
+                # A request approved meanwhile renewed the row and runs again.
                 connection.execute(
                     "DELETE FROM series_setup WHERE manga_id=? AND created_at=?",
                     (manga_id, row["created_at"]),
