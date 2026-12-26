@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -82,6 +82,15 @@ class Refusal(BaseModel):
     reason: str = Field(default="", max_length=NOTE_LENGTH)
 
 
+@dataclass(frozen=True, slots=True)
+class OwnRequests:
+    """What a user does with their own requests; ``/api/v1`` offers the same."""
+
+    list: Callable[[Principal], list[dict[str, Any]]]
+    create: Callable[[NewRequest, Principal], Awaitable[dict[str, Any]]]
+    withdraw: Callable[[int, Principal], None]
+
+
 class RequestRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -125,7 +134,7 @@ def register_request_routes(
     requests: Requests,
     users: UserStore,
     enabled_language: Callable[[str | None], str],
-) -> None:
+) -> OwnRequests:
     store = requests.store
 
     def refused(exc: Exception, user: Principal) -> HTTPException:
@@ -305,3 +314,5 @@ def register_request_routes(
             raise refused(exc, admin) from exc
         logger.info("Request for mb:%s declined by %r", external_id, admin.username)
         return {"declined": len(declined)}
+
+    return OwnRequests(own, request_title, withdraw_request)

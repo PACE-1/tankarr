@@ -90,7 +90,7 @@ export type NewUser = Pick<User, "username" | "role" | "content_limit"> & { pass
 
 export type UserChange = Partial<Pick<User, "role" | "content_limit" | "disabled"> & { password: string }>;
 
-export type AppKeyScope = "reading" | "metrics" | "release-push";
+export type AppKeyScope = "reading" | "requests" | "metrics" | "release-push";
 
 /** A limited key of a user; the key itself comes only with the answer that creates it. */
 export type AppKey = {

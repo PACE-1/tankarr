@@ -46,12 +46,15 @@ _MAX_KEYS_PER_USER = 50
 
 class KeyScope(StrEnum):
     READING = "reading"
+    REQUESTS = "requests"
     METRICS = "metrics"
     RELEASE_PUSH = "release-push"
 
 
 #: Their routes are for administrators, so a requester gets no such key.
 ADMIN_SCOPES = frozenset({KeyScope.METRICS, KeyScope.RELEASE_PUSH})
+#: Every key may ask what it is: ``GET /api/v1/status``.
+STATUS_SCOPE = "status"
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,9 +124,10 @@ class ApiKeyStore:
         user = self.users.get(key.user_id) if key is not None else None
         if key is None or user is None or not user.active:
             raise RefusedCredential
+        scopes = key.scopes | {STATUS_SCOPE}
         if user.id == OWNER_ID:
-            return self.authentication.owner(key.scopes)
-        return replace(user.principal(), scopes=key.scopes)
+            return self.authentication.owner(scopes)
+        return replace(user.principal(), scopes=scopes)
 
     def list(self, user_id: int | None = None) -> list[ApiKey]:
         """The keys of one user, or of everybody."""

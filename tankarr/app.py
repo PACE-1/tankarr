@@ -32,6 +32,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+from starlette.convertors import PathConvertor, register_url_convertor
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
 
@@ -43,6 +44,7 @@ from tankarr.access import (
     scope_principal,
 )
 from tankarr.api_keys import ApiKeyStore, register_api_key_routes
+from tankarr.api_v1 import register_api_v1_routes
 from tankarr.artwork_thumbnails import (
     ARTWORK_THUMBNAIL_VERSION,
     SUPPORTED_ARTWORK_THUMBNAIL_WIDTHS,
@@ -368,6 +370,15 @@ EMPTY_METADATA_COVERAGE: dict[str, int] = {
     "sync_errors": 0,
     "series_without_external_metadata": 0,
 }
+
+
+class PagePathConvertor(PathConvertor):
+    """Any path that is not the API's, so that an unknown one there is a 404."""
+
+    regex = r"(?!api(?:/|$)).*"
+
+
+register_url_convertor("page", PagePathConvertor())
 
 
 class VersionedStaticFiles(StaticFiles):
@@ -2564,6 +2575,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         description="Headless comics monitor, downloader, and library organizer",
         lifespan=lifespan,
+        # An unknown path is a 404, not a redirect that a client would follow
+        # with its key.
+        redirect_slashes=False,
     )
     app.add_middleware(RestoreSafetyMiddleware, settings=settings)
     app.add_middleware(
@@ -7057,7 +7071,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.discovery = register_discovery_routes(
         app, settings, database, metadata.sources, mark=requests.mark
     )
-    register_request_routes(app, settings, requests, users, enabled_search_language)
+    own_requests = register_request_routes(
+        app, settings, requests, users, enabled_search_language
+    )
+    register_api_v1_routes(app, search=search, requests=own_requests)
     register_personal_notification_routes(app, settings, outbox)
     from tankarr.translation_routes import register_translation_routes
 
@@ -7337,7 +7354,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Pragma": "no-cache",
         }
 
-        @app.get("/{full_path:path}", include_in_schema=False)
+        @app.get("/{full_path:page}", include_in_schema=False)
         async def spa(full_path: str):
             requested = frontend_dist / full_path
             if (

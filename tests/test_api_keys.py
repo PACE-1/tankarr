@@ -18,7 +18,7 @@ from tankarr.redaction import redact_secrets
 from tankarr.route_policies import ROUTE_POLICIES
 
 KEYS = "/api/auth/keys"
-STATUS = "/api/manga"
+STATUS = "/api/v1/status"
 
 
 def new_key(client: TestClient, *scopes: str) -> str:
@@ -46,8 +46,8 @@ def test_a_key_opens_the_routes_of_its_scope_and_no_other(app):  # noqa: F811
     keys = {
         (role, scope): new_key(client, scope)
         for role, client, scopes in (
-            ("admin", admin, ("reading", "metrics", "release-push")),
-            ("requester", reader, ("reading",)),
+            ("admin", admin, ("reading", "requests", "metrics", "release-push")),
+            ("requester", reader, ("reading", "requests")),
         )
         for scope in scopes
     }
@@ -59,7 +59,7 @@ def test_a_key_opens_the_routes_of_its_scope_and_no_other(app):  # noqa: F811
                 continue
             address = re.sub(r"\{[^}]+\}", "1", path)
             answer = client.request(method, address)
-            expected = policy.scope == scope
+            expected = policy.scope in {scope, "status"}
             assert (answer.status_code != 403) is expected, (role, scope, route)
             assert answer.status_code != 401
 
@@ -76,6 +76,8 @@ def test_what_each_scope_opens_is_a_reviewed_list():
         "metrics": 1,
         "release-push": 1,
         "reading": 13,
+        "requests": 4,
+        "status": 1,
     }
 
 
@@ -87,7 +89,7 @@ def test_a_key_is_shown_once_and_stored_as_a_digest(app, caplog):  # noqa: F811
     listed = admin.get(KEYS)
     assert listed.json()["keys"][0]["username"] == "owner"
     assert key not in listed.text and "digest" not in listed.text
-    assert with_key(app, key).get(STATUS).status_code == 200
+    assert with_key(app, key).get(STATUS).json()["scopes"] == ["reading"]
     # Also when somebody types it as the user name.
     assert TestClient(app).get("/api/manga", auth=(key, "")).status_code == 401
     login = {"username": key, "password": "x"}
@@ -115,7 +117,7 @@ def test_a_requester_gets_only_keys_for_a_requester(app):  # noqa: F811
     reader = sign_in(app, READER)
     assert reader.get(KEYS).json() == {
         "keys": [],
-        "scopes": ["reading"],
+        "scopes": ["reading", "requests"],
         "sign_in_days": None,
     }
     for scopes, status in (
@@ -123,12 +125,12 @@ def test_a_requester_gets_only_keys_for_a_requester(app):  # noqa: F811
         (["reading", "release-push"], 403),
         (["everything"], 422),
         ([], 422),
-        (["requests"], 422),
+        (["status"], 422),
     ):
         body = {"name": "x", "scopes": scopes}
         assert reader.post(KEYS, json=body).status_code == status
     # Nor does a key make another key.
-    client = with_key(app, new_key(reader, "reading"))
+    client = with_key(app, new_key(reader, "reading", "requests"))
     assert client.get(KEYS).status_code == 403
     body = {"name": "x", "scopes": ["reading"]}
     assert client.post(KEYS, json=body).status_code == 403
@@ -171,7 +173,7 @@ def test_revoking_works_at_once_and_only_for_ones_own(app):  # noqa: F811
     first, second = (key["id"] for key in admin.get(KEYS).json()["keys"])
     assert [key["id"] for key in reader.get(KEYS).json()["keys"]] == [second]
     assert reader.delete(f"{KEYS}/{first}").status_code == 404
-    assert with_key(app, of_admin).get("/api/auth/status").json()["username"] == "owner"
+    assert with_key(app, of_admin).get(STATUS).json()["username"] == "owner"
 
     assert admin.delete(f"{KEYS}/{second}").status_code == 204
     assert with_key(app, of_reader).get(STATUS).status_code == 401

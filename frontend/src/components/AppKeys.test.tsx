@@ -13,7 +13,7 @@ afterEach(() => {
 const key: AppKey = { id: 3, name: "Phone", scopes: ["reading"], created_at: "2026-01-01T00:00:00+00:00", username: "reader", own: true };
 
 it("offers the allowed scopes, shows a new key once and deletes after a question", async () => {
-  let list: AppKeyList = { keys: [], scopes: ["reading", "metrics"], sign_in_days: 30 };
+  let list: AppKeyList = { keys: [], scopes: ["reading", "requests"], sign_in_days: 30 };
   vi.spyOn(appKeysApi, "list").mockImplementation(async () => list);
   const create = vi.spyOn(appKeysApi, "create").mockImplementation(async () => {
     list = { ...list, keys: [key] };

@@ -7,6 +7,7 @@ import type { AppKeyList, AppKeyScope } from "../types";
 
 function scopeLabel(scope: AppKeyScope) {
   if (scope === "reading") return t("Reading: the library, the books and your bookmarks");
+  if (scope === "requests") return t("Requests: catalogue search and requests");
   if (scope === "metrics") return t("Metrics: Prometheus");
   return t("Release push: announce releases");
 }
