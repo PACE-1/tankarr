@@ -42,6 +42,7 @@ from tankarr.auth import _read_secret, _write_secret
 from tankarr.config import ANILIST_LIST_STATUSES
 from tankarr.content_limit import visible_series
 from tankarr.http import async_client
+from tankarr.users import confirmed_since
 
 if TYPE_CHECKING:
     from tankarr.config import Settings
@@ -743,9 +744,10 @@ class AniListProgress:
                 JOIN anilist_progress AS progress USING (user_id)
                 JOIN user_account AS user ON user.id=account.user_id
                 WHERE account.enabled=1 AND account.rejected=0 AND user.disabled=0
+                  AND (user.kind<>'oidc' OR user.last_login_at>=?)
                   AND progress.due_at<=?
                 """,
-                (time.time(),),
+                (confirmed_since(), time.time()),
             ).fetchall()
         return [row["user_id"] for row in rows]
 

@@ -172,7 +172,7 @@ from tankarr.native_reader import (
 from tankarr.notification_outbox import NotificationOutbox
 from tankarr.notify import CHANNEL_SETTINGS, Notifier
 from tankarr.official_platforms import extensions_to_install, official_platforms_for
-from tankarr.oidc import register_oidc_routes
+from tankarr.oidc import end_shared_keys, register_oidc_routes
 from tankarr.opds import register_opds_routes
 from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
@@ -2624,7 +2624,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.authentication = authentication
     app.state.users = users
     register_oidc_routes(app, settings, authentication, users)
-    register_user_routes(app, settings, users)
+    end_shared_keys(settings, api_keys)
+    register_user_routes(app, settings, users, api_keys)
     anilist_progress = register_anilist_progress_routes(
         app, settings, database, users, metadata.sources
     )

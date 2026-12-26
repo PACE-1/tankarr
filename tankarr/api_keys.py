@@ -34,7 +34,7 @@ from tankarr.auth import (
     is_opds_path,
 )
 from tankarr.url_base import route_path
-from tankarr.users import USER_KEY_PREFIX, UserStore
+from tankarr.users import CONFIRMED_DAYS, USER_KEY_PREFIX, UserStore
 
 if TYPE_CHECKING:
     from tankarr.database import Database
@@ -135,7 +135,7 @@ class ApiKeyStore:
             else None
         )
         user = self.users.get(key.user_id) if key is not None else None
-        if key is None or user is None or user.disabled:
+        if key is None or user is None or not user.active:
             raise RefusedCredential
         scopes = key.scopes | {STATUS_SCOPE}
         if user.id == OWNER_ID:
@@ -170,6 +170,17 @@ class ApiKeyStore:
                 )
             self._load()
             return self._keys[digest], secret
+
+    def delete_all(self, user_id: int) -> int:
+        """Revoke every key of a user; how many there were."""
+
+        with self._lock:
+            with self.database.connect() as connection:
+                count = connection.execute(
+                    "DELETE FROM api_key WHERE user_id=?", (user_id,)
+                ).rowcount
+            self._load()
+        return count
 
     def delete(self, key_id: int) -> None:
         """Revoke a key; the next request with it is refused."""
@@ -214,7 +225,11 @@ def register_api_key_routes(app: FastAPI, keys: ApiKeyStore) -> None:
         """Your own keys; an administrator sees, and can revoke, everybody's."""
 
         shown = keys.list(None if user.is_admin else user.user_id)
+        account = keys.users.get(user.user_id)
+        from_provider = account is not None and account.kind == "oidc"
         return {
+            # How long own keys work without a new sign-in; None: no end.
+            "sign_in_days": CONFIRMED_DAYS if from_provider else None,
             "keys": [public(key, user) for key in shown],
             "scopes": allowed_scopes(user),
         }

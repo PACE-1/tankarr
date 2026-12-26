@@ -276,5 +276,5 @@ def test_another_administrator_cannot_become_the_first(app):  # noqa: F811
     script = TestClient(app, headers={"X-Api-Key": key})
     assert script.get("/api/auth/api-key").json()["api_key"] == key
     app.state.settings.auth_required_for_local = False
-    home = at_address(app, "192.168.7.20")
+    home = at_address(app, "10.0.0.20")
     assert home.get("/api/auth/api-key").status_code == 200

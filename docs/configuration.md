@@ -445,8 +445,13 @@ account may do at that moment:
 - It is sent like the API key: in the `X-Api-Key` header or as a bearer token,
   never in an address. Only the OPDS catalogue also takes it as a password.
 - Deleting it stops it at once. So does blocking or deleting its user; another
-  role or content limit applies to the next request. A new password does not
-  change keys.
+  role or content limit applies to the next request. A new password that an
+  administrator sets for a user deletes that user's keys. A new password under
+  **Settings → Security** changes no keys: check the list there.
+- The keys of a user from an identity provider work for 30 days after the last
+  sign-in, because a provider does not tell Tankarr when it removes somebody.
+  Signing in again is enough to keep them. A sign-in that the provider allows
+  but your lists refuse stops them, and the user's sessions, at once.
 - An administrator sees and can delete everybody's keys, without the key itself.
 - A wrong or deleted key is refused even where
   `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false` needs no login. It does not count as a
@@ -478,16 +483,21 @@ page:
   can be wrong: check before you hand an account to a child.
 - Requests let in without a login are the first administrator: an address let
   in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
-  method lets in, and an installation without a login. Leave that setting on
+  method lets in, and an installation without a login. Only the
+  [OPDS catalogue](integrations.md#reader-apps-opds) asks for a key even then. Leave that setting on
   `true` when requesters use your network: without signing in they would be
   administrators.
 - The API key, the login and a backup, which contains the login, would make
   anybody the first administrator. That is why other administrators do not get
   them. They do see the release push key and the calendar address: replace those
   after you demote or delete one.
-- A backup holds the users and app keys of its day. After restoring an old one,
-  look at the **Users** page and the app keys: a deleted user, an old password or
-  a deleted key may be back.
+- A backup holds the users of its day. After restoring an old one, look at the
+  **Users** page: a deleted user or an old password may be back. In safe mode you
+  can already block or delete a user and set a new password. A restore deletes
+  all app keys: create new ones for your applications.
+- Deleting a user of an identity provider does not keep them out: if your lists
+  still allow them, their next sign-in creates a new account without a content
+  limit or request limit. Block the user instead.
 
 ### Settings for the login
 
@@ -550,6 +560,11 @@ Set `TANKARR_OIDC_OWNER_SUBJECTS` to your own identity in both cases, or you
 get a new account without your bookmarks. A role taken away at the provider
 counts from the next sign-in; block the user on the **Users** page to end the
 session at once.
+
+When you set one of the two for the first time, Tankarr deletes the app keys of
+the first administrator: until then everybody from the provider could create
+them. Create new ones for your own applications. Everybody could read the API
+key as well, so regenerate it under **Settings → Security**.
 
 ## Reader, Komga and Stump
 
