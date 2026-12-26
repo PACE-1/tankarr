@@ -98,6 +98,10 @@ class RequestError(ValueError):
     """The request cannot be made or answered; the message is for the user."""
 
 
+class RequestLimit(RequestError):
+    """Not now: the user's limit, or too many requests that wait."""
+
+
 class AlreadyDecided(RequestError):
     """Another administrator answered first, or the request was withdrawn."""
 
@@ -230,10 +234,13 @@ class RequestStore:
         manga_id: str | None,
         covered: bool,
         progress: str,
+        announce: bool = True,
+        trusted: bool = True,
     ) -> int:
         """Store a request. ``covered``: the library already looks for all of
         it, so there is nothing to approve or to count. ``progress``: what of
-        it is there already."""
+        it is there already. ``trusted``: whether the user's right to approve
+        automatically applies."""
 
         from tankarr.database import utc_now
 
@@ -249,7 +256,7 @@ class RequestStore:
             if again:
                 raise RequestError("You already requested this title")
             if waiting >= MAX_OPEN:
-                raise RequestError("Too many of your requests are still waiting")
+                raise RequestLimit("Too many of your requests are still waiting")
             if covered:
                 # It needs no approval and counts for no limit, so nothing else
                 # stops somebody from asking for it again and again.
@@ -265,8 +272,8 @@ class RequestStore:
                 try:
                     self.rules.check(user_id, size)
                 except QuotaReached as exc:
-                    raise RequestError(str(exc)) from exc
-                automatic = self.rules.get(user_id).auto_approve
+                    raise RequestLimit(str(exc)) from exc
+                automatic = trusted and self.rules.get(user_id).auto_approve
             try:
                 cursor = connection.execute(
                     "INSERT INTO title_request (user_id, external_id, state, scope, "
@@ -295,7 +302,7 @@ class RequestStore:
                 # The account or the series was deleted a moment ago.
                 raise RequestError("The request could not be saved") from exc
             request_id = int(cursor.lastrowid or 0)
-            if not covered:
+            if announce and not covered:
                 self._tell_administrators(request_id)
             return request_id
 
@@ -478,7 +485,15 @@ class Requests:
 
     # ------------------------------------------------------------- asking
 
-    async def create(self, user: Principal, title: str, wish: Wish) -> int:
+    async def create(
+        self,
+        user: Principal,
+        title: str,
+        wish: Wish,
+        *,
+        announce: bool = True,
+        trusted: bool = True,
+    ) -> int:
         """Ask for a title. The catalogue's own record decides what it is and
         whether this user may have it; nothing about it is taken from them."""
 
@@ -521,6 +536,8 @@ class Requests:
             manga_id=manga_id,
             covered=covered,
             progress=progress,
+            announce=announce,
+            trusted=trusted,
         )
         await self.approve_automatic(request_id)
         return request_id

@@ -194,12 +194,14 @@ from tankarr.reader_scan import run_indexer
 from tankarr.reader_text_index import ReaderText
 from tankarr.reader_vision import ReaderVision, register_reader_vision_routes
 from tankarr.readers import READER_LABELS, effective_reader_kind, resolve_reader_link
+from tankarr.reading_lists import ReadingLists, register_reading_list_routes
 from tankarr.readonly_catalogue import match_catalogue
 from tankarr.readonly_libraries import (
     ReadOnlyLibraries,
     ReadOnlyLibraryBusy,
     ReadOnlyLibraryError,
 )
+from tankarr.recommendations import Recommendations, register_recommendation_routes
 from tankarr.redaction import redact_secrets
 from tankarr.release_calendar import calendar_entries, icalendar
 from tankarr.release_push import PushedRelease, ReleasePush, ReleasePushBusy
@@ -2309,6 +2311,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             await asyncio.sleep(120)
 
+    def mutations_ready() -> bool:
+        try:
+            service.assert_mutations_allowed()
+        except RecoveryBlocked:
+            return False
+        return True
+
     async def import_list_loop() -> None:
         """Sync the AniList import list every import_list_interval_hours."""
 
@@ -2499,6 +2508,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     asyncio.create_task(requests.run(), name="tankarr-title-requests"),
                     asyncio.create_task(outbox.run(), name="tankarr-notifications"),
+                    asyncio.create_task(
+                        reading_lists.run(mutations_ready), name="tankarr-reading-lists"
+                    ),
                     asyncio.create_task(
                         anilist_progress.run(), name="tankarr-anilist-progress"
                     ),
@@ -2955,6 +2967,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library_payload=cached_library_payload,
     )
     app.state.requests = requests
+    reading_lists = ReadingLists(settings, database, users, requests)
+    app.state.reading_lists = reading_lists
+    recommendations = Recommendations(database, requests, lambda: app.state.discovery)
 
     async def import_list_add_work(
         catalogue_id: str, language: str, monitor_mode: str
@@ -7087,6 +7102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     register_api_v1_routes(app, search=search, requests=own_requests)
     register_personal_notification_routes(app, settings, outbox)
+    register_recommendation_routes(app, settings, recommendations)
+    register_reading_list_routes(app, reading_lists)
     from tankarr.translation_routes import register_translation_routes
 
     register_translation_routes(app, translations, monitor)

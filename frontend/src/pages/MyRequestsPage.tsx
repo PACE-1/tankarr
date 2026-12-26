@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Cover, EmptyState, Icon, Spinner, StatusPill, formatDate, seriesPath, useAppActions } from "../components";
 import { LoadError } from "../components/LoadError";
 import { PersonalNotifications } from "../components/PersonalNotifications";
+import { ReadingListPanel } from "../components/ReadingListPanel";
 import { RequestQuota } from "../components/RequestQuota";
 import { describeWish, requestStateLabel } from "../requestText";
 import type { TitleRequest } from "../types";
@@ -77,6 +78,7 @@ export default function MyRequestsPage() {
           })}
         </ul>
       )}
+      <ReadingListPanel />
       <PersonalNotifications />
     </div>
   );
