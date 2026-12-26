@@ -217,7 +217,7 @@ These `api` methods have no caller in the UI: `removeReleaseSource`, `metadataSt
 
 | Feature | Place |
 | --- | --- |
-| Users and requests | Server permissions first. Then `AuthStatus` (`types.ts:54`), `AppState` (`components.tsx:553`), `NAV_ITEMS` and `PageRouter` (`App.tsx:216-262`), 403 handling beside 401 in `performRequest`. Reuse `AddModal` (`pages/AddPage.tsx`) to approve. |
+| Requests | Server permissions first (`access.md`). A requester gets `RequesterApp.tsx` instead of `App.tsx` (`AuthGate.tsx` decides by `AuthStatus.role`): add the page there and to `NAV_ITEMS` and `PageRouter` for administrators. Reuse `AddModal` (`pages/AddPage.tsx`) to approve. |
 | Release tracking per language | `preferred_language` is one value: change `Manga`, the units request (`api.ts:725`), the language field in `EditModal` (2620), and the row rendering at `SeriesPage:960`. |
 | Feed sync | A `SectionDef` near `SettingsPage:658`, a tested key list, and an extras block beside the import list one (1870). Status belongs on the System page. |
 | Quality profiles | Global rules: "Download sources" section (`SettingsPage:419`). Per series: a new `EditModal` row, plus `updateManga` in `api.ts:400` and `UpdateMangaRequest` in the backend. |

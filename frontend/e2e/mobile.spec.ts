@@ -58,7 +58,7 @@ test("mobile navigation closes with Escape and restores focus", async ({ page })
 test("mobile primary pages keep controls inside the viewport", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ["", "series/browser-000", "wanted", "activity", "history", "import", "settings", "settings?tab=translation", "settings?tab=indexers", "settings?tab=reader", "settings?tab=security", "settings?tab=data", "system"]) {
+  for (const route of ["", "series/browser-000", "wanted", "activity", "history", "import", "settings", "settings?tab=translation", "settings?tab=indexers", "settings?tab=reader", "settings?tab=security", "settings?tab=data", "users", "system"]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator(".content .page")).toBeVisible();
     await expect(page.locator(".content .spinner")).toHaveCount(0);
@@ -69,5 +69,36 @@ test("mobile primary pages keep controls inside the viewport", async ({ page }) 
       await expect(page).toHaveURL(/settings\?tab=translation$/);
     }
     await page.screenshot({ path: test.info().outputPath(`${route.replace(/[^a-z0-9-]/gi, "-") || "library"}-phone.png`) });
+  }
+});
+
+test("mobile: an administrator adds, limits and deletes a user", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/users");
+  await page.getByLabel("Username").fill("phone-reader");
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+  await page.getByRole("button", { name: "Add user" }).click();
+  const user = page.getByRole("article", { name: "phone-reader" });
+  await user.getByLabel("Content limit").selectOption("suggestive");
+  await page.reload();
+  await expect(user.getByLabel("Content limit")).toHaveValue("suggestive");
+  await page.screenshot({ path: test.info().outputPath("users-phone.png") });
+  page.on("dialog", dialog => void dialog.accept());
+  await user.getByRole("button", { name: "Delete" }).click();
+  await expect(user).toHaveCount(0);
+});
+
+test("mobile: the pages of a requester stay inside the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/auth/status", route => route.fulfill({
+    json: { configured: true, method: "forms", authenticated: true, username: "reader", role: "requester" },
+  }));
+  for (const [route, visible] of [["", "Browser Series 001"], ["series/browser-001", "Nothing to read here yet"], ["bookmarks", "No bookmarks saved"]]) {
+    await page.goto(`/#/${route}`);
+    await expect(page.locator(".content").getByText(visible).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+    const sizes = await page.locator(".content").evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }));
+    expect(sizes.scroll, route).toBeLessThanOrEqual(sizes.width + 1);
+    await page.screenshot({ path: test.info().outputPath(`requester-${route.replace(/[^a-z0-9-]/gi, "-") || "library"}-phone.png`) });
   }
 });

@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { AppContext } from "../components";
 import type { SettingsPayload } from "../types";
 import SettingsPage from "./SettingsPage";
+
+vi.mock("../components/ReleasePushKey", () => ({ default: () => null }));
 
 function settingsFor(mode: string): SettingsPayload {
   const view = (value: string) => ({ value, source: "default", editable: true }) as unknown as SettingsPayload[string];
@@ -43,3 +45,17 @@ it.each(["external", "managed"])(
     expect(changes).not.toHaveProperty("suwayomi_extension_store");
   },
 );
+
+it("leaves the login and the API key to the first administrator", async () => {
+  window.history.replaceState(null, "", "#/settings?tab=security");
+  vi.mocked(api.apiKey).mockRejectedValue(new ApiError("Your account may not do this", 403));
+  vi.spyOn(api, "getSettings").mockResolvedValue({ ...settingsFor("managed"), auth_username: { value: "owner" } as never });
+  render(
+    <AppContext.Provider value={{ health: null, notify: vi.fn(), refreshHealth: vi.fn(), refreshJobs: vi.fn() }}>
+      <SettingsPage />
+    </AppContext.Provider>,
+  );
+  await screen.findByText(/Only the first administrator can change how people sign in/);
+  expect(screen.queryByLabelText("Username")).toBeNull();
+  expect(screen.queryByLabelText("API key")).toBeNull();
+});

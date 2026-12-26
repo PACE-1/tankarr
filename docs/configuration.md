@@ -427,6 +427,50 @@ anything or change a setting. There is none until you create it under
 in `release-push-key` in the data directory (mode 0600). See
 [Release push](integrations.md#release-push).
 
+### Users and roles
+
+The login above is the first administrator. It cannot be deleted, blocked or
+demoted, so an administrator always remains. Add more people on the **Users**
+page:
+
+| | Administrator | Requester |
+| --- | --- | --- |
+| See the library and search the catalogue | yes | yes, without file paths and sources |
+| Read, with own bookmarks and reading view | yes | yes |
+| Add, delete, import, queue | yes | no |
+| Settings, backups, logs, users | yes | no |
+| API key, the settings for the login, downloading a backup | only the first administrator | no |
+
+- Two people who sign in with a password cannot have the same user name, also
+  not with other capitals, spaces or forms of a letter. If
+  `TANKARR_AUTH_USERNAME` gives the first administrator the name of a user,
+  Tankarr starts and says so in the log. Both can still sign in with their own
+  password; if the passwords are the same too, that login opens only the user's
+  account.
+- Everybody has their own bookmarks, reading view per series and dismissed
+  alerts.
+- A new password, another role or a blocked sign-in ends that user's sessions
+  at once.
+- A **content limit** hides series above a content rating from a requester, and
+  series that no catalogue has rated. The ratings come from the catalogues and
+  can be wrong: check before you hand an account to a child. For a title that is
+  not in the library yet only MangaBaka's rating is known; another catalogue's
+  stricter one hides the series once it is there.
+- Requests let in without a login are the first administrator: an address let
+  in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
+  method lets in, and an installation without a login. Leave that setting on
+  `true` when requesters use your network: without signing in they would be
+  administrators.
+- The API key, the login and a backup, which contains the login, would make
+  anybody the first administrator. That is why other administrators do not get
+  them. They do see the release push key and the calendar address: replace those
+  after you demote or delete one.
+- A backup holds the users of its day. After restoring an old one, look at the
+  **Users** page: a deleted user or an old password may be back. In safe mode you
+  can already block or delete a user and set a new password.
+
+### Settings for the login
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TANKARR_AUTH_REQUIRED_FOR_LOCAL` | `true` | `false` lets requests from private and loopback addresses in without a login, like "Disabled for local addresses" in the other *arr applications. Behind a reverse proxy set `TANKARR_AUTH_TRUSTED_PROXIES`, so the forwarded client address is used; forwarding headers from an address Tankarr does not trust never count as local. Settings → Security. |
@@ -461,8 +505,8 @@ HTTP Basic authentication, and the API key is unchanged. Revert the option
 and restart to bring the form back.
 
 Only signed ID tokens with a matching issuer, audience, expiry, nonce and an
-allowed subject or group create a Tankarr session. All approved identities
-have administrator access; this does not add per-user libraries or roles.
+allowed subject or group create a Tankarr session. All approved identities are
+the first administrator.
 Provider tokens remain on the server only during login. A flow expires after
 ten minutes and a restart requires starting it again. **Log Out** revokes the
 Tankarr session; it does not sign out the identity provider. See the
