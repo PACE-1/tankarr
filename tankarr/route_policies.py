@@ -234,6 +234,8 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/requests/options": REQUESTER,
     "POST /api/requests": REQUESTER,
     "DELETE /api/requests/{request_id}": REQUESTER,
+    "GET /api/requests/rules": ADMIN,
+    "PUT /api/requests/rules/{user_id}": ADMIN,
     "GET /api/requests/queue": ADMIN,
     "POST /api/requests/queue/{external_id}/approve": ADMIN,
     "POST /api/requests/queue/{external_id}/decline": ADMIN,

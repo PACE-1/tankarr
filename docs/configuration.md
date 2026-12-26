@@ -458,6 +458,7 @@ page:
   can be wrong: check before you hand an account to a child. For a title that is
   not in the library yet only MangaBaka's rating is known; another catalogue's
   stricter one hides the series once it is there.
+- Where a user may approve requests automatically, set a request limit as well.
 - Requests let in without a login are the first administrator: an address let
   in by `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`, everybody the `external`
   method lets in, and an installation without a login. Leave that setting on
@@ -472,7 +473,7 @@ page:
   can already block or delete a user and set a new password.
 - Deleting a user of an identity provider does not keep them out: if your lists
   still allow them, their next sign-in creates a new account without a content
-  limit. Block the user instead.
+  limit or request limit. Block the user instead.
 
 ### Settings for the login
 

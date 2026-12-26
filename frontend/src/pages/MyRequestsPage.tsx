@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Cover, EmptyState, Icon, Spinner, StatusPill, formatDate, seriesPath, useAppActions } from "../components";
 import { LoadError } from "../components/LoadError";
+import { RequestQuota } from "../components/RequestQuota";
 import { describeWish, requestStateLabel } from "../requestText";
 import type { TitleRequest } from "../types";
 import { t } from "../i18n";
@@ -40,6 +41,7 @@ export default function MyRequestsPage() {
   return (
     <div className="page">
       <h1 className="page-title">{t("My requests")}</h1>
+      <RequestQuota key={requests?.length} />
       {error ? <LoadError message={error} retryLabel={t("Retry")} retry={() => void load()} loading={loading} hasData={requests !== null} /> : null}
       {requests === null ? (error ? null : <Spinner />) : requests.length === 0 ? (
         <EmptyState icon="bookmark" title={t("No requests yet")} hint={<a href="#/add">{t("Find a title to request.")}</a>} />

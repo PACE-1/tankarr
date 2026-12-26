@@ -10,7 +10,7 @@ import AddPage from "./AddPage";
 import MyRequestsPage from "./MyRequestsPage";
 import RequestsPage from "./RequestsPage";
 
-const options: RequestOptions = { languages: ["en", "it"], default_language: "en", discovery_enabled: false };
+const options: RequestOptions = { languages: ["en", "it"], default_language: "en", discovery_enabled: false, quota: null };
 const asked = (extra: Partial<TitleRequest> = {}): TitleRequest => ({
   id: 1, title_id: "mb:1", title: "Work 1", cover_url: null, authors: [], work_type: "Manga", year: 2020,
   scope: "all", volumes: [], language: "en", note: "", state: "pending", removed: false, open: true, reason: "",
@@ -35,7 +35,11 @@ function mount(page: React.ReactNode, requester: RequestOptions | null = options
   );
 }
 
-beforeEach(() => { notify.mockClear(); refreshHealth.mockClear(); });
+beforeEach(() => {
+  notify.mockClear();
+  refreshHealth.mockClear();
+  vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.location.hash = ""; });
 
 it("reads and writes lists of volumes", () => {
@@ -204,4 +208,11 @@ it("offers a requester only their pages, with a menu on a phone", async () => {
   act(() => { window.location.hash = "#/users"; });
   await waitFor(() => expect(screen.queryByText("No requests yet")).toBeNull());
   expect(screen.queryByText("Users")).toBeNull();
+});
+
+it("shows what is left of a limit", async () => {
+  vi.spyOn(api, "myRequests").mockResolvedValue({ requests: [] });
+  vi.spyOn(api, "requestOptions").mockResolvedValue({ ...options, quota: { limit: 5, unit: "volumes", days: 7, left: 2 } });
+  mount(<MyRequestsPage />);
+  expect((await screen.findByText(/You can still request 2 of 5 volumes/)).textContent).toContain("last 7 days");
 });

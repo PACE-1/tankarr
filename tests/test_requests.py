@@ -11,7 +11,7 @@ from test_end_to_end_chain import TITLE, Chain, catalogue_work
 from test_native_reader import seed_reader
 from test_users import LOGIN, READER, SCHEMA_16, add_reader, sign_in
 
-from tankarr import catalogue_add
+from tankarr import catalogue_add, pending_releases
 from tankarr.catalogue_add import CatalogueAdds
 from tankarr.database import SCHEMA_VERSION, Database
 from tankarr.failures import SourceUnreachable
@@ -597,6 +597,67 @@ def test_an_outage_after_the_approval_only_delays_the_search(
         chain.wait("the end of the set-up", lambda: not waits())
         chain.wait_for_status(release, "imported")
     assert (len(searches), chain.network.grabs) == (1, [release])
+
+
+def test_an_automatic_approval_does_not_wait_for_a_grab(tmp_path: Path, monkeypatch):
+    """Releases of the same series may be waiting or on their way to a client."""
+
+    monkeypatch.setattr(pending_releases, "CHECK_SECONDS", 0.2)
+    first, second = (f"{TITLE} v0{number} (2021) (Digital)" for number in (1, 2))
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    chain.settings = {"torrent_delay_minutes": 60, "wanted_search_enabled": False}
+    chain.network.release(first, seeders=5)
+    chain.network.release(second, seeders=5)
+    with chain.running():
+        call = chain.client.portal.call
+        requests = chain.client.app.state.requests
+
+        def approve(volume: int) -> None:
+            wish = {"title_id": "mb:377", "scope": "volumes", "volumes": [volume]}
+            made = chain.client.post("/api/requests", json=wish)
+            assert made.status_code == 201, made.text
+            with chain.database.connect() as connection:
+                connection.execute("UPDATE title_request SET automatic=1")
+            call(asyncio.wait_for, requests.approve_automatic(), 10)
+            [row] = [
+                item
+                for item in chain.get("/api/requests")["requests"]
+                if item["id"] == made.json()["id"]
+            ]
+            assert row["state"] == "approved"
+
+        def wait_for_waiting(*titles: str) -> None:
+            chain.wait(
+                f"waiting {titles}",
+                lambda: (
+                    {item["title"] for item in chain.get("/api/pending-releases")}
+                    == set(titles)
+                ),
+            )
+
+        approve(2)
+        wait_for_waiting(second)
+        [series_id] = {item["manga_id"] for item in chain.get("/api/pending-releases")}
+        lock = chain.client.app.state.torrents.pending.series_lock(series_id)
+        call(lock.acquire)
+        approve(1)
+        call(_release, lock)
+        wait_for_waiting(first, second)
+        assert chain.network.grabs == []
+
+        with chain.database.connect() as connection:
+            connection.execute(
+                "UPDATE pending_release SET release_json=json_set(release_json, "
+                "'$.found_at', '2000-01-01T00:00:00+00:00')"
+            )
+        chain.wait_for_status(first, "imported")
+        chain.wait_for_status(second, "imported")
+        wait_for_waiting()
+        assert sorted(chain.network.grabs) == [first, second]
+
+
+async def _release(lock: asyncio.Lock) -> None:
+    lock.release()
 
 
 def test_the_upgrade_adds_empty_tables(tmp_path: Path):
