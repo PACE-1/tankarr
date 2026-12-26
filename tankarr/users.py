@@ -47,12 +47,23 @@ CREATE TABLE IF NOT EXISTS user_account (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_account_local_name
     ON user_account(username) WHERE kind='local';
+CREATE TABLE IF NOT EXISTS api_key (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES user_account(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_key_user ON api_key(user_id);
 INSERT OR IGNORE INTO user_account
     (id, kind, username, role, session_stamp, created_at)
     VALUES ({OWNER_ID}, 'owner', '', 'admin', '',
             strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'));
 """
 
+#: How a user's limited key begins (``api_keys.py``).
+USER_KEY_PREFIX = "tk_"
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 _MAX_CHECKED = 256
 
