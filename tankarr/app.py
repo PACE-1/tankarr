@@ -121,6 +121,7 @@ from tankarr.logs import (
     log_directory,
     log_files,
     normalize_log_level,
+    read_log,
     tail_log,
 )
 from tankarr.maintenance import MaintenanceWorker
@@ -172,7 +173,7 @@ from tankarr.native_reader import (
 from tankarr.notification_outbox import NotificationOutbox
 from tankarr.notify import CHANNEL_SETTINGS, Notifier
 from tankarr.official_platforms import extensions_to_install, official_platforms_for
-from tankarr.oidc import end_shared_keys, register_oidc_routes
+from tankarr.oidc import end_former_owners_keys, end_shared_keys, register_oidc_routes
 from tankarr.opds import register_opds_routes
 from tankarr.operations import register_operations_routes
 from tankarr.operator_map import register_chapter_map_routes
@@ -2645,6 +2646,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.users = users
     register_oidc_routes(app, settings, authentication, users)
     end_shared_keys(settings, api_keys)
+    end_former_owners_keys(settings, api_keys)
     register_user_routes(app, settings, users, api_keys)
     anilist_progress = register_anilist_progress_routes(
         app, settings, database, users, metadata.sources
@@ -2674,8 +2676,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.oidc_disable_local_login:
             # Hiding the form is not the control: this endpoint must refuse too.
             logger.warning(
-                "Local sign-in rejected for user %r from %s; local login is disabled",
-                redact_secrets(credentials.username)[:64],
+                "Local sign-in rejected for user %s from %s; local login is disabled",
+                authentication.loggable_name(credentials.username),
                 client,
             )
             raise HTTPException(status_code=403, detail="Local login is disabled")
@@ -2687,8 +2689,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return too_many_attempts(exc.retry_after)
         except PermissionError:
             logger.warning(
-                "Sign-in failed for user %r from %s",
-                redact_secrets(credentials.username)[:64],
+                "Sign-in failed for user %s from %s",
+                authentication.loggable_name(credentials.username),
                 client,
             )
             raise HTTPException(
@@ -5697,11 +5699,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = log_directory(settings) / name
         if name not in known or not path.is_file():
             raise HTTPException(status_code=404, detail="Unknown log file")
-        return FileResponse(
-            path,
+        return StreamingResponse(
+            read_log(path),
             media_type="text/plain; charset=utf-8",
-            filename=name,
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": f'attachment; filename="{name}"',
+            },
         )
 
     @app.post("/api/system/backup")

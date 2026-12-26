@@ -104,6 +104,46 @@ def test_mapping_roles_deletes_the_keys_from_when_everybody_was_the_owner(
     assert with_key(again, later).get("/api/manga").status_code == 200
 
 
+def test_keys_end_when_somebody_is_no_longer_the_first_administrator(
+    tmp_path: Path, caplog
+):
+    def start(subjects: str):
+        return create_app(
+            settings_at(
+                tmp_path,
+                oidc_allowed_groups="family",
+                oidc_admin_groups="operators",
+                oidc_owner_subjects=subjects,
+            )
+        )
+
+    provider = mock_provider()
+    server = start("one")
+    owner, _ = oidc_sign_in(server, provider, sub="one", groups=["family"])
+    key = new_key(owner, "metrics", "reading")
+    add_reader(owner)
+    readers = new_key(sign_in(server, READER), "reading")
+    # The first start with this version knows no earlier list.
+    server.state.database.delete_setting("__oidc_owner_subjects")
+    # The same list, and one more identity, change nothing.
+    for subjects in ("one", "two, one", "one,two"):
+        assert with_key(start(subjects), key).get("/metrics").status_code == 200
+    assert "regenerate the API key" not in caplog.text
+
+    changed = start("two")
+    assert with_key(changed, key).get("/metrics").status_code == 401
+    assert with_key(changed, readers).get("/api/manga").status_code == 200
+    assert "1 app keys" in caplog.text and key not in caplog.text
+    # Only once: what the first administrator creates from now on is theirs.
+    script = TestClient(
+        changed, headers={"X-Api-Key": changed.state.authentication.api_key()}
+    )
+    later = new_key(script, "reading")
+    assert with_key(start("two"), later).get("/api/manga").status_code == 200
+    # Nobody named any more is a change like any other.
+    assert with_key(start(""), later).get("/api/manga").status_code == 401
+
+
 # --- a new password
 
 

@@ -96,6 +96,50 @@ def test_a_sign_in_takes_back_only_its_own_failures(app):  # noqa: F811
     assert answers == [401] * 5 + [429] * 3
 
 
+@pytest.mark.parametrize("name", ["reader", "Reader"])
+def test_a_shared_name_is_not_forgiven_by_the_added_user(app, name):  # noqa: F811
+    """Wrong passwords for it may have been meant for the first administrator."""
+
+    add_reader(sign_in(app, LOGIN))
+    app.state.settings.auth_username = name
+    clock = FakeClock()
+    app.state.authentication.throttle._clock = clock
+    client = TestClient(app)
+    answers = []
+    for number in range(8):
+        wrong = {"username": name, "password": f"wrong-{number}"}
+        answers.append(client.post(SIGN_IN, json=wrong).status_code)
+        client.post(SIGN_IN, json=READER)
+    assert answers == [401] * 5 + [429] * 3
+    # It is a wait, not a lock, and the first administrator's own sign-in ends it.
+    clock.now += LoginThrottle.MAX_DELAY_SECONDS
+    assert client.post(SIGN_IN, json=READER).status_code == 200
+    owner = {"username": name, "password": LOGIN["password"]}
+    assert client.post(SIGN_IN, json=owner).status_code == 200
+    assert not app.state.authentication.throttle._clients
+
+
+def test_a_typed_name_is_neither_kept_nor_logged(app, caplog):  # noqa: F811
+    """People type a password into the wrong field, and it may be long."""
+
+    add_reader(sign_in(app, LOGIN))
+    typed = "Fixture-Password" + "\U0001f600" * 40
+    client = TestClient(app)
+    client.post(SIGN_IN, json={"username": typed, "password": "x"})
+    client.get("/api/manga", headers=basic(typed, "y"))
+    throttle = app.state.authentication.throttle
+    [entry] = throttle._clients.values()
+    [(kept, failures)] = entry.failures.items()
+    assert failures == 2 and len(kept) == 32
+    state = repr(throttle._clients) + repr(throttle._repeats)
+    assert "fixture-password" not in (state + caplog.text).casefold()
+    assert caplog.text.count("for user (unknown name) from") == 2
+    # The names of accounts stay in the log.
+    for name in ("owner", "READER"):
+        client.post(SIGN_IN, json={"username": name, "password": "x"})
+        assert f"Sign-in failed for user {name!r} from" in caplog.text
+
+
 def test_with_one_account_a_sign_in_takes_back_everything(app):  # noqa: F811
     client = TestClient(app)
     for number in range(4):

@@ -1015,9 +1015,9 @@ the nightly maintenance removes them. See also
 
 Tankarr always has a login. With no credentials in **Settings → Security** or
 in `TANKARR_AUTH_USERNAME` and `TANKARR_AUTH_PASSWORD`, the first start creates
-the user `admin` with a random password, prints it once to the log and keeps it
-in `generated-login.json` in the data directory, readable only by its owner,
-until you save a login in Settings or set the two variables.
+the user `admin` with a random password, prints it once to the container output
+(`docker logs`, not the log file) and keeps it in `generated-login.json` in the
+data directory, readable only by its owner, until you save a login in Settings or set the two variables.
 `TANKARR_AUTH_REQUIRED=false` turns the login off and is meant only for a
 development machine that nothing else can reach.
 

@@ -6,6 +6,7 @@ The provider's tokens and PKCE verifier never enter the browser session.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -213,6 +214,30 @@ def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) ->
 
 
 _EVERYBODY_IS_OWNER = "__oidc_everybody_is_owner"
+_OWNER_SUBJECTS = "__oidc_owner_subjects"
+
+
+def end_former_owners_keys(settings: Settings, keys: ApiKeyStore) -> None:
+    """Delete the first administrator's keys when an identity is no longer that.
+
+    A key does not say who created it. New identities change nothing, and the
+    first start with this version only takes the list down.
+    """
+
+    database = keys.database
+    now = sorted(_csv(settings.oidc_owner_subjects))
+    stored = database.get_setting(_OWNER_SUBJECTS)
+    before = json.loads(stored) if stored is not None else []
+    if now == before:
+        return
+    if set(before) - set(now) and (count := keys.delete_all(OWNER_ID)):
+        logger.warning(
+            "TANKARR_OIDC_OWNER_SUBJECTS no longer names everybody it did. %d app "
+            "keys of the first administrator were deleted: create new ones, and "
+            "regenerate the API key",
+            count,
+        )
+    database.save_setting(_OWNER_SUBJECTS, json.dumps(now))
 
 
 def end_shared_keys(settings: Settings, keys: ApiKeyStore) -> None:
@@ -336,10 +361,13 @@ def register_oidc_routes(
             request.session.clear()
             authentication.throttle.failed(address, _THROTTLED_AS)
             logger.warning("OpenID Connect sign-in rejected (%s)", type(exc).__name__)
-            raise HTTPException(
-                401,
-                _with_local_login(settings, "OpenID Connect sign-in failed"),
-            ) from None
+            # A person is waiting in the browser: back to the sign-in page, which
+            # says that it failed. Why is only in the log.
+            return RedirectResponse(
+                f"{settings.url_base}/?signin=failed",
+                status_code=303,
+                headers={"Cache-Control": "no-store"},
+            )
         request.session.clear()
         authentication.sign_in_succeeded(address, _THROTTLED_AS)
         response = RedirectResponse(
