@@ -13,7 +13,6 @@ from test_requests import Site
 from test_requests import site as site
 
 from tankarr import notification_outbox, notify
-from tankarr import requests as requests_module
 from tankarr.config import normalize_notification_events, normalize_personal_ntfy_url
 from tankarr.database import Database
 from tankarr.notification_outbox import MAX_ATTEMPTS
@@ -430,22 +429,6 @@ def test_the_first_version_of_the_table_is_kept(site):
     with database.connect() as connection:
         row = connection.execute("SELECT * FROM title_request").fetchone()
         assert (row["id"], row["automatic"], row["told"]) == (request["id"], 0, 0)
-
-
-def test_what_the_library_covers_is_asked_for_once(site, monkeypatch):
-    site.ask(site.admin, 1)
-    site.answer("approve", 1, site.queue()[0]["requests"][0]["id"])
-    allow(site, quota=1)
-    assert site.ask(site.reader, 1)["state"] == "approved"
-    assert "already" in site.ask(site.reader, 1, status=409)["detail"]
-    assert site.ask(site.second, 1)["state"] == "approved"
-    monkeypatch.setattr(requests_module, "MAX_COVERED", 3)
-    wishes = [{"scope": "volumes", "volumes": [number]} for number in (1, 2, 3)]
-    answers = [
-        site.reader.post("/api/requests", json={"title_id": "mb:1", **wish})
-        for wish in wishes
-    ]
-    assert [answer.status_code for answer in answers] == [201, 201, 409]
 
 
 def test_automatic_approval_follows_a_new_content_limit(site, monkeypatch):

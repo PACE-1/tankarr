@@ -13,7 +13,7 @@ from tankarr.access import CurrentUser, Role
 from tankarr.api_keys import ApiKeyStore
 from tankarr.config import Settings
 from tankarr.content_limit import CONTENT_LIMITS
-from tankarr.users import User, UserError, UserStore
+from tankarr.users import User, UserError, UserStore, same_name
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +94,7 @@ def register_user_routes(
 
     @app.post("/api/users", status_code=201)
     def create_user(request: NewUser, admin: CurrentUser):
-        if (
-            request.username.strip().casefold()
-            == (settings.auth_username or "").casefold()
-        ):
+        if same_name(request.username, settings.auth_username):
             raise HTTPException(409, "Another user has this name")
         try:
             user = users.create_local(

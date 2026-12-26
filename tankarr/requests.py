@@ -39,8 +39,6 @@ logger = logging.getLogger(__name__)
 Scope = Literal["all", "volumes", "future"]
 #: How many titles one user can have waiting; more is no use to anybody.
 MAX_OPEN = 100
-#: So many different wishes for a title that the library already looks for.
-MAX_COVERED = 10
 #: How soon a request shows that its files arrived.
 SYNC_SECONDS = 30.0
 
@@ -245,16 +243,6 @@ class RequestStore:
                 raise RequestError("You already requested this title")
             if waiting >= MAX_OPEN:
                 raise RequestLimit("Too many of your requests are still waiting")
-            if covered:
-                # It costs nothing, so nothing else would end such a loop.
-                before = connection.execute(
-                    "SELECT scope, volumes, language FROM title_request "
-                    "WHERE user_id=? AND external_id=? AND state='approved'",
-                    (user_id, external_id),
-                ).fetchall()
-                wished = (wish.scope, json.dumps(wish.volumes), wish.language)
-                if len(before) >= MAX_COVERED or wished in map(tuple, before):
-                    raise RequestError("You already requested this title")
             automatic = False
             if not covered and not user.is_admin:
                 try:

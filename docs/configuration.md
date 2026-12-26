@@ -474,6 +474,12 @@ page:
 | Settings, backups, logs, users | yes | no |
 | API key, the settings for the login, downloading a backup | only the first administrator | no |
 
+- Two people who sign in with a password cannot have the same user name, also
+  not with other capitals, spaces or forms of a letter. If
+  `TANKARR_AUTH_USERNAME` gives the first administrator the name of a user,
+  Tankarr starts and says so in the log. Both can still sign in with their own
+  password; if the passwords are the same too, that login opens only the user's
+  account.
 - Everybody has their own bookmarks, reading view per series and dismissed
   alerts.
 - A new password, another role or a blocked sign-in ends that user's sessions
