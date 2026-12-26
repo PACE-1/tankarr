@@ -2032,5 +2032,9 @@
   "Preview": "Anteprima",
   "Retry skipped": "Riprova le saltate",
   "Uses the saved settings. Preview lists what a sync would add without adding it. Retry skipped matches the skipped entries again, for example after a MangaBaka correction; removed series stay removed. History is kept per AniList user name.": "Usa le impostazioni salvate. Anteprima elenca cosa aggiungerebbe una sincronizzazione senza aggiungerlo. Riprova le saltate abbina di nuovo le voci saltate, per esempio dopo una correzione su MangaBaka; le serie rimosse restano rimosse. La cronologia è tenuta per nome utente AniList.",
-  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}"
+  "Preview, nothing added: {fetched} on the list · {count} would be added · {existing} already in the library · {skipped} skipped · {errors} failed{details}": "Anteprima, nulla aggiunto: {fetched} nella lista · {count} verrebbero aggiunte · {existing} già nella libreria · {skipped} saltate · {errors} non riuscite{details}",
+  "Books without a chapter index: {volumes}.": "Libri senza indice dei capitoli: {volumes}.",
+  "{count} missing + index": "{count} mancanti + indice",
+  "Index missing": "Indice mancante",
+  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli."
 }

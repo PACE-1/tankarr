@@ -21,6 +21,46 @@ function series(count: Partial<LibraryCountSummary>): Manga {
   return { chapter_count: 24, downloaded_count: 24, library_count } as unknown as Manga;
 }
 
+describe("libraryStatus chapter indexing", () => {
+  it("flags imported books that have no chapter index", () => {
+    const badge = libraryStatus({
+      ...series({ expected_count: 24 }),
+      library_status: {
+        state: "missing_indexing",
+        missing_indexing_volumes: ["3", "5"],
+      },
+    } as Manga);
+
+    expect(badge.key).toBe("missing_indexing");
+    expect(badge.label).toBe("Index missing");
+    expect(badge.title).toContain("3, 5");
+  });
+
+  it("combines missing files and missing indexing into one state", () => {
+    const badge = libraryStatus({
+      ...series({ expected_count: 24, downloaded_count: 22, missing_count: 2 }),
+      library_status: {
+        state: "missing_both",
+        missing_indexing_volumes: ["3"],
+      },
+    } as Manga);
+
+    expect(badge.key).toBe("missing_both");
+    expect(badge.label).toBe("2 missing + index");
+    expect(badge.title).toContain("still missing");
+    expect(badge.title).toContain("chapter index: 3");
+  });
+
+  it("stays up to date when no indexing was reported missing", () => {
+    const badge = libraryStatus({
+      ...series({ expected_count: 24 }),
+      library_status: { state: "complete", missing_indexing_volumes: [] },
+    } as Manga);
+
+    expect(badge.key).toBe("up_to_date");
+  });
+});
+
 describe("libraryStatus", () => {
   it("does not call a work up to date when its own books disprove it", () => {
     // Moonlight Mile: one catalogue says 206 chapters and is not corroborated,

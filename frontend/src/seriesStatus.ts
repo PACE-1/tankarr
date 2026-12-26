@@ -8,7 +8,9 @@ export type SeriesStatusBadge = {
     | "ended"
     | "unknown"
     | "up_to_date"
-    | "missing";
+    | "missing"
+    | "missing_indexing"
+    | "missing_both";
   label: string;
   kind: "success" | "info" | "warn" | "danger" | "muted";
   title: string;
@@ -118,6 +120,12 @@ export function countNoun(unit: LibraryCountSummary["unit"], count: number) {
 }
 
 export function libraryStatus(manga: Manga): SeriesStatusBadge {
+  const indexingVolumes = manga.library_status?.missing_indexing_volumes ?? [];
+  const indexingTitle = indexingVolumes.length
+    ? t("Books without a chapter index: {volumes}.", {
+        volumes: indexingVolumes.join(", "),
+      })
+    : "";
   const summary = seriesCounts(manga);
   const total = summary.total_count;
   const downloaded = summary.downloaded_count;
@@ -151,6 +159,20 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
       title: t("No {noun} are currently available from the configured sources.", { noun: countNoun(summary.unit, 0) }),
     };
   }
+  if (missing > 0 && indexingVolumes.length > 0) {
+    return {
+      key: "missing_both",
+      label: t("{count} missing + index", { count: missing }),
+      kind: "warn",
+      title:
+        t("{count} imported; {missing} still missing from the managed library.", {
+          count,
+          missing,
+        }) +
+        " " +
+        indexingTitle,
+    };
+  }
   if (missing > 0) {
     return {
       key: "missing",
@@ -161,6 +183,17 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
           ? " " + t("{indexed} can be matched to the current provider index; {unindexed} are not exposed there.", { indexed: summary.indexed_missing_count, unindexed: summary.unindexed_missing_count })
           : ""
       ),
+    };
+  }
+  if (indexingVolumes.length > 0) {
+    return {
+      key: "missing_indexing",
+      label: t("Index missing"),
+      kind: "warn",
+      title:
+        indexingTitle +
+        " " +
+        t("The books themselves are imported; only their chapter navigation is missing."),
     };
   }
   if (summary.short_of_books) {
