@@ -41,6 +41,7 @@ def test_application_bundle_is_private_verified_and_restores_in_safe_mode(
     bundle = backups.export_path(result["name"])
     assert bundle.stat().st_mode & 0o777 == 0o600
     assert "auth-sessions.sqlite3" not in verify_bundle(bundle)["files"]
+    assert any("Access keys" in item for item in verify_bundle(bundle)["excluded"])
     destination = tmp_path / "restored"
     restored = restore_bundle(bundle, destination)
     assert restored["started"] is False

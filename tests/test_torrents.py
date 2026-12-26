@@ -2311,6 +2311,25 @@ def test_contents_report_a_missing_download_and_an_unreachable_client(tmp_path: 
 
 
 @pytest.mark.asyncio
+async def test_a_damaged_archive_is_reported_as_damaged(tmp_path: Path):
+    database, _qbit, manager, job = _seeded_manager(tmp_path, "seed")
+    importer = LibraryImporter.__new__(LibraryImporter)
+    damaged = tmp_path / "Kamui v01.cbz"
+    damaged.write_bytes(b"not an archive")
+
+    class Scanning:
+        async def import_torrent_download(self, *_args, **_kwargs):
+            importer.scan_torrent_content(damaged)
+
+    manager.importer = Scanning()
+    await manager.poll_once()
+    assert (
+        "Import refused: The archive is damaged"
+        in (database.get_torrent_download(job["id"])["message"])
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_grab_by_hand_waits_for_a_search_that_is_choosing(tmp_path: Path):
     """Otherwise both take the same book: the search does not see this job."""
 

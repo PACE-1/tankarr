@@ -1868,7 +1868,9 @@ class TorrentManager:
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: no unambiguous numbered books remain after automatic selection.",
+                "Import refused: no unambiguous numbered books remain after automatic selection."
+                if exc.skip_decisions
+                else f"Import refused: {exc}",
                 evidence={
                     "import_decisions": {
                         "imported_paths": [],

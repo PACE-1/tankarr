@@ -748,6 +748,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if before is not None:
                 try:
                     await before()
+                except LibraryRootUnavailable as exc:
+                    logging.getLogger(__name__).info(
+                        "Catalogue details of %s are not in its files yet: %s",
+                        manga_id,
+                        exc,
+                    )
                 except Exception:  # noqa: BLE001 - enrichment retries on its own
                     logging.getLogger(__name__).warning(
                         "Catalogue identity pin failed for %s", manga_id, exc_info=True

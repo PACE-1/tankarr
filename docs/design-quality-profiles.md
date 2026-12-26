@@ -61,7 +61,7 @@ separate, existing setting. A pack never replaces a single book.
 The owned file is never touched before its replacement is there. The new
 release is downloaded, checked and packaged like any other import. Only then
 does the new file take the slot, in one step with the move of the old file to
-the recycle bin, where it can be restored. A replacement that fails any check
+the recycle bin, from where it can be brought back by hand. A replacement that fails any check
 leaves the owned file where it is.
 
 Upgrades look only at releases that Tankarr reads anyway: the pages its
