@@ -2,6 +2,7 @@ from tankarr.database import logical_chapter_coverage
 from tankarr.series_summary import (
     decorate_series_summary,
     library_count_summary,
+    library_status,
     publication_summary,
 )
 
@@ -544,3 +545,80 @@ def test_manual_edition_total_and_library_status_keep_real_file_counts_visible()
     assert manually_current["missing_count"] == 0
     assert manually_current["ignored_missing_count"] == 2
     assert manually_current["library_status_overridden"] is True
+
+
+def test_library_status_combines_files_and_indexing():
+    complete = {"missing_count": 0}
+    missing_files = {"missing_count": 2}
+    assert library_status(complete, []) == {
+        "state": "complete",
+        "missing_indexing_volumes": [],
+    }
+    assert library_status(missing_files, [])["state"] == "missing_files"
+    assert library_status(complete, ["3"]) == {
+        "state": "missing_indexing",
+        "missing_indexing_volumes": ["3"],
+    }
+    assert library_status(missing_files, ["3", "5"]) == {
+        "state": "missing_both",
+        "missing_indexing_volumes": ["3", "5"],
+    }
+    # Not checked is not the same as checked and clean.
+    assert library_status(complete, None) is None
+
+
+def _volume_fixture(downloaded_slots, raw_missing_count=0):
+    manga = {
+        "status": "ended",
+        "numbered_chapter_count": 30,
+        "numbered_volume_count": 3,
+        "chapter_count": 33,
+        "downloaded_count": sum(downloaded_slots),
+    }
+    metadata = {
+        "status": "ended",
+        "chapter_count": 30,
+        "volume_count": 3,
+    }
+    index = {
+        "unit": "volume",
+        "expected_volume_count": 3,
+        "raw_missing_count": raw_missing_count,
+        "slots": [
+            {
+                "expected": True,
+                "available": True,
+                "downloaded": downloaded,
+                "chapter": None,
+            }
+            for downloaded in downloaded_slots
+        ],
+    }
+    return manga, metadata, index
+
+
+def test_decorate_reports_missing_indexing_when_files_are_complete():
+    manga, metadata, index = _volume_fixture([True, True, True])
+    decorated = decorate_series_summary(
+        manga, metadata, index, missing_index_volumes=["2"]
+    )
+    assert decorated["library_count"]["missing_count"] == 0
+    assert decorated["library_status"] == {
+        "state": "missing_indexing",
+        "missing_indexing_volumes": ["2"],
+    }
+
+
+def test_decorate_reports_missing_both():
+    manga, metadata, index = _volume_fixture([True, True, False], raw_missing_count=1)
+    decorated = decorate_series_summary(
+        manga, metadata, index, missing_index_volumes=["1"]
+    )
+    assert decorated["library_count"]["missing_count"] == 1
+    assert decorated["library_status"]["state"] == "missing_both"
+
+
+def test_decorate_omits_library_status_when_indexing_not_checked():
+    manga, metadata, index = _volume_fixture([True, True, True])
+    decorated = decorate_series_summary(manga, metadata, index)
+    assert "library_status" not in decorated

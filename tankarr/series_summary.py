@@ -308,10 +308,39 @@ def library_count_summary(
     }
 
 
+def library_status(
+    counts: dict[str, Any], missing_index_volumes: list[str] | None
+) -> dict[str, Any] | None:
+    """Combine file completeness with chapter-index completeness.
+
+    ``missing_index_volumes`` is None when the caller did not consult the
+    reader index store; the status is then omitted rather than guessed.
+    Books marked as having no chapters (or excluded on purpose) never
+    appear in the list: the index audit already leaves them out.
+    """
+    if missing_index_volumes is None:
+        return None
+    missing_files = int(counts.get("missing_count") or 0) > 0
+    missing_indexing = len(missing_index_volumes) > 0
+    if missing_files and missing_indexing:
+        state = "missing_both"
+    elif missing_files:
+        state = "missing_files"
+    elif missing_indexing:
+        state = "missing_indexing"
+    else:
+        state = "complete"
+    return {
+        "state": state,
+        "missing_indexing_volumes": [str(number) for number in missing_index_volumes],
+    }
+
+
 def decorate_series_summary(
     manga: dict[str, Any],
     metadata: dict[str, Any] | None = None,
     chapter_index: dict[str, Any] | None = None,
+    missing_index_volumes: list[str] | None = None,
 ) -> dict[str, Any]:
     manga["publication"] = publication_summary(manga, metadata)
     manga["category"] = series_category(manga, metadata)
@@ -530,4 +559,7 @@ def decorate_series_summary(
         counts["indexed_missing_count"] = 0
         counts["unindexed_missing_count"] = 0
     manga["library_count"] = counts
+    status = library_status(counts, missing_index_volumes)
+    if status is not None:
+        manga["library_status"] = status
     return manga
