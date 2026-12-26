@@ -337,6 +337,7 @@ async def hunt_volumes(
     volume_count: int | None = None,
     creators: tuple[str, ...] | list[str] = (),
     max_book_queries: int = MAX_VOLUME_QUERIES_PER_PASS,
+    by_hand: bool = False,
 ) -> dict[str, Any]:
     """Grab one release per missing volume when an unambiguous one exists."""
 
@@ -540,7 +541,11 @@ async def hunt_volumes(
     for chosen, coverage in planned:
         try:
             job = await grab_or_wait(
-                torrents, str(manga["id"]), chosen, volumes=coverage
+                torrents,
+                str(manga["id"]),
+                chosen,
+                volumes=coverage,
+                by_hand=by_hand,
             )
             waiting = job is None
             job = job or {}

@@ -516,7 +516,7 @@ class FeedSync:
                 channel=channel,
                 outcome=PENDING if job is None else GRABBED,
                 detail=(
-                    f"waiting for a better release: {release['title']}"
+                    f"waiting: {release['title']}"
                     if job is None
                     else f"{origin}: {release['title']}"
                 )[:200],

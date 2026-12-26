@@ -49,12 +49,15 @@ async def grab_or_wait(
     volumes: Iterable[int] = (),
     chapter: str | None = None,
     only_wanted: bool = False,
+    by_hand: bool = False,
 ) -> dict[str, Any] | None:
     """Grab a release an automatic search chose, or ``None`` when it waits.
 
-    Raises ``SlotFilled`` when something else brings the book in meanwhile.
-    ``only_wanted`` also refuses what Wanted has stopped asking for; a search
-    does not set it, because a person can search for any book.
+    Raises ``SlotFilled`` when something else brings the book in meanwhile, or
+    when the book was set to Ignored while the search ran. A person can search
+    for an ignored book too: that is ``by_hand``. ``only_wanted`` also refuses
+    what Wanted has stopped asking for; a search does not set it, because it
+    can ask for books that Wanted leaves out.
     """
 
     pending: PendingReleases | None = getattr(torrents, "pending", None)
@@ -65,6 +68,7 @@ async def grab_or_wait(
             volumes=volumes,
             chapter=chapter,
             only_wanted=only_wanted,
+            by_hand=by_hand,
         )
     return await torrents.grab(manga_id, str(release["provider"]), str(release["id"]))
 
@@ -79,7 +83,7 @@ class PendingReleases:
         self.task: asyncio.Task | None = None
         self._series_locks: dict[str, asyncio.Lock] = {}
 
-    def _series_lock(self, manga_id: str) -> asyncio.Lock:
+    def series_lock(self, manga_id: str) -> asyncio.Lock:
         """Held from "is this still missing?" to the job that takes the slot.
 
         No other lock is taken under it and no request is made: the release is
@@ -129,14 +133,17 @@ class PendingReleases:
         volumes: Iterable[int],
         chapter: str | None,
         only_wanted: bool,
+        by_hand: bool = False,
     ) -> dict[str, Any] | None:
         """Grab this release, or store it and return ``None``."""
 
         books = sorted(volumes)
-        async with self._series_lock(manga_id):
+        async with self.series_lock(manga_id):
             # The caller judged it before other work, maybe minutes ago.
             if await asyncio.to_thread(self._filled, manga_id, books, chapter):
                 raise SlotFilled("already in the library or on its way")
+            if not by_hand and self._ignored(manga_id).intersection(map(str, books)):
+                raise SlotFilled("set to Ignored")
             due = self.due_at(release) <= datetime.now(UTC)
             waits = not due or any(
                 chapter == row["chapter"]
@@ -161,7 +168,19 @@ class PendingReleases:
                 # Something waited for exactly this moment: the best is taken.
                 await self._settle(manga_id)
             return None
-        return job if fresh is None else await self.torrents.hand_over(job, fresh)
+        if fresh is None:
+            return job
+        try:
+            return await self.torrents.hand_over(job, fresh)
+        except Exception as exc:
+            job = self.database.get_torrent_download(job["id"])
+            if not only_wanted or job["failure_scope"] not in {LOCAL, SERVICE}:
+                raise
+            # A feed shows a release once, and its client is down just now: it
+            # waits until a failed download may be tried again.
+            _log_failure(release, exc)
+            self._add(manga_id, release, books, chapter)
+            return None
 
     async def run_once(self) -> None:
         now = datetime.now(UTC)
@@ -195,7 +214,7 @@ class PendingReleases:
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
         """Reserve the best release of one slot that is due, if there is any."""
 
-        async with self._series_lock(manga_id):
+        async with self.series_lock(manga_id):
             self.monitor.service.assert_mutations_allowed()
             found = {book for row in self._rows(manga_id) for book in row["volumes"]}
             series = await asyncio.to_thread(self._wanted, manga_id, found)
@@ -287,15 +306,18 @@ class PendingReleases:
                     )
                 )
             books |= others & reasons
-        ignored = {
-            str(item["volume_key"])
-            for item in self.database.list_volume_monitor_overrides(manga_id)
-            if item.get("state") == "ignored"
-        }
+        ignored = self._ignored(manga_id)
         return replace(
             series,
             volumes=frozenset(book for book in books if str(book) not in ignored),
         )
+
+    def _ignored(self, manga_id: str) -> set[str]:
+        return {
+            str(item["volume_key"])
+            for item in self.database.list_volume_monitor_overrides(manga_id)
+            if item.get("state") == "ignored"
+        }
 
     def _filled(self, manga_id: str, books: list[int], chapter: str | None) -> bool:
         """Whether one of these is in the library or being brought in."""
@@ -383,7 +405,7 @@ class PendingReleases:
     async def grab_now(self, pending_id: int) -> dict[str, Any]:
         manga_id = self._row(pending_id)["manga_id"]
         self.monitor.service.assert_mutations_allowed()
-        async with self._series_lock(manga_id):
+        async with self.series_lock(manga_id):
             row = self._row(pending_id)
             slot = (row["volumes"], row["chapter"])
             if await asyncio.to_thread(self._filled, manga_id, *slot):

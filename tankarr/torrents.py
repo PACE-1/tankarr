@@ -5,7 +5,7 @@ import logging
 import os
 import shutil
 import uuid
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -86,6 +86,10 @@ class ForeignTorrentError(QBitTorrentError):
     """The client holds this torrent for somebody else."""
 
 
+# How long the reader waits to be told of new books until their metadata is in.
+READER_WAIT_SECONDS = 120.0
+
+
 def _handover_scope(exc: Exception) -> str:
     """Whose fault a release that never reached its client is.
 
@@ -114,6 +118,20 @@ def _handover_unknown(exc: Exception) -> bool:
     )
 
 
+def _answer_for(answer: dict[str, Any], download_ref: bool) -> dict[str, Any]:
+    """The answer to one caller, without the download references unless trusted."""
+
+    if download_ref:
+        return answer
+    return {
+        **answer,
+        "results": [
+            {key: value for key, value in release.items() if key != "download_ref"}
+            for release in answer["results"]
+        ],
+    }
+
+
 class TorrentManager:
     """Coordinate indexer releases through qBittorrent and library import."""
 
@@ -138,6 +156,14 @@ class TorrentManager:
         self.internet_archive = internet_archive
         # Direct downloads Tankarr performs itself, by job id.
         self._direct_tasks: dict[int, asyncio.Task[None]] = {}
+        # What an import leaves to do, outside the lock: the catalogues can
+        # take minutes to answer, and no other download may wait for them.
+        self._enriching: dict[str, asyncio.Task[None]] = {}
+        self._enrich_again: set[str] = set()
+        self._reader_task: asyncio.Task[None] | None = None
+        self._reader_due = False
+        #: When the pass over the downloads that is running now began.
+        self.pass_started_at: datetime | None = None
         self.task: asyncio.Task[None] | None = None
         self._stopping = False
         self.last_poll_at: str | None = None
@@ -190,7 +216,9 @@ class TorrentManager:
                     await self.task
                 self.task = None
         finally:
-            tasks = list(self._direct_tasks.values())
+            tasks = [*self._direct_tasks.values(), *self._enriching.values()]
+            if self._reader_task is not None:
+                tasks.append(self._reader_task)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -198,11 +226,14 @@ class TorrentManager:
 
     async def _run(self) -> None:
         while True:
+            self.pass_started_at = datetime.now(UTC)
             try:
                 await self.poll_once()
                 self.last_error = None
             except Exception as exc:  # noqa: BLE001 - durable jobs remain retryable
                 self.last_error = redact_secrets(f"{type(exc).__name__}: {exc}")[:500]
+            finally:
+                self.pass_started_at = None
             loop_now = asyncio.get_running_loop().time()
             if (
                 self._last_orphan_sweep_at is None
@@ -750,14 +781,13 @@ class TorrentManager:
             manga_id,
             search_query.casefold(),
             limit,
-            _include_download_ref,
             prowlarr_available,
             direct_available,
         )
         if memo is not None:
             remembered = memo.recall(memo_key)
             if remembered is not None:
-                return remembered
+                return _answer_for(remembered, _include_download_ref)
             memo.queries += int(prowlarr_available)
         errors: list[dict[str, str]] = []
         candidates: list[dict[str, Any]] = []
@@ -844,22 +874,11 @@ class TorrentManager:
             "query": search_query,
             "discarded": discarded,
             "received": received,
-            "results": (
-                list(releases)
-                if _include_download_ref
-                else [
-                    {
-                        key: value
-                        for key, value in release.items()
-                        if key != "download_ref"
-                    }
-                    for release in releases
-                ]
-            ),
+            "results": list(releases),
         }
         if memo is not None and not errors:
             memo.remember(memo_key, answer)
-        return answer
+        return _answer_for(answer, _include_download_ref)
 
     def prepare(
         self, manga_id: str, releases: list[dict[str, Any]]
@@ -1031,9 +1050,18 @@ class TorrentManager:
         bin once the new one is ready; without it owned files are left alone.
         """
 
-        job, release = self.reserve(
-            manga_id, provider, release_id, translation=translation, replaces=replaces
-        )
+        # An automatic search that is about to take the same book has to see
+        # this job, or finish first.
+        async with (
+            self.pending.series_lock(manga_id) if self.pending else nullcontext()
+        ):
+            job, release = self.reserve(
+                manga_id,
+                provider,
+                release_id,
+                translation=translation,
+                replaces=replaces,
+            )
         return job if release is None else await self.hand_over(job, release)
 
     def reserve(
@@ -1180,6 +1208,18 @@ class TorrentManager:
                 failure_scope=_handover_scope(exc),
             )
             raise
+
+    def _wait_for_folder(
+        self, job: dict[str, Any], exc: LibraryRootUnavailable
+    ) -> dict[str, Any]:
+        """The download is fine and so are the other folders: it is tried again."""
+
+        return self.database.update_torrent_download(
+            job["id"],
+            status="completed",
+            message=f"Waiting for the library folder: {exc}",
+            failure_scope=LOCAL,
+        )
 
     def _imports_held(self) -> bool:
         return bool((self.service.local_fault() or {}).get("paused"))
@@ -1811,14 +1851,9 @@ class TorrentManager:
             )
             if folder is not None:
                 self.service._additional_root(folder)
+                self.service.assert_folder_not_full(folder)
         except LibraryRootUnavailable as exc:
-            # The download is fine and so are the other folders: wait here.
-            return self.database.update_torrent_download(
-                job["id"],
-                status="completed",
-                message=f"Waiting for the library folder: {exc}",
-                failure_scope=LOCAL,
-            )
+            return self._wait_for_folder(job, exc)
         if selected_paths is None and assigned is None:
             conflict = self._edition_conflict(job)
             if conflict:
@@ -1852,7 +1887,9 @@ class TorrentManager:
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: no unambiguous numbered books remain after automatic selection.",
+                "Import refused: no unambiguous numbered books remain after automatic selection."
+                if exc.skip_decisions
+                else f"Import refused: {exc}",
                 evidence={
                     "import_decisions": {
                         "imported_paths": [],
@@ -1865,8 +1902,11 @@ class TorrentManager:
             return await self._refuse_import(
                 job, content, f"No useful books could be imported: {exc}"
             )
-        except Exception as exc:
-            held = pauses_downloads(exc) or isinstance(exc, LibraryRootUnavailable)
+        except Exception as raised:
+            exc = self.service.blame_full_folder(raised, str(job["manga_id"]))
+            if isinstance(exc, LibraryRootUnavailable):
+                return self._wait_for_folder(job, exc)
+            held = pauses_downloads(exc)
             self.database.update_torrent_download(
                 job["id"],
                 # The download itself is fine: import it once this host is.
@@ -1958,21 +1998,63 @@ class TorrentManager:
                 job["manga_id"],
                 exc,
             )
+        self._after_import(str(job["manga_id"]))
+        return updated
+
+    def _after_import(self, manga_id: str) -> None:
+        """Complete the series from the catalogues, then tell the reader."""
+
         if self.settings.metadata_enabled:
-            try:
-                await self.metadata.enrich_series(job["manga_id"], force=False)
-            except Exception:  # noqa: BLE001 - the metadata monitor retries later
-                pass
-        if not self.database.list_torrent_downloads(
-            statuses=POLLABLE_STATUSES, limit=1
-        ):
+            if manga_id in self._enriching:
+                # That one may have looked at the files before this import.
+                self._enrich_again.add(manga_id)
+            else:
+                self._enriching[manga_id] = asyncio.create_task(
+                    self._enrich(manga_id), name=f"tankarr-enrich-{manga_id}"
+                )
+        self._tell_reader()
+
+    async def _enrich(self, manga_id: str) -> None:
+        try:
+            while True:
+                self._enrich_again.discard(manga_id)
+                try:
+                    await self.metadata.enrich_series(manga_id, force=False)
+                except Exception:  # noqa: BLE001 - the metadata monitor retries later
+                    logger.debug("Metadata of %s not complete", manga_id, exc_info=True)
+                if manga_id not in self._enrich_again:
+                    break
+        finally:
+            self._enriching.pop(manga_id, None)
+        # Files may have changed after the reader was told of them.
+        self._tell_reader()
+
+    def _tell_reader(self) -> None:
+        self._reader_due = True
+        if self._reader_task is None or self._reader_task.done():
+            self._reader_task = asyncio.create_task(
+                self._refresh_reader(), name="tankarr-import-reader-refresh"
+            )
+
+    async def _refresh_reader(self) -> None:
+        """Ask for one scan once no download is left to import."""
+
+        while self._reader_due:
+            if self._enriching:
+                await asyncio.wait(
+                    list(self._enriching.values()), timeout=READER_WAIT_SECONDS
+                )
+            self._reader_due = False
+            if self.database.list_torrent_downloads(
+                statuses=POLLABLE_STATUSES, limit=1
+            ):
+                continue
             refresh = getattr(self.service, "refresh_komga_library", None)
             if refresh is not None:
                 try:
                     await refresh(reason="torrent_queue_drained")
                 except Exception:  # noqa: BLE001 - maintenance retries it
-                    pass
-        return updated
+                    logger.debug("Reader not refreshed after an import", exc_info=True)
 
     def release_blocklist(self) -> list[dict[str, Any]]:
         return self.database.list_release_blocklist(limit=5000)

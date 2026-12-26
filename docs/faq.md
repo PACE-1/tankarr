@@ -75,6 +75,8 @@ the download queue and the deletion recovery have finished their safe start.
 On a large library this takes minutes. The web interface already works in the
 meantime; `GET /api/system/ready` (signed in) tells you what is still pending.
 If it stays unhealthy, check that the library folder is mounted and writable.
+A restored backup in safe mode reports healthy as soon as its library folder is
+there, because nothing else starts until you leave safe mode.
 
 ### What is my password? / Tankarr refuses to start
 

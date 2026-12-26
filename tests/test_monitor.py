@@ -904,6 +904,7 @@ async def test_every_series_is_hunted_by_book_for_the_chapters_no_source_offers(
         volume_count=None,
         creators=(),
         max_book_queries=0,
+        by_hand=False,
     ):
         asked.append(list(missing_volumes))
         return {"grabbed": [], "errors": []}
@@ -1034,6 +1035,7 @@ async def test_chapters_the_catalogue_counts_but_nobody_numbers_are_hunted_by_bo
         volume_count=None,
         creators=(),
         max_book_queries=0,
+        by_hand=False,
     ):
         asked.append(list(missing_volumes))
         return {"grabbed": [], "errors": []}

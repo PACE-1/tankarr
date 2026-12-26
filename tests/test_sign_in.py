@@ -367,6 +367,17 @@ def test_another_administrator_cannot_become_the_first(app):  # noqa: F811
         assert deputy.put("/api/settings", json=changes).status_code == 403
     assert sign_in(app, LOGIN).get("/api/users").status_code == 200
     assert app.state.settings.backup_retention_count != 3
+    # Choosing Komga saves its connection too: refused as a whole as well.
+    changes = {
+        "reader_kind": "komga",
+        "reader_url": "http://komga.example",
+        "reader_api_key": "fixture-key",
+        "auth_method": "basic",
+    }
+    assert deputy.put("/api/settings", json=changes).status_code == 403
+    saved = app.state.database.get_setting_overrides()
+    assert not [name for name in saved if name.startswith(("reader_", "komga_"))]
+    assert not app.state.settings.komga_link_enabled
     changes = {"backup_retention_count": 3}
     assert deputy.put("/api/settings", json=changes).status_code == 200
 

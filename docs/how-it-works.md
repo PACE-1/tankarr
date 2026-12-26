@@ -657,7 +657,9 @@ installation without additional folders works as if this did not exist.
   folder counts as *not available*, never as empty: its series keep their
   files and progress, nothing becomes Wanted, nothing is cleaned up, and the
   reader is not told that books are gone. Its downloads wait and are tried
-  again; the other folders keep working. System shows an alert.
+  again; the other folders keep working. System shows an alert. A folder whose
+  disk is full holds up only its own downloads in the same way; they are tried
+  again after five minutes, or as soon as there is more room.
 - **Recycle bin.** Every folder has its own, on its own disk.
 - **Readers.** Set how the reader sees the folder in the same place: its path
   for Stump and Grimmory, the library ID for Komga. A folder without this is
@@ -669,7 +671,8 @@ installation without additional folders works as if this did not exist.
   a restart the move goes on or is undone. A download of the series that is
   running is waited for, and a book that changed during the copy is copied
   again. A full disk, a file that is already there or a symbolic link stops the
-  move with nothing changed; a folder that is away only delays it. An original
+  move with nothing changed; a folder that is away only delays it. A poster in
+  the new folder whose book is gone goes to that folder's recycle bin. An original
   that cannot be proven identical to its copy stays on disk. Files that Tankarr
   does not know, such as your notes, stay in the old folder. A reader sees the
   books at a new place and may not carry reading progress over.
@@ -693,13 +696,27 @@ and free disk space (512 MiB kept in reserve), all adjustable in
 Files retired from the library, for example with **Audit files** or
 **Retire duplicate chapter files**, go to a recycle bin. So does a file that a
 new download replaces, by hand or automatically, so a replacement that turns
-out worse can be undone. If the old file is not the one Tankarr imported (you
+out worse can be [undone by hand](#bring-a-file-back). If the old file is not the one Tankarr imported (you
 edited it), the replacement is refused and your file stays. Retired files are kept for the
 **Recycle bin retention (days)** set in **Settings → Data** (seven by default,
 `TANKARR_RECYCLE_BIN_RETENTION_DAYS`) and then removed by the nightly
 maintenance. Every removal, recycled or not, is journalled: files are first
 moved into a quarantine with a manifest, so an interruption is recovered on the
 next start instead of leaving a half-finished deletion.
+
+#### Bring a file back
+
+There is no button for this. While the retention period lasts:
+
+1. In the library folder, find the hidden folders named `.tankarr-delete-`
+   followed by an identifier. The `manifest.json` in each one lists the original
+   name of every file (`original`) and its name there (`staged`, for example
+   `000000.quarantined`).
+2. Copy the file to a place outside the library and give the copy its original
+   name. Leave the hidden folder as it is.
+3. If a newer file has taken its place, retire that one first with
+   **Audit files**.
+4. Add the copy with **Library Import**.
 
 **System → Untracked library files** lists files on disk that no series claims,
 usually left by a series removed without its files. **Move to recycle bin**

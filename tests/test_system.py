@@ -177,3 +177,39 @@ def test_a_local_fault_is_a_system_alert_until_it_clears(tmp_path: Path, monkeyp
         )
         app.state.service.clear_local_fault()
         assert eventually(lambda item: item is None)
+
+
+def test_a_long_import_pass_is_a_system_alert(tmp_path: Path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from tankarr import app as app_module
+
+    monkeypatch.setattr(app_module, "STATUS_SNAPSHOT_SECONDS", 0.05)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        torrent_poll_interval_seconds=300,
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+
+        def eventually(expected: bool) -> bool:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                alerts = client.get("/api/system/status").json()["alerts"]
+                if any(a["key"] == "imports_wait" for a in alerts) is expected:
+                    return True
+                time.sleep(0.02)
+            return False
+
+        for _ in range(500):  # the first pass is over
+            if app.state.torrents.last_poll_at:
+                break
+            time.sleep(0.01)
+        assert eventually(False)
+        app.state.torrents.pass_started_at = datetime.now(UTC) - timedelta(minutes=11)
+        assert eventually(True)
+        app.state.torrents.pass_started_at = None
+        assert eventually(False)

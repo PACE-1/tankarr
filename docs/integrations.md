@@ -550,6 +550,11 @@ Account → API key. Tankarr uses the key to find the Kavita series that holds a
 Tankarr series' files, matched by their paths in the library, and links to it.
 It does not start Kavita scans.
 
+In the settings of the Kavita library, open the file types and switch **Images**
+off. Kavita has it on by default for a Manga library, reads the covers that
+Tankarr stores beside the books as books of their own and then shows every
+series twice.
+
 ### URL template
 
 **Series URL template** builds a series link from a template, for example
@@ -876,6 +881,10 @@ services. Unless noted, its requests identify themselves with the user agent
 | VIZ | `www.viz.com` | Metadata refreshes of series linked to VIZ: the public chapter page, read with a browser's user agent. Off with `TANKARR_VIZ_ENABLED=false` |
 | Kitsu | `kitsu.io` | Metadata refreshes, by catalogue ID |
 | Jikan (MyAnimeList data) | `api.jikan.moe` | Metadata refreshes, by catalogue ID |
+| Metron | `metron.cloud`, `static.metron.cloud` | Metadata refreshes of Western and European comics, when an account is set |
+| Open Library | `openlibrary.org`, `covers.openlibrary.org` | Metadata refreshes, by title and author: published editions and their covers |
+| Wikipedia | `en.wikipedia.org` | Metadata refreshes, by title: the lists of books and their chapters |
+| MangaDex | `api.mangadex.org`, `uploads.mangadex.org` | Metadata refreshes, by title or ID: which chapters a book holds, and book covers |
 | Catalogue image hosts | The image servers of MangaBaka and of the catalogues its records link to (AniList, MangaUpdates, Kitsu, MyAnimeList, Anime-Planet, Anime News Network) | Downloading the covers named in catalogue records; other hosts are refused |
 | Internet Archive | `archive.org` | When enabled: searches, item file lists and book downloads |
 | GitHub | `api.github.com`, `github.com` | Managed Suwayomi only: checking for and downloading Suwayomi-Server releases (at install and once a day), and the extension repository's index and packages |
