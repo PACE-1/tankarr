@@ -115,7 +115,11 @@ def test_a_requester_gets_only_keys_for_a_requester(app):  # noqa: F811
     admin = sign_in(app, LOGIN)
     add_reader(admin)
     reader = sign_in(app, READER)
-    assert reader.get(KEYS).json() == {"keys": [], "scopes": ["reading", "requests"]}
+    assert reader.get(KEYS).json() == {
+        "keys": [],
+        "scopes": ["reading", "requests"],
+        "sign_in_days": None,
+    }
     for scopes, status in (
         (["metrics"], 403),
         (["reading", "release-push"], 403),
