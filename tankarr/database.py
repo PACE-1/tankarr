@@ -51,6 +51,8 @@ from tankarr.monitoring import (
 from tankarr.notification_outbox import OUTBOX_TABLES
 from tankarr.numbering_reconciliation import reconcile_numbering
 from tankarr.quality_profile import QUALITY_PROFILE_TABLE, QualityProfile
+from tankarr.reading_lists import READING_LIST_TABLE
+from tankarr.recommendations import DISMISSED_TABLE
 from tankarr.redaction import redact_secrets
 from tankarr.release_slots import VolumeGate
 from tankarr.request_rules import RULE_TABLE
@@ -1236,7 +1238,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 # While an upgrade runs, the file holds ``new version * this + old version``.
 # Every version that is not the new one refuses such a file, and a start after
 # an interruption knows that the backup from before the upgrade exists.
@@ -1446,6 +1448,8 @@ class Database:
                 )
             connection.executescript(RULE_TABLE)
             connection.executescript(OUTBOX_TABLES)
+            connection.executescript(DISMISSED_TABLE)
+            connection.executescript(READING_LIST_TABLE)
             connection.executescript(SERIES_SETUP_TABLE)
             # Jobs created before the ledger existed are Tankarr's torrents too.
             connection.execute(

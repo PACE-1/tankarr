@@ -9,6 +9,8 @@ A user asks for a title; an administrator approves or declines it; the state the
 | `request_rules.py` | The table `request_rule`: a user's limit and automatic approval. |
 | `request_notices.py` | Who hears what about a request. |
 | `notification_outbox.py`, `personal_notification_routes.py` | Notifications that are tried again, and a user's own channels: `/api/notifications`. |
+| `reading_lists.py` | A user's own AniList list: `/api/reading-list`, and the loop that reads it. |
+| `recommendations.py` | Because you read: `/api/recommendations`, and the titles a user does not want to see. |
 | `catalogue_add.py` | `CatalogueAdds.add`: the one way a catalogue work joins the library, and the table `series_setup`. |
 
 ## Adding a work
@@ -38,6 +40,12 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 - `told` keeps a file that goes and comes back from being announced twice.
 - A user stores an ntfy topic or the number and token of a Discord webhook, never a host. The URL is built from the administrator's setting or a constant, and redirects are not followed.
 
+## Reading lists and recommendations
+
+- `ReadingLists.sync` runs `AniListImportList` with the statuses `PLANNING` and the ledger `user:<id>`, and hands every work to `Requests.create`. All checks of a request by hand hold. `RequestLimit` pauses an entry without recording it, so it comes up again; every other refusal is final.
+- The ledger belongs to the user, not to the AniList name: a title is requested once, also after another list is linked. Deleting the user deletes it (trigger `forget_reading_list`).
+- `Recommendations.for_user` asks `Discovery.similar` about the six series the user has the latest bookmarks in, by MangaBaka id. It leaves out owned, requested and dismissed titles and applies the content limit. It is off while discovery is off.
+
 ## Screens
 
 | File in `frontend/src` | Holds |
@@ -47,6 +55,7 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 | `pages/MyRequestsPage.tsx`, `pages/RequestsPage.tsx` | A user's own requests; the queue. The queue approves through `AddModal`. |
 | `components/RequestQuota.tsx`, `components/PersonalNotifications.tsx` | What is left of a limit; a user's own channels, under My requests. |
 | `pages/UsersPage.tsx` | The rules of a requester. |
+| `components/ReadingListPanel.tsx`, `components/RecommendedRow.tsx` | The AniList list, under My requests; the first row of Discover. |
 
 `RequesterApp` has Find a title (`AddPage`), Discover (when on), My requests. The administrator's menu shows Requests only when there is a requester or a request (`health.requests.used`).
 
@@ -62,4 +71,6 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 | The content limit holds for a direct call. | `test_a_content_limit_also_holds_for_a_direct_request` |
 | A limit holds for requests at the same moment. | `test_a_limit_holds_for_requests_at_the_same_moment` (`test_request_rules.py`) |
 | A user's address cannot name a host. | `test_an_address_cannot_name_a_host` (`test_request_rules.py`) |
+| A reading list keeps the limits of its user. | `test_planned_titles_become_requests_within_the_limit` (`test_reading_lists.py`) |
+| Recommendations use only the user's own bookmarks. | `test_recommendations_follow_only_your_own_reading` (`test_reading_lists.py`) |
 | Text from users has no control characters. | `test_clean_text` |

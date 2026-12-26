@@ -14,6 +14,11 @@ test("discover on a phone: rows scroll inside the page and a title opens from th
     await route.fulfill({ response, json: { ...(await response.json()), discovery_enabled: true } });
   });
   await page.route(/\/api\/discover\/(trending|popular|upcoming|genres\/\w+)$/, route => route.fulfill({ json: list(100) }));
+  await page.route("**/api/recommendations", route => route.fulfill({ json: {
+    results: [title(400, { because: [{ manga_id: "browser-000", title: "A Series Whose Name Is Also Rather Long For a Card" }] }), title(401, { because: [{ manga_id: "browser-000", title: "Another" }] })],
+    unavailable: [],
+  } }));
+  await page.route("**/api/recommendations/dismissed/**", route => route.fulfill({ status: 204 }));
   await page.route(/\/api\/discover\/titles\/[^/]+$/, route => route.fulfill({ json: {
     ...title(100), creators: [{ name: "Example Author", role: "writer" }], publishers: [{ name: "Example Press", type: "English" }],
     external_sources: [], relations: [title(200, { relation: "sequel" })],
@@ -35,17 +40,26 @@ test("discover on a phone: rows scroll inside the page and a title opens from th
   await fits();
   await page.screenshot({ path: test.info().outputPath("discover-phone.png") });
 
+  const suggested = page.getByRole("list", { name: "Because you read" });
+  await suggested.getByRole("button", { name: /^Do not suggest .* 400$/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+  await expect(suggested.getByRole("listitem")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(suggested.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Because you read" })).toBeFocused();
+
   // Tab reaches the row once; the arrow keys move along it.
   await trending.getByRole("link").first().focus();
   for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowRight");
   await expect(trending.getByRole("link").nth(8)).toBeFocused();
-  await expect(page.getByText("Left and right arrow keys move along the row.").first()).toBeVisible();
+  await expect(page.locator("[data-row=trending]").getByText("Left and right arrow keys move along the row.")).toBeVisible();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(trending.locator(":focus")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Genre" }).selectOption("horror");
   await trending.getByRole("link").nth(8).focus();
-  const place = () => page.locator(".content").evaluate(element => [element.scrollTop, element.querySelector(".discover-strip")!.scrollLeft]);
+  const place = () => page.locator(".content").evaluate(element => [element.scrollTop, element.querySelector("[data-row=trending] .discover-strip")!.scrollLeft]);
   const before = await place();
   expect(before[1]).toBeGreaterThan(300);
   await page.keyboard.press("Enter");

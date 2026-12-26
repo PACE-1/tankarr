@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import {
   Cover,
@@ -122,10 +122,12 @@ function RequestAction({ work, onRequest }: { work: DiscoverTitle; onRequest: (w
 }
 
 /** Covers side by side: the row scrolls, the page does not. */
-export function TitleStrip({ works, onAdd, note, label }: {
+export function TitleStrip({ works, onAdd, note, extra, label }: {
   works: DiscoverTitle[];
   onAdd: (work: DiscoverTitle) => void;
   note?: (work: DiscoverTitle) => string | null;
+  /** Shown below the button of a title. */
+  extra?: (work: DiscoverTitle) => ReactNode;
   label: string;
 }) {
   return (
@@ -149,6 +151,7 @@ export function TitleStrip({ works, onAdd, note, label }: {
               </span>
             </a>
             <TitleAction work={work} onAdd={onAdd} />
+            {extra?.(work)}
           </li>
         );
       })}

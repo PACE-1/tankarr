@@ -78,7 +78,7 @@ function RuleForm({ rule, busy, onSave }: { rule: RequestRule; busy: boolean; on
         </label>
         <button type="submit" className="btn" disabled={busy}>{t("Save request rules")}</button>
       </div>
-      {trusted && quota === "" ? <p className="muted small" role="status">{t("Without a request limit, everything this user asks for is added at once.")}</p> : null}
+      {trusted && quota === "" ? <p className="muted small" role="status">{t("Without a request limit, everything this user asks for is added at once, also from an AniList list.")}</p> : null}
     </form>
   );
 }
