@@ -32,7 +32,6 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
-from starlette.concurrency import run_in_threadpool
 from starlette.convertors import PathConvertor, register_url_convertor
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
@@ -70,6 +69,7 @@ from tankarr.auth import (
     CrossOriginProtectionMiddleware,
     RestoreSafetyMiddleware,
     SecurityHeadersMiddleware,
+    TooManyAttempts,
     client_address,
     ensure_login,
     too_many_attempts,
@@ -2658,38 +2658,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 client,
             )
             raise HTTPException(status_code=403, detail="Local login is disabled")
-        wait = authentication.throttle.retry_after(client)
-        if wait > 0:
-            return too_many_attempts(wait)
-        user = await run_in_threadpool(
-            authentication.check_login, credentials.username, credentials.password
-        )
-        if user is None:
-            authentication.throttle.failed(client)
+        try:
+            user = await authentication.check_login(
+                request.scope, credentials.username, credentials.password
+            )
+        except TooManyAttempts as exc:
+            return too_many_attempts(exc.retry_after)
+        except PermissionError:
             logger.warning(
                 "Sign-in failed for user %r from %s",
                 redact_secrets(credentials.username)[:64],
                 client,
             )
-            raise HTTPException(status_code=401, detail="Invalid username or password")
-        authentication.throttle.succeeded(client)
+            raise HTTPException(
+                status_code=401, detail="Invalid username or password"
+            ) from None
+        principal = authentication.principal(user)
         logger.info("User %r signed in from %s", credentials.username[:64], client)
         response = JSONResponse(
             {
                 "configured": authentication.configured,
                 "authenticated": True,
                 "method": authentication.method,
-                "username": user.username,
-                "role": user.role,
+                "username": principal.username,
+                "role": principal.role,
             },
             headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(users.signed_in, user.user_id),
+            background=BackgroundTask(users.signed_in, user.id),
         )
         forwarded_scheme = request.headers.get("x-forwarded-proto", "").split(",")[0]
         cookie_options: dict[str, object] = {
             "key": SESSION_COOKIE,
             "value": authentication.create_session(
-                remember=credentials.remember_me, user=users.get(user.user_id)
+                remember=credentials.remember_me, user=user
             ),
             "httponly": True,
             "secure": (
@@ -5692,7 +5693,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/system/backups/{name}/download")
     async def download_backup(name: str):
-        # Bundles contain credentials: normal authenticated access only, never
+        # Bundles contain credentials, the first administrator's login too:
+        # nobody else may download one (route_policies.py), and never
         # attach their contents to the redacted diagnostics export.
         try:
             path = backups.export_path(name)
@@ -5747,7 +5749,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return settings_view(settings, database)
 
     @app.put("/api/settings")
-    async def put_app_settings(changes: dict[str, object]):
+    async def put_app_settings(changes: dict[str, object], user: CurrentUser):
+        if user.user_id != OWNER_ID and any(
+            name.startswith("auth_") for name in changes
+        ):
+            raise HTTPException(
+                403, "Only the first administrator can change how people sign in"
+            )
         metadata_was_enabled = settings.metadata_enabled
         monitor_was_enabled = settings.monitor_enabled
         try:

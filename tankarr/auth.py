@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -15,13 +16,15 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
+from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from secrets import compare_digest
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -83,7 +86,24 @@ def is_opds_path(path: str) -> bool:
 
 
 class RefusedCredential(Exception):
-    """A limited key that is wrong or revoked; nothing else lets the request in."""
+    """A limited key that is wrong or revoked; nothing else lets the request in.
+
+    ``guess`` says whether it may be somebody trying passwords. A key has too
+    many random bits to be guessed, and an app keeps sending one that was
+    deleted: that must not slow down anybody else at its address.
+    """
+
+    def __init__(self, *, guess: bool = False) -> None:
+        super().__init__()
+        self.guess = guess
+
+
+class TooManyAttempts(Exception):
+    """No password or key is looked at for this many seconds."""
+
+    def __init__(self, retry_after: float) -> None:
+        super().__init__()
+        self.retry_after = retry_after
 
 
 def authenticate_basic_header(
@@ -203,6 +223,20 @@ def forwarded_clients(headers: Headers) -> list[str]:
 REMOTE_USER_HEADERS = ("remote-user", "x-forwarded-user", "x-authentik-username")
 
 
+@dataclass(slots=True)
+class _Attempts:
+    #: Failures by the account they claimed to be.
+    failures: dict[str, int] = field(default_factory=dict)
+    last: float = 0.0
+    blocked_until: float = 0.0
+    #: Passwords being checked at this moment.
+    checking: int = 0
+
+    @property
+    def total(self) -> int:
+        return sum(self.failures.values())
+
+
 class LoginThrottle:
     """Slow password guessing down: backoff per client after repeated failures.
 
@@ -210,49 +244,124 @@ class LoginThrottle:
     minute, so a person who mistypes is barely affected while a dictionary
     attack drops to about one guess per minute. State is in memory: a restart
     forgets it, which only helps someone who can already restart Tankarr.
+
+    * Every claimed account counts towards the wait of the client, and a
+      sign-in only takes back the failures of its own account.
+    * There is no count of an account over all clients: with one, anybody who
+      knows a name could keep its owner out.
+    * The same wrong ``credential`` again is no new guess. Repeats only slow
+      down themselves, so an application with an old password does not keep
+      everybody else at its address out.
+    * A check that takes time is announced with ``begin`` and counts as a
+      failure until ``finish``, so sending guesses at once gains nothing.
     """
 
     FREE_ATTEMPTS = 5
     MAX_DELAY_SECONDS = 60.0
     FORGET_AFTER_SECONDS = 3600.0
     MAX_CLIENTS = 4096
+    MAX_ACCOUNTS = 32
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
-        # client -> (failures, last failure, blocked until)
-        self._clients: OrderedDict[str, tuple[int, float, float]] = OrderedDict()
+        self._clients: OrderedDict[str, _Attempts] = OrderedDict()
+        self._repeats: OrderedDict[tuple[str, str], _Attempts] = OrderedDict()
 
-    def retry_after(self, client: str) -> float:
+    def _current(self, entries: OrderedDict, key: object) -> _Attempts | None:
+        """What is known of a key, without failures from long ago."""
+
+        entry = entries.get(key)
+        if entry is None:
+            return None
+        if entry.failures and self._clock() - entry.last > self.FORGET_AFTER_SECONDS:
+            entry.failures.clear()
+            entry.blocked_until = 0.0
+        if not entry.failures and not entry.checking:
+            del entries[key]
+            return None
+        return entry
+
+    def _wait(self, client: str, credential: str) -> float:
+        now = self._clock()
+        own = self._current(self._clients, client)
+        if own and own.checking and own.checking + own.total >= self.FREE_ATTEMPTS:
+            return max(1.0, own.blocked_until - now)
+        found = (own, self._current(self._repeats, (client, credential)))
+        return max(0.0, *(entry.blocked_until - now for entry in found if entry), 0.0)
+
+    def _count(self, entries: OrderedDict, key: object, account: str) -> None:
+        now = self._clock()
+        entry = self._current(entries, key) or _Attempts()
+        entries[key] = entry
+        entries.move_to_end(key)
+        if account not in entry.failures and len(entry.failures) >= self.MAX_ACCOUNTS:
+            account = ""
+        entry.failures[account] = entry.failures.get(account, 0) + 1
+        entry.last = now
+        if entry.total >= self.FREE_ATTEMPTS:
+            doublings = min(entry.total - self.FREE_ATTEMPTS, 16)
+            entry.blocked_until = now + min(self.MAX_DELAY_SECONDS, 2.0**doublings)
+        while len(entries) > self.MAX_CLIENTS:
+            entries.popitem(last=False)
+
+    def _failed(self, client: str, account: str, credential: str) -> None:
+        if credential:
+            repeat = self._current(self._repeats, (client, credential)) is not None
+            self._count(self._repeats, (client, credential), "")
+            if repeat:
+                return
+        self._count(self._clients, client, account.casefold())
+
+    def retry_after(self, client: str, credential: str = "") -> float:
+        with self._lock:
+            return self._wait(client, credential)
+
+    def failed(self, client: str, account: str = "", credential: str = "") -> None:
+        with self._lock:
+            self._failed(client, account, credential)
+
+    def succeeded(self, client: str, account: str | None = None) -> None:
+        """Take back the failures of ``account``, or of everybody at once."""
+
+        with self._lock:
+            entry = self._current(self._clients, client)
+            if entry is None:
+                return
+            if account is None:
+                entry.failures.clear()
+                entry.blocked_until = 0.0
+            else:
+                entry.failures.pop(account.casefold(), None)
+            self._current(self._clients, client)
+
+    def begin(self, client: str, credential: str = "") -> float:
+        """Announce a check; more than 0 is the wait when it may not start."""
+
+        with self._lock:
+            wait = self._wait(client, credential)
+            if wait > 0:
+                return wait
+            entry = self._current(self._clients, client) or _Attempts()
+            entry.checking += 1
+            self._clients[client] = entry
+            return 0.0
+
+    def finish(
+        self, client: str, *, failed: bool, account: str = "", credential: str = ""
+    ) -> None:
         with self._lock:
             entry = self._clients.get(client)
-            if entry is None:
-                return 0.0
-            now = self._clock()
-            if now - entry[1] > self.FORGET_AFTER_SECONDS:
-                del self._clients[client]
-                return 0.0
-            return max(0.0, entry[2] - now)
+            if entry is not None:
+                entry.checking = max(0, entry.checking - 1)
+            if failed:
+                self._failed(client, account, credential)
+            self._current(self._clients, client)
 
-    def failed(self, client: str) -> None:
-        with self._lock:
-            now = self._clock()
-            failures, last, _ = self._clients.pop(client, (0, now, now))
-            if now - last > self.FORGET_AFTER_SECONDS:
-                failures = 0
-            failures += 1
-            delay = 0.0
-            if failures >= self.FREE_ATTEMPTS:
-                delay = min(
-                    self.MAX_DELAY_SECONDS, 2.0 ** (failures - self.FREE_ATTEMPTS)
-                )
-            self._clients[client] = (failures, now, now + delay)
-            while len(self._clients) > self.MAX_CLIENTS:
-                self._clients.popitem(last=False)
 
-    def succeeded(self, client: str) -> None:
-        with self._lock:
-            self._clients.pop(client, None)
+# Checking a password is slow on purpose and takes 16 MB. Threads of its own keep
+# it from taking those of the other routes, and two bound what it can cost.
+_PASSWORD_THREADS = ThreadPoolExecutor(2, thread_name_prefix="tankarr-password")
 
 
 def too_many_attempts(retry_after: float) -> JSONResponse:
@@ -450,6 +559,10 @@ class AuthenticationManager:
         self._api_key_lock = threading.Lock()
         self.release_push_key = LimitedKey(settings.data_dir / "release-push-key")
         self.throttle = LoginThrottle()
+        # Password checks that run now, so that the same one runs only once.
+        self._checks: dict[str, Future[User | None]] = {}
+        self._checks_lock = threading.Lock()
+        self._fingerprint_key = secrets.token_bytes(32)
         # Credentials for part of what a user may do. Each entry recognises
         # its own credential in a request and returns the user with
         # ``Principal.scopes`` set, or None quickly for any other request. It
@@ -468,6 +581,9 @@ class AuthenticationManager:
             role=Role.ADMIN,
             scopes=scopes,
         )
+
+    def principal(self, user: User) -> Principal:
+        return self.owner() if user.id == OWNER_ID else user.principal()
 
     def _release_push_principal(self, scope: Scope) -> Principal | None:
         if not self.release_push_authenticated(scope):
@@ -521,19 +637,141 @@ class AuthenticationManager:
         )
         return bool(self.configured and username_matches & password_matches)
 
-    def check_login(self, username: str, password: str) -> Principal | None:
-        """The user a name and password belong to. Can take a tenth of a second."""
+    async def check_login(self, scope: Scope, username: str, password: str) -> User:
+        """The user who signs in with a name and password, as they were checked.
 
-        if self.credentials_valid(username, password):
-            return self.owner()
-        user = self.users.check_password(username, password) if self.users else None
-        return user.principal() if user is not None else None
+        Raises ``TooManyAttempts``, or ``PermissionError`` when they are wrong.
+        """
+
+        client = client_address(scope)
+        credential = self._fingerprint(username, password)
+        # Nothing may wait between here and the count of a wrong password: the
+        # first administrator's is compared right away.
+        self._require_no_wait(client, credential)
+        user = (
+            self.users.first_administrator()
+            if self.credentials_valid(username, password)
+            else await self._check_password(client, username, password, credential)
+        )
+        if user is None:
+            raise PermissionError
+        self.sign_in_succeeded(client, username)
+        return user
+
+    def sign_in_succeeded(self, client: str, account: str) -> None:
+        # With one account nobody else can have been guessing by signing in.
+        alone = self.users is None or len(self.users.list()) == 1
+        self.throttle.succeeded(client, None if alone else account)
+
+    def _fingerprint(self, *parts: str | None) -> str:
+        """Recognises the same credential again without keeping it."""
+
+        text = "\0".join(part or "" for part in parts)
+        return hmac.new(
+            self._fingerprint_key, text.encode("utf-8", "replace"), hashlib.sha256
+        ).hexdigest()
+
+    def _require_no_wait(self, client: str, credential: str) -> None:
+        wait = self.throttle.retry_after(client, credential)
+        if wait > 0:
+            raise TooManyAttempts(wait)
+
+    async def _check_password(
+        self,
+        client: str,
+        username: str,
+        password: str,
+        credential: str,
+        *,
+        counted: bool = True,
+    ) -> User | None:
+        """The added user with this password; a wrong one is counted.
+
+        No lock is held while a password is checked. Requests with the same
+        one, like the many of an application that starts, wait for the first.
+        """
+
+        if self.users is None:
+            if counted:
+                self.throttle.failed(client, username, credential)
+            return None
+        key = self._fingerprint(username.casefold(), password)
+        while True:
+            if counted:
+                self._require_no_wait(client, credential)
+            known, user = self.users.known_password(username, password)
+            if known:
+                if user is None and counted:
+                    self.throttle.failed(client, username, credential)
+                return user
+            with self._checks_lock:
+                running = self._checks.get(key)
+                if running is None:
+                    if counted:
+                        wait = self.throttle.begin(client, credential)
+                        if wait > 0:
+                            raise TooManyAttempts(wait)
+                    started = _PASSWORD_THREADS.submit(
+                        self._run_check,
+                        key,
+                        client,
+                        username,
+                        password,
+                        credential,
+                        counted,
+                    )
+                    self._checks[key] = started
+            # Shielded: whoever hangs up has still made an attempt.
+            if running is None:
+                return await asyncio.shield(asyncio.wrap_future(started))
+            await asyncio.wait([asyncio.shield(asyncio.wrap_future(running))])
+
+    def _run_check(
+        self,
+        key: str,
+        client: str,
+        username: str,
+        password: str,
+        credential: str,
+        counted: bool,
+    ) -> User | None:
+        user = None
+        try:
+            user = self.users.check_password(username, password)
+            return user
+        finally:
+            if counted:
+                self.throttle.finish(
+                    client,
+                    failed=user is None,
+                    account=username,
+                    credential=credential,
+                )
+            with self._checks_lock:
+                self._checks.pop(key, None)
+
+    def create_owner_session(self, *, remember: bool, now: int | None = None) -> str:
+        """A session of the first administrator."""
+
+        return self._new_session({}, remember=remember, now=now)
 
     def create_session(
-        self, *, remember: bool, now: int | None = None, user: User | None = None
+        self, *, remember: bool, user: User, now: int | None = None
     ) -> str:
-        """A session of ``user``; without one, of the first administrator."""
+        """A session of ``user``, whose stamp must be the one that was checked."""
 
+        if user.id == OWNER_ID:
+            return self.create_owner_session(remember=remember, now=now)
+        account = {
+            "username": user.username,
+            "user": user.id,
+            "stamp": user.session_stamp,
+        }
+        return self._new_session(account, remember=remember, now=now)
+
+    def _new_session(
+        self, account: dict[str, Any], *, remember: bool, now: int | None
+    ) -> str:
         if not self.configured:
             raise RuntimeError("Tankarr authentication is not configured")
         issued_at = int(time.time() if now is None else now)
@@ -543,13 +781,8 @@ class AuthenticationManager:
             "issued_at": issued_at,
             "expires_at": issued_at + lifetime,
             "nonce": secrets.token_urlsafe(18),
+            **account,
         }
-        if user is not None and user.id != OWNER_ID:
-            payload |= {
-                "username": user.username,
-                "user": user.id,
-                "stamp": user.session_stamp,
-            }
         encoded = _urlsafe_encode(
             json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         )
@@ -737,24 +970,108 @@ class AuthenticationManager:
             return is_local_address(peer)
         return False
 
+    async def authenticate(self, scope: Scope) -> Principal | None:
+        """The user behind a request, or None when it needs a sign-in.
+
+        A wrong password or key is counted. Raises ``TooManyAttempts``.
+        """
+
+        client = client_address(scope)
+        if self._calendar_feed_opened(scope, client):
+            # Before a password that came with it: that would be a guess whose
+            # answer nobody counts.
+            return self.owner(frozenset({"calendar"}))
+        headers = Headers(scope=scope)
+        authorization = headers.get("authorization")
+        api_key = headers.get(API_KEY_HEADER)
+        if not (authorization or api_key):
+            return self.identify(scope)
+        claimed = basic_credentials(authorization)
+        account = claimed[0] if claimed is not None else ""
+        credential = self._fingerprint(authorization, api_key)
+        try:
+            principal = self.limited_user(scope)
+        except RefusedCredential as refused:
+            if refused.guess:
+                self._require_no_wait(client, credential)
+                self.throttle.failed(client, account, credential)
+            self._log_refused(client, account)
+            return None
+        if principal is not None:
+            return principal
+        self._require_no_wait(client, credential)
+        principal = self._recognised(scope)
+        if principal is not None:
+            return principal
+        let_in = self._let_in_by_address(scope)
+        if claimed is not None:
+            user = await self._check_password(
+                client, *claimed, credential, counted=let_in is None
+            )
+            if user is not None:
+                return user.principal()
+        elif let_in is None and (api_key or bearer_token(authorization)):
+            # A wrong key is guessed like a wrong password: same backoff.
+            self.throttle.failed(client, credential=credential)
+        else:
+            return let_in
+        if let_in is None:
+            self._log_refused(client, account)
+        return let_in
+
+    @staticmethod
+    def _log_refused(client: str, account: str) -> None:
+        if account:
+            logger.warning(
+                "Authentication failed for user %r from %s",
+                # People put a key in the wrong field.
+                redact_secrets(account)[:64],
+                client,
+            )
+        else:
+            logger.warning("Authentication failed with an API key from %s", client)
+
+    def _calendar_feed_opened(self, scope: Scope, client: str) -> bool:
+        if (
+            route_path(scope) != CALENDAR_FEED_PATH
+            or self.calendar_throttle.retry_after(client) > 0
+            or not self.calendar_feed_authenticated(scope)
+        ):
+            return False
+        self.calendar_throttle.succeeded(client)
+        return True
+
+    def limited_user(self, scope: Scope) -> Principal | None:
+        """The user of a limited key. Raises ``RefusedCredential``."""
+
+        for recognise in self.limited_credentials:
+            principal = recognise(scope)
+            if principal is not None:
+                return principal
+        return None
+
     def identify(self, scope: Scope) -> Principal | None:
-        """The user behind a request, or None when it needs a sign-in."""
+        """The user behind a request without a password of an added account."""
 
         if self.configured:
             try:
-                for recognise in self.limited_credentials:
-                    principal = recognise(scope)
-                    if principal is not None:
-                        return principal
+                principal = self.limited_user(scope)
             except RefusedCredential:
                 return None
+            if principal is not None:
+                return principal
         return self.signed_in_user(scope)
 
     def signed_in_user(self, scope: Scope) -> Principal | None:
-        """The user a full credential names; limited keys do not count."""
+        """Like ``identify``, but limited keys do not count."""
 
         if not self.configured:
             return self.owner()
+        return self._recognised(scope) or self._let_in_by_address(scope)
+
+    def _recognised(self, scope: Scope) -> Principal | None:
+        """The user of a session, or the first administrator's login or key."""
+
         headers = Headers(scope=scope)
         if self.method == "forms":
             # First: a signed-in user is themselves, at home too, and cannot
@@ -772,13 +1089,12 @@ class AuthenticationManager:
             headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
         ):
             return self.owner()
-        credentials = basic_credentials(headers.get("authorization"))
-        if credentials is not None and self.users is not None:
-            user = self.users.check_password(*credentials)
-            if user is not None:
-                return user.principal()
-        # Without a login, whoever is trusted by address is the first
-        # administrator, as they were before there were more accounts.
+        return None
+
+    def _let_in_by_address(self, scope: Scope) -> Principal | None:
+        """Without a login, whoever is trusted by address is the first
+        administrator, as they were before there were more accounts."""
+
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return self.owner()
         if self.method == "external" and self.trusted_proxy(client_address(scope)):
@@ -870,7 +1186,12 @@ class AuthenticationMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = route_path(scope)
         if scope["type"] == "websocket":
-            principal = await run_in_threadpool(self.manager.signed_in_user, scope)
+            principal = None
+            if not self.manager.configured:
+                principal = self.manager.owner()
+            else:
+                with suppress(TooManyAttempts):
+                    principal = await self.manager.authenticate(scope)
             if principal is None:
                 await send({"type": "websocket.close", "code": 1008})
                 return
@@ -908,28 +1229,14 @@ class AuthenticationMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = Headers(scope=scope)
-        authorization = headers.get("authorization")
-        presented_key = headers.get(API_KEY_HEADER)
-        client = client_address(scope)
-        if authorization or presented_key:
-            wait = self.manager.throttle.retry_after(client)
-            if wait > 0:
-                await too_many_attempts(wait)(scope, receive, send)
-                return
-
-        credentials = basic_credentials(authorization)
-        principal = (
-            # Checking a password takes too long for the event loop.
-            await run_in_threadpool(self.manager.identify, scope)
-            if credentials is not None
-            else self.manager.identify(scope)
-        )
+        try:
+            principal = await self.manager.authenticate(scope)
+        except TooManyAttempts as exc:
+            await too_many_attempts(exc.retry_after)(scope, receive, send)
+            return
         # The status page answers everybody, but a password or key sent to it
         # is throttled and counted like anywhere else.
-        if principal is not None or (
-            path == STATUS_PATH and not (authorization or presented_key)
-        ):
+        if principal is not None or path == STATUS_PATH:
             set_principal(scope, principal)
             await self.app(scope, receive, send)
             return
@@ -939,34 +1246,13 @@ class AuthenticationMiddleware:
             and scope.get("method") in {"GET", "HEAD"}
             and _query_key(scope)
         ):
+            client = client_address(scope)
             wait = self.manager.calendar_throttle.retry_after(client)
             if wait > 0:
                 await too_many_attempts(wait)(scope, receive, send)
                 return
-            if self.manager.calendar_feed_authenticated(scope):
-                self.manager.calendar_throttle.succeeded(client)
-                set_principal(scope, self.manager.owner(frozenset({"calendar"})))
-                await self.app(scope, receive, send)
-                return
             self.manager.calendar_throttle.failed(client)
             logger.warning("Calendar feed refused: wrong key from %s", client)
-
-        claimed = credentials[0] if credentials is not None else None
-        if claimed is not None:
-            self.manager.throttle.failed(client)
-            logger.warning(
-                "Authentication failed for user %r from %s",
-                # People put a key in the wrong field.
-                redact_secrets(claimed)[:64],
-                client,
-            )
-        elif presented_key or bearer_token(authorization):
-            # A wrong key is guessed like a wrong password: same backoff.
-            self.manager.throttle.failed(client)
-            logger.warning("Authentication failed with an API key from %s", client)
-        if path == STATUS_PATH:
-            await self.app(scope, receive, send)
-            return
 
         headers = {"Cache-Control": "no-store"}
         if self.manager.method == "basic" or is_opds_path(path):

@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
-from tankarr.access import OWNER_ID, Role
+from tankarr.access import Role
 from tankarr.auth import (
     SESSION_COOKIE,
     AuthenticationManager,
@@ -31,6 +31,8 @@ from tankarr.users import User, UserStore
 
 logger = logging.getLogger(__name__)
 FLOW_SECONDS = 600
+#: Refused sign-ins here, apart from any user name: those have no colon.
+_THROTTLED_AS = "oidc:"
 
 
 class StateCache:
@@ -171,22 +173,20 @@ def _in_group(claims: dict[str, Any], allowed: str) -> bool:
     )
 
 
-def account_for(
-    claims: dict[str, Any], settings: Settings, users: UserStore
-) -> User | None:
+def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) -> User:
     """The account of an identity that may sign in, created when it is new.
 
-    None is the first administrator: for everybody while no role is mapped,
+    That is the first administrator for everybody while no role is mapped,
     which is how it was before accounts, and for the owner's own subjects.
     A new account is a requester unless a group makes it an administrator.
     """
 
     mapped = bool(_csv(settings.oidc_admin_groups))
     if not mapped and not _csv(settings.oidc_owner_subjects):
-        return None
+        return users.first_administrator()
     subject = str(claims["sub"])
     if subject in _csv(settings.oidc_owner_subjects):
-        return None
+        return users.first_administrator()
     role = None
     if mapped:
         admin = _in_group(claims, settings.oidc_admin_groups)
@@ -301,19 +301,19 @@ def register_oidc_routes(
             session = authentication.create_session(remember=False, user=user)
         except Exception as exc:  # noqa: BLE001 - never echo tokens, codes or provider URLs
             request.session.clear()
-            authentication.throttle.failed(address)
+            authentication.throttle.failed(address, _THROTTLED_AS)
             logger.warning("OpenID Connect sign-in rejected (%s)", type(exc).__name__)
             raise HTTPException(
                 401,
                 _with_local_login(settings, "OpenID Connect sign-in failed"),
             ) from None
         request.session.clear()
-        authentication.throttle.succeeded(address)
+        authentication.sign_in_succeeded(address, _THROTTLED_AS)
         response = RedirectResponse(
             f"{settings.url_base}/",
             status_code=303,
             headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(users.signed_in, user.id if user else OWNER_ID),
+            background=BackgroundTask(users.signed_in, user.id),
         )
         response.set_cookie(
             SESSION_COOKIE,

@@ -118,7 +118,7 @@ class ApiKeyStore:
                 principal = self.identify(credentials[1])
                 if principal is None:
                     # The password of an account does not belong in an app.
-                    raise RefusedCredential
+                    raise RefusedCredential(guess=True)
                 return principal
         return None
 

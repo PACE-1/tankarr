@@ -166,33 +166,57 @@ class UserStore:
     def get(self, user_id: int) -> User | None:
         return self._users.get(user_id)
 
+    def first_administrator(self) -> User:
+        return self._users[OWNER_ID]
+
     def list(self) -> list[User]:
         return sorted(self._users.values(), key=lambda user: user.id)
+
+    def _login(self, username: str, password: str) -> tuple[User | None, str, bytes]:
+        """The local user of a name, the hash to compare with, and its cache key."""
+
+        wanted = username.casefold()
+        user = next(
+            (
+                item
+                for item in self._users.values()
+                if item.kind == "local" and item.username.casefold() == wanted
+            ),
+            None,
+        )
+        stored = (user.password_hash if user else None) or _NO_PASSWORD
+        text = f"{wanted}\0{password}".encode("utf-8", "replace")
+        return user, stored, hmac.new(self._checked_key, text, hashlib.sha256).digest()
+
+    def known_password(self, username: str, password: str) -> tuple[bool, User | None]:
+        """Whether the answer needs no computing, and the answer itself."""
+
+        if not any(user.kind == "local" for user in self._users.values()):
+            return True, None
+        user, stored, key = self._login(username, password)
+        known = self._checked.get(key)
+        if known is None or known[0] != stored:
+            return False, None
+        matches = known[1] and user is not None and not user.disabled
+        return True, user if matches else None
 
     def check_password(self, username: str, password: str) -> User | None:
         """The enabled local user with this name and password. Slow on purpose."""
 
-        local = [user for user in self._users.values() if user.kind == "local"]
-        if not local:
+        known, user = self.known_password(username, password)
+        if known:
+            return user
+        _user, stored, key = self._login(username, password)
+        matches = password_matches(password, stored)
+        with self._checked_lock:
+            self._checked[key] = stored, matches
+            while len(self._checked) > _MAX_CHECKED:
+                self._checked.popitem(last=False)
+        # The account as it is now: it may have changed in the meantime.
+        user, still_stored, _key = self._login(username, password)
+        if not matches or user is None or user.disabled or still_stored != stored:
             return None
-        wanted = username.casefold()
-        user = next(
-            (item for item in local if item.username.casefold() == wanted), None
-        )
-        stored = (user.password_hash if user else None) or _NO_PASSWORD
-        key = hmac.new(
-            self._checked_key, f"{wanted}\0{password}".encode(), hashlib.sha256
-        ).digest()
-        known = self._checked.get(key)
-        if known is not None and known[0] == stored:
-            matches = known[1]
-        else:
-            matches = password_matches(password, stored)
-            with self._checked_lock:
-                self._checked[key] = stored, matches
-                while len(self._checked) > _MAX_CHECKED:
-                    self._checked.popitem(last=False)
-        return user if user is not None and matches and not user.disabled else None
+        return user
 
     def create_local(
         self,

@@ -42,6 +42,8 @@ class Access(StrEnum):
     PUBLIC = "public"
     REQUESTER = "requester"
     ADMIN = "admin"
+    #: The first administrator alone: what would let another one replace them.
+    OWNER = "owner"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,8 @@ class Policy:
         if principal is None:
             return False
         if principal.scopes is not None and self.scope not in principal.scopes:
+            return False
+        if self.access is Access.OWNER and principal.user_id != OWNER_ID:
             return False
         return self.access is Access.REQUESTER or principal.role is Role.ADMIN
 

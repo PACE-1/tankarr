@@ -2529,5 +2529,6 @@
   "Optional. Lets every user send what they finish reading to their own AniList list. Create an application in the AniList developer settings with the redirect URL https://anilist.co/api/v2/oauth/pin and enter its values here. Each user then connects on the Bookmarks page; nothing is sent before that.": "Facoltativo. Permette a ogni utente di inviare alla propria lista AniList ciò che finisce di leggere. Crea un'applicazione nelle impostazioni sviluppatore di AniList con l'URL di reindirizzamento https://anilist.co/api/v2/oauth/pin e inserisci qui i suoi valori. Ogni utente si connette poi nella pagina Segnalibri; prima di allora non viene inviato nulla.",
   "AniList client ID": "ID client AniList",
   "AniList client secret": "Segreto client AniList",
-  "Leave empty to turn this off for everybody.": "Lascia vuoto per disattivarlo per tutti."
+  "Leave empty to turn this off for everybody.": "Lascia vuoto per disattivarlo per tutti.",
+  "Only the first administrator can change how people sign in, see the API key and download backups, because those give access to the first administrator's account.": "Solo il primo amministratore può cambiare il modo di accedere, vedere la chiave API e scaricare i backup, perché danno accesso all'account del primo amministratore."
 }

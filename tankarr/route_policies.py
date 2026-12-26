@@ -17,6 +17,8 @@ from tankarr.access import Access, Policy
 PUBLIC = Policy(Access.PUBLIC)
 REQUESTER = Policy(Access.REQUESTER)
 ADMIN = Policy(Access.ADMIN)
+#: Shows or replaces a credential of the first administrator.
+OWNER = Policy(Access.OWNER)
 #: Also open to a key for reading; the route shows it what a requester sees.
 READING = Policy(Access.REQUESTER, scope="reading")
 REQUESTING = Policy(Access.REQUESTER, scope="requests")
@@ -52,8 +54,8 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/auth/status": PUBLIC,
     "POST /api/auth/login": PUBLIC,
     "POST /api/auth/logout": PUBLIC,
-    "GET /api/auth/api-key": ADMIN,
-    "POST /api/auth/api-key/regenerate": ADMIN,
+    "GET /api/auth/api-key": OWNER,
+    "POST /api/auth/api-key/regenerate": OWNER,
     "GET /api/auth/keys": REQUESTER,
     "POST /api/auth/keys": REQUESTER,
     "DELETE /api/auth/keys/{key_id}": REQUESTER,
@@ -300,7 +302,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/system/logs/{name}/download": ADMIN,
     "POST /api/system/backup": ADMIN,
     "POST /api/system/backups/{name}/verify": ADMIN,
-    "GET /api/system/backups/{name}/download": ADMIN,
+    "GET /api/system/backups/{name}/download": OWNER,
     "GET /api/system/suwayomi": ADMIN,
     "POST /api/system/suwayomi/install": ADMIN,
     "POST /api/system/suwayomi/restart": ADMIN,

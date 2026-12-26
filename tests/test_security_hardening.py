@@ -195,10 +195,10 @@ def test_repeated_wrong_passwords_are_slowed_down_and_logged(
     clock = FakeClock()
     app.state.authentication.throttle = LoginThrottle(clock=clock)
     client = TestClient(app)
-    wrong = {"username": "fixture-user", "password": "wrong"}
 
     with caplog.at_level(logging.WARNING):
-        for _ in range(LoginThrottle.FREE_ATTEMPTS):
+        for number in range(LoginThrottle.FREE_ATTEMPTS):
+            wrong = {"username": "fixture-user", "password": f"wrong-{number}"}
             assert client.post("/api/auth/login", json=wrong).status_code == 401
     assert "Sign-in failed for user 'fixture-user' from testclient" in caplog.text
 
@@ -231,8 +231,9 @@ def test_wrong_basic_credentials_count_towards_the_same_backoff(tmp_path: Path):
     clock = FakeClock()
     app.state.authentication.throttle = LoginThrottle(clock=clock)
     client = TestClient(app)
-    for _ in range(LoginThrottle.FREE_ATTEMPTS):
-        assert client.get("/api/manga", auth=("fixture-user", "x")).status_code == 401
+    for number in range(LoginThrottle.FREE_ATTEMPTS):
+        wrong = ("fixture-user", f"wrong-{number}")
+        assert client.get("/api/manga", auth=wrong).status_code == 401
     good = ("fixture-user", "fixture-password")
     assert client.get("/api/manga", auth=good).status_code == 429
     clock.now += 2
@@ -277,7 +278,7 @@ def test_sessions_are_signed_with_a_private_random_key(tmp_path: Path):
         tmp_path, auth_username="fixture-user", auth_password="fixture-password"
     )
     manager = AuthenticationManager(settings)
-    token = manager.create_session(remember=False, now=10_000)
+    token = manager.create_owner_session(remember=False, now=10_000)
     assert manager.validate_session(token, now=10_001)
     key = manager.signing_secret_path
     assert key.stat().st_mode & 0o077 == 0

@@ -85,13 +85,21 @@ def test_the_matrix_holds_for_every_route(tmp_path: Path):
             continue
         address = re.sub(r"\{[^}]+\}", "1", path)
         if signed_in.request(method, address).status_code == 403:
-            assert ROUTE_POLICIES[key].access is Access.ADMIN, key
+            assert ROUTE_POLICIES[key].access in {Access.ADMIN, Access.OWNER}, key
         else:
             allowed.add(key)
     assert allowed == {
         key
         for key, policy in ROUTE_POLICIES.items()
         if policy.access is Access.REQUESTER
+    }
+    # What only the first administrator may do is as visible in review.
+    assert {
+        key for key, policy in ROUTE_POLICIES.items() if policy.access is Access.OWNER
+    } == {
+        "GET /api/auth/api-key",
+        "POST /api/auth/api-key/regenerate",
+        "GET /api/system/backups/{name}/download",
     }
     # Whoever adds a route for requesters should see it in review.
     assert len(allowed) == 53
@@ -123,8 +131,8 @@ def test_the_installation_keys_open_exactly_one_route(tmp_path: Path):
     manager = app.state.authentication
 
     class Unlimited:
-        retry_after = staticmethod(lambda _client: 0)
-        failed = succeeded = staticmethod(lambda _client: None)
+        retry_after = begin = staticmethod(lambda *_: 0)
+        failed = succeeded = finish = staticmethod(lambda *_, **_options: None)
 
     manager.throttle = manager.calendar_throttle = Unlimited()
     opened: dict[str, set[str]] = {"push": set(), "calendar": set()}
