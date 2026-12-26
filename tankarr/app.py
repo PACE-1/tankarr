@@ -31,6 +31,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 from starlette.datastructures import Headers
 from starlette.staticfiles import NotModifiedResponse
 
@@ -39,7 +40,6 @@ from tankarr.access import (
     OWNER_ID,
     AccessMiddleware,
     CurrentUser,
-    Role,
     scope_principal,
 )
 from tankarr.artwork_thumbnails import (
@@ -65,6 +65,7 @@ from tankarr.auth import (
     CrossOriginProtectionMiddleware,
     RestoreSafetyMiddleware,
     SecurityHeadersMiddleware,
+    TooManyAttempts,
     client_address,
     ensure_login,
     too_many_attempts,
@@ -274,6 +275,7 @@ from tankarr.translation_strip_audit import (
 )
 from tankarr.updates import UpdateChecker
 from tankarr.url_base import UrlBaseMiddleware
+from tankarr.user_routes import register_user_routes
 from tankarr.users import UserStore
 from tankarr.verified_books import register_verified_book_routes
 from tankarr.volume_policy import POLICY_NAME as VOLUMES_ONLY_POLICY
@@ -1240,7 +1242,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     translations.acquisition = TranslationAcquisition(translations, torrents)
     torrents.translations = translations.acquisition
     users = UserStore(database)
-    authentication = AuthenticationManager(settings)
+    if users.name_taken(settings.auth_username):
+        logger.warning(
+            "The first administrator has the same user name as an added user. Both "
+            "can sign in, but if their passwords are the same too, it is always as "
+            "the added user. Change the name under Settings > Security, or "
+            "TANKARR_AUTH_USERNAME"
+        )
+    authentication = AuthenticationManager(settings, users)
     authentication.api_key()
     updates = UpdateChecker(__version__, enabled=settings.update_check_enabled)
     snapshot_validators = SnapshotValidators()
@@ -2582,7 +2591,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.torrents = torrents
     app.state.authentication = authentication
     app.state.users = users
-    register_oidc_routes(app, settings, authentication)
+    register_oidc_routes(app, settings, authentication, users)
+    register_user_routes(app, settings, users)
     app.state.api_executor = api_executor
     app.state.revision_executor = revision_executor
 
@@ -2606,40 +2616,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.oidc_disable_local_login:
             # Hiding the form is not the control: this endpoint must refuse too.
             logger.warning(
-                "Local sign-in rejected for user %r from %s; local login is disabled",
-                credentials.username[:64],
+                "Local sign-in rejected for account %s from %s; local login is disabled",
+                authentication.loggable_name(credentials.username),
                 client,
             )
             raise HTTPException(status_code=403, detail="Local login is disabled")
-        wait = authentication.throttle.retry_after(client)
-        if wait > 0:
-            return too_many_attempts(wait)
-        if not authentication.credentials_valid(
-            credentials.username, credentials.password
-        ):
-            authentication.throttle.failed(client)
+        try:
+            user = await authentication.check_login(
+                request.scope, credentials.username, credentials.password
+            )
+        except TooManyAttempts as exc:
+            return too_many_attempts(exc.retry_after)
+        except PermissionError:
             logger.warning(
-                "Sign-in failed for user %r from %s",
-                credentials.username[:64],
+                "Sign-in failed for account %s from %s",
+                authentication.loggable_name(credentials.username),
                 client,
             )
-            raise HTTPException(status_code=401, detail="Invalid username or password")
-        authentication.throttle.succeeded(client)
+            raise HTTPException(
+                status_code=401, detail="Invalid username or password"
+            ) from None
+        principal = authentication.principal(user)
         logger.info("User %r signed in from %s", credentials.username[:64], client)
         response = JSONResponse(
             {
                 "configured": authentication.configured,
                 "authenticated": True,
                 "method": authentication.method,
-                "username": settings.auth_username,
-                "role": Role.ADMIN,
+                "username": principal.username,
+                "role": principal.role,
             },
             headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(users.signed_in, user.id),
         )
         forwarded_scheme = request.headers.get("x-forwarded-proto", "").split(",")[0]
         cookie_options: dict[str, object] = {
             "key": SESSION_COOKIE,
-            "value": authentication.create_session(remember=credentials.remember_me),
+            "value": authentication.create_session(
+                remember=credentials.remember_me, user=user
+            ),
             "httponly": True,
             "secure": (
                 request.url.scheme == "https"
@@ -5678,7 +5693,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/system/backups/{name}/download")
     async def download_backup(name: str):
-        # Bundles contain credentials: normal authenticated access only, never
+        # Bundles contain credentials, the first administrator's login too:
+        # nobody else may download one (route_policies.py), and never
         # attach their contents to the redacted diagnostics export.
         try:
             path = backups.export_path(name)
@@ -5743,7 +5759,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     }
 
     @app.put("/api/settings")
-    async def put_app_settings(changes: dict[str, object]):
+    async def put_app_settings(changes: dict[str, object], user: CurrentUser):
+        if user.user_id != OWNER_ID and any(
+            name.startswith("auth_") for name in changes
+        ):
+            raise HTTPException(
+                403, "Only the first administrator can change how people sign in"
+            )
+        username = changes.get("auth_username")
+        if (
+            username is not None
+            and username != settings.auth_username
+            and users.name_taken(str(username))
+        ):
+            raise HTTPException(409, "Another user has this name")
         metadata_was_enabled = settings.metadata_enabled
         monitor_was_enabled = settings.monitor_enabled
         try:

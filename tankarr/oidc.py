@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth
 from fastapi import FastAPI, HTTPException, Request
+from starlette.background import BackgroundTask
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
@@ -24,9 +25,12 @@ from tankarr.auth import (
     too_many_attempts,
 )
 from tankarr.config import Settings
+from tankarr.users import UserStore
 
 logger = logging.getLogger(__name__)
 FLOW_SECONDS = 600
+#: Refused sign-ins here, apart from any user name: those have no colon.
+_THROTTLED_AS = "oidc:"
 
 
 class StateCache:
@@ -153,7 +157,10 @@ def identity_allowed(claims: dict[str, Any], settings: Settings) -> bool:
 
 
 def register_oidc_routes(
-    app: FastAPI, settings: Settings, authentication: AuthenticationManager
+    app: FastAPI,
+    settings: Settings,
+    authentication: AuthenticationManager,
+    users: UserStore,
 ) -> None:
     validate_oidc_settings(settings)
     if not settings.oidc_enabled:
@@ -238,21 +245,24 @@ def register_oidc_routes(
                 or not identity_allowed(claims, settings)
             ):
                 raise ValueError("Identity is not allowed")
-            session = authentication.create_session(remember=False)
+            # Every approved identity is the first administrator.
+            user = users.first_administrator()
+            session = authentication.create_session(remember=False, user=user)
         except Exception as exc:  # noqa: BLE001 - never echo tokens, codes or provider URLs
             request.session.clear()
-            authentication.throttle.failed(address)
+            authentication.throttle.failed(address, _THROTTLED_AS)
             logger.warning("OpenID Connect sign-in rejected (%s)", type(exc).__name__)
             raise HTTPException(
                 401,
                 _with_local_login(settings, "OpenID Connect sign-in failed"),
             ) from None
         request.session.clear()
-        authentication.throttle.succeeded(address)
+        authentication.sign_in_succeeded(address, _THROTTLED_AS)
         response = RedirectResponse(
             f"{settings.url_base}/",
             status_code=303,
             headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(users.signed_in, user.id),
         )
         response.set_cookie(
             SESSION_COOKIE,

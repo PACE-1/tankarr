@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from tankarr.app import create_app
-from tankarr.auth import AuthenticationManager, authenticate_basic_header
+from tankarr.auth import AuthenticationManager, basic_credentials
 from tankarr.config import Settings
 
 
@@ -158,7 +158,7 @@ def test_forms_session_is_invalid_after_password_change_or_tampering(tmp_path: P
         auth_password="initial-password",
     )
     manager = AuthenticationManager(settings)
-    token = manager.create_session(remember=False, now=10_000)
+    token = manager.create_owner_session(remember=False, now=10_000)
 
     assert manager.validate_session(token, now=10_001) is True
     assert manager.validate_session(token + "x", now=10_001) is False
@@ -170,7 +170,7 @@ def test_forms_session_is_invalid_after_password_change_or_tampering(tmp_path: P
 def test_session_survives_restart_but_missing_store_fails_closed(tmp_path: Path):
     settings = _settings(tmp_path, auth_username="user", auth_password="password")
     manager = AuthenticationManager(settings)
-    token = manager.create_session(remember=True, now=10_000)
+    token = manager.create_owner_session(remember=True, now=10_000)
     assert AuthenticationManager(settings).validate_session(token, now=10_001)
     assert manager.session_path.stat().st_mode & 0o077 == 0
     manager.session_path.unlink()
@@ -224,6 +224,14 @@ def test_auth_password_is_hidden_from_settings_repr(tmp_path: Path):
     assert "do-not-print-this" not in repr(settings)
 
 
+def _opens(header: str | None, username: str, password: str) -> bool:
+    settings = Settings(auth_username=username, auth_password=password)
+    claimed = basic_credentials(header)
+    return claimed is not None and AuthenticationManager(settings).credentials_valid(
+        *claimed
+    )
+
+
 @pytest.mark.parametrize(
     "header",
     [
@@ -237,13 +245,11 @@ def test_auth_password_is_hidden_from_settings_repr(tmp_path: Path):
     ],
 )
 def test_malformed_authorization_headers_fail_closed(header: str | None):
-    assert authenticate_basic_header(header, "user", "password") is False
+    assert _opens(header, "user", "password") is False
 
 
 def test_basic_scheme_is_case_insensitive_and_password_can_contain_colons():
-    assert authenticate_basic_header(
-        _basic("üser", "one:two", scheme="basic"), "üser", "one:two"
-    )
+    assert _opens(_basic("üser", "one:two", scheme="basic"), "üser", "one:two")
 
 
 def test_credential_checks_use_compare_digest_for_both_fields(monkeypatch):
@@ -254,9 +260,7 @@ def test_credential_checks_use_compare_digest_for_both_fields(monkeypatch):
         return left == right
 
     monkeypatch.setattr("tankarr.auth.compare_digest", fake_compare_digest)
-    assert (
-        authenticate_basic_header(_basic("user", "wrong"), "user", "password") is False
-    )
+    assert _opens(_basic("user", "wrong"), "user", "password") is False
     assert compared == [(b"user", b"user"), (b"wrong", b"password")]
 
 
@@ -374,6 +378,9 @@ def test_the_status_page_counts_wrong_credentials(
         assert response.status_code == 200
         assert response.json()["authenticated"] is False
     assert client.get("/api/auth/status", headers=wrong).status_code == 429
+    for number in range(4):
+        other = {"X-Api-Key": str(number) * 64}
+        assert client.get("/api/auth/status", headers=other).status_code == 200
     # The right key waits as well, or the answer would still tell them apart.
     right = {"X-Api-Key": app.state.authentication.api_key()}
     assert client.get("/api/auth/status", headers=right).status_code == 429

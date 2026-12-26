@@ -388,7 +388,14 @@ to the console (`docker logs`, not the log file) and keeps it in
 `generated-login.json` in the data directory (mode 0600) until you save a login on the Settings page or set the two variables.
 
 Failed sign-ins are logged with the client address and slowed down after five
-attempts from the same address, up to one attempt per minute.
+attempts from the same address, up to one attempt per minute. Attempts are
+counted per address and never for a name alone, so nobody who knows your name
+can lock you out from elsewhere. A sign-in takes back only the failed attempts
+of its own account. An application that keeps sending the same outdated password
+or key is only slowed down itself.
+
+When several people reach Tankarr through a reverse proxy, let Tankarr see their
+own addresses (`FORWARDED_ALLOW_IPS`); otherwise they all count as one.
 
 Other applications (dashboards, scripts, a mobile client) authenticate with the
 **API key** instead of the login: they send it in the `X-Api-Key` header, or as
