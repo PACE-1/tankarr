@@ -10742,13 +10742,16 @@ class Database:
                 )
                 for row in rows:
                     status = dict(row)
-                    if torrent_failure_retryable(
+                    scope = status.pop("failure_scope")
+                    retryable = torrent_failure_retryable(
                         status["status"],
-                        status.pop("failure_scope"),
+                        scope,
                         status.pop("failure_count"),
                         status.pop("updated_at"),
-                    ):
-                        status["retryable"] = True
+                    )
+                    if status["status"] == "failed" and scope in {"local", "service"}:
+                        # False: not the fault of the release, but not yet.
+                        status["retryable"] = retryable
                     history[status.pop("info_hash")] = status
         return history
 

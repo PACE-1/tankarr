@@ -225,6 +225,13 @@ class LibraryMoves:
                 await asyncio.wait_for(self.wake.wait(), 15)
 
     async def run_pending(self) -> None:
+        for move in await asyncio.to_thread(
+            self._rows,
+            "WHERE state='failed' AND manga_id NOT IN (SELECT id FROM manga)",
+        ):
+            # Its series was deleted, and with it the page that shows this move.
+            self._forget(move["id"])
+            self._sweep_due = True
         if self._sweep_due:
             await asyncio.to_thread(self._sweep)
         now = datetime.now(UTC).timestamp()

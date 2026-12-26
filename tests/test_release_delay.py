@@ -206,6 +206,34 @@ def test_a_waiting_book_that_holds_a_missing_chapter_is_still_wanted(tmp_path: P
         chain.wait_for_status(FIRST, "imported")
 
 
+def test_a_client_that_is_down_does_not_use_up_what_waits(tmp_path: Path):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    answer, down = chain.network.qbittorrent, [False]
+    chain.network.qbittorrent = lambda r: Response(503) if down[0] else answer(r)
+    with chain.running():
+        chain.add()
+        chain.wait("the first release", lambda: waiting(chain) == [FIRST])
+    chain.network.release(BETTER, seeders=5)
+    with chain.running():
+        both = sorted([FIRST, BETTER])
+        chain.wait("both", lambda: waiting(chain) == both)
+        down[0] = True
+        an_hour_passes(chain, FIRST)
+        chain.wait_for_status(BETTER, "failed")
+        chain.wait_for_status(FIRST, "failed")
+        later_reads(chain)
+        assert waiting(chain) == both
+        down[0] = False
+        with chain.database.connect() as connection:  # an hour later
+            connection.execute(
+                "UPDATE torrent_download SET updated_at='2000-01-01T00:00:00+00:00'"
+            )
+        chain.wait_for_status(BETTER, "imported")
+        chain.wait("an empty list", lambda: not waiting(chain))
+        assert chain.network.grabs == [BETTER]
+
+
 def test_no_lock_is_held_while_the_client_is_asked(tmp_path: Path):
     chain = delayed(tmp_path)
     chain.network.release(FIRST, seeders=5)

@@ -55,10 +55,12 @@ class FailedRetry:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _run(self) -> None:
-        # Failures from before it was enabled belong to the Wanted search.
-        self._save(self._state() or {"last": latest_event(self.database)})
         while True:
             try:
+                if not self._state():
+                    # Failures from before it was enabled belong to the Wanted
+                    # search.
+                    self._save({"last": latest_event(self.database)})
                 await self.run_once()
             except Exception:  # noqa: BLE001 - one bad pass must not end the task
                 logger.exception("Could not replace failed downloads; trying again")
