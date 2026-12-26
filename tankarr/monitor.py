@@ -2478,7 +2478,11 @@ class ReleaseMonitor:
         return missing, pending
 
     async def _hunt_missing_volumes(
-        self, entry: dict[str, Any], *, chapter_fallback: bool = False
+        self,
+        entry: dict[str, Any],
+        *,
+        chapter_fallback: bool = False,
+        by_hand: bool = False,
     ) -> dict[str, Any]:
         """Ask the indexers and the archive for the books that would fill the gaps.
 
@@ -2511,14 +2515,19 @@ class ReleaseMonitor:
         data = (self.database.get_series_metadata(str(manga["id"])) or {}).get("data")
         self.hunting.add(str(manga["id"]))
         try:
-            hunted = await self._hunt_books(manga, data or {}, missing)
+            hunted = await self._hunt_books(manga, data or {}, missing, by_hand=by_hand)
         finally:
             self.hunting.discard(str(manga["id"]))
         hunted["pending_volumes"] = pending
         return hunted
 
     async def _hunt_books(
-        self, manga: dict[str, Any], data: dict[str, Any], missing: list[int]
+        self,
+        manga: dict[str, Any],
+        data: dict[str, Any],
+        missing: list[int],
+        *,
+        by_hand: bool = False,
     ) -> dict[str, Any]:
         """Search the indexers for these books, by every title the work has."""
 
@@ -2561,6 +2570,7 @@ class ReleaseMonitor:
                 volume_count=volume_count,
                 creators=creators,
                 max_book_queries=MAX_VOLUME_QUERIES_PER_PASS // len(titles),
+                by_hand=by_hand,
             )
             hunted = {
                 **attempt,

@@ -657,7 +657,9 @@ installation without additional folders works as if this did not exist.
   folder counts as *not available*, never as empty: its series keep their
   files and progress, nothing becomes Wanted, nothing is cleaned up, and the
   reader is not told that books are gone. Its downloads wait and are tried
-  again; the other folders keep working. System shows an alert.
+  again; the other folders keep working. System shows an alert. A folder whose
+  disk is full holds up only its own downloads in the same way; they are tried
+  again after five minutes, or as soon as there is more room.
 - **Recycle bin.** Every folder has its own, on its own disk.
 - **Readers.** Set how the reader sees the folder in the same place: its path
   for Stump and Grimmory, the library ID for Komga. A folder without this is
@@ -669,7 +671,8 @@ installation without additional folders works as if this did not exist.
   a restart the move goes on or is undone. A download of the series that is
   running is waited for, and a book that changed during the copy is copied
   again. A full disk, a file that is already there or a symbolic link stops the
-  move with nothing changed; a folder that is away only delays it. An original
+  move with nothing changed; a folder that is away only delays it. A poster in
+  the new folder whose book is gone goes to that folder's recycle bin. An original
   that cannot be proven identical to its copy stays on disk. Files that Tankarr
   does not know, such as your notes, stay in the old folder. A reader sees the
   books at a new place and may not carry reading progress over.

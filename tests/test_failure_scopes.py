@@ -7,6 +7,7 @@ import errno
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from tankarr.failures import (
     LOCAL,
     RELEASE,
     SERVICE,
+    LibraryRootUnavailable,
     LibraryUnavailable,
     failure_scope,
     stored_failure_blames_no_release,
@@ -34,6 +36,7 @@ from tests.test_deletion import (
     make_service,
     manga,
 )
+from tests.test_library_roots import add_folder
 from tests.test_release_blocklist import _database, _manager, _prowlarr_item
 from tests.test_suwayomi import BASE_URL
 from tests.test_suwayomi import provider as suwayomi
@@ -632,3 +635,93 @@ async def test_a_finished_torrent_waits_for_the_disk_and_is_then_imported(
     manager.importer = SuccessfulImporter()
     await manager.poll_once()
     assert database.get_torrent_download(job["id"])["status"] == "imported"
+
+
+@pytest.mark.asyncio
+async def test_a_full_additional_folder_holds_up_only_its_own_series(
+    tmp_path: Path, monkeypatch
+):
+    database, service, (job, other) = download_fixture(tmp_path)
+    folder = tmp_path / "comics"
+    root_id = add_folder(service, folder, label="Comics")
+    service.roots.place("manga-1", root_id)
+    free = {folder: 10, tmp_path / "library": 10**12}
+    monkeypatch.setattr(
+        "tankarr.service.shutil.disk_usage",
+        lambda path: SimpleNamespace(free=free.get(Path(path), 10**12)),
+    )
+    attempts = []
+
+    def full(*_args, **_kwargs):
+        attempts.append(1)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("tankarr.service.install_atomically", full)
+        await service.process_download_job(job["id"])
+        waiting = database.get_job(job["id"])
+        assert waiting["status"] == "queued" and waiting["next_retry_at"]
+        assert "Library folder Comics is full" in waiting["message"]
+        assert service.local_fault() is None
+        # The next one is not fetched only to fail as well.
+        await service.process_download_job(other["id"])
+        assert "Comics is full" in database.get_job(other["id"])["message"]
+        assert len(attempts) == 1
+
+    free[folder] = 10**12
+    make_due(database, job["id"])
+    await service.process_download_job(job["id"])
+    assert database.get_job(job["id"])["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_full_main_disk_still_pauses_everything_and_is_named(
+    tmp_path: Path, monkeypatch
+):
+    database, service, (job, _) = download_fixture(tmp_path)
+    folder = tmp_path / "comics"
+    service.roots.place("manga-1", add_folder(service, folder, label="Comics"))
+    free = {service.settings.data_dir: 5}
+    monkeypatch.setattr(
+        "tankarr.service.shutil.disk_usage",
+        lambda path: SimpleNamespace(free=free.get(Path(path), 10)),
+    )
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("tankarr.service.install_atomically", full)
+    await service.process_download_job(job["id"])
+    fault = service.local_fault()
+    assert fault["paused"] and str(service.settings.data_dir) in fault["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_torrent_for_a_full_folder_does_not_hold_the_others(
+    tmp_path: Path,
+):
+    database = _database(tmp_path)
+    item = torrent_item()
+    qbit = FakeQBitTorrent(tmp_path / "download")
+    manager = _manager(tmp_path, database, item, qbit=qbit)
+    job = database.create_torrent_download("kamui", item)
+    qbit.current = {
+        "hash": job["info_hash"],
+        "category": "tankarr",
+        "state": "uploading",
+        "progress": 1,
+    }
+
+    class FullDisk:
+        async def import_torrent_download(self, *_args, **_kwargs):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    manager.importer = FullDisk()
+    manager.service.blame_full_folder = lambda _exc, _manga: LibraryRootUnavailable(
+        "Library folder Comics is full"
+    )
+    await manager.poll_once()
+    stored = database.get_torrent_download(job["id"])
+    assert stored["status"] == "completed"
+    assert "Library folder Comics is full" in stored["message"]
+    assert manager.service.local_fault() is None
