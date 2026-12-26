@@ -556,6 +556,7 @@ async def test_torrent_manager_refreshes_komga_after_successful_queue_drain(
 
     assert result == {"checked": 1, "imported": 1}
     assert database.get_torrent_download(job["id"])["status"] == "imported"
+    await manager._reader_task
     assert service.komga_refreshes == ["torrent_queue_drained"]
     assert service.reranked_series == ["kamui"]
 
@@ -1580,6 +1581,7 @@ async def test_direct_release_is_downloaded_by_tankarr_and_imported_from_staging
     job = database.get_torrent_download(job["id"])
     assert job["status"] == "imported"
     assert not staged.exists()  # the staging copy is gone once the library has it
+    await manager._reader_task
     assert service.komga_refreshes  # the reader was told
 
 
@@ -2348,3 +2350,77 @@ async def test_a_grab_by_hand_waits_for_a_search_that_is_choosing(tmp_path: Path
         assert [row["id"] for row in database.list_torrent_downloads()] == [job["id"]]
     grabbed = await grab
     assert grabbed["info_hash"] == item["info_hash"]
+
+
+@pytest.mark.asyncio
+async def test_imports_do_not_wait_for_the_catalogues(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("tankarr.torrents.READER_WAIT_SECONDS", 0.05)
+    database, qbit, manager, job = _seeded_manager(tmp_path, "seed")
+    manager.service.settings.metadata_enabled = True
+    second = database.create_torrent_download(
+        "kamui", {**release(info_hash="d" * 40), "id": "rel-d"}
+    )
+    answers, asked = asyncio.Event(), []
+
+    class SlowCatalogue:
+        async def enrich_series(self, manga_id, *, force):
+            asked.append((manga_id, force))
+            await answers.wait()
+
+    manager.metadata = SlowCatalogue()
+    state = dict(qbit.current)
+
+    async def info(info_hash):
+        return {**state, "hash": info_hash}
+
+    monkeypatch.setattr(qbit, "torrent_info", info)
+    result = await asyncio.wait_for(manager.poll_once(), timeout=5)
+
+    assert result["imported"] == 2
+    for item in (job, second):
+        assert database.get_torrent_download(item["id"])["status"] == "imported"
+    # The reader hears of the books although the catalogues have not answered.
+    while not manager.service.komga_refreshes:
+        await asyncio.sleep(0.01)
+    assert asked == [("kamui", False)]
+
+    manager._after_import("kamui")  # one more book while they do not answer
+    answers.set()
+    while manager._enriching or not manager._reader_task.done():
+        await asyncio.sleep(0.01)
+    # Asked again for the import that came meanwhile, and the reader once more.
+    assert asked == [("kamui", False)] * 2
+    assert len(manager.service.komga_refreshes) >= 2
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_the_same_question_is_asked_once_whoever_wants_the_reference(
+    tmp_path: Path,
+):
+    from tankarr.search_memo import remembers_searches
+
+    _database, _qbit, manager, _job = _seeded_manager(tmp_path, "seed")
+    item = {**release(), "provider": "prowlarr", "download_ref": "secret"}
+    manager.prowlarr = SearchableFakeProwlarr(item)
+    asked = []
+    real = manager.prowlarr.search
+
+    async def search(*args, **kwargs):
+        asked.append(args)
+        return await real(*args, **kwargs)
+
+    manager.prowlarr.search = search
+
+    @remembers_searches
+    async def one_pass():
+        public = await manager.search("kamui")
+        trusted = await manager.search("kamui", _include_download_ref=True)
+        again = await manager.search("kamui")
+        return public, trusted, again
+
+    public, trusted, again = await one_pass()
+    assert len(asked) == 1
+    assert trusted["results"][0]["download_ref"] == "secret"
+    assert "download_ref" not in public["results"][0]
+    assert "download_ref" not in again["results"][0]
