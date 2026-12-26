@@ -344,6 +344,10 @@ class Settings(BaseSettings):
     oidc_scopes: str = "openid profile email"
     oidc_allowed_subjects: str = ""
     oidc_allowed_groups: str = ""
+    # Either of these turns on one account per identity. Without both, every
+    # allowed identity is the first administrator, as before accounts.
+    oidc_admin_groups: str = ""
+    oidc_owner_subjects: str = ""
     # Reject the username/password form. Startup fails unless OpenID Connect
     # is enabled and valid, so the option cannot lock the browser out.
     oidc_disable_local_login: bool = False

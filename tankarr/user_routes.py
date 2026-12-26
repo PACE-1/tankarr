@@ -60,6 +60,8 @@ def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> 
                 else user.username
             ),
             "role": user.role,
+            # The provider's groups decide at every sign-in.
+            "role_managed": user.kind == "oidc" and bool(settings.oidc_admin_groups),
             "content_limit": user.content_limit,
             "disabled": user.disabled,
             "created_at": user.created_at,
@@ -109,6 +111,8 @@ def register_user_routes(app: FastAPI, settings: Settings, users: UserStore) -> 
         changes = request.model_dump(exclude_unset=True)
         if changes.get("password", "") is None:
             del changes["password"]
+        if public(user)["role_managed"] and changes.get("role", user.role) != user.role:
+            raise HTTPException(409, "The identity provider's groups set this role")
         if settings.restored_safe_mode and not _only_takes_access_away(user, changes):
             raise HTTPException(
                 409,

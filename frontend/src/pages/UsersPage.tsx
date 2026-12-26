@@ -69,7 +69,7 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
       <div className="user-card-name">
         <strong>{name}</strong>
         <span className="muted small">
-          {user.kind === "owner" ? (user.username ? t("First administrator") : t("No login set")) : t("Signs in with a password")}
+          {user.kind === "owner" ? (user.username ? t("First administrator") : t("No login set")) : user.kind === "oidc" ? t("Signs in with OpenID Connect") : t("Signs in with a password")}
           {" · "}
           {user.last_login_at ? t("Last sign-in {date}", { date: formatDate(user.last_login_at) }) : t("Not signed in yet")}
         </span>
@@ -83,7 +83,7 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
       ) : (
         <>
           <div className="user-fields">
-            <RoleSelect value={user.role} disabled={busy} onChange={(role) => void change({ role })} />
+            <RoleSelect value={user.role} disabled={busy || user.role_managed} onChange={(role) => void change({ role })} />
             {user.role === "requester" ? (
               <LimitSelect value={user.content_limit} limits={limits} disabled={busy} onChange={(content_limit) => void change({ content_limit })} />
             ) : null}
@@ -103,6 +103,7 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
               </form>
             ) : null}
           </div>
+          {user.role_managed ? <p className="muted small">{t("The groups of the identity provider set this role.")}</p> : null}
           <div className="user-actions">
             <button type="button" className="btn" disabled={busy} onClick={() => void change({ disabled: !user.disabled })}>
               {user.disabled ? t("Allow sign-in") : t("Block sign-in")}
@@ -112,7 +113,11 @@ function UserCard({ user, self, limits, onChanged }: { user: User; self: boolean
               className="btn btn-danger"
               disabled={busy}
               onClick={() => {
-                if (window.confirm(t("Delete {name}? Their bookmarks and reading settings are deleted too.", { name: user.username }))) {
+                const question = [
+                  t("Delete {name}? Their bookmarks and reading settings are deleted too.", { name: user.username }),
+                  user.kind === "oidc" ? t("The identity provider may still let them in. Then they get a new account without a content limit. To keep them out, block the sign-in instead.") : null,
+                ].filter(Boolean).join("\n\n");
+                if (window.confirm(question)) {
                   void run(() => api.deleteUser(user.id), t("User deleted"));
                 }
               }}

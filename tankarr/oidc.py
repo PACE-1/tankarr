@@ -1,4 +1,4 @@
-"""Optional OpenID Connect login into Tankarr's existing admin session.
+"""Optional OpenID Connect login into a Tankarr session.
 
 Authorization Code with PKCE and nonce; Authlib validates signed ID tokens.
 The provider's tokens and PKCE verifier never enter the browser session.
@@ -15,9 +15,11 @@ from urllib.parse import urlsplit
 from authlib.integrations.starlette_client import OAuth
 from fastapi import FastAPI, HTTPException, Request
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import RedirectResponse
 
+from tankarr.access import Role
 from tankarr.auth import (
     SESSION_COOKIE,
     AuthenticationManager,
@@ -25,7 +27,7 @@ from tankarr.auth import (
     too_many_attempts,
 )
 from tankarr.config import Settings
-from tankarr.users import UserStore
+from tankarr.users import User, UserStore
 
 logger = logging.getLogger(__name__)
 FLOW_SECONDS = 600
@@ -124,8 +126,16 @@ def validate_oidc_settings(settings: Settings) -> None:
         )
     if "openid" not in settings.oidc_scopes.split():
         _reject_oidc(settings, "TANKARR_OIDC_SCOPES must include openid")
-    if not _csv(settings.oidc_allowed_subjects) and not _csv(
-        settings.oidc_allowed_groups
+    if not any(
+        map(
+            _csv,
+            (
+                settings.oidc_allowed_subjects,
+                settings.oidc_allowed_groups,
+                settings.oidc_admin_groups,
+                settings.oidc_owner_subjects,
+            ),
+        )
     ):
         _reject_oidc(
             settings,
@@ -147,13 +157,58 @@ def identity_allowed(claims: dict[str, Any], settings: Settings) -> bool:
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
         return False
-    if subject in _csv(settings.oidc_allowed_subjects):
+    if subject in _csv(settings.oidc_allowed_subjects) | _csv(
+        settings.oidc_owner_subjects
+    ):
         return True
+    return _in_group(claims, settings.oidc_allowed_groups) or _in_group(
+        claims, settings.oidc_admin_groups
+    )
+
+
+def _identity(claims: dict[str, Any], settings: Settings) -> str:
+    """A subject is only unique within its provider."""
+
+    return f"{settings.oidc_issuer_url}\n{claims.get('sub')}"
+
+
+def _in_group(claims: dict[str, Any], allowed: str) -> bool:
     groups = claims.get("groups")
     return isinstance(groups, list) and any(
-        isinstance(group, str) and group in _csv(settings.oidc_allowed_groups)
-        for group in groups
+        isinstance(group, str) and group in _csv(allowed) for group in groups
     )
+
+
+def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) -> User:
+    """The account of an identity that may sign in, created when it is new.
+
+    That is the first administrator for everybody while no role is mapped,
+    which is how it was before accounts, and for the owner's own subjects.
+    A new account is a requester unless a group makes it an administrator.
+    """
+
+    mapped = bool(_csv(settings.oidc_admin_groups))
+    if not mapped and not _csv(settings.oidc_owner_subjects):
+        return users.first_administrator()
+    subject = str(claims["sub"])
+    if subject in _csv(settings.oidc_owner_subjects):
+        return users.first_administrator()
+    role = None
+    if mapped:
+        admin = _in_group(claims, settings.oidc_admin_groups)
+        role = Role.ADMIN if admin else Role.REQUESTER
+    name = next(
+        (
+            value
+            for key in ("preferred_username", "name", "email")
+            if isinstance(value := claims.get(key), str) and value.strip()
+        ),
+        subject,
+    )
+    user = users.oidc_user(_identity(claims, settings), name.strip()[:200], role=role)
+    if user.disabled:
+        raise ValueError("The account is disabled")
+    return user
 
 
 def register_oidc_routes(
@@ -239,23 +294,26 @@ def register_oidc_routes(
                 leeway=30,
             )
             claims = token.get("userinfo")
-            if (
-                not token.get("id_token")
-                or not isinstance(claims, dict)
-                or not identity_allowed(claims, settings)
-            ):
+            if not token.get("id_token") or not isinstance(claims, dict):
+                raise ValueError("No identity")
+            if not identity_allowed(claims, settings):
+                await run_in_threadpool(
+                    users.provider_refused, _identity(claims, settings)
+                )
                 raise ValueError("Identity is not allowed")
-            # Every approved identity is the first administrator.
-            user = users.first_administrator()
+            user = await run_in_threadpool(account_for, claims, settings, users)
             session = authentication.create_session(remember=False, user=user)
         except Exception as exc:  # noqa: BLE001 - never echo tokens, codes or provider URLs
             request.session.clear()
             authentication.throttle.failed(address, _THROTTLED_AS)
             logger.warning("OpenID Connect sign-in rejected (%s)", type(exc).__name__)
-            raise HTTPException(
-                401,
-                _with_local_login(settings, "OpenID Connect sign-in failed"),
-            ) from None
+            # A person is waiting in the browser: back to the sign-in page, which
+            # says that it failed. Why is only in the log.
+            return RedirectResponse(
+                f"{settings.url_base}/?signin=failed",
+                status_code=303,
+                headers={"Cache-Control": "no-store"},
+            )
         request.session.clear()
         authentication.sign_in_succeeded(address, _THROTTLED_AS)
         response = RedirectResponse(

@@ -58,6 +58,17 @@ _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 _MAX_CHECKED = 256
 
 
+def clean_text(value: str, limit: int) -> str:
+    """Text from a user without control or direction characters."""
+
+    kept = "".join(
+        " " if character in "\r\n\t" else character
+        for character in value
+        if character in "\r\n\t" or unicodedata.category(character)[0] != "C"
+    )
+    return " ".join(kept.split())[:limit]
+
+
 def same_name(one: str | None, other: str | None) -> bool:
     """Whether two user names would be taken for the same.
 
@@ -271,6 +282,54 @@ class UserStore:
             content_limit=_limit(content_limit),
             password_hash=hash_password(password),
         )
+
+    def oidc_user(self, identity: str, username: str, *, role: Role | None) -> User:
+        """The account of a provider identity, created as a requester at first.
+
+        ``role`` is what the provider's groups say; None leaves the role to
+        the administrator.
+        """
+
+        username = clean_text(username, 200) or "OpenID Connect"
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT id FROM user_account WHERE identity=?", (identity,)
+            ).fetchone()
+        if row is None:
+            return self._write(
+                "INSERT INTO user_account (kind, username, role, identity, "
+                "session_stamp, created_at, last_login_at) "
+                "VALUES ('oidc', :username, :role, :identity, :stamp, :now, :now)",
+                username=username,
+                role=role or Role.REQUESTER,
+                identity=identity,
+            )
+        user = self._users[row["id"]]
+        if user.username != username or (role is not None and user.role != role):
+            user = self.update(user.id, username=username, role=role or user.role)
+        return user
+
+    def provider_refused(self, identity: str) -> None:
+        """The provider no longer lets this identity in: end what it has here.
+
+        The account stays, and everything works again after a new sign-in, so a
+        mistake at the provider blocks nobody for good.
+        """
+
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT id, username FROM user_account WHERE identity=?", (identity,)
+            ).fetchone()
+        if row is not None:
+            self._write(
+                "UPDATE user_account SET last_login_at=NULL, session_stamp=:stamp "
+                "WHERE id=:id",
+                id=row["id"],
+            )
+            logger.warning(
+                "The identity provider no longer lets %r in: their sessions ended",
+                row["username"],
+            )
 
     def update(self, user_id: int, **changes: Any) -> User:
         """Change an account. A new role or password, or disabling the account,

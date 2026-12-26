@@ -3,11 +3,17 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import respx
 from fastapi.testclient import TestClient
+from httpx import Response
+from joserfc import jwt
 from test_native_reader import seed_reader
+from test_oidc import BASE, ISSUER, mock_provider, settings_at
 
 from tankarr import users as users_module
 from tankarr.app import create_app
@@ -216,6 +222,12 @@ def test_a_signed_in_user_cannot_try_other_logins_unnoticed(app):
         assert reader.get("/api/users", **credentials).status_code == 403
 
 
+def test_a_new_role_mapping_ends_the_sessions_of_the_old_one(app):
+    client = sign_in(app, LOGIN)
+    app.state.settings.oidc_admin_groups = "operators"
+    assert client.get("/api/manga").status_code == 401
+
+
 def test_a_forged_session_is_refused(app):
     admin = sign_in(app, LOGIN)
     add_reader(admin)
@@ -259,6 +271,93 @@ def test_an_open_installation_stays_open(tmp_path: Path):
     )
     assert database.reader_bookmark("series-1", user_id=1)["page_index"] == 1
     assert client.get("/api/system/status").status_code == 200
+
+
+# OpenID Connect ---------------------------------------------------------------
+
+
+@respx.mock
+def oidc_sign_in(app, key, **claims) -> tuple[TestClient, int]:
+    client = TestClient(app, base_url=BASE)
+    start = client.get("/api/auth/oidc/login", follow_redirects=False)
+    params = parse_qs(urlsplit(start.headers["location"]).query)
+    token = jwt.encode(
+        {"alg": "RS256", "kid": key.kid},
+        {
+            "iss": ISSUER,
+            "aud": "fixture-client",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 300,
+            "nonce": params["nonce"][0],
+            **claims,
+        },
+        key,
+    )
+    respx.post(f"{ISSUER}token").mock(
+        return_value=Response(
+            200,
+            json={"access_token": "a", "token_type": "Bearer", "id_token": token},
+        )
+    )
+    answer = client.get(
+        f"/api/auth/oidc/callback?code=c&state={params['state'][0]}",
+        follow_redirects=False,
+    )
+    # A refusal sends the browser back to the sign-in page.
+    refused = answer.headers.get("location", "").endswith("/?signin=failed")
+    return client, 401 if refused else answer.status_code
+
+
+@respx.mock
+def test_groups_map_to_roles_and_new_users_are_requesters(tmp_path: Path):
+    app = create_app(
+        settings_at(
+            tmp_path,
+            oidc_allowed_groups="family",
+            oidc_admin_groups="operators",
+            oidc_owner_subjects="fixture-owner",
+        )
+    )
+    key = mock_provider()
+
+    def who(**claims):
+        client, status = oidc_sign_in(app, key, **claims)
+        assert status == 303
+        return client, client.get("/api/auth/status").json()
+
+    reader, status = who(sub="s1", groups=["family"], preferred_username="alice")
+    assert (status["username"], status["role"]) == ("alice", "requester")
+    admin, status = who(sub="s2", groups=["operators"], name="bob")
+    assert (status["username"], status["role"]) == ("bob", "admin")
+    owner, status = who(sub="fixture-owner")
+    assert (status["username"], status["role"]) == ("fixture-user", "admin")
+    assert oidc_sign_in(app, key, sub="s3", groups=["strangers"])[1] == 401
+
+    accounts = owner.get("/api/users").json()["users"]
+    assert [item["username"] for item in accounts] == ["fixture-user", "alice", "bob"]
+    alice = f"/api/users/{accounts[1]['id']}"
+    # The provider decides, so the role cannot drift from its groups here.
+    assert accounts[1]["role_managed"] is True
+    assert owner.patch(alice, json={"role": "admin"}).status_code == 409
+
+    # A changed group changes the role and ends the sessions with the old one.
+    _, status = who(sub="s2", groups=["family"], name="bob")
+    assert status["role"] == "requester"
+    assert admin.get("/api/users").status_code == 401
+
+    assert owner.patch(alice, json={"disabled": True}).status_code == 200
+    assert reader.get("/api/manga").status_code == 401
+    assert oidc_sign_in(app, key, sub="s1", groups=["family"])[1] == 401
+    assert len(owner.get("/api/users").json()["users"]) == 3
+
+
+@respx.mock
+def test_without_a_role_mapping_an_identity_is_the_first_administrator(tmp_path: Path):
+    app = create_app(settings_at(tmp_path))
+    client, status = oidc_sign_in(app, mock_provider(), sub="fixture-subject")
+    assert status == 303
+    assert client.get("/api/auth/status").json()["username"] == "fixture-user"
+    assert len(client.get("/api/users").json()["users"]) == 1
 
 
 # Upgrade and restore ----------------------------------------------------------
@@ -418,9 +517,13 @@ def test_the_store_refuses_what_the_screen_does_not_offer(tmp_path: Path):
     database = Database(tmp_path / "tankarr.sqlite3")
     database.initialize()
     store = UserStore(database)
+    identity = store.oidc_user("issuer\nsubject", "reader", role=None)
+    # Names of a provider may repeat; only the identity counts.
     local = store.create_local(**READER)
     assert store.check_password("READER", READER["password"]) == local
     assert store.check_password("reader", "wrong") is None
+    with pytest.raises(UserError):
+        store.update(identity.id, password="another-password")
     with pytest.raises(UserError):
         store.create_local("with:colon", "fixture-password")
     for change in (lambda: store.update(1, role="requester"), lambda: store.delete(1)):
