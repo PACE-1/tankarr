@@ -94,7 +94,7 @@ def test_a_replaced_or_deleted_key_stops_at_once_and_guesses_are_slowed(client):
     assert client.delete(KEY, auth=LOGIN).status_code == 204
     assert not client.key_path.exists()
     assert push(new) == 401
-    assert [push("f" * 64) for _ in range(5)][-1] == 429
+    assert [push(str(number) * 64) for number in range(5)][-1] == 429
 
 
 def pushing(tmp_path: Path) -> Chain:

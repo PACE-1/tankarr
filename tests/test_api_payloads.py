@@ -130,6 +130,17 @@ def test_recorded_payloads_match_the_api(tmp_path: Path):
         payloads[name] = response.json()
         assert payloads[name], f"{path} is empty, so its type is not checked"
 
+    password = "fixture-password"
+    added = client.post(
+        "/api/users", json={"username": "fixture-requester", "password": password}
+    )
+    assert added.status_code == 201, added.text
+    payloads["users"] = client.get("/api/users").json()
+    requester = (added.json()["username"], password)
+    client.cookies.clear()
+    payloads["requesterLibrary"] = client.get("/api/manga", auth=requester).json()
+    assert payloads["requesterLibrary"]
+
     if os.environ.get("UPDATE_API_PAYLOADS"):
         text = json.dumps(payloads, indent=1, ensure_ascii=False)
         FIXTURE.write_text(text.replace(str(tmp_path), "/path/to") + "\n", "utf-8")

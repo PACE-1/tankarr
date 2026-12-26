@@ -291,6 +291,11 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /api/translations": ADMIN,
     "POST /api/translations/{job_id}/retry": ADMIN,
     "POST /api/translations/{job_id}/cancel": ADMIN,
+    # /api/users
+    "GET /api/users": ADMIN,
+    "POST /api/users": ADMIN,
+    "PATCH /api/users/{user_id}": ADMIN,
+    "DELETE /api/users/{user_id}": ADMIN,
     # /api/wanted
     "GET /api/wanted": ADMIN,
     "POST /api/wanted/search": ADMIN,

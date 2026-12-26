@@ -7,6 +7,7 @@ These small modules decide who a request is from and what it may do.
 | `auth.py` | Checks credentials: login, session, API key, local address, trusted proxy. Produces a `Principal`. |
 | `access.py` | `Principal`, `Role`, `Policy`, `CurrentUser`, `AccessMiddleware`. |
 | `users.py` | `UserStore`: accounts, password hashes, session stamps. The first administrator is row 1 without a password; its login stays in the settings. |
+| `user_routes.py` | `/api/users`, for administrators. |
 | `route_policies.py` | `ROUTE_POLICIES`: one line per route. This table is the permissions matrix. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
@@ -21,12 +22,14 @@ These small modules decide who a request is from and what it may do.
 
 An installation without a required login has one user, the first administrator (`OWNER_ID`), and so has every request that is let in by its local address, by the trusted proxy or by the API key.
 
-## Accounts
+## Accounts and sessions
 
 - `UserStore.get(user_id)` answers from memory; every write reloads it. `User.principal()` is what a request carries.
-- `UserStore.update` renews the `session_stamp` for a new role, a new password or a blocked sign-in. Ids are never used again.
-- The first administrator cannot be changed or deleted here. That is why an administrator always remains.
-- No route or sign-in uses the store yet: every request comes from the first administrator.
+- A session of another user than the first administrator names the user and the account's `stamp`. `UserStore.update` renews the stamp for a new role, a new password or a blocked sign-in, and deleting removes the account, so such a session ends with the next request. Ids are never used again.
+- Nobody can change their own account on `/api/users`, and the first administrator cannot be changed at all. That is why an administrator always remains.
+- A valid session counts before the local address: a requester who signed in at home stays a requester.
+- It also counts before a password or key in the same request. Otherwise a requester could try the administrator's password from their own session without the throttle counting it.
+- `oidc.py` signs every approved identity in as the first administrator.
 
 ## Personal data
 
@@ -65,5 +68,6 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A requester reaches only the routes marked `REQUESTER`. | `test_the_matrix_holds_for_every_route` |
 | The release push key and the calendar key each open one route. | `test_the_installation_keys_open_exactly_one_route` |
 | No paths or operational data for a requester. | `test_a_requester_reads_the_library_without_paths_or_operational_data` |
+| A changed or deleted user is signed out at once. | `tests/test_users.py` |
 | The first administrator keeps bookmarks after an upgrade from schema 16 and 25, and after a restore. | `tests/test_users.py` |
 | A content limit hides a series everywhere. | `test_a_content_limit_hides_a_series_everywhere` |

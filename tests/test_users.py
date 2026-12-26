@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import sqlite3
 from pathlib import Path
 
@@ -7,11 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 from test_native_reader import seed_reader
 
+from tankarr import users as users_module
 from tankarr.app import create_app
 from tankarr.backups import ApplicationBackups, restore_bundle
 from tankarr.config import Settings
 from tankarr.database import SCHEMA_VERSION, Database
-from tankarr.users import User, UserError, UserStore
+from tankarr.users import UserError, UserStore
 
 LOGIN = {"username": "owner", "password": "fixture-password"}
 READER = {"username": "reader", "password": "reader-password"}
@@ -26,21 +29,32 @@ def app(tmp_path: Path):
     return app
 
 
-def as_user(app, user: User) -> TestClient:
-    """A client whose requests all come from this user."""
+def sign_in(app, login: dict[str, str]) -> TestClient:
+    client = TestClient(app)
+    answer = client.post("/api/auth/login", json={**login, "remember_me": True})
+    assert answer.status_code == 200, answer.text
+    return client
 
-    app.state.authentication.signed_in_user = lambda _scope: user.principal()
-    return TestClient(app)
+
+def add_reader(admin: TestClient, **fields) -> str:
+    answer = admin.post("/api/users", json={**READER, **fields})
+    assert answer.status_code == 201, answer.text
+    return f"/api/users/{answer.json()['id']}"
 
 
-def test_every_user_has_their_own_reading(app):
-    store = app.state.users
-    owner = store.first_administrator()
+def test_an_added_user_is_a_requester_with_their_own_reading(app):
+    admin = sign_in(app, LOGIN)
     page = "/api/reader/series/series-1/bookmark"
-    as_user(app, owner).put(page, json={"release_id": "book-1", "page_index": 1})
-    added = store.create_local(**READER)
-    assert added.principal().role == "requester"
-    reader = as_user(app, added)
+    admin.put(page, json={"release_id": "book-1", "page_index": 1})
+    add_reader(admin)
+    reader = sign_in(app, READER)
+    assert reader.get("/api/auth/status").json() == {
+        "configured": True,
+        "method": "forms",
+        "authenticated": True,
+        "username": "reader",
+        "role": "requester",
+    }
 
     assert reader.get("/api/reader/bookmarks").json() == []
     assert reader.get("/api/reader/books/book-1").json()["bookmarked"] is False
@@ -48,10 +62,9 @@ def test_every_user_has_their_own_reading(app):
     link = reader.get("/api/manga/series-1/reader-link").json()
     assert link["bookmark"]["chapter_id"] == "book-2"
     assert reader.delete(page).status_code == 204
-    [kept] = as_user(app, owner).get("/api/reader/bookmarks").json()
+    [kept] = admin.get("/api/reader/bookmarks").json()
     assert (kept["chapter_id"], kept["page_index"]) == ("book-1", 1)
 
-    reader = as_user(app, added)
     choice = {"display_mode": "webtoon", "reading_direction": None}
     path = "/api/reader/series/series-1/preference"
     assert reader.put(path, json=choice).json() == choice
@@ -60,39 +73,174 @@ def test_every_user_has_their_own_reading(app):
         reader.put("/api/reader/series/none/preference", json=choice).status_code == 404
     )
     assert reader.get("/api/reader/books/book-1").json()["display_mode"] == "webtoon"
+    assert admin.get("/api/reader/books/book-1").json()["display_mode"] == "manga"
     # The series' own setting, by an administrator, is the default for everybody.
     with app.state.database.connect() as connection:
         connection.execute("UPDATE manga SET reader_direction_override='ltr'")
     reader.put(path, json={"display_mode": None})
     assert reader.get("/api/reader/books/book-1").json()["reading_direction"] == "ltr"
-    reader.put(path, json=choice)
-    book = as_user(app, owner).get("/api/reader/books/book-1").json()
-    assert book["display_mode"] == "manga"
+
+    for method, address in (("GET", "/api/users"), ("POST", "/api/users")):
+        assert reader.request(method, address, json=READER).status_code == 403
 
 
 def test_dismissed_alerts_are_per_administrator(app):
-    other = app.state.users.create_local(**READER, role="admin")
-    admin = as_user(app, app.state.users.first_administrator())
+    admin = sign_in(app, LOGIN)
+    add_reader(admin, role="admin")
+    other = sign_in(app, READER)
     dismissed = {"signature": "12 failed downloads"}
     admin.post("/api/system/alerts/failed_jobs/dismiss", json=dismissed)
     database = app.state.database
     assert list(database.dismissed_alerts(user_id=1)) == ["failed_jobs"]
-    assert database.dismissed_alerts(user_id=other.id) == {}
-    assert as_user(app, other).get("/api/system/status").status_code == 200
+    assert database.dismissed_alerts(user_id=2) == {}
+    assert other.get("/api/system/status").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "change", [{"role": "admin"}, {"disabled": True}, {"password": "another-password"}]
+)
+def test_a_changed_account_ends_its_sessions_at_once(app, change):
+    admin = sign_in(app, LOGIN)
+    account = add_reader(admin)
+    reader = sign_in(app, READER)
+    assert reader.get("/api/manga").status_code == 200
+    assert admin.patch(account, json=change).status_code == 200
+    assert reader.get("/api/manga").status_code == 401
+    assert reader.get("/api/auth/status").json()["authenticated"] is False
+    assert admin.get("/api/manga").status_code == 200
+    # Changing it back does not bring the old session back.
+    admin.patch(account, json={"role": "requester", "disabled": False})
+    assert reader.get("/api/manga").status_code == 401
 
 
 def test_a_deleted_user_is_gone_with_everything_personal(app):
-    store = app.state.users
-    user = store.create_local(**READER)
-    as_user(app, user).put(
+    admin = sign_in(app, LOGIN)
+    account = add_reader(admin)
+    reader = sign_in(app, READER)
+    reader.put(
         "/api/reader/series/series-1/bookmark",
         json={"release_id": "book-1", "page_index": 1},
     )
-    store.delete(user.id)
+    assert admin.delete(account).status_code == 204
+    assert reader.get("/api/manga").status_code == 401
+    answer = TestClient(app).post("/api/auth/login", json=READER)
+    assert answer.status_code == 401
     with app.state.database.connect() as connection:
         assert not connection.execute("SELECT 1 FROM reader_bookmark").fetchall()
     # The number of a deleted account is never given to the next one.
-    assert store.create_local(**READER).id != user.id
+    assert add_reader(admin) != account
+    assert reader.get("/api/manga").status_code == 401
+
+
+def test_the_content_limit_applies_to_an_open_session(app):
+    admin = sign_in(app, LOGIN)
+    account = add_reader(admin)
+    reader = sign_in(app, READER)
+    assert reader.get("/api/manga/series-1").status_code == 200
+    assert admin.patch(account, json={"content_limit": "safe"}).status_code == 200
+    assert reader.get("/api/manga/series-1").status_code == 404
+    assert admin.patch(account, json={"content_limit": "mild"}).status_code == 409
+
+
+def test_the_last_administrator_stays(app):
+    admin = sign_in(app, LOGIN)
+    owner = "/api/users/1"
+    account = add_reader(admin, role="admin")
+    second = sign_in(app, READER)
+    for client in (admin, second):
+        assert client.delete(owner).status_code == 409
+        for change in ({"role": "requester"}, {"disabled": True}):
+            assert client.patch(owner, json=change).status_code == 409
+    # Nor does anybody lock themselves out.
+    assert second.patch(account, json={"role": "requester"}).status_code == 409
+    assert second.delete(account).status_code == 409
+    assert admin.get("/api/users").json()["users"][0]["role"] == "admin"
+
+
+def test_user_answers_and_errors_carry_no_secrets(app):
+    admin = sign_in(app, LOGIN)
+    add_reader(admin)
+    text = admin.get("/api/users").text
+    for secret in ("scrypt", "stamp", "identity", *(LOGIN | READER).values()):
+        assert secret not in text or secret == READER["username"]
+    for name in ("Reader", "OWNER"):
+        again = admin.post("/api/users", json={**READER, "username": name})
+        assert again.status_code == 409
+    short = admin.post("/api/users", json={"username": "x", "password": "short"})
+    assert short.status_code == 422
+
+
+def test_basic_authentication_names_the_user_and_computes_the_hash_once(
+    app, monkeypatch
+):
+    admin = sign_in(app, LOGIN)
+    account = add_reader(admin)
+    computed = []
+    real = users_module.password_matches
+    monkeypatch.setattr(
+        users_module,
+        "password_matches",
+        lambda *args: computed.append(1) or real(*args),
+    )
+    client = TestClient(app)
+    for _ in range(3):
+        assert client.get("/api/manga", auth=tuple(READER.values())).status_code == 200
+    assert client.get("/api/users", auth=tuple(READER.values())).status_code == 403
+    assert len(computed) == 1
+    admin.patch(account, json={"password": "another-password"})
+    assert client.get("/api/manga", auth=tuple(READER.values())).status_code == 401
+
+
+def test_the_status_page_is_no_way_around_the_throttle(app):
+    client = TestClient(app)
+    answers = [
+        client.get("/api/auth/status", auth=("owner", "wrong")).status_code
+        for _ in range(6)
+    ]
+    assert answers == [200] * 5 + [429]
+    assert client.get("/api/auth/status").json()["authenticated"] is False
+
+
+def test_a_signed_in_user_cannot_try_other_logins_unnoticed(app):
+    add_reader(sign_in(app, LOGIN))
+    reader = sign_in(app, READER)
+    key = app.state.authentication.api_key()
+    # Right or wrong, the answer tells nothing about the login of another user.
+    for credentials in (
+        {"auth": tuple(LOGIN.values())},
+        {"auth": ("owner", "wrong")},
+        {"headers": {"X-Api-Key": key}},
+    ):
+        status = reader.get("/api/auth/status", **credentials).json()
+        assert (status["username"], status["role"]) == ("reader", "requester")
+        assert reader.get("/api/users", **credentials).status_code == 403
+
+
+def test_a_forged_session_is_refused(app):
+    admin = sign_in(app, LOGIN)
+    add_reader(admin)
+    reader = sign_in(app, READER)
+    encoded, signature = reader.cookies["tankarr_session"].split(".")
+    payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    del payload["user"]
+    payload["username"] = "owner"
+    forged = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    cookie = {"Cookie": f"tankarr_session={forged}.{signature}"}
+    assert TestClient(app).get("/api/manga", headers=cookie).status_code == 401
+
+
+def test_at_home_a_signed_in_user_is_themselves_and_others_the_owner(app):
+    app.state.settings.auth_required_for_local = False
+    client = TestClient(app, client=("1.1.1.1", 1000))
+    admin = sign_in(app, LOGIN)
+    add_reader(admin)
+    home = TestClient(app, client=("127.0.0.1", 1000))
+    assert home.get("/api/auth/status").json()["role"] == "admin"
+    assert client.get("/api/manga").status_code == 401
+    home.post("/api/auth/login", json=READER)
+    assert home.get("/api/auth/status").json()["username"] == "reader"
+    assert home.get("/api/users").status_code == 403
+    assert admin.get("/api/users").json()["login_skipped"] is True
 
 
 def test_an_open_installation_stays_open(tmp_path: Path):
@@ -242,15 +390,14 @@ def test_a_restored_backup_keeps_the_accounts_it_had(tmp_path: Path, older: bool
     restored = tmp_path / "restored"
     restore_bundle(bundle, restored)
     app = create_app(settings.model_copy(update={"data_dir": restored}))
-    names = [user.username for user in app.state.users.list()]
+    admin = sign_in(app, LOGIN)
+    names = [user["username"] for user in admin.get("/api/users").json()["users"]]
     assert personal_data(app.state.database) == OLD_DATA
     if older:
-        assert names == [""]
+        assert names == ["owner"]
     else:
-        assert names == ["", "reader"]
-        [saved] = (
-            as_user(app, app.state.users.get(2)).get("/api/reader/bookmarks").json()
-        )
+        assert names == ["owner", "reader"]
+        [saved] = sign_in(app, READER).get("/api/reader/bookmarks").json()
         assert (saved["chapter_id"], saved["page_index"]) == ("book-1-1", 2)
 
 
