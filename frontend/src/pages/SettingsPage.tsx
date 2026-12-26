@@ -1849,8 +1849,9 @@ export default function SettingsPage() {
                         aria-labelledby={`${fieldId}-label`}
                         aria-describedby={hintId}
                         type="checkbox"
-                        disabled={field.readOnly}
-                        checked={field.readOnly ? true : (values[field.key] ?? "false") === "true"}
+                        // An "always on" setting that was saved as off can be switched on again.
+                        disabled={field.readOnly && String(settings[field.key]?.value) === "true"}
+                        checked={(values[field.key] ?? "false") === "true"}
                         onChange={(event) =>
                           setValues((current) => ({
                             ...current,

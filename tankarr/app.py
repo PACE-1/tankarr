@@ -200,8 +200,10 @@ from tankarr.service import (
     UnsafeLibraryPath,
 )
 from tankarr.settings_store import (
+    SECRET_PLACEHOLDER,
     SPINE_SOURCE_FLAGS,
     apply_setting_overrides,
+    coerce_setting,
     load_metadata_secret_overrides,
     preview_settings,
     settings_view,
@@ -5614,12 +5616,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_app_settings():
         return settings_view(settings, database)
 
+    reader_fields = {
+        "reader_kind",
+        "reader_url",
+        "reader_internal_url",
+        "reader_api_key",
+        "reader_username",
+        "reader_password",
+        "reader_library_path",
+    }
+
     @app.put("/api/settings")
     async def put_app_settings(changes: dict[str, object]):
         metadata_was_enabled = settings.metadata_enabled
         monitor_was_enabled = settings.monitor_enabled
         try:
-            applied = update_settings(settings, database, changes)
+            applied = update_settings(settings, database, _with_komga_link(changes))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         refresh = None
@@ -5698,17 +5710,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 asyncio.create_task(
                     start_managed_suwayomi(), name="tankarr-suwayomi-restart"
                 )
-        reader_fields = {
-            "reader_kind",
-            "reader_url",
-            "reader_internal_url",
-            "reader_api_key",
-            "reader_username",
-            "reader_password",
-            "reader_library_path",
-        }
-        if reader_fields.intersection(applied):
-            applied = [*applied, *await _sync_komga_from_reader()]
         if provider_fields.intersection(applied):
             async with provider_reload_lock:
                 retired, discarded = replace_configurable_providers(providers, settings)
@@ -5724,6 +5725,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         komga_fields = {
             "komga_link_enabled",
             "komga_url",
+            "komga_internal_url",
             "komga_library_id",
             "komga_auth_method",
             "komga_api_key",
@@ -5772,33 +5774,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "komga_sync": reader_sync,
         }
 
-    async def _sync_komga_from_reader() -> list[str]:
+    def _with_komga_link(changes: dict[str, object]) -> dict[str, object]:
         """Komga alignment is implied by choosing Komga as the reader with an
-        API key; nothing else to configure, nothing to keep in sync by hand."""
+        API key; nothing else to configure, nothing to keep in sync by hand.
 
-        wants = (
-            settings.reader_kind == "komga"
-            and bool(settings.reader_url)
-            and bool(settings.reader_api_key)
-        )
-        changes: dict[str, str] = {}
-        if wants:
-            if settings.komga_url != settings.reader_url:
-                changes["komga_url"] = settings.reader_url or ""
-            internal = settings.reader_internal_url or ""
-            if (settings.komga_internal_url or "") != internal:
-                changes["komga_internal_url"] = internal
-            if settings.komga_api_key != settings.reader_api_key:
-                changes["komga_api_key"] = settings.reader_api_key or ""
-            if settings.komga_auth_method != "api_key":
-                changes["komga_auth_method"] = "api_key"
-            if not settings.komga_link_enabled:
-                changes["komga_link_enabled"] = "true"
-        elif settings.komga_link_enabled:
-            changes["komga_link_enabled"] = "false"
-        if not changes:
-            return []
-        return list(update_settings(settings, database, changes))
+        The implied settings join the same save, so all are stored or none."""
+
+        if not reader_fields.intersection(changes):
+            return changes
+
+        def saved(name: str) -> Any:
+            raw = changes.get(name, SECRET_PLACEHOLDER)
+            if raw == SECRET_PLACEHOLDER:
+                return getattr(settings, name)
+            return coerce_setting(name, "" if raw is None else str(raw))
+
+        url, key = saved("reader_url"), saved("reader_api_key")
+        if saved("reader_kind") == "komga" and url and key:
+            link: dict[str, object] = {
+                "komga_url": url,
+                "komga_internal_url": saved("reader_internal_url"),
+                "komga_api_key": key,
+                "komga_auth_method": "api_key",
+                "komga_link_enabled": True,
+            }
+        else:
+            link = {"komga_link_enabled": False}
+        return {
+            **changes,
+            **{
+                name: value
+                for name, value in link.items()
+                if name in changes or getattr(settings, name) != value
+            },
+        }
 
     @app.post("/api/settings/test/reader")
     async def test_reader(changes: dict[str, object] | None = None):

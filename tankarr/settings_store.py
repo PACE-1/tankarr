@@ -176,6 +176,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "reader_series_url_template": SettingSpec("optional_str", max_length=600),
     "komga_link_enabled": SettingSpec("bool"),
     "komga_url": SettingSpec("optional_str", max_length=300),
+    "komga_internal_url": SettingSpec("optional_str", max_length=300),
     "komga_library_id": SettingSpec("optional_str", max_length=100),
     "komga_auth_method": SettingSpec("str", min_length=4, max_length=7),
     "komga_api_key": SettingSpec("optional_str", secret=True, max_length=500),
@@ -302,7 +303,7 @@ def coerce_setting(name: str, raw: str) -> Any:
             and value
         ):
             _validate_internal_service_url(name, value)
-        if name == "komga_url" and value:
+        if name in {"komga_url", "komga_internal_url"} and value:
             _validate_komga_service_url(name, value)
         if name == "suwayomi_extension_store":
             return validate_extension_store_url(value)
