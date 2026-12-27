@@ -292,7 +292,16 @@ def test_worker_text_is_published_only_when_allowed(tmp_path, confirmed):
         entry = indexes(app.state.settings.data_dir)[digest]
         found = ("ocr", "sections") if confirmed else ("review", "suggested")
         assert (entry["source"], entry[found[1]]) == (found[0], OPENINGS)
-        assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
+        if confirmed:
+            assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
+        else:
+            # An estimate may be read again while its reads last, then it leaves the queue.
+            for _ in range(2):
+                again = client.post(ROOT + "/claim", json={"engine": "text"}).json()
+                assert again and again["id"] == "book-1"
+                client.post(ROOT + "/proposal", json={**again, **text})
+            assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
+            assert indexes(app.state.settings.data_dir)[digest]["text_reads"] == 3
 
 
 def test_unresolved_text_keeps_the_review_and_other_passes(tmp_path):
@@ -307,6 +316,17 @@ def test_unresolved_text_keeps_the_review_and_other_passes(tmp_path):
         assert done.json() == {"review": True, "suggested": False}
         entry = indexes(app.state.settings.data_dir)[digest]
         assert entry["source"] == "review" and "worker" not in entry
+        # The text pass may retry while its reads last; then the other passes take over.
+        for _ in range(2):
+            job = client.post(ROOT + "/claim", json={"engine": "text"}).json()
+            assert job and job["id"] == "book-1"
+            done = client.post(
+                ROOT + "/proposal",
+                json={**job, "pages": volume(100, {}), "enlarged": {}},
+            )
+            assert done.json() == {"review": True, "suggested": False}
+        entry = indexes(app.state.settings.data_dir)[digest]
+        assert entry["text_reads"] == 3 and "worker" not in entry
         assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
         assert client.post(ROOT + "/claim", json={"engine": "vision"}).json()
 

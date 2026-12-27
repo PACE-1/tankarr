@@ -28,6 +28,24 @@ logger = logging.getLogger(__name__)
 WORKER_GRACE = 900
 RETRY_SECONDS = 3600
 PAGE_TIMEOUT = 180
+# A review may be read again while the evidence around it can still grow:
+# neighbouring volumes and catalogue chapter lists settle books that a
+# first read could not. The reads are capped, so a book that stays
+# unresolved leaves the queue instead of circling forever.
+MAX_TEXT_READS = 3
+
+
+def text_reads(item):
+    """Completed page-text reads of a review, counting reads from before the counter."""
+    reads = item.get("text_reads")
+    if type(reads) is int and reads >= 0:
+        return reads
+    return 1 if item.get("text") == reader_text.METHOD else 0
+
+
+def text_pending(item):
+    """Whether another page-text read may still settle this review."""
+    return item.get("text") != reader_text.METHOD or text_reads(item) < MAX_TEXT_READS
 
 
 def _number(value):
@@ -45,7 +63,7 @@ def waiting(row, item):
         and item.get("release_id") == row["id"]
         and type(item.get("pages")) is int
         and item["pages"] > 1
-        and item.get("text") != reader_text.METHOD
+        and text_pending(item)
     )
 
 
@@ -136,7 +154,7 @@ def save(settings, database, row, pages, enlarged):
     ):
         return None
     result = analyse(pages, gather(database, row, records), enlarged)
-    done = {"text": reader_text.METHOD}
+    done = {"text": reader_text.METHOD, "text_reads": text_reads(item) + 1}
     proposal = {**item, **done}
     outcome = result.outcome
     if outcome == "certain" and not settings.reader_confirm_ocr:
