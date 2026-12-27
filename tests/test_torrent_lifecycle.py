@@ -341,15 +341,22 @@ async def test_seeding_cleanup_asks_qbittorrent_once_per_batch(manager):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("again", [False, True])
 @pytest.mark.parametrize("usenet", [False, True])
 async def test_the_poll_leaves_a_release_on_its_way_to_the_client_alone(
-    manager, usenet
+    manager, usenet, again
 ):
     from tests.test_torrents import release, usenet_release
 
     database = manager.database
     item = usenet_release() if usenet else release()
     job = database.create_torrent_download("kamui", item)
+    if again:  # an earlier try left the state of its own download behind
+        database.update_torrent_download(
+            job["id"], status="failed", qbit_state="removed", client_id="old-nzo"
+        )
+        job = database.create_torrent_download("kamui", item)
+        assert (job["qbit_state"], job["client_id"]) == (None, None)
     sending, answer = asyncio.Event(), asyncio.Event()
 
     async def add(*_args, **_values):

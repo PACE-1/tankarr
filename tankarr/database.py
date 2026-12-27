@@ -10678,6 +10678,7 @@ class Database:
                         seeders=?, leechers=?, trusted=?, remake=?, volume_hint=?,
                         chapter_hint=?, publish_at=?, source_url=?, torrent_url=?,
                         status='adding', progress=0, failure_scope='',
+                        qbit_state=NULL, client_id=NULL,
                         metadata_since=NULL, stalled_since=NULL, message=?,
                         updated_at=?
                     WHERE id=?

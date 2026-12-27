@@ -1393,9 +1393,9 @@ class TorrentManager:
                     if current is None:
                         # Deleted by hand in qBittorrent: the job fails and is not
                         # re-grabbed automatically; Retry re-adds the same release.
+                        if self._hand_over_moved_on(job):
+                            continue
                         if not job.get("qbit_state"):
-                            if self._hand_over_moved_on(job):
-                                continue
                             self.database.update_torrent_download(
                                 job["id"],
                                 status="failed",
@@ -1577,9 +1577,9 @@ class TorrentManager:
             pass
 
     async def _poll_usenet(self, job: dict[str, Any]) -> dict[str, Any] | None:
+        if self._hand_over_moved_on(job):
+            return None
         if self.sabnzbd is None or not self.sabnzbd.configured:
-            if self._hand_over_moved_on(job):
-                return None
             return self.database.update_torrent_download(
                 job["id"],
                 status="failed",
@@ -1588,8 +1588,6 @@ class TorrentManager:
             )
         nzo_id = str(job.get("client_id") or "")
         if not nzo_id:
-            if self._hand_over_moved_on(job):
-                return None
             return self.database.update_torrent_download(
                 job["id"],
                 status="failed",
