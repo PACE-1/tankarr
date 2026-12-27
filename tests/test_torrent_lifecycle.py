@@ -338,3 +338,84 @@ async def test_seeding_cleanup_asks_qbittorrent_once_per_batch(manager):
     assert (
         manager.database.get_torrent_download(rows[2]["id"])["qbit_state"] == "removed"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usenet", [False, True])
+async def test_the_poll_leaves_a_release_on_its_way_to_the_client_alone(
+    manager, usenet
+):
+    from tests.test_torrents import release, usenet_release
+
+    database = manager.database
+    item = usenet_release() if usenet else release()
+    job = database.create_torrent_download("kamui", item)
+    sending, answer = asyncio.Event(), asyncio.Event()
+
+    async def add(*_args, **_values):
+        sending.set()
+        await answer.wait()
+        manager.qbittorrent.current = {
+            "category": "tankarr",
+            "state": "downloading",
+            "progress": 0.1,
+        }
+        return "nzo-1"
+
+    manager._add_release = add
+    manager.qbittorrent.wait_for_torrent = manager.qbittorrent.torrent_info
+    manager.sabnzbd = Mock(configured=True, add_nzb_url=add)
+    manager.sabnzbd.job_state = AsyncMock(return_value=None)
+    handing_over = asyncio.create_task(manager.hand_over(job, item))
+    await sending.wait()
+
+    await manager.poll_once()
+    assert database.get_torrent_download(job["id"])["status"] == "adding"
+
+    answer.set()
+    done = await handing_over
+    assert done["status"] == ("queued" if usenet else "downloading")
+    assert not manager._handing_over
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usenet", [False, True])
+async def test_a_hand_over_that_ends_during_the_poll_is_not_a_failure(manager, usenet):
+    from tests.test_torrents import release, usenet_release
+
+    database = manager.database
+    item = usenet_release() if usenet else release()
+    job = database.create_torrent_download("kamui", item)
+    if usenet:
+        database.set_torrent_download_protocol(job["id"], "usenet")
+        job = database.get_torrent_download(job["id"])
+        manager.sabnzbd = Mock(configured=True)
+        database.update_torrent_download(job["id"], status="queued", client_id="nzo-1")
+        assert await manager._poll_usenet(job) is None
+    else:
+
+        async def outdated_answer(_info_hash):
+            database.update_torrent_download(
+                job["id"], status="downloading", qbit_state="downloading"
+            )
+
+        manager.qbittorrent.torrent_info = outdated_answer
+        await manager.poll_once()
+    assert database.get_torrent_download(job["id"])["status"] != "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usenet", [False, True])
+async def test_a_hand_over_cut_off_by_a_restart_is_a_local_fault(manager, usenet):
+    from tests.test_torrents import release, usenet_release
+
+    database = manager.database
+    item = usenet_release() if usenet else release()
+    job = database.create_torrent_download("kamui", item)
+    if usenet:
+        database.set_torrent_download_protocol(job["id"], "usenet")
+        manager.sabnzbd = Mock(configured=True)
+    await manager.poll_once()
+    failed = database.get_torrent_download(job["id"])
+    assert (failed["status"], failed["failure_scope"]) == ("failed", "local")
+    assert "Interrupted before" in failed["message"]
