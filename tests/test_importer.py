@@ -1862,6 +1862,10 @@ def test_system_metadata_files_are_never_pages(tmp_path, monkeypatch):
         ("Example ch10.5a", "10.5", "10.5"),
         ("Example ch 0.5", "0.5", "0.5"),
         ("Example c000", "0", "0"),
+        # The word after the dot is not a fraction of the number.
+        ("Example.c010.1080p.WEB", "10", "10"),
+        ("Example.Ch.10.2nd.Printing", "10", "10"),
+        ("Example.Chapter.12.1r0n", "12", "12"),
         # Not a number with a part behind it: nothing is guessed.
         ("Example c10extra", None, None),
         ("Example (c2c)", None, None),
@@ -1873,7 +1877,7 @@ def test_a_chapter_number_is_read_whole(stem, chapter, hint):
     series, volume, number = infer_numbered_name(stem)
     assert (volume, number) == (None, chapter)
     assert release_number_hints(stem) == (None, hint)
-    if chapter:
+    if chapter and "." not in stem.replace(chapter, ""):
         assert series == "Example"
 
 

@@ -20,11 +20,12 @@ VOLUME_PATTERN = re.compile(
 )
 # "c1100v2" is a second version of chapter 1100 and "ch10a" a part of chapter 10.
 # The possessive quantifiers keep the number whole: a name that does not fit must
-# not match with its last digit cut off. "c2c" is how a book was scanned.
+# not match with its last digit cut off. What follows a dot may belong to the next
+# word instead: "Ch.10.1080p". "c2c" is how a book was scanned.
 CHAPTER_PATTERN = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:ch(?:apter)?|c)\.?\s*(?!2c(?![a-z0-9]))"
-    r"0*(?P<start>\d++(?:\.\d++)?+)"
-    r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(?P<end>\d++(?:\.\d++)?+))?"
+    r"0*(?P<start>\d++(?:\.\d++)?)"
+    r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(?P<end>\d++(?:\.\d++)?))?"
     r"(?:v\d{1,2}|[a-f])?(?![a-z0-9])"
 )
 ANNUAL_ISSUE_PATTERN = re.compile(r"(?i)\bannual\s*#?\s*0*(\d+(?:\.\d+)?)(?![a-z0-9])")
