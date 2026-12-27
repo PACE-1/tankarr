@@ -57,7 +57,9 @@ class AddManualMangaRequest(BaseModel):
     language: str = Field(default="en", min_length=2, max_length=16)
     year: int | None = Field(default=None, ge=1, le=9999, strict=True)
     description: str = Field(default="", max_length=20000)
+    # Books, or issues when that is what the work is numbered by.
     expected_book_count: int = Field(ge=1, le=100000, strict=True)
+    expected_unit: Literal["volumes", "issues"] = "volumes"
     status: Literal["continuing", "hiatus", "ended"] | None = None
     monitor_mode: MonitorMode = "all"
     library_root: str | None = Field(default=None, max_length=32)

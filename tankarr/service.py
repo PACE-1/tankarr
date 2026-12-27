@@ -732,6 +732,8 @@ class TankarrService:
                 pass
             else:
                 raise ValueError("Local series identity is already in use")
+            by_issue = request.expected_unit == "issues"
+            category = "comic" if by_issue else None
             manga = {
                 "id": manga_id,
                 "provider": "local",
@@ -741,12 +743,17 @@ class TankarrService:
                 "original_language": request.original_language,
                 "year": request.year,
                 "status": request.status,
-                "last_volume": str(request.expected_book_count),
+                "last_chapter" if by_issue else "last_volume": str(
+                    request.expected_book_count
+                ),
                 "available_languages": [request.language],
             }
             folder = self.roots.requested(
                 library_root,
-                lambda: series_category(manga, {"content_kind": request.work_type}),
+                lambda: (
+                    category
+                    or series_category(manga, {"content_kind": request.work_type})
+                ),
             )
             self.database.upsert_manga(manga, request.language, request.monitor_mode)
             if folder is not None:
@@ -757,9 +764,11 @@ class TankarrService:
             self.database.update_manga(
                 manga_id,
                 {
-                    "series_unit_override": "volumes",
+                    # An issue is a chapter of a comic everywhere in Tankarr.
+                    "series_unit_override": "chapters" if by_issue else "volumes",
                     "expected_count_override": request.expected_book_count,
-                    "expected_count_unit_override": "volume",
+                    "expected_count_unit_override": "chapter" if by_issue else "volume",
+                    "category_override": category,
                 },
             )
             self.database.set_future_monitoring_capability(

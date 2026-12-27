@@ -17,6 +17,7 @@ import {
 import { TitleAction } from "../components/DiscoverTitles";
 import { LoadError } from "../components/LoadError";
 import { RequestDialog, VolumesInput, useRequestOptions } from "../components/RequestDialog";
+import { ManualSeriesDialog } from "../components/ManualSeriesDialog";
 import { LibraryFolderChoice } from "../components/SeriesFolder";
 import { genreLabel, statusLabel } from "../discoverLabels";
 import { formatVolumes, parseVolumes } from "../requestText";
@@ -37,6 +38,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<MangaSummary | null>(null);
   const [resultPage, setResultPage] = useState(1);
+  const [byHand, setByHand] = useState(false);
 
   const enabledLanguageCodes = health?.search_languages?.length ? health.search_languages : ["en"];
   const languageOptions = LANGUAGES.filter(([code]) => enabledLanguageCodes.includes(code));
@@ -101,6 +103,11 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
             ? t("Search by title and send a request. An administrator decides about it.")
             : t("Search by title, then choose the language you want to read. Download sources are matched automatically.")}
         </span>
+        {requester ? null : (
+          <button type="button" className="btn" onClick={() => setByHand(true)}>
+            <Icon name="add" /> {t("Add a comic by hand")}
+          </button>
+        )}
       </div>
 
       {errors.map((item, index) => (
@@ -190,6 +197,14 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         </>
       )}
 
+      {byHand ? (
+        <ManualSeriesDialog
+          initialTitle={pastedId ? "" : query.trim()}
+          language={configuredDefault}
+          onClose={() => setByHand(false)}
+          onAdded={async (id) => navigate(`/series/${encodeURIComponent(id)}`)}
+        />
+      ) : null}
       {selected && requester ? (
         <RequestDialog
           work={selected as DiscoverTitle}

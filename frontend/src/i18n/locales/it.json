@@ -2574,5 +2574,17 @@
   "Books without a chapter index: {volumes}.": "Libri senza indice dei capitoli: {volumes}.",
   "{count} missing + index": "{count} mancanti + indice",
   "Index missing": "Indice mancante",
-  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli."
+  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli.",
+  "Add a comic by hand": "Aggiungi un fumetto a mano",
+  "{title} added.": "{title} aggiunto.",
+  "Optional. Separate names with commas.": "Facoltativo. Separa i nomi con virgole.",
+  "First year": "Primo anno",
+  "Optional. If two runs share a title, write the year in the title as well: Example (2024).": "Facoltativo. Se due serie hanno lo stesso titolo, scrivi l'anno anche nel titolo: Example (2024).",
+  "Single issues": "Singoli albi",
+  "Number of issues": "Numero di albi",
+  "Number of volumes": "Numero di volumi",
+  "Every number up to this one becomes Wanted. Raise it on the series page when more come out.": "Ogni numero fino a questo diventa Ricercato. Aumentalo nella pagina della serie quando ne escono altri.",
+  "The series has ended": "La serie è conclusa",
+  "Issue titles, dates and covers need a Metron account. Once it is set up, pin the comic under Metadata sources on the series page.": "Titoli, date e copertine degli albi richiedono un account Metron. Una volta configurato, fissa il fumetto in Fonti dei metadati nella pagina della serie.",
+  "Title": "Titolo"
 }

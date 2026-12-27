@@ -219,6 +219,7 @@ from tankarr.requests import Requests, RequestStore
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.route_policies import ROUTE_POLICIES
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
+from tankarr.series_category import is_comic
 from tankarr.series_summary import decorate_series_summary
 from tankarr.series_units import load_series_units
 from tankarr.service import (
@@ -498,6 +499,40 @@ def _tell_both_counts(
     chapters_total = derived_chapters if counted_in_books else shown_total
     decorated["book_total_count"] = books_total or None
     decorated["chapter_total_count"] = chapters_total or None
+
+
+def _recounted_comic(
+    manga: dict[str, Any], unit: str, category: str | None
+) -> dict[str, Any]:
+    """The expected count of a comic that is switched from books to issues.
+
+    A comic added by hand as fifteen books is fifteen issues. Nothing else can
+    be converted: the issues of a comic do not say how many books hold them, nor
+    the books of a manga how many chapters. There the count stays in its own
+    unit and applies again when the series goes back to it.
+    """
+
+    count = manga.get("expected_count_override")
+    if (
+        count is None
+        or unit != "chapters"
+        or manga.get("expected_count_unit_override") == "chapter"
+    ):
+        return {}
+    metadata = manga.get("metadata") or {}
+    if not is_comic(
+        {**manga, "category_override": category or manga.get("category_override")},
+        {
+            **metadata,
+            "content_kind": metadata.get("content_kind")
+            or (manga.get("manual_metadata") or {}).get("work_type"),
+        },
+    ):
+        return {}
+    return {
+        "expected_count_override": int(count),
+        "expected_count_unit_override": "chapter",
+    }
 
 
 def require_volume_number(volume: str) -> str:
@@ -4056,7 +4091,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             expected_override = direct_updates.get("expected_count_override")
             if expected_override is not None and expected_override != "automatic":
-                current = decorate_manga(database.get_manga(manga_id))
+                # The count is in the unit the series has after this change.
+                current = decorate_manga(
+                    {
+                        **database.get_manga(manga_id),
+                        **{
+                            key: direct_updates[key]
+                            for key in (
+                                "series_unit_override",
+                                "series_unit_strategy",
+                                "category_override",
+                            )
+                            if key in direct_updates
+                        },
+                    }
+                )
                 counts = current["library_count"]
                 expected_count = int(expected_override)
                 # Decimal extras and split files do not raise the minimum
@@ -4072,6 +4121,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "of imported files"
                     )
                 direct_updates["expected_count_unit_override"] = counts["unit"]
+            elif expected_override is None and "series_unit" in updates:
+                direct_updates.update(
+                    _recounted_comic(
+                        database.get_manga(manga_id),
+                        updates["series_unit"],
+                        direct_updates.get("category_override"),
+                    )
+                )
             if direct_updates:
                 database.update_manga(manga_id, direct_updates)
             settle_books = (
@@ -4475,7 +4532,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             from tankarr.release_decision import _title_leads
             from tankarr.release_kind import title_matches_release
-            from tankarr.series_category import is_comic
             from tankarr.slot_history import hinted_volumes
             from tankarr.torrent_utils import (
                 TRAILING_YEAR_PATTERN,
