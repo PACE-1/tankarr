@@ -30,9 +30,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # RAR and RAR5 books are read with libarchive (bsdtar): maintained in Debian
 # main with security updates, unlike unrar from non-free, which is no longer
 # installed. unar stays as a fallback and for lsar's structured page index.
+# Tesseract gets only the models the code asks for: every value of
+# OCR_LANGUAGES in tankarr/local_translation.py plus osd for script detection
+# (tests/test_deploy_files.py keeps the two lists in step). tesseract-ocr-all
+# would add about 580 MB of models nothing reads.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        tesseract-ocr tesseract-ocr-eng tesseract-ocr-ita \
         curl \
         fontconfig \
         fonts-dejavu-core \
@@ -43,9 +46,32 @@ RUN apt-get update \
         poppler-utils \
         python3-venv \
         tesseract-ocr \
+        tesseract-ocr-ces \
+        tesseract-ocr-chi-sim \
+        tesseract-ocr-chi-tra \
+        tesseract-ocr-dan \
+        tesseract-ocr-deu \
+        tesseract-ocr-ell \
         tesseract-ocr-eng \
+        tesseract-ocr-fin \
+        tesseract-ocr-fra \
+        tesseract-ocr-hun \
+        tesseract-ocr-ind \
+        tesseract-ocr-ita \
+        tesseract-ocr-jpn \
+        tesseract-ocr-kor \
+        tesseract-ocr-nld \
+        tesseract-ocr-nor \
         tesseract-ocr-osd \
-        tesseract-ocr-all \
+        tesseract-ocr-pol \
+        tesseract-ocr-por \
+        tesseract-ocr-ron \
+        tesseract-ocr-rus \
+        tesseract-ocr-spa \
+        tesseract-ocr-swe \
+        tesseract-ocr-tur \
+        tesseract-ocr-ukr \
+        tesseract-ocr-vie \
         tini \
         unar \
     && rm -rf /var/lib/apt/lists/* \
@@ -68,7 +94,10 @@ COPY tankarr/ ./tankarr/
 COPY contrib/mit_worker.py contrib/translate_archive.py contrib/vision_balloon.py ./contrib/
 ENV TANKARR_TRANSLATION_MIT_WORKER=/app/contrib/mit_worker.py \
     TANKARR_MIT_SETUP_PYTHON=/usr/bin/python3
+# The package is installed into site-packages; the source copy is never
+# imported at runtime, so it is removed to keep the image small.
 RUN pip install --no-cache-dir --no-deps . \
+    && rm -r /app/tankarr \
     && mkdir -p /config /library /import /downloads /usenet \
     && chown tankarr:tankarr /config /library /import /downloads /usenet
 COPY --from=frontend /src/frontend/dist ./frontend/dist/

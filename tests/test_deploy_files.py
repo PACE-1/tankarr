@@ -93,3 +93,18 @@ def test_helm_read_only_root_provides_scratch_space_for_backup_verification():
         mount = re.search(rf"- name: ([\w-]+)\s+mountPath: {path}\n", deployment)
         assert mount, path
         assert re.search(rf"- name: {mount[1]}\s+emptyDir: ", deployment)
+
+
+def test_the_image_installs_exactly_the_tesseract_models_the_code_uses():
+    # tesseract-ocr-all adds about 580 MB of models nothing reads. The image
+    # lists the models instead; this keeps that list and the code in step.
+    from tankarr.local_translation import OCR_LANGUAGES
+
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    packages = re.findall(r"^\s+tesseract-ocr-([a-z-]+) \\$", dockerfile, re.MULTILINE)
+    assert len(packages) == len(set(packages)), "a Tesseract package is listed twice"
+    installed = {package.replace("-", "_") for package in packages}
+    # eng and ita: reader_scan and index_worker; osd: language_audit script
+    # detection; the rest: local translation.
+    wanted = set(OCR_LANGUAGES.values()) | {"eng", "ita", "osd"}
+    assert installed == wanted
