@@ -860,6 +860,35 @@ def _resolve_near_tie(
     )
 
 
+# The catalogues by how far their ID can be trusted to name the work.
+IDENTITY_ORDER = ("mangabaka", "mangaupdates", "anilist", "myanimelist")
+# These number the issues of one run of a comic: another ID is another run.
+ISSUE_CATALOGUES = ("metron", "comicvine")
+
+
+def names_another_work(
+    before: dict[str, Any] | None, after: dict[str, Any] | None
+) -> bool:
+    """Whether two sets of catalogue IDs belong to different works.
+
+    The first catalogue that both know decides: a corrected AniList ID does not
+    make another work out of a series that MangaBaka still knows by the same ID.
+    """
+
+    before, after = before or {}, after or {}
+    if any(
+        before.get(source)
+        and after.get(source)
+        and str(before[source]) != str(after[source])
+        for source in ISSUE_CATALOGUES
+    ):
+        return True
+    for source in IDENTITY_ORDER:
+        if before.get(source) and after.get(source):
+            return str(before[source]) != str(after[source])
+    return False
+
+
 class MetadataService:
     """Resolve, cache, merge, and publish series/volume metadata."""
 
@@ -1415,6 +1444,30 @@ class MetadataService:
             )
             sync_slots(self.database, manga_id)
 
+    def _forget_former_work(self, manga_id: str) -> None:
+        """Drop what was stored about the work a series was matched to before.
+
+        None of it describes the work it is matched to now, and a source that
+        does not answer must not bring it back. What a person set stays: own
+        boundaries, book readings and chosen covers.
+        """
+
+        chosen = {
+            str(item["volume_key"])
+            for item in self.database.list_volume_metadata(manga_id)
+            if self._is_manual_artwork(
+                {
+                    "source": item["data"].get("artwork_source"),
+                    "selection_mode": item["data"].get("artwork_selection_mode"),
+                }
+            )
+        }
+        self.database.forget_catalogue_work(
+            manga_id,
+            map_sources=(*AUTOMATIC_BOUNDARY_SOURCES, "mangaupdates"),
+            keep_volumes=chosen,
+        )
+
     async def _refresh_chapter_map(
         self,
         manga_id: str,
@@ -1422,6 +1475,7 @@ class MetadataService:
         *,
         canonical: dict[str, Any] | None = None,
         force: bool = False,
+        rematched: bool = False,
     ) -> None:
         """Persist volume-to-chapter boundaries from MangaUpdates and authoritative catalogues.
 
@@ -1451,7 +1505,7 @@ class MetadataService:
         previous_row = self.database.get_series_metadata(manga_id) or {}
         previous_data = (
             previous_row.get("data")
-            if isinstance(previous_row.get("data"), dict)
+            if isinstance(previous_row.get("data"), dict) and not rematched
             else {}
         )
         existing_auto = [
@@ -1522,7 +1576,7 @@ class MetadataService:
                     current_int = 0
                 if latest_int > current_int:
                     canonical["latest_release_chapter"] = latest_int
-        else:
+        elif report.outcomes.get("viz", ERROR) == ERROR:
             _carry_previous_tracker()
         # A source that did not answer has not withdrawn the map it gave before;
         # only an exact map from elsewhere replaces that one.
@@ -2191,9 +2245,24 @@ class MetadataService:
             and source_name not in present_sources
         )
         canonical = self._merge_series(manga, records)
+        former = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
+        # Also the IDs an earlier refresh knew and the last one did not: a match
+        # can be removed first and set to the right work later.
+        known_ids = former.get("identity_ids") or former.get("external_ids") or {}
+        current_ids = canonical.get("external_ids") or {}
+        rematched = names_another_work(known_ids, current_ids)
+        if rematched:
+            self._forget_former_work(manga_id)
+            known_ids = {}
+        canonical["identity_ids"] = {
+            source: str(ids[source])
+            for source in (*ISSUE_CATALOGUES, *IDENTITY_ORDER)
+            for ids in (known_ids, current_ids)
+            if ids.get(source)
+        }
         await self._refresh_published_works(manga_id, records, force=force)
         await self._refresh_chapter_map(
-            manga_id, records, canonical=canonical, force=force
+            manga_id, records, canonical=canonical, force=force, rematched=rematched
         )
         published = released_volume_count(self.database, manga_id, "en")
         if published:
@@ -2229,7 +2298,8 @@ class MetadataService:
         await self._announce_released(
             manga_id,
             newly_released(
-                ((previous or {}).get("data") or {}).get("volume_releases"),
+                # The books of the right work are not news.
+                None if rematched else former.get("volume_releases"),
                 canonical["volume_releases"],
             ),
         )
