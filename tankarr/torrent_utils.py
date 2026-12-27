@@ -8,6 +8,7 @@ import hashlib
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from urllib.parse import parse_qsl, urlsplit
 
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
@@ -18,10 +19,15 @@ VOLUME_PATTERN = re.compile(
     r"(?:\s*[-–]\s*(?:v|vol(?:ume)?)?\.?\s*0*(\d+(?:\.\d+)?))?"
     r"(?![a-z0-9])"
 )
+# "c1100v2" is a second version of chapter 1100 and "ch10a" a part of chapter 10.
+# The possessive quantifiers keep the number whole: a name that does not fit must
+# not match with its last digit cut off. What follows a dot may belong to the next
+# word instead: "Ch.10.1080p". "c2c" is how a book was scanned.
 CHAPTER_PATTERN = re.compile(
-    r"(?i)(?:^|[\s._\-[(])(?:ch(?:apter)?|c)\.?\s*0*(\d+(?:\.\d+)?)"
-    r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(\d+(?:\.\d+)?))?"
-    r"(?![a-z])"
+    r"(?i)(?:^|[\s._\-[(])(?:ch(?:apter)?|c)\.?\s*(?!2c(?![a-z0-9]))"
+    r"0*(?P<start>\d++(?:\.\d++)?)"
+    r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(?P<end>\d++(?:\.\d++)?))?"
+    r"(?:v\d{1,2}|[a-f])?(?![a-z0-9])"
 )
 ANNUAL_ISSUE_PATTERN = re.compile(r"(?i)\bannual\s*#?\s*0*(\d+(?:\.\d+)?)(?![a-z0-9])")
 ISSUE_PATTERN = re.compile(
@@ -81,6 +87,12 @@ def parse_size_bytes(value: str) -> int:
     return int(amount * (base ** powers[unit]))
 
 
+def _unpadded(number: str) -> str:
+    """``010`` as ``10`` and ``00.5`` as ``0.5``."""
+
+    return re.sub(r"^0+(?=\d)", "", number)
+
+
 def release_number_hints(title: str) -> tuple[str | None, str | None]:
     """Return conservative volume/chapter (or comic issue/annual) hints."""
 
@@ -94,14 +106,14 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
         if match is not None:
             raw = match.group(1)
             if "." in raw and len(raw.split(".", 1)[1]) >= 3:
-                return raw.split(".", 1)[0].lstrip("0") or "0"
+                return _unpadded(raw.split(".", 1)[0])
         if match is None:
             return None
-        start = match.group(1).lstrip("0") or "0"
+        start = _unpadded(match.group(1))
         end = match.group(2) if match.lastindex and match.lastindex >= 2 else None
         if end is None:
             return start
-        normalized_end = end.lstrip("0") or "0"
+        normalized_end = _unpadded(end)
         return f"{start}-{normalized_end}"
 
     volume_hint = value(volume_match)
@@ -109,7 +121,7 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
     if chapter_hint is None:
         annual_match = ANNUAL_ISSUE_PATTERN.search(title)
         if annual_match is not None:
-            num = annual_match.group(1).lstrip("0") or "0"
+            num = _unpadded(annual_match.group(1))
             chapter_hint = f"Annual {num}"
         else:
             issue_match = ISSUE_PATTERN.search(title)
@@ -118,7 +130,7 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
             elif volume_hint is None:
                 scene_match = SCENE_COMIC_ISSUE_PATTERN.search(title)
                 if scene_match is not None:
-                    chapter_hint = scene_match.group(1).lstrip("0") or "0"
+                    chapter_hint = _unpadded(scene_match.group(1))
     return volume_hint, chapter_hint
 
 
@@ -129,16 +141,51 @@ def _format_padded_issue(number: str) -> str:
     return raw
 
 
+def spelled_out(name: str) -> str:
+    """A name with the multiplication sign as the letter people type for it.
+
+    The catalogue writes "SPY×FAMILY" and releases write "Spy x Family".
+    """
+
+    return " ".join(str(name or "").replace("×", " x ").split())
+
+
+def book_queries(title: str, volume: int) -> list[str]:
+    """One book by number, when the series queries buried it: "Mars" on a
+    usenet indexer is seventy-five rows of Mars Attacks and Warlord of Mars
+    before "MARS.Vol.14.2019.digital" ever shows; "Mars v14" is that row."""
+
+    base = " ".join(str(title or "").split()).strip()
+    number = int(volume)
+    return [f"{base} v{number:02d}", f"{base} Vol {number}", f"{base} volume {number}"]
+
+
 def build_slot_search_queries(
     title: str,
     *,
     chapter: str | None = None,
     volume: str | None = None,
     is_comic: bool = False,
+    aliases: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
-    """Return ``(primary_query, fallback_queries)`` for interactive slot search."""
+    """Return ``(primary_query, fallback_queries)`` for interactive slot search.
 
-    clean_title = " ".join(str(title or "").split()).strip()
+    ``aliases`` are other names of the work that releases may carry.
+    """
+
+    clean_title = spelled_out(title)
+    if not is_comic and chapter is None and str(volume or "").isdigit():
+        # Most releases say "v01". The bare title finds what is numbered in
+        # another way, so it comes before the rarer wordings.
+        first, *rarer = book_queries(clean_title, int(str(volume)))
+        queries = [first, clean_title, *rarer]
+        for alias in map(spelled_out, aliases):
+            queries += [book_queries(alias, int(str(volume)))[0], alias]
+        unique: dict[str, str] = {}
+        for query in queries:
+            unique.setdefault(query.casefold(), query)
+        primary, *fallbacks = unique.values()
+        return primary, fallbacks
     if not is_comic:
         primary = " ".join(
             item

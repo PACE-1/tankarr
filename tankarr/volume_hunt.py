@@ -31,7 +31,7 @@ from tankarr.release_decision import (
 )
 from tankarr.release_kind import classify_release, title_matches_release
 from tankarr.slot_history import record_judgements
-from tankarr.torrent_utils import release_match_score
+from tankarr.torrent_utils import book_queries, release_match_score
 
 logger = logging.getLogger(__name__)
 
@@ -57,16 +57,6 @@ def series_queries(title: str, publisher: str | list[str] | None = None) -> list
 
 def volume_queries(title: str, volume: int, publisher: str | None = None) -> list[str]:
     return series_queries(title, publisher)
-
-
-def book_queries(title: str, volume: int) -> list[str]:
-    """One book by number, when the series queries buried it: "Mars" on a
-    usenet indexer is seventy-five rows of Mars Attacks and Warlord of Mars
-    before "MARS.Vol.14.2019.digital" ever shows; "Mars v14" is that row."""
-
-    base = " ".join(str(title or "").split()).strip()
-    number = int(volume)
-    return [f"{base} v{number:02d}", f"{base} Vol {number}", f"{base} volume {number}"]
 
 
 #: Targeted book queries per pass, over every title the work is asked by: an

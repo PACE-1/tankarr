@@ -5698,7 +5698,9 @@ class Database:
             stamp = (
                 tuple(
                     connection.execute(
-                        "SELECT COUNT(*), COALESCE(MAX(rowid), 0) "
+                        # The last fetch: a corrected ID keeps its row.
+                        "SELECT COUNT(*), COALESCE(MAX(rowid), 0), "
+                        "COALESCE(MAX(fetched_at), '') "
                         "FROM metadata_source_record WHERE source='mangabaka'"
                     ).fetchone()
                 ),
@@ -6528,6 +6530,35 @@ class Database:
                 values,
             )
         return cursor.rowcount
+
+    def forget_catalogue_work(
+        self, manga_id: str, *, map_sources: Iterable[str], keep_volumes: Iterable[str]
+    ) -> None:
+        """Remove what the catalogues said about a work the series is not.
+
+        The identity records, the operator's own boundaries and the volumes in
+        ``keep_volumes`` stay.
+        """
+
+        with self.connect() as connection:
+            self._require_manga(connection, manga_id)
+            connection.executemany(
+                "DELETE FROM series_chapter_map WHERE manga_id=? AND source=?",
+                [(manga_id, source) for source in map_sources],
+            )
+            connection.execute(
+                "DELETE FROM metadata_source_record "
+                "WHERE manga_id=? AND entity_type IN ('volume', 'issue')",
+                (manga_id,),
+            )
+            for table in ("published_work", "published_work_check"):
+                connection.execute(f"DELETE FROM {table} WHERE manga_id=?", (manga_id,))
+            kept = [str(key) for key in keep_volumes]
+            connection.execute(
+                "DELETE FROM volume_metadata WHERE manga_id=? "
+                "AND volume_key NOT IN (SELECT value FROM json_each(?))",
+                (manga_id, json.dumps(kept)),
+            )
 
     def save_series_metadata(
         self,
@@ -10678,6 +10709,7 @@ class Database:
                         seeders=?, leechers=?, trusted=?, remake=?, volume_hint=?,
                         chapter_hint=?, publish_at=?, source_url=?, torrent_url=?,
                         status='adding', progress=0, failure_scope='',
+                        qbit_state=NULL, client_id=NULL,
                         metadata_since=NULL, stalled_since=NULL, message=?,
                         updated_at=?
                     WHERE id=?

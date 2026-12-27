@@ -62,6 +62,7 @@ dev = [
   "opencv-python-headless>=4.10,<6",
   "pytest>=8.3,<10",
   "pytest-asyncio>=0.25,<2",
+  "pytest-xdist>=3.6,<4",
   "respx>=0.22,<1",
   "ruff>=0.12,<1",
 ]

@@ -20,7 +20,11 @@ from tankarr.release_kind import (
     classify_release,
     title_matches_release,
 )
-from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, release_match_score
+from tankarr.torrent_utils import (
+    TRAILING_YEAR_PATTERN,
+    release_match_score,
+    spelled_out,
+)
 
 DIGITAL_MARKER = re.compile(r"\(digital\)|\bdigital\b", re.I)
 IDENTITY_WORD = re.compile(r"[a-z0-9]+", re.I)
@@ -261,10 +265,10 @@ def family_corroborates(
 def _title_leads(title: str, release_title: str) -> bool:
     """Whether the release title begins with the work's title as a word."""
 
-    words = IDENTITY_WORD.findall(title.casefold())
+    words = IDENTITY_WORD.findall(spelled_out(title).casefold())
     if not words:
         return False
-    text = release_title.casefold()
+    text = spelled_out(release_title).casefold()
     # Release names often open with a group tag: "[Group] And v01".
     text = re.sub(r"^\s*(\[[^\]]*\]\s*|\([^)]*\)\s*)+", "", text)
     lead = IDENTITY_WORD.findall(text)[: len(words)]

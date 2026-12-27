@@ -43,7 +43,7 @@ from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
 from tankarr.source_circuit import source_outage
 from tankarr.torrent_sources import ADOPTED_PROVIDER, TORRENT_IMPORT_PROVIDERS
-from tankarr.torrent_utils import cap_per_protocol, release_number_hints
+from tankarr.torrent_utils import cap_per_protocol, release_number_hints, spelled_out
 
 if TYPE_CHECKING:
     from tankarr.pending_releases import PendingReleases
@@ -219,6 +219,9 @@ class TorrentManager:
         self.last_orphan_sweep: dict[str, Any] | None = None
         self._last_orphan_sweep_at: float | None = None
         self._operation_lock = asyncio.Lock()
+        # Jobs whose release is on its way to the client: the client does not
+        # know them yet, which is no news for the poll.
+        self._handing_over: set[int] = set()
         # Jobs seen without progress since the start: time off does not count.
         self._stalled_jobs: set[int] = set()
         #: Set by the application: what lets new releases wait for better ones.
@@ -823,7 +826,7 @@ class TorrentManager:
             raise ValueError(
                 "Torrent import currently requires a series configured in English"
             )
-        search_query = " ".join((query or manga["title"]).split()).strip()
+        search_query = spelled_out(query or manga["title"])
         wanted_sources = set(sources or ("prowlarr", DIRECT_PROVIDER))
         prowlarr_available = bool(
             "prowlarr" in wanted_sources
@@ -1210,6 +1213,34 @@ class TorrentManager:
     ) -> dict[str, Any]:
         """Give a reserved release to its client; a failure frees the slot."""
 
+        job_id = int(job["id"])
+        self._handing_over.add(job_id)
+        try:
+            return await self._hand_over(job, release)
+        finally:
+            self._handing_over.discard(job_id)
+
+    def _hand_over_moved_on(self, job: dict[str, Any]) -> bool:
+        """Whether the client's "not here" is about a hand-over under way.
+
+        One that ended after this pass read its jobs counts as well: what the
+        client answered may be older than the release it has received since.
+        """
+
+        if int(job["id"]) in self._handing_over:
+            return True
+        try:
+            now = self.database.get_torrent_download(job["id"])
+        except KeyError:  # discarded meanwhile
+            return True
+        return any(
+            now.get(key) != job.get(key)
+            for key in ("status", "qbit_state", "client_id")
+        )
+
+    async def _hand_over(
+        self, job: dict[str, Any], release: dict[str, Any]
+    ) -> dict[str, Any]:
         if str(release.get("protocol") or "torrent") == DIRECT_PROTOCOL:
             self.database.set_torrent_download_protocol(job["id"], DIRECT_PROTOCOL)
             job = self.database.update_torrent_download(
@@ -1362,6 +1393,8 @@ class TorrentManager:
                     if current is None:
                         # Deleted by hand in qBittorrent: the job fails and is not
                         # re-grabbed automatically; Retry re-adds the same release.
+                        if self._hand_over_moved_on(job):
+                            continue
                         if not job.get("qbit_state"):
                             self.database.update_torrent_download(
                                 job["id"],
@@ -1544,6 +1577,8 @@ class TorrentManager:
             pass
 
     async def _poll_usenet(self, job: dict[str, Any]) -> dict[str, Any] | None:
+        if self._hand_over_moved_on(job):
+            return None
         if self.sabnzbd is None or not self.sabnzbd.configured:
             return self.database.update_torrent_download(
                 job["id"],
@@ -1552,7 +1587,14 @@ class TorrentManager:
                 failure_scope=LOCAL,
             )
         nzo_id = str(job.get("client_id") or "")
-        state = await self.sabnzbd.job_state(nzo_id) if nzo_id else None
+        if not nzo_id:
+            return self.database.update_torrent_download(
+                job["id"],
+                status="failed",
+                message="Interrupted before SABnzbd received it",
+                failure_scope=LOCAL,
+            )
+        state = await self.sabnzbd.job_state(nzo_id)
         if state is None:
             return self.database.update_torrent_download(
                 job["id"],
