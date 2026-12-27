@@ -108,6 +108,11 @@ they are missing, runs `ruff check` and `ruff format --check` on `tankarr`,
 module. While iterating, run a module directly with
 `.venv/bin/python -m pytest tests/test_naming.py`.
 
+On Linux only one suite runs at a time: a second `./run-tests.sh` waits for the
+first. Temporary files go to `/var/tmp` unless `TMPDIR` is set, and on a host
+with `earlyoom` the suite starts when 5000 MiB are free between memory and swap
+(`TEST_SUITE_FREE_MIB` changes the limit). CI skips all of this.
+
 Python tests mock external HTTP while exercising the complete API, the
 background worker, page downloads, CBZ packaging, hash-checked imports,
 deletion recovery and the SQLite state. Frontend unit tests sit next to the
