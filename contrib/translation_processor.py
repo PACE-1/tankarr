@@ -587,6 +587,7 @@ def handler_for(processor, token):
                 return
             partial = directory / ("upload-" + uuid.uuid4().hex)
             uploaded_hash = hashlib.sha256()
+            answer = 200, {"status": "uploaded"}
             try:
                 with partial.open("wb") as handle:
                     while length:
@@ -600,8 +601,7 @@ def handler_for(processor, token):
                     source = directory / "source.cbz"
                     if source.exists():
                         if processor.source_digest(source) != uploaded_hash.hexdigest():
-                            self.reply(409, {"error": "Source is immutable"})
-                            return
+                            answer = 409, {"error": "Source is immutable"}
                     else:
                         partial.replace(source)
                         processor._remember_source_hash(
@@ -609,11 +609,12 @@ def handler_for(processor, token):
                             processor.source_signature(source),
                             uploaded_hash.hexdigest(),
                         )
-                self.reply(200, {"status": "uploaded"})
             except ValueError:
-                self.reply(400, {"error": "Incomplete upload"})
+                answer = 400, {"error": "Incomplete upload"}
             finally:
                 partial.unlink(missing_ok=True)
+            # Only now, so that a client with an answer never finds its partial file.
+            self.reply(*answer)
 
         def do_POST(self):
             route = self.route()
