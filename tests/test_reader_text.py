@@ -301,10 +301,14 @@ def test_worker_text_is_published_only_when_allowed(tmp_path, confirmed):
                 assert again and again["id"] == "book-1"
                 client.post(ROOT + "/proposal", json={**again, **text})
             assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
-            assert indexes(app.state.settings.data_dir)[digest]["text_reads"] == 3
+            entry = indexes(app.state.settings.data_dir)[digest]
+            assert entry["text_reads"] == 3
+            # The last read publishes the best index there is: no review waits.
+            assert entry["source"] == "ocr" and entry["sections"] == OPENINGS
+            assert entry["estimated"] is True
 
 
-def test_unresolved_text_keeps_the_review_and_other_passes(tmp_path):
+def test_unresolved_text_publishes_single_when_reads_run_out(tmp_path):
     app, db = seed_reader(tmp_path)
     with TestClient(app) as client:
         wait_for_library(client)
@@ -316,19 +320,24 @@ def test_unresolved_text_keeps_the_review_and_other_passes(tmp_path):
         assert done.json() == {"review": True, "suggested": False}
         entry = indexes(app.state.settings.data_dir)[digest]
         assert entry["source"] == "review" and "worker" not in entry
-        # The text pass may retry while its reads last; then the other passes take over.
-        for _ in range(2):
+        # The text pass may retry while its reads last; the last one
+        # publishes instead of answering with another review round.
+        for last in (False, True):
             job = client.post(ROOT + "/claim", json={"engine": "text"}).json()
             assert job and job["id"] == "book-1"
             done = client.post(
                 ROOT + "/proposal",
                 json={**job, "pages": volume(100, {}), "enlarged": {}},
             )
-            assert done.json() == {"review": True, "suggested": False}
+            assert done.json() == {"review": True, "suggested": last}
+        # No pass found any chapter structure: the book leaves review as a
+        # single-chapter volume, flagged for the supervisor, and no pass
+        # claims it again.
         entry = indexes(app.state.settings.data_dir)[digest]
-        assert entry["text_reads"] == 3 and "worker" not in entry
+        assert entry["source"] == "single" and entry["estimated"] is True
+        assert entry["text_reads"] == 3
         assert client.post(ROOT + "/claim", json={"engine": "text"}).json() is None
-        assert client.post(ROOT + "/claim", json={"engine": "vision"}).json()
+        assert client.post(ROOT + "/claim", json={"engine": "vision"}).json() is None
 
 
 def test_late_text_never_replaces_a_manual_index(tmp_path):

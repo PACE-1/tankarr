@@ -30,8 +30,8 @@ RETRY_SECONDS = 3600
 PAGE_TIMEOUT = 180
 # A review may be read again while the evidence around it can still grow:
 # neighbouring volumes and catalogue chapter lists settle books that a
-# first read could not. The reads are capped, so a book that stays
-# unresolved leaves the queue instead of circling forever.
+# first read could not. The reads are capped; when they run out, the best
+# index there is gets published instead, so no book waits in review.
 MAX_TEXT_READS = 3
 
 
@@ -142,7 +142,8 @@ def _between(volume, neighbours, known):
 
 
 def save(settings, database, row, pages, enlarged):
-    """Keep the result as a proposal, or publish a certain one when allowed."""
+    """Publish a certain result, keep a proposal, or publish the best one
+    there is when the reads run out: a review never waits for a person."""
     digest = row["library_sha256"]
     records = indexes(settings.data_dir)
     item = records.get(digest)
@@ -168,6 +169,34 @@ def save(settings, database, row, pages, enlarged):
         }
         if item.get("alternates"):
             proposal["alternates"] = item["alternates"]
+    elif done["text_reads"] >= MAX_TEXT_READS:
+        # The reads are used up: publish the best index there is instead of
+        # parking the book in review. These carry the estimated flag so the
+        # supervisor can find and correct them afterwards.
+        best = max(
+            (s for s in (result.sections, item.get("suggested")) if s),
+            key=len,
+            default=[],
+        )
+        if best:
+            proposal = {
+                "source": "ocr",
+                "sections": best,
+                "worker": "text",
+                "estimated": True,
+                **done,
+            }
+            if item.get("alternates"):
+                proposal["alternates"] = item["alternates"]
+        else:
+            # Every pass found no chapter structure at all: one chapter.
+            proposal = {
+                "source": "single",
+                "worker": "text",
+                "estimated": True,
+                **done,
+            }
+        outcome = "estimated"
     elif result.sections and (
         result.outcome == "certain"
         or len(result.sections) >= len(item.get("suggested") or [])
