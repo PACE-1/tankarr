@@ -164,7 +164,9 @@ class FakeNetwork:
             self.torrents[item["hash"]] = item
             return Response(200, text="Ok.")
         if path == "/torrents/info":
-            wanted = request.url.params.get("hashes")
+            # qBittorrent takes several hashes separated by "|".
+            hashes = request.url.params.get("hashes")
+            wanted = None if hashes is None else hashes.split("|")
             return Response(
                 200,
                 json=[
@@ -179,7 +181,7 @@ class FakeNetwork:
                         else "downloading",
                     }
                     for item in self.torrents.values()
-                    if wanted in (None, item["hash"])
+                    if wanted is None or item["hash"] in wanted
                 ],
             )
         if path == "/torrents/delete":

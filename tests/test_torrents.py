@@ -224,6 +224,16 @@ class FakeQBitTorrent:
     async def torrent_info(self, info_hash):
         return self.current
 
+    async def torrents_info(self, hashes):
+        # The batched lookup the poller uses, answered from torrent_info so
+        # tests that replace torrent_info keep steering every lookup.
+        found = {}
+        for info_hash in hashes:
+            item = await self.torrent_info(info_hash)
+            if item is not None:
+                found[str(info_hash).casefold()] = [item]
+        return found
+
     async def delete_torrent(self, info_hash, *, delete_files=True):
         self.deleted.append((info_hash, delete_files))
         self.current = None

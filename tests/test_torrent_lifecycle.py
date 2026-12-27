@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from tankarr.database import Database
+from tankarr.qbittorrent import QBitTorrentError
 from tankarr.torrents import TorrentManager
 from tests.test_torrents import (
     FakeMetadata,
@@ -264,3 +265,76 @@ def test_cleanup_pagination_does_not_skip_rows_removed_during_iteration(manager)
         manager.database.update_torrent_download(row["id"], qbit_state="removed")
     assert visited == [row["id"] for row in reversed(rows)]
     assert list(manager.database.iter_torrent_cleanup()) == []
+
+
+class CountingQBitTorrent:
+    """Answers batched lookups and records each request's hashes."""
+
+    def __init__(self, states):
+        self.states = states
+        self.requests: list[list[str]] = []
+
+    async def torrents_info(self, hashes):
+        hashes = list(hashes)
+        self.requests.append(hashes)
+        return {
+            value: list(self.states[value]) for value in hashes if value in self.states
+        }
+
+
+@pytest.mark.asyncio
+async def test_torrent_states_fetch_a_pass_in_one_request():
+    import tankarr.torrents as torrents_module
+
+    a, b, c = "a" * 40, "b" * 40, "c" * 40
+    client = CountingQBitTorrent(
+        {a: [{"hash": a}], c: [{"hash": c}, {"hash": c.upper()}]}
+    )
+    states = torrents_module._TorrentStates(client, [a, b.upper(), c])
+    assert await states.get(a.upper()) == {"hash": a}
+    assert await states.get(b) is None
+    with pytest.raises(QBitTorrentError, match="duplicate"):
+        await states.get(c)
+    assert client.requests == [[a, b, c]]
+    # Once the answer is old, the hashes still to visit are asked again.
+    later = torrents_module._TorrentStates(client, [a, b, c], max_age=5)
+    assert await later.get(a) == {"hash": a}
+    later.fetched_at -= 6
+    assert await later.get(b) is None
+    assert client.requests[1:] == [[a, b, c], [b, c]]
+
+
+@pytest.mark.asyncio
+async def test_seeding_cleanup_asks_qbittorrent_once_per_batch(manager):
+    manager.service.settings.torrent_completed_action = "remove_when_seeded"
+    rows = imported_history(manager.database, count=3)
+    client = CountingQBitTorrent(
+        {
+            rows[0]["info_hash"]: [
+                {
+                    "hash": rows[0]["info_hash"],
+                    "category": "tankarr",
+                    "state": "stoppedUP",
+                }
+            ],
+            rows[1]["info_hash"]: [
+                {
+                    "hash": rows[1]["info_hash"],
+                    "category": "tankarr",
+                    "state": "uploading",
+                }
+            ],
+        }
+    )
+    client.delete_torrent = AsyncMock()
+    manager.qbittorrent = client
+    assert await manager._finish_seeded() == 1
+    assert len(client.requests) == 1
+    assert sorted(client.requests[0]) == sorted(row["info_hash"] for row in rows)
+    client.delete_torrent.assert_awaited_once_with(
+        rows[0]["info_hash"], delete_files=True
+    )
+    # The torrent qBittorrent no longer knows is recorded as removed.
+    assert (
+        manager.database.get_torrent_download(rows[2]["id"])["qbit_state"] == "removed"
+    )

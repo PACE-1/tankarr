@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import shutil
+import time
 import uuid
 from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
@@ -67,6 +68,10 @@ COMPLETE_QBIT_STATES = frozenset(
     }
 )
 CHECKING_QBIT_STATES = frozenset({"checkingdl", "checkingup", "checkingresumedata"})
+# A batched qBittorrent answer is reused within one pass for this long.
+TORRENT_STATE_MAX_AGE_SECONDS = 5.0
+# Seeding cleanup visits retained torrents in groups of this size.
+SEEDED_CLEANUP_BATCH = 200
 # qBittorrent pauses/stops a finished torrent once its ratio or seeding-time
 # limits are reached: that is "seeding done" for the remove_when_seeded action.
 SEEDED_QBIT_STATES = frozenset({"pausedup", "stoppedup"})
@@ -130,6 +135,49 @@ def _answer_for(answer: dict[str, Any], download_ref: bool) -> dict[str, Any]:
             for release in answer["results"]
         ],
     }
+
+
+class _TorrentStates:
+    """qBittorrent's view of a pass's torrents, asked once for all of them.
+
+    Polling used to send one /torrents/info request per torrent, every pass.
+    The first lookup fetches every hash the pass still has to visit in one
+    batched request; once that answer is older than ``max_age`` (a long
+    import ran in between) the next lookup fetches the remaining hashes again,
+    so a torrent is never judged on a much older state than before. A failed
+    fetch raises to the caller like a single lookup did, and the next lookup
+    tries again.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        hashes: list[str],
+        *,
+        max_age: float = TORRENT_STATE_MAX_AGE_SECONDS,
+    ):
+        self.client = client
+        self.hashes = list(dict.fromkeys(str(value).casefold() for value in hashes))
+        self.visited: set[str] = set()
+        self.max_age = max_age
+        self.found: dict[str, list[dict[str, Any]]] | None = None
+        self.fetched_at = 0.0
+
+    async def get(self, info_hash: str) -> dict[str, Any] | None:
+        key = str(info_hash).casefold()
+        if self.found is None or time.monotonic() - self.fetched_at > self.max_age:
+            remaining = [
+                value
+                for value in self.hashes
+                if value not in self.visited and value != key
+            ]
+            self.found = await self.client.torrents_info([key, *remaining])
+            self.fetched_at = time.monotonic()
+        self.visited.add(key)
+        matches = self.found.get(key) or []
+        if len(matches) > 1:
+            raise QBitTorrentError("qBittorrent returned a duplicate torrent hash")
+        return matches[0] if matches else None
 
 
 class TorrentManager:
@@ -277,6 +325,7 @@ class TorrentManager:
         if self.completed_action != "remove_when_seeded":
             return 0
         removed = 0
+        batch: list[dict[str, Any]] = []
         for job in self.database.iter_torrent_cleanup():
             if str(job.get("qbit_state") or "").casefold() == "removed":
                 continue
@@ -286,8 +335,20 @@ class TorrentManager:
                     continue
             if str(job.get("protocol") or "torrent") in {"usenet", DIRECT_PROTOCOL}:
                 continue
+            batch.append(job)
+            if len(batch) >= SEEDED_CLEANUP_BATCH:
+                removed += await self._finish_seeded_batch(batch)
+                batch = []
+        if batch:
+            removed += await self._finish_seeded_batch(batch)
+        return removed
+
+    async def _finish_seeded_batch(self, jobs: list[dict[str, Any]]) -> int:
+        removed = 0
+        states = _TorrentStates(self.qbittorrent, [job["info_hash"] for job in jobs])
+        for job in jobs:
             try:
-                current = await self.qbittorrent.torrent_info(job["info_hash"])
+                current = await states.get(job["info_hash"])
                 if current is None:
                     self.database.update_torrent_download(
                         job["id"], qbit_state="removed"
@@ -1248,9 +1309,19 @@ class TorrentManager:
                         status="completed",
                         message="Applying automatic per-file import checks",
                     )
-            for job in self.database.list_torrent_downloads(
+            jobs = self.database.list_torrent_downloads(
                 statuses=POLLABLE_STATUSES, limit=500
-            ):
+            )
+            states = _TorrentStates(
+                self.qbittorrent,
+                [
+                    job["info_hash"]
+                    for job in jobs
+                    if not self._is_direct(job)
+                    and str(job.get("protocol") or "torrent") != "usenet"
+                ],
+            )
+            for job in jobs:
                 checked += 1
                 try:
                     if self._is_direct(job):
@@ -1284,7 +1355,7 @@ class TorrentManager:
                     if unreachable is not None:
                         continue  # do not wait out a timeout for every torrent
                     try:
-                        current = await self.qbittorrent.torrent_info(job["info_hash"])
+                        current = await states.get(job["info_hash"])
                     except httpx.HTTPError as exc:
                         unreachable = exc
                         continue
