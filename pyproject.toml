@@ -87,6 +87,10 @@ include = ["tankarr*"]
 addopts = "-q"
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# A test that hangs prints where every thread waits and fails by name, instead of
+# holding CI until the job limit. The slowest test takes about 15 seconds.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 target-version = "py312"
