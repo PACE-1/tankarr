@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from tankarr.release_decision import SeriesWanted, decide_for_series
+from tankarr.release_kind import title_matches_release
 from tankarr.torrent_utils import (
     build_slot_search_queries,
     release_match_score,
@@ -52,6 +53,32 @@ def test_build_slot_search_queries_formats_comic_issues_annuals_and_tpbs():
     )
     assert manga_primary == "Chainsaw Man chapter 12"
     assert manga_fallbacks == ["Chainsaw Man volume 2"]
+
+
+def test_a_manga_book_is_asked_for_by_every_name_it_may_carry():
+    primary, fallbacks = build_slot_search_queries(
+        "SPY×FAMILY", volume="1", aliases=["Spy x Family", "Spy Family"]
+    )
+    assert primary == "SPY x FAMILY v01"
+    assert fallbacks == [
+        "SPY x FAMILY",
+        "SPY x FAMILY Vol 1",
+        "SPY x FAMILY volume 1",
+        "Spy Family v01",
+        "Spy Family",
+    ]
+    # Not a whole book: asked for as it was written.
+    assert build_slot_search_queries("Example", volume="1.5") == (
+        "Example volume 1.5",
+        [],
+    )
+
+
+def test_the_multiplication_sign_is_an_x_when_names_are_compared():
+    for name in ("Spy x Family v01 (2020)", "SPY×FAMILY v01"):
+        assert title_matches_release("SPY×FAMILY", name)
+        assert title_matches_release("Spy x Family", name)
+    assert not title_matches_release("SPY×FAMILY", "Spy v01")
 
 
 def test_release_match_score_normalizes_zero_padded_comic_issue_numbers():

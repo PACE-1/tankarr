@@ -8,6 +8,7 @@ import hashlib
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from urllib.parse import parse_qsl, urlsplit
 
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
@@ -140,16 +141,51 @@ def _format_padded_issue(number: str) -> str:
     return raw
 
 
+def spelled_out(name: str) -> str:
+    """A name with the multiplication sign as the letter people type for it.
+
+    The catalogue writes "SPY×FAMILY" and releases write "Spy x Family".
+    """
+
+    return " ".join(str(name or "").replace("×", " x ").split())
+
+
+def book_queries(title: str, volume: int) -> list[str]:
+    """One book by number, when the series queries buried it: "Mars" on a
+    usenet indexer is seventy-five rows of Mars Attacks and Warlord of Mars
+    before "MARS.Vol.14.2019.digital" ever shows; "Mars v14" is that row."""
+
+    base = " ".join(str(title or "").split()).strip()
+    number = int(volume)
+    return [f"{base} v{number:02d}", f"{base} Vol {number}", f"{base} volume {number}"]
+
+
 def build_slot_search_queries(
     title: str,
     *,
     chapter: str | None = None,
     volume: str | None = None,
     is_comic: bool = False,
+    aliases: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
-    """Return ``(primary_query, fallback_queries)`` for interactive slot search."""
+    """Return ``(primary_query, fallback_queries)`` for interactive slot search.
 
-    clean_title = " ".join(str(title or "").split()).strip()
+    ``aliases`` are other names of the work that releases may carry.
+    """
+
+    clean_title = spelled_out(title)
+    if not is_comic and chapter is None and str(volume or "").isdigit():
+        # Most releases say "v01". The bare title finds what is numbered in
+        # another way, so it comes before the rarer wordings.
+        first, *rarer = book_queries(clean_title, int(str(volume)))
+        queries = [first, clean_title, *rarer]
+        for alias in map(spelled_out, aliases):
+            queries += [book_queries(alias, int(str(volume)))[0], alias]
+        unique: dict[str, str] = {}
+        for query in queries:
+            unique.setdefault(query.casefold(), query)
+        primary, *fallbacks = unique.values()
+        return primary, fallbacks
     if not is_comic:
         primary = " ".join(
             item

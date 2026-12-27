@@ -4473,18 +4473,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
+            from tankarr.release_decision import _title_leads
+            from tankarr.release_kind import title_matches_release
             from tankarr.series_category import is_comic
+            from tankarr.slot_history import hinted_volumes
             from tankarr.torrent_utils import (
+                TRAILING_YEAR_PATTERN,
                 build_slot_search_queries,
                 cap_per_protocol,
             )
 
             series_metadata = database.get_series_metadata(manga_id) or {}
+            titles = await asyncio.to_thread(monitor._hunt_titles, manga)
             query, fallback_queries = build_slot_search_queries(
                 str(manga["title"]),
                 chapter=request.chapter,
                 volume=request.volume,
                 is_comic=is_comic(manga, series_metadata.get("data")),
+                aliases=titles[1:],
             )
             torrent_result: dict = {
                 "provider": "aggregate",
@@ -4499,23 +4505,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 try:
                     torrent_result = await torrents.search(manga_id, query, limit=50)
-                    target_slot = (
-                        str(request.chapter).strip().casefold()
-                        if request.chapter is not None
-                        else None
-                    )
-                    has_slot_match = target_slot is not None and any(
-                        str(item.get("chapter") or "").strip().casefold() == target_slot
-                        or (
-                            canonical_number(item.get("chapter"))
-                            and canonical_number(item.get("chapter"))
-                            == canonical_number(request.chapter)
+
+                    def fills_slot(item: dict) -> bool:
+                        if request.chapter is None:
+                            wanted = canonical_number(request.volume)
+                            held = hinted_volumes(item.get("volume"))
+                            return wanted in map(str, held) and any(
+                                _title_leads(title, str(item.get("title") or ""))
+                                and title_matches_release(
+                                    title, str(item.get("title") or "")
+                                )
+                                for title in (
+                                    TRAILING_YEAR_PATTERN.sub("", name)
+                                    for name in titles
+                                )
+                            )
+                        found = str(item.get("chapter") or "").strip()
+                        number = canonical_number(found)
+                        return found.casefold() == (
+                            str(request.chapter).strip().casefold()
+                        ) or bool(
+                            number and number == canonical_number(request.chapter)
                         )
-                        for item in torrent_result["results"]
-                    )
-                    if fallback_queries and (
-                        (request.chapter and not has_slot_match)
-                        or (not request.chapter and not torrent_result["results"])
+
+                    if fallback_queries and not any(
+                        map(fills_slot, torrent_result["results"])
                     ):
                         used_fallbacks: list[str] = []
                         for fallback_query in fallback_queries:
@@ -4530,7 +4544,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     *extra["results"],
                                 ]
                             }
-                            merged = list(combined.values())
+                            # What was asked for is not cut off by the limit.
+                            merged = sorted(
+                                combined.values(), key=fills_slot, reverse=True
+                            )
                             torrent_result["results"] = cap_per_protocol(merged, 50)
                             discarded = Counter(torrent_result["discarded"])
                             discarded.update(extra["discarded"])
@@ -4549,7 +4566,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     *extra["providers"],
                                 }
                             }
-                            if extra["results"]:
+                            if any(map(fills_slot, extra["results"])):
                                 break
                         if used_fallbacks:
                             torrent_result["query"] = (

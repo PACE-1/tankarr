@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from tankarr.torrent_utils import release_number_hints
+from tankarr.torrent_utils import release_number_hints, spelled_out
 
 BOOK_MIN_PAGES = 120
 CHAPTER_MAX_PAGES = 90
@@ -137,7 +137,11 @@ ALLOWED_AFTER_TITLE = re.compile(
 def title_tokens(value: str) -> list[str]:
     """A name as the words a title is compared by."""
 
-    return [token for token in re.split(r"[^a-z0-9]+", value.casefold()) if token]
+    return [
+        token
+        for token in re.split(r"[^a-z0-9]+", spelled_out(value).casefold())
+        if token
+    ]
 
 
 def title_matches_release(
