@@ -2579,7 +2579,7 @@
   "{title} added.": "{title} aggiunto.",
   "Optional. Separate names with commas.": "Facoltativo. Separa i nomi con virgole.",
   "First year": "Primo anno",
-  "Optional. It tells two runs of the same title apart.": "Facoltativo. Distingue due serie con lo stesso titolo.",
+  "Optional. If two runs share a title, write the year in the title as well: Example (2024).": "Facoltativo. Se due serie hanno lo stesso titolo, scrivi l'anno anche nel titolo: Example (2024).",
   "Single issues": "Singoli albi",
   "Number of issues": "Numero di albi",
   "Number of volumes": "Numero di volumi",

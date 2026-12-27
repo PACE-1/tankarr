@@ -75,7 +75,7 @@ export function ManualSeriesDialog({ initialTitle, language, onClose, onAdded }:
         <div className="form-row">
           <label htmlFor="manual-year">{t("First year")}</label>
           <input id="manual-year" className="input" inputMode="numeric" value={year} aria-describedby="manual-year-hint" onChange={(event) => setYear(event.target.value)} />
-          <p id="manual-year-hint" className="muted small">{t("Optional. It tells two runs of the same title apart.")}</p>
+          <p id="manual-year-hint" className="muted small">{t("Optional. If two runs share a title, write the year in the title as well: Example (2024).")}</p>
         </div>
         <div className="form-row">
           <label htmlFor="manual-unit">{t("Follow in")}</label>

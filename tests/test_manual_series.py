@@ -293,14 +293,17 @@ def test_an_expected_count_sent_with_a_new_unit_is_in_that_unit(app):
     assert wanted_slots(app) == ISSUES[:12]
 
 
-def test_a_comic_keeps_its_count_when_only_the_unit_changes(app):
+def test_a_comic_keeps_its_count_when_it_is_switched_to_issues(app):
     client = TestClient(app)
     manga = client.post("/api/manga/manual", json=payload(**COMIC)).json()
     url = f"/api/manga/{manga['id']}"
     client.patch(url, json={"series_unit": "chapters"})
     assert wanted_slots(app) == ISSUES
+    # Fifteen issues are not fifteen books.
     client.patch(url, json={"series_unit": "volumes"})
-    assert wanted_slots(app) == BOOKS
+    assert wanted_slots(app) == []
+    client.patch(url, json={"series_unit": "chapters"})
+    assert wanted_slots(app) == ISSUES
 
 
 def test_the_books_of_a_manga_are_not_taken_for_chapters(app):

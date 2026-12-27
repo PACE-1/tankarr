@@ -504,15 +504,20 @@ def _tell_both_counts(
 def _recounted_comic(
     manga: dict[str, Any], unit: str, category: str | None
 ) -> dict[str, Any]:
-    """The expected count of a comic in the unit it is being switched to.
+    """The expected count of a comic that is switched from books to issues.
 
-    A comic added by hand as fifteen books is fifteen issues. The books of a
-    manga say nothing about its chapters: there the count stays in its own unit
-    and applies again when the series goes back to it.
+    A comic added by hand as fifteen books is fifteen issues. Nothing else can
+    be converted: the issues of a comic do not say how many books hold them, nor
+    the books of a manga how many chapters. There the count stays in its own
+    unit and applies again when the series goes back to it.
     """
 
     count = manga.get("expected_count_override")
-    if count is None or unit == "automatic":
+    if (
+        count is None
+        or unit != "chapters"
+        or manga.get("expected_count_unit_override") == "chapter"
+    ):
         return {}
     metadata = manga.get("metadata") or {}
     if not is_comic(
@@ -526,7 +531,7 @@ def _recounted_comic(
         return {}
     return {
         "expected_count_override": int(count),
-        "expected_count_unit_override": "chapter" if unit == "chapters" else "volume",
+        "expected_count_unit_override": "chapter",
     }
 
 
