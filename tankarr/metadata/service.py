@@ -861,14 +861,9 @@ def _resolve_near_tie(
 
 
 # The catalogues by how far their ID can be trusted to name the work.
-IDENTITY_ORDER = (
-    "mangabaka",
-    "metron",
-    "comicvine",
-    "mangaupdates",
-    "anilist",
-    "myanimelist",
-)
+IDENTITY_ORDER = ("mangabaka", "mangaupdates", "anilist", "myanimelist")
+# These number the issues of one run of a comic: another ID is another run.
+ISSUE_CATALOGUES = ("metron", "comicvine")
 
 
 def names_another_work(
@@ -881,6 +876,13 @@ def names_another_work(
     """
 
     before, after = before or {}, after or {}
+    if any(
+        before.get(source)
+        and after.get(source)
+        and str(before[source]) != str(after[source])
+        for source in ISSUE_CATALOGUES
+    ):
+        return True
     for source in IDENTITY_ORDER:
         if before.get(source) and after.get(source):
             return str(before[source]) != str(after[source])
@@ -1800,7 +1802,6 @@ class MetadataService:
                     manga_id, entity_key=""
                 )
             }
-            rematched = False
             for source_name, correlation in normalized.items():
                 current = current_records.get(source_name)
                 if (
@@ -1817,7 +1818,6 @@ class MetadataService:
                     and str(current.get("external_id") or "")
                     != correlation["external_id"]
                 ):
-                    rematched = True
                     self.database.delete_metadata_source_records(
                         manga_id, source=source_name, identity_only=True
                     )
@@ -1829,9 +1829,7 @@ class MetadataService:
                     1.0,
                     "Exact metadata identity selected manually",
                 )
-            refresh = await self._enrich_series(
-                manga_id, force=False, rematched=rematched
-            )
+            refresh = await self._enrich_series(manga_id, force=False)
         return {"correlations": self.correlations_for(manga_id), "refresh": refresh}
 
     def _series_lock(self, manga_id: str) -> asyncio.Lock:
@@ -1957,7 +1955,7 @@ class MetadataService:
         return result
 
     async def _enrich_series(
-        self, manga_id: str, *, force: bool = True, rematched: bool = False
+        self, manga_id: str, *, force: bool = True
     ) -> dict[str, Any]:
         manga = self.database.get_manga(manga_id)
         records = [self._origin_record(manga)]
@@ -2248,11 +2246,20 @@ class MetadataService:
         )
         canonical = self._merge_series(manga, records)
         former = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
-        rematched = rematched or names_another_work(
-            former.get("external_ids"), canonical.get("external_ids")
-        )
+        # Also the IDs an earlier refresh knew and the last one did not: a match
+        # can be removed first and set to the right work later.
+        known_ids = former.get("identity_ids") or former.get("external_ids") or {}
+        current_ids = canonical.get("external_ids") or {}
+        rematched = names_another_work(known_ids, current_ids)
         if rematched:
             self._forget_former_work(manga_id)
+            known_ids = {}
+        canonical["identity_ids"] = {
+            source: str(ids[source])
+            for source in (*ISSUE_CATALOGUES, *IDENTITY_ORDER)
+            for ids in (known_ids, current_ids)
+            if ids.get(source)
+        }
         await self._refresh_published_works(manga_id, records, force=force)
         await self._refresh_chapter_map(
             manga_id, records, canonical=canonical, force=force, rematched=rematched

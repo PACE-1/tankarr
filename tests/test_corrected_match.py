@@ -86,8 +86,9 @@ def stored(database: Database) -> dict[str, Any]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["ongoing", "ended"])
 @pytest.mark.parametrize("outcome", [NONE, ERROR])
+@pytest.mark.parametrize("cleared_first", [False, True])
 async def test_a_corrected_match_drops_the_old_works_books_and_chapters(
-    tmp_path: Path, status: str, outcome: str
+    tmp_path: Path, status: str, outcome: str, cleared_first: bool
 ):
     database, service, catalogue, fetcher = build(tmp_path, status=status)
     own = [MapEntry(("9",), ("90",), True, "operator")]
@@ -101,6 +102,11 @@ async def test_a_corrected_match_drops_the_old_works_books_and_chapters(
 
         # A source that is down must not bring the old work back either.
         fetcher.report = BoundaryReport(outcomes={"viz": outcome})
+        if cleared_first:
+            records, catalogue.records = catalogue.records, []
+            await service.update_manual_correlations("manga-1", {"mangabaka": None})
+            assert "mangabaka" not in stored(database)["external_ids"]
+            catalogue.records = records
         catalogue.works[NEW] = RuntimeError("offline") if outcome == ERROR else []
         await service.update_manual_correlations("manga-1", {"mangabaka": NEW})
     finally:
@@ -136,6 +142,29 @@ async def test_the_tracker_is_carried_over_only_when_it_did_not_answer(
     assert bool(stored(database).get("official_tracker")) is kept
     # The dated editions of the same work stay in any case.
     assert list_slots(database, "manga-1")
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_secondary_id_leaves_the_work_alone(tmp_path: Path):
+    database, service, catalogue, fetcher = build(tmp_path)
+    updates = CompleteFakeMetadataSource(
+        [fake_record(number, source="mangaupdates") for number in ("5", "6")]
+    )
+    updates.name, updates.label = "mangaupdates", "MangaUpdates"
+    service.sources.append(updates)
+    try:
+        await service.update_manual_correlations(
+            "manga-1", {"mangabaka": OLD, "mangaupdates": "5"}
+        )
+        slots = list_slots(database, "manga-1")
+        fetcher.report = BoundaryReport(outcomes={"viz": ERROR, "wikipedia": ERROR})
+        catalogue.works[OLD] = RuntimeError("offline")
+        await service.update_manual_correlations("manga-1", {"mangaupdates": "6"})
+    finally:
+        await service.stop()
+    assert stored(database)["external_ids"]["mangaupdates"] == "6"
+    assert stored(database)["official_uncollected_chapters"] == ["89", "90"]
+    assert list_slots(database, "manga-1") == slots != []
 
 
 @pytest.mark.asyncio
@@ -227,6 +256,7 @@ async def test_the_library_lookup_follows_a_corrected_id(tmp_path: Path):
         ({"anilist": "5"}, {"mangabaka": "1", "anilist": "6"}, True),
         ({"anilist": "5"}, {"mangabaka": "1"}, False),
         ({"metron": 7}, {"metron": "7"}, False),
+        ({"mangabaka": "1", "metron": "7"}, {"mangabaka": "1", "metron": "8"}, True),
         (None, {"mangabaka": "1"}, False),
     ],
 )
