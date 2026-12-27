@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import gzip
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -13,7 +15,10 @@ from tankarr import read_model_cache, source_numbering
 from tankarr.app import create_app
 from tankarr.config import Settings
 from tankarr.database import Database
+from tankarr.feed_sync import FeedSync
 from tankarr.library_snapshot import changed_inputs, manga_revisions
+from tankarr.quality_profile import QualityProfile
+from tankarr.release_decision import TitleRules
 
 
 @pytest.fixture
@@ -303,6 +308,35 @@ def test_wanted_cache_notices_download_hidden_behind_newer_release(cache_app):
     changed = database.wanted_inputs()["release_revisions"]["downloaded"]
     assert changed != revision
     assert [row["chapter"] for row in service.list_wanted()[0]["chapters"]] == ["2"]
+
+
+def test_automatic_pickup_sees_the_profile_and_the_ended_setting_of_a_series(cache_app):
+    database = cache_app.state.database
+    service = cache_app.state.service
+    add_series(database, "ruled")
+    database.upsert_chapters("ruled", [release("ruled", 1)])
+    feed = FeedSync(database, SimpleNamespace(service=service), None, None)
+    entry = asyncio.run(feed.wanted_entries())["ruled"]
+    assert database.profile_for(entry["manga"]) is None
+
+    ident = database.save_quality_profile(
+        QualityProfile(name="Usenet only", sources=[{"kind": "usenet"}])
+    )
+    database.update_manga("ruled", {"quality_profile_id": ident})
+    entry = asyncio.run(feed.wanted_entries())["ruled"]
+    rules = TitleRules.from_settings(
+        service.settings, database.profile_for(entry["manga"])
+    )
+    assert rules.refusal({"title": "Ruled v01", "protocol": "torrent"})
+    assert rules.refusal({"title": "Ruled v01", "protocol": "usenet"}) is None
+
+    database.update_manga("ruled", {"status_override": "ended"})
+    assert asyncio.run(feed.wanted_entries()) == {}
+    # A person still sees what is missing and may search for it.
+    assert [row["manga"]["id"] for row in service.list_wanted()] == ["ruled"]
+
+    database.update_manga("ruled", {"status_override": "automatic"})
+    assert list(asyncio.run(feed.wanted_entries())) == ["ruled"]
 
 
 def test_author_refresh_only_rebuilds_the_cards_that_show_the_author(cache_app):

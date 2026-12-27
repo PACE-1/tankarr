@@ -1477,6 +1477,8 @@ export type WantedEntry = {
     cover_url: string | null;
     preferred_language: string;
     monitor_mode: MonitorMode;
+    quality_profile_id?: number | null;
+    status_override?: string | null;
   };
   chapters: WantedChapter[];
   unmapped_expected_count: number;

@@ -4242,6 +4242,9 @@ class TankarrService:
                         ),
                         "preferred_language": manga["preferred_language"],
                         "monitor_mode": manga["monitor_mode"],
+                        # An automatic search reads its rules from here.
+                        "quality_profile_id": manga.get("quality_profile_id"),
+                        "status_override": manga.get("status_override"),
                     },
                     "chapters": sorted([*candidates, *synthetic], key=_wanted_sort_key),
                     "unmapped_expected_count": unresolved,
