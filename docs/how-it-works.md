@@ -41,6 +41,13 @@ folder of the data directory. Stale records are refreshed weekly by default;
 **System → Enrich Metadata** refreshes them immediately. Creator names link to
 author pages built from the same catalogue.
 
+MangaBaka does not carry most Western comics. **Add New → Add a comic by hand**
+creates the series from its title, creators, first year and number of issues,
+and every issue up to that number becomes Wanted. Raise the expected count on
+the series page when more issues come out. With a [Metron](https://metron.cloud)
+account set, pin the comic under **Metadata sources** for the titles, dates and
+covers of its issues.
+
 ### Mapping download sources
 
 Once the series exists, Tankarr looks for it on your sources and scores every

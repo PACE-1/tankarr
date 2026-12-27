@@ -241,3 +241,76 @@ def test_real_book_upload_fills_manual_work_without_duplicate(app):
         assert detail["manual_metadata"] == added.json()["manual_metadata"]
         assert Path(detail["chapters"][0]["library_path"]).is_file()
         assert len(app.state.database.list_manga()) == 1
+
+
+COMIC = {
+    "title": "Example Heroes",
+    "work_type": "Comic",
+    "original_language": "en",
+    "expected_book_count": 15,
+    "status": "continuing",
+}
+
+
+def wanted_slots(app) -> list[tuple[str | None, str | None]]:
+    return [
+        (row["volume"], row["chapter"])
+        for entry in app.state.service.list_wanted()
+        for row in entry["chapters"]
+    ]
+
+
+ISSUES = [(None, str(number)) for number in range(1, 16)]
+BOOKS = [(str(number), None) for number in range(1, 16)]
+
+
+@pytest.mark.parametrize("status", ["continuing", "ended"])
+def test_a_comic_added_by_hand_is_wanted_issue_by_issue(app, status):
+    client = TestClient(app)
+    response = client.post(
+        "/api/manga/manual",
+        json=payload(**{**COMIC, "status": status}, expected_unit="issues"),
+    )
+    assert response.status_code == 201, response.text
+    manga = response.json()
+    assert manga["category_override"] == "comic"
+    assert manga["library_count"]["unit"] == "chapter"
+    assert manga["library_count"]["expected_count"] == 15
+    assert manga["library_count"]["missing_count"] == 15
+    assert wanted_slots(app) == ISSUES
+
+
+def test_an_expected_count_sent_with_a_new_unit_is_in_that_unit(app):
+    client = TestClient(app)
+    manga = client.post("/api/manga/manual", json=payload(**COMIC)).json()
+    assert wanted_slots(app) == BOOKS
+    changed = client.patch(
+        f"/api/manga/{manga['id']}",
+        json={"series_unit": "chapters", "expected_count_override": 12},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["expected_count_unit_override"] == "chapter"
+    assert wanted_slots(app) == ISSUES[:12]
+
+
+def test_a_comic_keeps_its_count_when_only_the_unit_changes(app):
+    client = TestClient(app)
+    manga = client.post("/api/manga/manual", json=payload(**COMIC)).json()
+    url = f"/api/manga/{manga['id']}"
+    client.patch(url, json={"series_unit": "chapters"})
+    assert wanted_slots(app) == ISSUES
+    client.patch(url, json={"series_unit": "volumes"})
+    assert wanted_slots(app) == BOOKS
+
+
+def test_the_books_of_a_manga_are_not_taken_for_chapters(app):
+    client = TestClient(app)
+    manga = client.post(
+        "/api/manga/manual",
+        json=payload(expected_book_count=15, status="continuing"),
+    ).json()
+    url = f"/api/manga/{manga['id']}"
+    client.patch(url, json={"series_unit": "chapters"})
+    assert wanted_slots(app) == []
+    client.patch(url, json={"series_unit": "volumes"})
+    assert wanted_slots(app) == BOOKS

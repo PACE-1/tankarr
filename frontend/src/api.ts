@@ -450,6 +450,18 @@ export const api = {
   authorPage: (id: string) => request<AuthorPage>(`/api/authors/${encodeURIComponent(id)}`),
   refreshAuthor: (id: string) =>
     request<AuthorPage>(`/api/authors/${encodeURIComponent(id)}/refresh`, { method: "POST" }),
+  addManualSeries: (work: {
+    title: string;
+    authors: string[];
+    year?: number;
+    work_type: string;
+    original_language: string;
+    language: string;
+    expected_unit: "issues" | "volumes";
+    expected_book_count: number;
+    status: "continuing" | "ended";
+  }) =>
+    request<Manga>("/api/manga/manual", { method: "POST", body: JSON.stringify(work) }),
   addManga: (
     mangaId: string,
     provider: string,
