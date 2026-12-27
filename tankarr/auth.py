@@ -123,13 +123,6 @@ def bearer_token(authorization: str | None) -> str | None:
     return token if 0 < len(token) <= 256 else None
 
 
-def basic_username(authorization: str | None) -> str | None:
-    """The user name a Basic header claims, for logging failed attempts only."""
-
-    credentials = basic_credentials(authorization)
-    return credentials[0] if credentials is not None else None
-
-
 def basic_credentials(authorization: str | None) -> tuple[str, str] | None:
     """The user name and password a Basic header claims; nothing is checked."""
 
@@ -1419,21 +1412,3 @@ class RestoreSafetyMiddleware:
             )(scope, receive, send)
             return
         await self.app(scope, receive, send)
-
-
-class BasicAuthMiddleware(AuthenticationMiddleware):
-    """Backward-compatible constructor for callers using the old middleware."""
-
-    def __init__(
-        self,
-        app: ASGIApp,
-        *,
-        username: str | None,
-        password: str | None,
-    ) -> None:
-        settings = Settings(
-            auth_method="basic",
-            auth_username=username,
-            auth_password=password,
-        )
-        super().__init__(app, manager=AuthenticationManager(settings))

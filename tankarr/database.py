@@ -9200,30 +9200,6 @@ class Database:
             grouped[str(row["slot_key"])].append(dict(row))
         return dict(grouped)
 
-    def all_wanted_attempts(self) -> dict[str, dict[str, list[dict[str, Any]]]]:
-        """The whole ledger in one query, keyed by series and then by slot.
-
-        Wanted joins this onto every monitored series on every render; one
-        query per series would put a hundred round trips on a page that is
-        already the most expensive one Tankarr serves.
-        """
-
-        with self.connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT manga_id, slot_key, channel, outcome, detail, attempts,
-                       first_attempted_at, attempted_at
-                FROM wanted_attempt ORDER BY manga_id, slot_key, attempted_at
-                """
-            ).fetchall()
-        grouped: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
-            lambda: defaultdict(list)
-        )
-        for row in rows:
-            record = dict(row)
-            grouped[str(record.pop("manga_id"))][str(row["slot_key"])].append(record)
-        return {key: dict(value) for key, value in grouped.items()}
-
     def forget_indexer_answers(self, manga_id: str) -> int:
         """Drop the indexers' "not offered"/"needs review" answers for a series.
 
@@ -9399,18 +9375,6 @@ class Database:
                 (manga_id,),
             ).fetchall()
         return {str(row["chapter_id"]): dict(row) for row in rows}
-
-    def forget_content_alignment(self, chapter_ids: Iterable[str]) -> int:
-        ids = [str(item) for item in chapter_ids]
-        if not ids:
-            return 0
-        with self.connect() as connection:
-            placeholders = ",".join("?" * len(ids))
-            cursor = connection.execute(
-                f"DELETE FROM chapter_content_alignment WHERE chapter_id IN ({placeholders})",
-                ids,
-            )
-        return int(cursor.rowcount or 0)
 
     def manga_ids_with_books_and_chapters(self) -> list[str]:
         """Series holding at least one downloaded book and one chapter file:

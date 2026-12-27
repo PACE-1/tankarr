@@ -6257,56 +6257,6 @@ class TankarrService:
             self.last_komga_library_alignment = result
             return result
 
-    def count_gap_series(self) -> list[dict[str, Any]]:
-        """Ended works whose catalogue count exceeds every source's numbering.
-
-        Each is either a real gap (the sources stop early) or a count that
-        includes what the sources call an extra. Both deserve a name.
-        """
-
-        gaps: list[dict[str, Any]] = []
-        for entry in self.list_wanted():
-            phantom = [
-                row
-                for row in entry.get("chapters") or []
-                if row.get("expected")
-                and str(row.get("provider") or "") == "expected"
-                and str(row.get("evidence") or "").startswith(
-                    ("provider_final", "metadata_total")
-                )
-            ]
-            unmapped = int(entry.get("unmapped_expected_count") or 0)
-            if not phantom and not unmapped:
-                continue
-            numbered = 0
-            manga_id = str(entry["manga"]["id"])
-            manga = self.database.get_manga(manga_id)
-            for release in self.database.list_chapters(
-                manga_id, str(manga["preferred_language"])
-            ):
-                number = canonical_number(release.get("chapter"))
-                try:
-                    value = (
-                        int(Decimal(number))
-                        if number and Decimal(number) == int(Decimal(number))
-                        else None
-                    )
-                except (InvalidOperation, ValueError):
-                    value = None
-                if value is not None:
-                    numbered = max(numbered, value)
-            gaps.append(
-                {
-                    "manga_id": manga_id,
-                    "title": entry["manga"]["title"],
-                    "expected": entry.get("expected_count"),
-                    "numbered": numbered,
-                    "phantom": len(phantom),
-                    "unmapped": unmapped,
-                }
-            )
-        return gaps
-
     ORPHAN_SUMMARY_MAX_AGE_SECONDS = 600.0
 
     def library_orphans_summary(self, *, refresh: bool = True) -> dict[str, Any]:

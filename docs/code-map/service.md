@@ -31,7 +31,7 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 | 5220-5384 | `_library_paths_for_chapters`, `_assert_library_paths_not_shared`, `_library_root` | Resolving recorded paths; ownership guard |
 | 5385-5544 | `publish_metadata_to_library` | Rewriting ComicInfo and artwork sidecars |
 | 5545-5674 | `refresh_komga_library` and status | Full reader refresh, merged when concurrent |
-| 5675-6010 | `count_gap_series`, `library_orphans`, `automatic_library_cleanup` | Gaps, untracked files, empty folders |
+| 5675-6010 | `library_orphans`, `automatic_library_cleanup` | Untracked files, empty folders |
 | 6011-6120 | `reconcile_komga_library`, `_purge_stale_komga_trash` | Comparing tracked files with the reader |
 | 6121-6884 | `organize_library`, `_organize_library_files` | Moving every file to its standard name; resolving duplicates |
 | 6885-7081 | `rename_library`, `_organize_with_naming`, `_organization_skip` | Naming templates, preview and apply, startup skip stamp |
