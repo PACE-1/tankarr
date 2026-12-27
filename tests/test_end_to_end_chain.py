@@ -534,7 +534,8 @@ def test_an_interactive_search_finds_a_book_however_it_is_named(
     with chain.running():
         chain.add()
         chain.wait_until_wanted(("1", None), ("2", None))
-        for name in (release, f"The Other {title} v01"):
+        # Neither a longer title before nor one after it ends the search.
+        for name in (release, f"The Other {title} v01", f"{title} Returns v01"):
             chain.network.release(name, seeders=0)
         chain.network.queries.clear()
         found = chain.client.post(

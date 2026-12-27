@@ -4474,6 +4474,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 manga_id, chapter=request.chapter, volume=request.volume
             )
             from tankarr.release_decision import _title_leads
+            from tankarr.release_kind import title_matches_release
             from tankarr.series_category import is_comic
             from tankarr.slot_history import hinted_volumes
             from tankarr.torrent_utils import (
@@ -4510,11 +4511,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             wanted = canonical_number(request.volume)
                             held = hinted_volumes(item.get("volume"))
                             return wanted in map(str, held) and any(
-                                _title_leads(
-                                    TRAILING_YEAR_PATTERN.sub("", title),
-                                    str(item.get("title") or ""),
+                                _title_leads(title, str(item.get("title") or ""))
+                                and title_matches_release(
+                                    title, str(item.get("title") or "")
                                 )
-                                for title in titles
+                                for title in (
+                                    TRAILING_YEAR_PATTERN.sub("", name)
+                                    for name in titles
+                                )
                             )
                         found = str(item.get("chapter") or "").strip()
                         number = canonical_number(found)
