@@ -20,19 +20,34 @@ def _load(path: Path, revision: tuple[int, int, int]) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _file_index(path: Path) -> dict:
+def _revision(path: Path) -> tuple[int, int, int] | None:
     try:
         stat = path.stat()
     except OSError:
-        return {}
-    return _load(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        return None
+    return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=6)
+def _merged(
+    first: Path,
+    first_revision: tuple[int, int, int] | None,
+    second: Path,
+    second_revision: tuple[int, int, int] | None,
+) -> dict:
+    return {
+        **(_load(first, first_revision) if first_revision else {}),
+        **(_load(second, second_revision) if second_revision else {}),
+    }
 
 
 def indexes(directory: Path) -> dict:
-    return {
-        **_file_index(directory / "reader-index.json"),
-        **_file_index(directory / "reader-scans.json"),
-    }
+    """Both index files merged, scans winning. The result is shared between
+    callers until either file changes: read it, never modify it."""
+
+    first = directory / "reader-index.json"
+    second = directory / "reader-scans.json"
+    return _merged(first, _revision(first), second, _revision(second))
 
 
 def without_chapters(release: dict[str, Any], entries: dict) -> bool:
