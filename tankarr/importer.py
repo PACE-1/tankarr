@@ -63,6 +63,7 @@ from tankarr.torrent_sources import (
     TORRENT_IMPORT_PROVIDERS,
     torrent_source_label,
 )
+from tankarr.torrent_utils import CHAPTER_PATTERN
 
 ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf", ".epub"}
 logger = logging.getLogger(__name__)
@@ -101,11 +102,6 @@ FLEXIBLE_VOLUME_PATTERN = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:v|vol(?:ume)?)\.?\s*0*(?P<start>\d+(?:\.\d+)?)"
     r"(?:\s*[-–]\s*(?:v|vol(?:ume)?)?\.?\s*0*(?P<end>\d+(?:\.\d+)?))?"
     r"(?![a-z0-9])"
-)
-FLEXIBLE_CHAPTER_PATTERN = re.compile(
-    r"(?i)(?:^|[\s._\-[(])(?:ch(?:apter)?|c)\.?\s*0*(?P<start>\d+(?:\.\d+)?)"
-    r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(?P<end>\d+(?:\.\d+)?))?"
-    r"(?![a-z])"
 )
 
 
@@ -328,9 +324,10 @@ def split_author_title(stem: str) -> tuple[list[str], str]:
 
 
 def _normalized_number(value: str) -> str:
-    if "." in value:
-        return value.lstrip("0").rstrip("0").rstrip(".") or "0"
-    return value.lstrip("0") or "0"
+    whole, _, fraction = value.partition(".")
+    whole = whole.lstrip("0") or "0"
+    fraction = fraction.rstrip("0")
+    return f"{whole}.{fraction}" if fraction else whole
 
 
 def _normalized_volume_number(value: str) -> str:
@@ -346,9 +343,7 @@ def _release_stem(stem: str) -> str:
 
     def preserve_number(match: re.Match[str]) -> str:
         content = match.group()[1:-1]
-        if FLEXIBLE_CHAPTER_PATTERN.search(content) or FLEXIBLE_VOLUME_PATTERN.search(
-            content
-        ):
+        if CHAPTER_PATTERN.search(content) or FLEXIBLE_VOLUME_PATTERN.search(content):
             return f" {content} "
         return match.group()
 
@@ -357,7 +352,7 @@ def _release_stem(stem: str) -> str:
     if tail:
         prefix = stem[: tail.start()].strip()
         if (
-            FLEXIBLE_CHAPTER_PATTERN.search(prefix)
+            CHAPTER_PATTERN.search(prefix)
             or FLEXIBLE_VOLUME_PATTERN.search(prefix)
             or SERIES_NUMBER_PATTERN.match(prefix)
             or BARE_RANGE_PATTERN.search(prefix)
@@ -375,7 +370,7 @@ def _pack_number_unit(
     for context in contexts:
         title = _release_stem(context)
         volume = FLEXIBLE_VOLUME_PATTERN.search(title)
-        chapter = FLEXIBLE_CHAPTER_PATTERN.search(title)
+        chapter = CHAPTER_PATTERN.search(title)
         matches = [match for match in (volume, chapter) if match is not None]
         if not matches:
             continue
@@ -429,7 +424,7 @@ def infer_numbered_name(stem: str) -> tuple[str, str | None, str | None]:
     # (group)" are one series: drop the trailing release tags first, so the
     # year and the group do not end up in the series name.
     stem = _release_stem(stem)
-    chapter_match = FLEXIBLE_CHAPTER_PATTERN.search(stem)
+    chapter_match = CHAPTER_PATTERN.search(stem)
     volume_match = FLEXIBLE_VOLUME_PATTERN.search(stem)
     selected = chapter_match or volume_match
     if selected is None:
