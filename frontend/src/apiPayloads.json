@@ -1182,7 +1182,9 @@
     "source_name": null,
     "cover_url": null,
     "preferred_language": "en",
-    "monitor_mode": "all"
+    "monitor_mode": "all",
+    "quality_profile_id": null,
+    "status_override": null
    },
    "unmapped_expected_count": 0,
    "unmapped_locked_count": 0,
