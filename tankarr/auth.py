@@ -151,10 +151,22 @@ def is_local_address(value: str) -> bool:
 
 
 def forwarded_clients(headers: Headers) -> list[str]:
-    """The X-Forwarded-For chain, nearest client first, empty when absent."""
+    """The X-Forwarded-For chain, original client first, empty when absent.
 
-    raw = headers.get("x-forwarded-for") or ""
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    Every header line counts: a proxy may append its own line instead of
+    extending the client's, and reading only the first line would let a
+    spoofed first line hide the real chain behind it.
+    """
+
+    chain: list[str] = []
+    for name, value in headers.raw:
+        if name.lower() == b"x-forwarded-for":
+            chain.extend(
+                item.strip()
+                for item in value.decode("latin-1").split(",")
+                if item.strip()
+            )
+    return chain
 
 
 # Headers a reverse proxy that signed the user in may carry their name in.
@@ -563,10 +575,26 @@ class AuthenticationManager:
         if not forwarded:
             return is_local_address(peer)
         if self.trusted_proxy(peer):
-            return is_local_address(forwarded[0])
-        if peer in forwarded:
-            return is_local_address(peer)
-        return False
+            # Walk right to left past the proxies Tankarr trusts: the first
+            # address that is not one of them is the client. Anything a
+            # client prepended to spoof a local address sits further left
+            # and is never reached. A chain of trusted proxies only, or an
+            # unparseable entry, fails closed.
+            for entry in reversed(forwarded):
+                if _ip(entry) is None:
+                    return False
+                if not self.trusted_proxy(entry):
+                    return is_local_address(entry)
+            return False
+        # Untrusted peer: the only believable chain is the one uvicorn
+        # already resolved, where the peer itself is the rightmost entry.
+        # A spoofed entry naming the peer further left proves nothing.
+        peer_ip = _ip(peer)
+        return bool(
+            peer_ip is not None
+            and _ip(forwarded[-1]) == peer_ip
+            and is_local_address(peer)
+        )
 
     def request_authenticated(self, scope: Scope) -> bool:
         if not self.configured:
