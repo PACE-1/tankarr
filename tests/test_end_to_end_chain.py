@@ -517,6 +517,34 @@ def test_interactive_search_says_why_each_release_was_rejected(tmp_path: Path):
     assert reasons(series)[dead] == reasons(series)[other] == ["no seeders"]
 
 
+@pytest.mark.parametrize(
+    ("title", "release", "asked"),
+    [
+        ("Harbor Lantern", "Harbor Lantern v01 (Digital)", 1),
+        # Neither "v01" nor "volume 1" is in the name: the bare title finds it.
+        ("Harbor Lantern", "Harbor.Lantern Vol.01 (Digital) Harbor Lantern", 2),
+        ("Harbor×Lantern", "Harbor x Lantern v01 (Digital)", 1),
+    ],
+)
+def test_an_interactive_search_finds_a_book_however_it_is_named(
+    tmp_path: Path, title: str, release: str, asked: int
+):
+    chain = Chain(tmp_path, catalogue_work(title=title, final_volume=2))
+    chain.settings = {"wanted_search_enabled": False}
+    with chain.running():
+        chain.add()
+        chain.wait_until_wanted(("1", None), ("2", None))
+        for name in (release, f"The Other {title} v01"):
+            chain.network.release(name, seeders=0)
+        chain.network.queries.clear()
+        found = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search", json={"volume": "1"}
+        ).json()["torrent"]
+        queries = list(chain.network.queries)
+    assert release in [item["title"] for item in found["results"]]
+    assert len(queries) == asked and not any("×" in query for query in queries)
+
+
 def test_the_feed_brings_a_wanted_volume_without_a_search_for_it(tmp_path: Path):
     chain = Chain(tmp_path, catalogue_work(final_volume=2))
     chain.settings = {

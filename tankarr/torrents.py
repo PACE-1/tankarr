@@ -43,7 +43,7 @@ from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
 from tankarr.source_circuit import source_outage
 from tankarr.torrent_sources import ADOPTED_PROVIDER, TORRENT_IMPORT_PROVIDERS
-from tankarr.torrent_utils import cap_per_protocol, release_number_hints
+from tankarr.torrent_utils import cap_per_protocol, release_number_hints, spelled_out
 
 if TYPE_CHECKING:
     from tankarr.pending_releases import PendingReleases
@@ -823,7 +823,7 @@ class TorrentManager:
             raise ValueError(
                 "Torrent import currently requires a series configured in English"
             )
-        search_query = " ".join((query or manga["title"]).split()).strip()
+        search_query = spelled_out(query or manga["title"])
         wanted_sources = set(sources or ("prowlarr", DIRECT_PROVIDER))
         prowlarr_available = bool(
             "prowlarr" in wanted_sources
