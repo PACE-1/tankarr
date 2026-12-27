@@ -1848,3 +1848,35 @@ def test_system_metadata_files_are_never_pages(tmp_path, monkeypatch):
     rar.write_bytes(b"Rar!")
     assert len(importer._extract_pages(rar, rar.parent / "pages")) == 1
     assert _rar_image_count(rar) == 1
+
+
+@pytest.mark.parametrize(
+    ("stem", "chapter", "hint"),
+    [
+        ("Example c1100v2", "1100", "1100"),
+        ("Example c010v2", "10", "10"),
+        ("Example Chapter 105v2", "105", "105"),
+        ("Example c010-012v2", "10-12", "10-12"),
+        ("Example [c010v2]", "10", "10"),
+        ("Example ch10a", "10", "10"),
+        ("Example ch10.5a", "10.5", "10.5"),
+        ("Example ch 0.5", "0.5", "0.5"),
+        ("Example c000", "0", "0"),
+        # Not a number with a part behind it: nothing is guessed.
+        ("Example c10extra", None, None),
+        ("Example (c2c)", None, None),
+    ],
+)
+def test_a_chapter_number_is_read_whole(stem, chapter, hint):
+    from tankarr.torrent_utils import release_number_hints
+
+    series, volume, number = infer_numbered_name(stem)
+    assert (volume, number) == (None, chapter)
+    assert release_number_hints(stem) == (None, hint)
+    if chapter:
+        assert series == "Example"
+
+
+@pytest.mark.parametrize("stem", ["Example Vol 0.5", "Example 0.5"])
+def test_a_half_book_keeps_its_zero(stem):
+    assert infer_numbered_name(stem) == ("Example", "0.5", None)
