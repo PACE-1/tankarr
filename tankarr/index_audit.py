@@ -16,9 +16,7 @@ def index_findings(database: Any, manga_id: str | None = None) -> dict[str, list
         # Chapter indexing was never used in this library.
         return {}
     missing: dict[str, list[str]] = defaultdict(list)
-    for row in inventory(database):
-        if manga_id is not None and row["manga_id"] != manga_id:
-            continue
+    for row in inventory(database, manga_id):
         if without_chapters(row, records) or navigation(row, records):
             continue
         missing[row["manga_id"]].append(str(row["volume"] or "?"))

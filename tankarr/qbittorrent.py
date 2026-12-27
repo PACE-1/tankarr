@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -12,6 +12,10 @@ from tankarr import USER_AGENT
 from tankarr.config import Settings
 from tankarr.http import async_client
 from tankarr.torrent_utils import magnet_info_hash
+
+# Hashes per /torrents/info request: 100 x 41 characters stays well inside any
+# URL length limit.
+TORRENTS_INFO_BATCH = 100
 
 
 class QBitTorrentError(RuntimeError):
@@ -264,6 +268,33 @@ class QBitTorrentClient:
         if len(matches) > 1:
             raise QBitTorrentError("qBittorrent returned a duplicate torrent hash")
         return matches[0] if matches else None
+
+    async def torrents_info(self, hashes: Iterable[str]) -> dict[str, list[dict]]:
+        """Every torrent matching one of ``hashes``, in any category, keyed by
+        lower-case hash. One request per ``TORRENTS_INFO_BATCH`` hashes
+        instead of one per torrent; a hash qBittorrent does not know is absent.
+        """
+
+        wanted = list(dict.fromkeys(str(value).casefold() for value in hashes))
+        found: dict[str, list[dict]] = {}
+        for start in range(0, len(wanted), TORRENTS_INFO_BATCH):
+            batch = wanted[start : start + TORRENTS_INFO_BATCH]
+            async with self._session() as client:
+                response = await client.get(
+                    "/api/v2/torrents/info", params={"hashes": "|".join(batch)}
+                )
+                response.raise_for_status()
+                payload = response.json()
+            if not isinstance(payload, list):
+                raise QBitTorrentError("qBittorrent returned an invalid torrent list")
+            requested = set(batch)
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                key = str(item.get("hash") or "").casefold()
+                if key in requested:
+                    found.setdefault(key, []).append(item)
+        return found
 
     async def list_category_torrents(self) -> list[dict[str, Any]]:
         """Every torrent in Tankarr's category (the only ones it may touch)."""

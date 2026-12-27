@@ -92,16 +92,20 @@ def metadata_index_hook(directory, row):
     return carry
 
 
-def inventory(database):
+def inventory(database, manga_id=None):
+    """Downloaded books with a library hash, newest first; one series when
+    ``manga_id`` is given."""
+    series = "" if manga_id is None else "AND c.manga_id=? "
     with database.connect() as conn:
         return [
             dict(row)
             for row in conn.execute(
-                """SELECT c.id,c.manga_id,c.volume,c.provider,c.language,c.library_sha256,c.pages,
+                f"""SELECT c.id,c.manga_id,c.volume,c.provider,c.language,c.library_sha256,c.pages,
             c.assembled_from,c.release_unit,c.downloaded,coalesce(m.title_override,m.title) series
             FROM chapter_release c JOIN manga m ON m.id=c.manga_id
             WHERE c.downloaded=1 AND c.release_unit='volume' AND c.library_path IS NOT NULL
-            AND length(c.library_sha256)=64 ORDER BY c.library_added_at DESC,c.id"""
+            AND length(c.library_sha256)=64 {series}ORDER BY c.library_added_at DESC,c.id""",
+                () if manga_id is None else (manga_id,),
             )
         ]
 

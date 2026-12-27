@@ -1,6 +1,9 @@
+import json
+import os
+
 import pytest
 
-from tankarr.reader_index import navigation
+from tankarr.reader_index import indexes, navigation
 
 
 @pytest.mark.parametrize(
@@ -25,3 +28,28 @@ def test_span_uses_numbered_chapters_without_losing_named_jumps(labels, span):
     assert result["chapter_markers"] == [
         dict(number=label, page_index=page) for label, page in sections
     ]
+
+
+def test_merged_indexes_are_reused_until_a_file_changes(tmp_path):
+    assert indexes(tmp_path) == {}
+    (tmp_path / "reader-index.json").write_text(
+        json.dumps({"a": {"source": "metadata"}, "b": {"source": "metadata"}})
+    )
+    scans = tmp_path / "reader-scans.json"
+    scans.write_text(json.dumps({"b": {"source": "single"}}))
+    first = indexes(tmp_path)
+    assert first == {"a": {"source": "metadata"}, "b": {"source": "single"}}
+    assert indexes(tmp_path) is first
+    scans.write_text(json.dumps({"b": {"source": "excluded"}, "c": {}}))
+    stat = scans.stat()
+    os.utime(scans, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    assert indexes(tmp_path) == {
+        "a": {"source": "metadata"},
+        "b": {"source": "excluded"},
+        "c": {},
+    }
+    scans.unlink()
+    assert indexes(tmp_path) == {
+        "a": {"source": "metadata"},
+        "b": {"source": "metadata"},
+    }

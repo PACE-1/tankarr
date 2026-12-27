@@ -360,6 +360,9 @@ logger = logging.getLogger(__name__)
 # How long a finished system-status snapshot is reused. The request itself
 # never runs the chapter scan, the metadata overview, or the job list.
 STATUS_SNAPSHOT_SECONDS = 30.0
+# An unchanged Library or Wanted body is written to its response snapshot at
+# most this often; the snapshot on disk is only for first paint after restart.
+SNAPSHOT_REWRITE_SECONDS = 6 * 3600.0
 # A pass over the downloads that lasts longer is reported in System.
 SLOW_IMPORT_PASS = timedelta(minutes=10)
 EMPTY_METADATA_COVERAGE: dict[str, int] = {
@@ -1590,6 +1593,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     }
     library_cache_lock = asyncio.Lock()
     library_cards: dict[str, dict[str, Any]] = {}
+    # The last body render_library_payload built, the series order it joined
+    # and when it was last written to the response snapshot.
+    library_render: dict[str, Any] = {"order": None, "payload": None, "saved_at": 0.0}
+
+    def snapshot_due(render: dict[str, Any]) -> bool:
+        """An unchanged body is rewritten to disk only now and then, so the
+        snapshot never ages past ``response_snapshots.MAX_AGE``."""
+
+        return cache_now() - render["saved_at"] >= SNAPSHOT_REWRITE_SECONDS
 
     def decorate_library_manga(item: dict, inputs: dict[str, Any]) -> dict:
         """Build the exact card counts without returning detail-only metadata."""
@@ -1678,16 +1690,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 inputs.clear()
             for manga_id in library_cards.keys() - revisions.keys():
                 del library_cards[manga_id]
-            # Cards are already encoded. Joining them is the response body;
-            # the per-card bytes stay so the next revision can change one series.
-            payload = (
-                b"["
-                + b",".join(
-                    library_cards[manga_id]["payload"] for manga_id in revisions
+            order = tuple(revisions)
+            previous = library_render["payload"]
+            if (
+                not changed
+                and previous is not None
+                and library_render["order"] == order
+            ):
+                # The same cards in the same order: hand back the same bytes
+                # object, so its ETag and gzip stay cached, and skip the
+                # snapshot write unless the one on disk is getting old.
+                if not snapshot_due(library_render):
+                    return previous
+                payload = previous
+            else:
+                # Cards are already encoded. Joining them is the response body;
+                # the per-card bytes stay so the next revision can change one
+                # series.
+                payload = (
+                    b"["
+                    + b",".join(
+                        library_cards[manga_id]["payload"] for manga_id in revisions
+                    )
+                    + b"]"
                 )
-                + b"]"
-            )
             response_snapshots.save("library", {"payload": payload})
+            library_render.update(order=order, payload=payload, saved_at=cache_now())
             return payload
 
     async def refresh_library_payload() -> bytes:
@@ -1710,8 +1738,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # was rendered. Keeping the starting revision guarantees that the
             # next request notices that race and schedules another refresh.
             library_cache["revision"] = revision
-            library_cache["payload"] = payload
-            release_native_heap()
+            if payload is not library_cache["payload"]:
+                library_cache["payload"] = payload
+                release_native_heap()
             return payload
 
     def schedule_library_refresh() -> None:
@@ -2041,6 +2070,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "startup_snapshot": False,
     }
     wanted_cache_lock = asyncio.Lock()
+    # The last compact body render_wanted_payloads built and when it was last
+    # written to the response snapshot.
+    wanted_render: dict[str, Any] = {"payload": None, "saved_at": 0.0}
 
     def compact_wanted_chapter(chapter: dict[str, Any]) -> dict[str, Any]:
         compact = {
@@ -2079,6 +2111,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for entry in records
         ]
         compact_payload = fastjson.dumps(compact_records)
+        previous = wanted_render["payload"]
+        if previous is not None and previous == compact_payload:
+            # Nothing changed since the last render: hand back the same bytes
+            # object, so its ETag and gzip stay cached, and skip the snapshot
+            # write unless the one on disk is getting old.
+            compact_payload = previous
+            if not snapshot_due(wanted_render):
+                return compact_payload
         response_snapshots.save(
             "wanted",
             {
@@ -2086,6 +2126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "revision": json.dumps(revision, separators=(",", ":")).encode("utf-8"),
             },
         )
+        wanted_render.update(payload=compact_payload, saved_at=cache_now())
         return compact_payload
 
     async def current_wanted_revision() -> tuple[str, ...]:

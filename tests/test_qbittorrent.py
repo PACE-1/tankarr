@@ -107,3 +107,49 @@ async def test_one_login_serves_many_calls_and_a_403_logs_in_again():
     assert await client.list_category_torrents() == []
     assert login.call_count == 2
     await client.aclose()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_torrents_info_asks_for_many_hashes_in_few_requests(monkeypatch):
+    import tankarr.qbittorrent as qbittorrent
+
+    monkeypatch.setattr(qbittorrent, "TORRENTS_INFO_BATCH", 2)
+    mock_session()
+    hashes = [f"{index:040x}" for index in range(1, 4)]
+    asked: list[str] = []
+
+    def answer(request):
+        requested = request.url.params["hashes"].split("|")
+        asked.append(request.url.params["hashes"])
+        return Response(
+            200,
+            json=[
+                # qBittorrent may answer in upper case; other hashes are ignored.
+                {"hash": value.upper(), "category": "other", "state": "uploading"}
+                for value in requested
+                if value != hashes[1]
+            ]
+            + [{"hash": "f" * 40, "category": "tankarr"}, "not a torrent"],
+        )
+
+    respx.get(f"{BASE_URL}/api/v2/torrents/info").mock(side_effect=answer)
+    found = await QBitTorrentClient(settings()).torrents_info(
+        [hashes[0].upper(), *hashes, hashes[0]]
+    )
+    assert asked == [f"{hashes[0]}|{hashes[1]}", hashes[2]]
+    assert set(found) == {hashes[0], hashes[2]}
+    assert found[hashes[0]] == [
+        {"hash": hashes[0].upper(), "category": "other", "state": "uploading"}
+    ]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_torrents_info_rejects_an_invalid_answer():
+    mock_session()
+    respx.get(f"{BASE_URL}/api/v2/torrents/info").mock(
+        return_value=Response(200, json={"error": "no"})
+    )
+    with pytest.raises(QBitTorrentError, match="invalid torrent list"):
+        await QBitTorrentClient(settings()).torrents_info([INFO_HASH])

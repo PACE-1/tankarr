@@ -638,3 +638,48 @@ def test_large_snapshots_are_served_precompressed_and_revalidated(tmp_path: Path
         plain = client.get("/api/manga", headers={"Accept-Encoding": "identity"})
         assert "content-encoding" not in plain.headers
         assert plain.json() == first.json()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "kind"), [("manga", "library"), ("wanted", "wanted")]
+)
+def test_an_unchanged_rebuild_reuses_its_body_and_skips_the_snapshot_write(
+    cache_app, monkeypatch, endpoint, kind
+):
+    import tankarr.app as app_module
+    from tankarr.response_snapshots import ResponseSnapshots
+
+    saved: list[str] = []
+    save = ResponseSnapshots.save
+
+    def counted(self, name, payloads):
+        saved.append(name)
+        return save(self, name, payloads)
+
+    monkeypatch.setattr(ResponseSnapshots, "save", counted)
+    database = cache_app.state.database
+    now = datetime(2030, 1, 1, tzinfo=UTC)
+    advance_clock(monkeypatch, now)
+    add_series(database, "steady")
+    database.upsert_chapters("steady", [release("steady", 1)])
+    with TestClient(cache_app) as client:
+        first = client.get(f"/api/{endpoint}")
+        assert first.status_code == 200
+        writes = saved.count(kind)
+        assert writes >= 1
+        # The 30 s cache clock ticks; nothing else changed.
+        advance_clock(monkeypatch, now + timedelta(seconds=31))
+        second = client.get(f"/api/{endpoint}")
+        assert second.content == first.content
+        assert second.headers["etag"] == first.headers["etag"]
+        assert saved.count(kind) == writes
+        # An unchanged body is still rewritten before the snapshot gets old.
+        later = now + timedelta(seconds=app_module.SNAPSHOT_REWRITE_SECONDS + 31)
+        advance_clock(monkeypatch, later)
+        assert client.get(f"/api/{endpoint}").content == first.content
+        assert saved.count(kind) == writes + 1
+        # A real change still produces a new body and a new snapshot.
+        database.upsert_chapters("steady", [release("steady", 2)])
+        changed = client.get(f"/api/{endpoint}?fresh=true")
+        assert changed.content != first.content
+        assert saved.count(kind) == writes + 2

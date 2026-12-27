@@ -303,15 +303,6 @@ def _release_sort_key(release: dict[str, Any]) -> tuple[int, int, str, str]:
     )
 
 
-def _volume_for_releases(releases: Iterable[dict[str, Any]]) -> str | None:
-    volumes = {
-        normalized
-        for release in releases
-        if (normalized := canonical_number(release.get("volume"))) is not None
-    }
-    return next(iter(volumes)) if len(volumes) == 1 else None
-
-
 def volume_scoped_numbering(releases: list[dict[str, Any]]) -> bool:
     """Chapter identity is the chapter number alone.
 

@@ -16,6 +16,7 @@ from tankarr import index_worker, reader_text, reader_text_index
 from tankarr.index_audit import index_findings
 from tankarr.reader_index import indexes
 from tankarr.reader_layout import Evidence, analyse, contents_candidates, tidy
+from tankarr.reader_scan import inventory
 from tankarr.reader_text_index import ReaderText, _between, save
 from tests.test_native_reader import seed_reader, setup_review, wait_for_library
 
@@ -412,6 +413,11 @@ def test_audit_skips_books_marked_as_having_no_chapters(tmp_path, mark):
             "missing_chapter_index",
             ["2"],
         )
+        # One series reads only that series' books, with the same verdict.
+        assert index_findings(db, "series-1") == index_findings(db)
+        assert index_findings(db, "no-such-series") == {}
+        assert {row["manga_id"] for row in inventory(db, "series-1")} == {"series-1"}
+        assert inventory(db, "no-such-series") == []
         report = client.get("/api/metadata/audit").json()
         assert report["counts"]["missing_chapter_index"] == 1
         status = client.get(ROOT).json()
