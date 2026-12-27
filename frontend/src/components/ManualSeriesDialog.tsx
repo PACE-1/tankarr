@@ -1,7 +1,8 @@
 import { FormEvent, useState } from "react";
-import { api } from "../api";
+import { request } from "../api";
 import { Icon, Modal, Spinner, useAppActions } from "../components";
 import { t } from "../i18n";
+import type { Manga } from "../types";
 
 const wholeNumber = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value) : null);
 
@@ -30,7 +31,7 @@ export function ManualSeriesDialog({ initialTitle, language, onClose, onAdded }:
     if (!ready || saving) return;
     setSaving(true);
     try {
-      const added = await api.addManualSeries({
+      const work = {
         title: title.trim(),
         authors: authors.split(",").map((name) => name.trim()).filter(Boolean),
         year: published,
@@ -40,7 +41,8 @@ export function ManualSeriesDialog({ initialTitle, language, onClose, onAdded }:
         expected_unit: unit,
         expected_book_count: expected,
         status: ended ? "ended" : "continuing",
-      });
+      };
+      const added = await request<Manga>("/api/manga/manual", { method: "POST", body: JSON.stringify(work) });
       notify("success", t("{title} added.", { title: added.title }));
       await onAdded(added.id);
     } catch (caught) {

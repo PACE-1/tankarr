@@ -1,8 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { request } from "../api";
 import { ManualSeriesDialog } from "./ManualSeriesDialog";
 
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  request: vi.fn(),
+}));
 vi.mock("../components", async (original) => ({
   ...(await original<typeof import("../components")>()),
   useAppActions: () => ({ notify: vi.fn() }),
@@ -14,7 +18,7 @@ afterEach(() => {
 });
 
 it("adds a comic by issue once title and count are given", async () => {
-  const add = vi.spyOn(api, "addManualSeries").mockResolvedValue({ id: "local-1", title: "Example Heroes" } as never);
+  vi.mocked(request).mockResolvedValue({ id: "local-1", title: "Example Heroes" } as never);
   const onAdded = vi.fn(async () => undefined);
   render(<ManualSeriesDialog initialTitle="Example Heroes" language="en" onClose={() => undefined} onAdded={onAdded} />);
 
@@ -28,7 +32,9 @@ it("adds a comic by issue once title and count are given", async () => {
   fireEvent.click(submit);
 
   await waitFor(() => expect(onAdded).toHaveBeenCalledWith("local-1"));
-  expect(add).toHaveBeenCalledWith({
+  const [path, options] = vi.mocked(request).mock.calls[0];
+  expect(path).toBe("/api/manga/manual");
+  expect(JSON.parse(String(options?.body))).toEqual({
     title: "Example Heroes",
     authors: ["One Writer", "Another"],
     year: 2024,
