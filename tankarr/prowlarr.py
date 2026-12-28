@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import Counter, defaultdict
@@ -54,7 +55,8 @@ RAW_RELEASE_MARKER_PATTERN = re.compile(
 
 
 DEFAULT_INDEXER_PRIORITY = 50
-INDEXER_CACHE_SECONDS = 600
+# Searches go to the indexers on this list, so a new one must not wait long.
+INDEXER_CACHE_SECONDS = 60
 #: What Newznab and Torznab indexers return at most in one answer.
 FEED_PAGE_SIZE = 100
 # An indexer that has been failing for longer than this no longer keeps an
@@ -215,18 +217,14 @@ class ProwlarrClient:
             ("categories", category_id)
             for category_id in sorted(self.settings.prowlarr_category_id_set)
         )
-        parameters.extend(
-            ("indexerIds", indexer_id)
-            for indexer_id in sorted(self.settings.prowlarr_indexer_id_set)
-        )
         started = datetime.now(UTC)
         async with self._client() as client:
-            payload = await self._get_json(client, "/api/v1/search", params=parameters)
-            if not isinstance(payload, list):
-                raise ProwlarrError("Prowlarr returned an invalid search result")
             indexers = await self._indexers(client)
+            payload, silent = await self._ask(
+                client, parameters, self._searched_indexers(indexers), "search"
+            )
             unavailable, every_one = await self._unavailable_indexers(
-                client, indexers, started
+                client, indexers, started, silent
             )
         if every_one and not payload:
             raise ProwlarrError(
@@ -296,10 +294,9 @@ class ProwlarrClient:
                     if known
                     else "Prowlarr did not list its indexers"
                 )
-            payload = await self._get_json(
+            payload, silent = await self._ask(
                 client,
-                "/api/v1/search",
-                params=[
+                [
                     ("query", ""),
                     ("type", "search"),
                     ("limit", FEED_PAGE_SIZE),
@@ -308,13 +305,12 @@ class ProwlarrClient:
                         ("categories", item)
                         for item in sorted(self.settings.prowlarr_category_id_set)
                     ),
-                    *(("indexerIds", item) for item in sorted(asked)),
                 ],
+                asked,
+                "feed",
             )
-            if not isinstance(payload, list):
-                raise ProwlarrError("Prowlarr returned an invalid search result")
             failing = await self._failing_indexers(client, started)
-        unavailable = frozenset(asked).intersection(failing)
+        unavailable = frozenset(asked).intersection(silent.union(failing))
         if len(unavailable) == len(asked) and not payload:
             raise ProwlarrError(
                 f"No indexer could answer the feed: {', '.join(asked.values())}"
@@ -346,6 +342,55 @@ class ProwlarrClient:
             releases.append(release)
         return FeedPage(releases, keys, asked, unavailable)
 
+    async def _ask(
+        self,
+        client: httpx.AsyncClient,
+        parameters: list[tuple[str, object]],
+        asked: dict[int, str],
+        purpose: str,
+    ) -> tuple[list[Any], frozenset[int]]:
+        """The answers of the indexers, and which of them gave none.
+
+        Prowlarr answers a request for several indexers when the slowest is
+        done, so each gets a request of its own: a slow or broken one then
+        costs its own results only. ``asked`` is in order of preference.
+        """
+
+        async def ask(identifiers: Collection[int]) -> list[Any]:
+            payload = await self._get_json(
+                client,
+                "/api/v1/search",
+                params=[*parameters, *(("indexerIds", item) for item in identifiers)],
+            )
+            if not isinstance(payload, list):
+                raise ProwlarrError("Prowlarr returned an invalid search result")
+            return payload
+
+        if not asked:  # the indexer list could not be read, or holds none of them
+            return await ask(sorted(self.settings.prowlarr_indexer_id_set)), frozenset()
+
+        async def ask_one(identifier: int) -> list[Any] | ProwlarrError:
+            try:
+                return await ask([identifier])
+            except ProwlarrError as exc:
+                return exc
+
+        answers = await asyncio.gather(*map(ask_one, asked))
+        errors = {
+            identifier: answer
+            for identifier, answer in zip(asked, answers, strict=True)
+            if isinstance(answer, ProwlarrError)
+        }
+        if len(errors) == len(asked):
+            reasons = ", ".join(dict.fromkeys(map(str, errors.values())))
+            raise ProwlarrError(
+                f"No indexer could answer the {purpose}: "
+                f"{', '.join(asked.values())} ({reasons})"
+            )
+        return [
+            item for answer in answers if isinstance(answer, list) for item in answer
+        ], frozenset(errors)
+
     async def _indexers(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
         """Prowlarr's indexer list: search results carry no priority."""
 
@@ -374,15 +419,18 @@ class ProwlarrClient:
         client: httpx.AsyncClient,
         indexers: list[dict[str, Any]],
         started: datetime,
+        silent: frozenset[int],
     ) -> tuple[list[str], bool]:
         """The searched indexers that did not answer, and whether that is all.
 
-        Prowlarr skips an indexer it has suspended and hides a failing one
-        behind an empty result; only ``indexerstatus`` tells. The names cover
-        recent outages; the flag covers every outage, however old.
+        Prowlarr hides a failing indexer behind an empty result; only
+        ``indexerstatus`` tells. One in ``silent`` gave no answer at all: a
+        recent outage, unless Prowlarr has been reporting it for long. The names
+        cover recent outages; the flag covers every outage, however old.
         """
 
-        failing = await self._failing_indexers(client, started)
+        failing = dict.fromkeys(silent, True)
+        failing |= await self._failing_indexers(client, started)
         searched = self._searched_indexers(indexers)
         down = [identifier for identifier in searched if identifier in failing]
         every_one = bool(searched) and len(down) == len(searched)
@@ -393,9 +441,16 @@ class ProwlarrClient:
         ], every_one
 
     def _searched_indexers(self, indexers: list[dict[str, Any]]) -> dict[int, str]:
-        """The names of the indexers a search goes to, by id."""
+        """The names of the indexers a search goes to, by id, the preferred first."""
 
         selected = self.settings.prowlarr_indexer_id_set
+        indexers = sorted(
+            indexers,
+            key=lambda item: (
+                _positive_integer(item.get("priority")) or DEFAULT_INDEXER_PRIORITY,
+                int(item["id"]),
+            ),
+        )
         return {
             int(item["id"]): " ".join(str(item.get("name") or item["id"]).split())[:200]
             for item in indexers

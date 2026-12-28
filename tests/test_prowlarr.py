@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
@@ -496,3 +497,66 @@ async def test_an_indexer_outage_is_not_an_empty_answer():
     mock_indexers(both[0], status=[old])
     with pytest.raises(ProwlarrError, match="No indexer could answer.*Nyaa.si"):
         await searching([]).search("Example")
+
+
+def answering_apart(**answers) -> ProwlarrClient:
+    """Two indexers, 10 and 12: each its results, or the error it ends in."""
+
+    mock_indexers(
+        {"id": 10, "name": "Quick", "enable": True, "priority": 40},
+        {"id": 12, "name": "Slow", "enable": True, "priority": 5},
+    )
+
+    def answer(request):
+        [indexer] = request.url.params.get_list("indexerIds")
+        result = answers[f"on_{indexer}"]
+        if isinstance(result, list):
+            return Response(200, json=result)
+        if isinstance(result, int):
+            return Response(result)
+        raise result
+
+    respx.get(f"{BASE_URL}/api/v1/search").mock(side_effect=answer)
+    return ProwlarrClient(
+        Settings(
+            prowlarr_enabled=True,
+            prowlarr_url=BASE_URL,
+            prowlarr_api_key="secret-api-key",
+            prowlarr_categories="7030",
+        )
+    )
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout("slow"), 400, 500])
+async def test_a_slow_indexer_costs_its_own_results_only(failure):
+    client = answering_apart(on_10=[torrent(1)], on_12=failure)
+
+    found = await client.search("Example")
+    assert [item["title"] for item in found] == ["Example v01"]
+    assert found.unavailable == ["Slow"]
+
+    page = await client.latest()
+    assert [item["title"] for item in page.releases] == ["Example v01"]
+    assert page.unavailable == {12}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_search_no_indexer_answers_is_an_error_with_its_cause():
+    client = answering_apart(on_10=401, on_12=httpx.ReadTimeout("slow"))
+    for ask in (lambda: client.search("Example"), client.latest):
+        with pytest.raises(ProwlarrError, match="Slow.*Quick.*ReadTimeout.*API key"):
+            await ask()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_preferred_indexer_supplies_what_several_have():
+    client = answering_apart(
+        on_10=[torrent(1)], on_12=[torrent(1, indexerId=12, indexer="Slow")]
+    )
+    found = await client.search("Example")
+    assert [item["indexer_id"] for item in found] == [12]
+    assert found.discarded == {"duplicate of another result": 1}
