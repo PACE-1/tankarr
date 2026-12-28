@@ -2600,3 +2600,48 @@ async def test_pages_not_inside_the_book_veto_automatic_retirement(tmp_path: Pat
     outcome = await service.retire_redundant_chapter_files("manga-1")
     assert outcome["deleted"] == 0
     assert paths["2"].exists()
+
+
+@pytest.mark.asyncio
+async def test_rename_debris_in_the_trash_does_not_hold_a_deletion(
+    tmp_path: Path, monkeypatch
+):
+    """A rename and rename back leave records the deletion guard may not empty
+    (#234). The library audit, which may, runs at once and the receipt drains."""
+    from tankarr.komga import KomgaReconciliationError
+
+    debris = KomgaReconciliationError(
+        "Refusing to empty Komga trash because it contains unavailable records "
+        "outside the authorized Tankarr deletion: book /comics/Old (A)/Old - v001.cbz"
+    )
+    database, service = make_reconciling_service(
+        tmp_path, ReconcilingKomga(failure=debris)
+    )
+    add_downloaded_chapter(
+        database, tmp_path / "library", manga(), chapter("chapter-1", "1")
+    )
+    await service.delete_chapter_file("manga-1", "chapter-1")
+    assert len(database.list_deletion_operations()) == 1
+    audits = []
+
+    async def audit():
+        audits.append(1)
+        service.komga = ReconcilingKomga()  # the audit emptied the trash
+        return {"ready": True, "trash": {"purged": True}}
+
+    monkeypatch.setattr(service, "reconcile_komga_library", audit)
+
+    retry = await service.retry_pending_komga_reconciliation()
+
+    assert audits == [1]
+    assert retry["purged"] is True
+    assert database.list_deletion_operations() == []
+
+    # Asked at most every five minutes while the debris stays.
+    service.komga = ReconcilingKomga(failure=debris)  # type: ignore[assignment]
+    add_downloaded_chapter(
+        database, tmp_path / "library", manga(), chapter("chapter-2", "2")
+    )
+    await service.delete_chapter_file("manga-1", "chapter-2")
+    await service.retry_pending_komga_reconciliation()
+    assert audits == [1]

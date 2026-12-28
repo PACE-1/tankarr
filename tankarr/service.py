@@ -130,6 +130,12 @@ from tankarr.unit_reconciliation import (
 from tankarr.wanted_recovery import SERIES_SLOT
 
 logger = logging.getLogger(__name__)
+
+#: The deletion guard's refusal when the reader's trash holds other records.
+TRASH_DEBRIS_MARKER = "Refusing to empty Komga trash"
+#: How often a deletion held back by such records asks for the library audit.
+TRASH_DEBRIS_RETRY_SECONDS = 300.0
+
 PRIMARY_SOURCE_FAILURE_NOTE = "tankarr:primary-source-request-failed"
 SUPERSEDED_FILE_CHANGED = (
     "The file to replace changed after its import; it was left in the library"
@@ -481,6 +487,8 @@ class TankarrService:
         self.last_deletion_recovery: dict[str, Any] | None = None
         self.last_library_organization: dict[str, Any] | None = None
         self.last_komga_reconciliation: dict[str, Any] | None = None
+        # When a deletion waited on rename debris in the reader's trash.
+        self._trash_debris_purge_at = -1e12
         self.last_komga_library_alignment: dict[str, Any] | None = None
         self.last_komga_refresh: dict[str, Any] | None = None
         self._wanted_series_cache: dict[
@@ -9256,7 +9264,20 @@ class TankarrService:
             operation.get("state") == "committed"
             for operation in self.database.list_deletion_operations()
         )
-        return await self._request_komga_reconciliation(pending)
+        result = await self._request_komga_reconciliation(pending)
+        if (
+            TRASH_DEBRIS_MARKER in str(result.get("error") or "")
+            and monotonic() - self._trash_debris_purge_at >= TRASH_DEBRIS_RETRY_SECONDS
+        ):
+            # A rename left records in the trash that the deletion guard may
+            # not empty. The library audit may, once it has proven every
+            # tracked file present: run it now rather than at the next
+            # half-hourly pass, then drain the deletions again.
+            self._trash_debris_purge_at = monotonic()
+            alignment = await self.reconcile_komga_library()
+            if (alignment.get("trash") or {}).get("purged"):
+                result = await self._request_komga_reconciliation(True)
+        return result
 
     def _replacement_receipt_path(
         self, operation: dict[str, Any], *, organize: bool
