@@ -403,7 +403,9 @@ class KomgaClient:
         mounted and complete, those records are dead weight and are purged.
 
         A record is *explained* when its file hash matches an active book,
-        or when its path is neither tracked by Tankarr nor present on disk.
+        when an active book holds its path (a series renamed and renamed
+        back), or when its path is neither tracked by Tankarr nor present on
+        disk.
         One unexplained record keeps the whole trash intact.
         """
 
@@ -445,6 +447,7 @@ class KomgaClient:
                 for book in active_books
                 if book.get("fileHash")
             }
+            active_paths = self._catalogue_paths(active_books)
 
             def relative(path: str) -> str | None:
                 prefix = root + "/"
@@ -460,6 +463,12 @@ class KomgaClient:
                     unexplained.append(str(book.get("url") or book.get("id")))
                     continue
                 if book.get("fileHash") and str(book["fileHash"]) in active_hashes:
+                    renamed += 1
+                    continue
+                if path in active_paths:
+                    # Renamed away and back: Komga trashed the old record and
+                    # gave the file at this path a new one. The file is
+                    # present and read through the active record.
                     renamed += 1
                     continue
                 if rel not in expected and not path_exists(rel):

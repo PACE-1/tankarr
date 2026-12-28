@@ -545,3 +545,34 @@ async def test_a_reader_that_cannot_empty_its_trash_says_so(caplog, tmp_path):
     assert any(
         "Could not empty the reader's trash" in r.message for r in caplog.records
     )
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_purge_stale_trash_empties_a_rename_and_rename_back():
+    """Quest -> Journey -> Quest: both old records are trashed, a new one holds
+    the original path, and the rewritten file has a new hash (#234)."""
+    original = "/comics/Quibble Quest (E. Tester)/Quibble Quest - v001 [en].cbz"
+    renamed = "/comics/Quibble Journey (E. Tester)/Quibble Journey - v001 [en].cbz"
+    empty = _trash_fixture(
+        deleted_books=[
+            {"id": "first", "url": original, "fileHash": "h1"},
+            {"id": "between", "url": renamed, "fileHash": "h2"},
+        ],
+        deleted_series=[
+            {"id": "s-first", "url": "/comics/Quibble Quest (E. Tester)"},
+            {"id": "s-between", "url": "/comics/Quibble Journey (E. Tester)"},
+        ],
+        active_books=[{"id": "now", "url": original, "fileHash": "h3"}],
+        active_series=[{"id": "s-now", "url": "/comics/Quibble Quest (E. Tester)"}],
+    )
+    tracked = "Quibble Quest (E. Tester)/Quibble Quest - v001 [en].cbz"
+    on_disk = {"Quibble Quest (E. Tester)", tracked}
+
+    result = await KomgaClient(settings()).purge_stale_trash(
+        [tracked], path_exists=lambda rel: rel in on_disk
+    )
+
+    assert result["purged"] is True, result
+    assert result["renamed_books"] == 1 and result["removed_books"] == 1
+    assert empty.called
