@@ -52,6 +52,8 @@ from tankarr.language_audit import (
 )
 from tankarr.page_order import restore_cover_first
 from tankarr.quality_profile import indexer_kind
+from tankarr.release_decision import issue_number_in_name
+from tankarr.series_category import is_comic
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import (
     LOCAL_CONTENT_FINGERPRINT_VERSION,
@@ -452,6 +454,31 @@ def infer_numbered_name(stem: str) -> tuple[str, str | None, str | None]:
     if selected is chapter_match:
         return base, None, number
     return base or stem.strip(), number, None
+
+
+def _one_archive_beside_pdfs(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The comic archive of one book offered also as PDF, else None.
+
+    Only when every copy has the same number of pages: a different count is
+    a different scan, which stays the operator's choice.
+    """
+
+    if len({int(item.get("images") or 0) for item in candidates}) != 1:
+        return None
+    archives = [
+        item
+        for item in candidates
+        if item.get("kind") == "archive"
+        and Path(str(item["path"])).suffix.casefold() not in PDF_SUFFIXES
+    ]
+    pdfs = [
+        item
+        for item in candidates
+        if Path(str(item["path"])).suffix.casefold() in PDF_SUFFIXES
+    ]
+    if len(archives) != 1 or len(archives) + len(pdfs) != len(candidates):
+        return None
+    return archives[0]
 
 
 def _zip_image_count(path: Path) -> int:
@@ -1751,6 +1778,73 @@ class LibraryImporter:
                 known.append(int(float(label)))
         return max(known)
 
+    def _issue_reading(self, manga_id: str) -> tuple[list[str], int | None] | None:
+        """The titles and run year of a comic followed in issues, else None."""
+
+        try:
+            manga = self.database.get_manga(manga_id)
+        except KeyError:
+            return None
+        metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        if not is_comic(manga, metadata) or (
+            normalize_series_unit(manga.get("series_unit_override")) != "chapters"
+        ):
+            return None
+        titles: list[str] = []
+        candidates = [
+            manga.get("title_override"),
+            manga.get("title"),
+            manga.get("source_title"),
+            *(
+                item.get("title") if isinstance(item, dict) else item
+                for item in metadata.get("alternate_titles") or []
+            ),
+        ]
+        for candidate in candidates:
+            text = str(candidate or "").strip()
+            if text and text.casefold() not in {title.casefold() for title in titles}:
+                titles.append(text)
+        year = int(metadata.get("year") or manga.get("year") or 0) or None
+        return titles, year
+
+    @staticmethod
+    def _read_issue_numbers(
+        items: list[dict[str, Any]],
+        release_title: str,
+        titles: list[str],
+        year: int | None,
+    ) -> None:
+        """Number the files of a comic followed in issues by issue.
+
+        "Jumbo Comics 082" names no unit and would otherwise fill book 82, and
+        "Jumbo Comics 105 November 1947" would fill book 1947. The name is
+        read as the release search reads it ("Batman v3 012" is issue 12 of
+        the third run); a bare number left over is the issue too. An explicit
+        volume with no issue after it ("Saga Vol. 2") stays a volume.
+        """
+
+        for item in items:
+            path = Path(str(item["path"]))
+            name = path.name if item.get("kind") == "folder" else path.stem
+            number = issue_number_in_name(titles, year, name)
+            if (
+                number is None
+                and len(items) == 1
+                and release_title
+                and not item.get("explicit_volume")
+            ):
+                number = issue_number_in_name(titles, year, release_title)
+            if number is not None:
+                item["chapter"], item["volume"] = number, None
+            elif item.get("bare_number") and item.get("volume"):
+                item["chapter"], item["volume"] = item["volume"], None
+            else:
+                continue
+            item["bare_number"] = False
+            item["explicit_volume"] = False
+            item["ambiguous_number"] = False
+
     def scan_torrent_content(
         self, content: Path, *, release_title: str = "", manga_id: str | None = None
     ) -> dict[str, Any]:
@@ -1801,6 +1895,9 @@ class LibraryImporter:
                 str(item.get("series_hint")).casefold(),
             )
             packs.setdefault(key, []).append(item)
+        reading = self._issue_reading(manga_id) if manga_id else None
+        if reading is not None:
+            self._read_issue_numbers(items, release_title, *reading)
         known_books = self._known_book_count(manga_id) if manga_id else None
         for members in packs.values():
             parent = (root / members[0]["path"]).parent
@@ -2244,6 +2341,16 @@ class LibraryImporter:
                     same_bytes = len(set(digests)) == 1
                 if same_bytes:
                     items.append(candidates[0])
+                elif (formats := _one_archive_beside_pdfs(candidates)) is not None:
+                    # "Issue 105.cbr" and "Issue 105.pdf" with the same pages
+                    # are one scan in two formats, not two editions.
+                    items.append(formats)
+                    skip_decisions.extend(
+                        {"path": str(item["path"]), "reason": "other_format"}
+                        for item in candidates
+                        if item is not formats
+                    )
+                    continue
                 skip_decisions.extend(
                     {
                         "path": str(item["path"]),

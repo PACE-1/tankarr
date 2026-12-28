@@ -511,3 +511,107 @@ def test_books_on_disk_raise_a_catalogue_count_that_is_too_low(context):
     scan = importer.scan_torrent_content(content, manga_id="manga-1")
 
     assert scan["items"][0]["volume"] == "21"
+
+
+def _follow_in_issues(database, unit="chapters"):
+    database.update_manga(
+        "manga-1", {"series_unit_override": unit, "category_override": "comic"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        # A bare number is the issue (#237).
+        ("Example 082.cbz", (None, "82")),
+        # A cover date after the number is not a volume (#238).
+        ("Example 105 November 1947.cbz", (None, "105")),
+        ("Example 091 1946.09 edited c2c JVJ BBoy yoc.cbz", (None, "91")),
+        ("Example v3 012 (2016).cbz", (None, "12")),
+        # A collected edition stays a book.
+        ("Example Vol. 2.cbz", ("2", None)),
+    ],
+)
+def test_a_comic_followed_in_issues_reads_names_as_issues(context, name, expected):
+    database, _service, importer, content, *_ = context
+    _follow_in_issues(database)
+    archive(context, name)
+
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+
+    assert [(item["volume"], item["chapter"]) for item in scan["items"]] == [expected]
+
+
+def test_issue_reading_needs_a_comic_followed_in_issues(context):
+    database, _service, importer, content, *_ = context
+    archive(context, "Example 082.cbz")
+
+    # A manga followed by chapters keeps the old reading: a lone bare number
+    # is a book unless it was grabbed as a chapter.
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+    assert (scan["items"][0]["volume"], scan["items"][0]["chapter"]) == ("82", None)
+
+    _follow_in_issues(database, unit="volumes")
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+    assert (scan["items"][0]["volume"], scan["items"][0]["chapter"]) == ("82", None)
+
+
+async def test_dated_and_bare_issue_names_import_as_issues(context):
+    database, _service, importer, content, job, published, _calls = context
+    _follow_in_issues(database)
+    for name in ("Example 082", "Example 091 1946.09", "Example 105 November 1947"):
+        archive(context, f"{name}.cbz")
+
+    await importer.import_torrent_download(
+        {**job, "title": "Example issues"}, content, automatic_decision=True
+    )
+
+    assert sorted(_numbering(published), key=str) == [
+        (None, "105"),
+        (None, "82"),
+        (None, "91"),
+    ]
+
+
+async def test_a_lone_file_named_by_its_release_title_is_that_issue(context):
+    database, _service, importer, content, job, published, _calls = context
+    _follow_in_issues(database)
+    archive(context, "jumbo105.cbz")
+
+    await importer.import_torrent_download(
+        {**job, "title": "Example 105 November 1947"},
+        content,
+        automatic_decision=True,
+    )
+
+    assert _numbering(published) == [(None, "105")]
+
+
+async def test_one_issue_as_archive_and_pdf_takes_the_archive(context, monkeypatch):
+    """The Internet Archive torrent of Jumbo Comics 105 holds a CBR and a PDF."""
+    database, _service, importer, content, job, published, _calls = context
+    _follow_in_issues(database)
+    archive(context, "Example 105 November 1947.cbz")
+    (content / "Example 105 November 1947.pdf").write_bytes(b"%PDF-1.4 fixture")
+    monkeypatch.setattr("tankarr.importer._pdf_page_count", lambda *_a, **_k: 3)
+
+    result = await importer.import_torrent_download(
+        {**job, "title": "Example 105 November 1947"},
+        content,
+        automatic_decision=True,
+    )
+
+    assert _numbering(published) == [(None, "105")]
+    assert {"path": "Example 105 November 1947.pdf", "reason": "other_format"} in (
+        result["skip_decisions"]
+    )
+
+
+def test_an_archive_and_a_pdf_with_other_pages_stay_a_choice():
+    from tankarr.importer import _one_archive_beside_pdfs
+
+    cbz = {"path": "Example 105.cbz", "kind": "archive", "images": 36}
+    pdf = {"path": "Example 105.pdf", "kind": "archive", "images": 36}
+    assert _one_archive_beside_pdfs([cbz, pdf]) is cbz
+    assert _one_archive_beside_pdfs([cbz, {**pdf, "images": 40}]) is None
+    assert _one_archive_beside_pdfs([cbz, {**cbz, "path": "Example 105 b.cbz"}]) is None
