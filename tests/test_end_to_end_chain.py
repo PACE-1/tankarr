@@ -536,7 +536,7 @@ def test_an_interactive_search_finds_a_book_however_it_is_named(
         chain.wait_until_wanted(("1", None), ("2", None))
         # Neither a longer title before nor one after it ends the search.
         for name in (release, f"The Other {title} v01", f"{title} Returns v01"):
-            chain.network.release(name, seeders=0)
+            chain.network.release(name, seeders=5)
         chain.network.queries.clear()
         found = chain.client.post(
             f"/api/manga/{chain.manga_id}/chapters/search", json={"volume": "1"}
@@ -544,6 +544,24 @@ def test_an_interactive_search_finds_a_book_however_it_is_named(
         queries = list(chain.network.queries)
     assert release in [item["title"] for item in found["results"]]
     assert len(queries) == asked and not any("×" in query for query in queries)
+
+
+def test_a_dead_release_does_not_end_an_interactive_search(tmp_path: Path):
+    chain = Chain(tmp_path, catalogue_work(final_volume=2))
+    chain.settings = {"wanted_search_enabled": False}
+    dead, pack = f"{TITLE} v01 (Digital)", f"{TITLE} v01-02 (Digital)"
+    with chain.running():
+        chain.add()
+        chain.wait_until_wanted(("1", None), ("2", None))
+        chain.network.release(dead, seeders=0)
+        chain.network.release(pack, seeders=5)
+        found = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search", json={"volume": "1"}
+        ).json()["torrent"]
+    # Only the bare title finds the pack, whose name does not say "v01".
+    assert [
+        (item["title"], item["decision"]["accepted"]) for item in found["results"]
+    ] == [(pack, True), (dead, False)]
 
 
 def test_the_feed_brings_a_wanted_volume_without_a_search_for_it(tmp_path: Path):
