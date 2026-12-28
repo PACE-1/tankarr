@@ -35,14 +35,35 @@ def indexes(directory: Path) -> dict:
     }
 
 
-def without_chapters(release: dict[str, Any], entries: dict) -> bool:
-    """A book somebody marked: it has no chapters, or it is left out on purpose."""
-    entry = entries.get(release.get("library_sha256"))
+def _read_single(entry: dict) -> bool:
+    """Evidence a reader actually read the book before calling it one chapter.
+
+    A text worker only writes ``single`` after its reads run out, and it
+    always leaves the worker name, the estimated flag and the read count
+    behind. A person marking the book in the reader leaves the worker name
+    too. A bare mark with none of these was written in bulk without anyone
+    reading the pages, so it proves nothing.
+    """
+    reads = entry.get("text_reads")
     return (
-        isinstance(entry, dict)
-        and entry.get("source") in ("single", "excluded")
-        and entry.get("release_id") == release["id"]
+        entry.get("estimated") is True
+        or (type(reads) is int and reads >= 1)
+        or (isinstance(entry.get("worker"), str) and bool(entry.get("worker")))
     )
+
+
+def without_chapters(release: dict[str, Any], entries: dict) -> bool:
+    """A book verified as having no chapters, or left out on purpose.
+
+    An unverified ``single`` mark does not close the book: it stays missing
+    its chapter index until a reader actually reads it.
+    """
+    entry = entries.get(release.get("library_sha256"))
+    if not (isinstance(entry, dict) and entry.get("release_id") == release["id"]):
+        return False
+    if entry.get("source") == "excluded":
+        return True
+    return entry.get("source") == "single" and _read_single(entry)
 
 
 def alternate_ids(releases, entries):

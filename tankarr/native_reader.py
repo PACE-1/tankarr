@@ -450,9 +450,9 @@ def register_native_reader_routes(
         sections = payload.get("sections")
         entry = {"release_id": release_id, "pages": len(pages), "sections": sections}
         if sections == [] and payload.get("single") is True:
-            result = {"source": "single"}
+            result = {"source": "single", "worker": "manual"}
         elif sections == [] and payload.get("excluded") is True:
-            result = {"source": "excluded"}
+            result = {"source": "excluded", "worker": "manual"}
         elif navigation(release, {digest: entry}, len(pages)):
             result = {"source": "manual", "sections": sections}
         else:

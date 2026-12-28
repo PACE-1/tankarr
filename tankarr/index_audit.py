@@ -10,7 +10,7 @@ from tankarr.reader_scan import inventory
 
 
 def index_findings(database: Any, manga_id: str | None = None) -> dict[str, list[dict]]:
-    """One finding per series. Books marked as having no chapters are complete."""
+    """One finding per series. Books verified as having no chapters are complete."""
     records = indexes(database.path.parent)
     if not records:
         # Chapter indexing was never used in this library.
