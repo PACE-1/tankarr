@@ -1218,8 +1218,9 @@ class LibraryImporter:
                     continue
                 try:
                     root = self._group_root(group)
-                    await self._import_group(root, group, language)
-                    self.state["series"] += 1
+                    # A group none of whose files came in adds no series.
+                    if await self._import_group(root, group, language):
+                        self.state["series"] += 1
                 except Exception as exc:  # noqa: BLE001 - one series must not stop the run
                     self.state["errors"].append(
                         {"group": group.get("title", "?"), "error": str(exc)}
@@ -1318,7 +1319,7 @@ class LibraryImporter:
 
     async def _import_group(
         self, root: Path, group: dict[str, Any], language: str
-    ) -> None:
+    ) -> bool:
         group_language = str(group.get("language") or language).strip()
         target_manga_id = str(group.get("target_manga_id") or "").strip()
         if target_manga_id:
@@ -1394,11 +1395,56 @@ class LibraryImporter:
                 )
             seen_releases[release_identity] = relative_path
 
+        created = False
         if not target_manga_id:
+            known = {str(item["id"]) for item in self.database.list_manga()}
             manga = await self.service.register_local_import_series(
                 manga, group_language
             )
             manga_id = str(manga["id"])
+            created = manga_id not in known
+        imported = False
+        try:
+            imported = await self._import_group_items(
+                root, group, items, manga, title, group_language, target_manga_id
+            )
+        finally:
+            if created and not imported:
+                await self._forget_empty_series(manga_id)
+        return imported
+
+    async def _forget_empty_series(self, manga_id: str) -> None:
+        """Remove a series this import created when none of its files came in.
+
+        A failed Library Import must not leave a series with no books in the
+        library. Only a series without a single release row is removed.
+        """
+
+        try:
+            if self.database.list_all_chapters(manga_id):
+                return
+            await self.service.delete_manga(manga_id)
+        except Exception:  # noqa: BLE001 - the import error is what matters
+            logger.warning(
+                "Could not remove the empty series %s after a failed import",
+                manga_id,
+                exc_info=True,
+            )
+
+    async def _import_group_items(
+        self,
+        root: Path,
+        group: dict[str, Any],
+        items: list[dict[str, Any]],
+        manga: dict[str, Any],
+        title: str,
+        group_language: str,
+        target_manga_id: str,
+    ) -> bool:
+        """Import the files of one group; whether any of them is in the library."""
+
+        manga_id = str(manga["id"])
+        imported_any = False
         cover_written = bool(manga.get("cover_url"))
         completed_paths = set(self.state.get("completed_paths") or [])
         unit_override_applied = False
@@ -1487,6 +1533,7 @@ class LibraryImporter:
                         target_manga_id=target_manga_id or None,
                     )
                 cover_written = bool(result.get("cover_url"))
+                imported_any = True
                 self.state["imported"] += 1
                 if result.get("reused"):
                     self.state["reused"] += 1
@@ -1510,6 +1557,7 @@ class LibraryImporter:
             completed_paths.add(completed_path)
             self.state["completed_paths"] = sorted(completed_paths)
             self._persist_operation()
+        return imported_any
 
     @staticmethod
     def _fast_source_content_sha256(
