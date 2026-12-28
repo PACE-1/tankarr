@@ -252,7 +252,7 @@ def test_older_pages_are_read_back_to_the_last_known_release(tmp_path):
     assert home.grabs == ["River Birds v01 (Digital)"]
     assert result["gaps"] == [] and home.searches == []
     # Only the indexer that was behind is asked for its older page.
-    assert [r.get_list("indexerIds") for r in home.requests] == [["1", "2"], ["1"]]
+    assert [r["indexerIds"] for r in home.requests] == ["1", "2", "1"]
 
 
 @pytest.mark.parametrize("pages", [True, False])
