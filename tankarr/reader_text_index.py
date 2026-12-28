@@ -28,6 +28,24 @@ logger = logging.getLogger(__name__)
 WORKER_GRACE = 900
 RETRY_SECONDS = 3600
 PAGE_TIMEOUT = 180
+# A review may be read again while the evidence around it can still grow:
+# neighbouring volumes and catalogue chapter lists settle books that a
+# first read could not. The reads are capped; when they run out, the best
+# index there is gets published instead, so no book waits in review.
+MAX_TEXT_READS = 3
+
+
+def text_reads(item):
+    """Completed page-text reads of a review, counting reads from before the counter."""
+    reads = item.get("text_reads")
+    if type(reads) is int and reads >= 0:
+        return reads
+    return 1 if item.get("text") == reader_text.METHOD else 0
+
+
+def text_pending(item):
+    """Whether another page-text read may still settle this review."""
+    return item.get("text") != reader_text.METHOD or text_reads(item) < MAX_TEXT_READS
 
 
 def _number(value):
@@ -45,7 +63,7 @@ def waiting(row, item):
         and item.get("release_id") == row["id"]
         and type(item.get("pages")) is int
         and item["pages"] > 1
-        and item.get("text") != reader_text.METHOD
+        and text_pending(item)
     )
 
 
@@ -124,7 +142,8 @@ def _between(volume, neighbours, known):
 
 
 def save(settings, database, row, pages, enlarged):
-    """Keep the result as a proposal, or publish a certain one when allowed."""
+    """Publish a certain result, keep a proposal, or publish the best one
+    there is when the reads run out: a review never waits for a person."""
     digest = row["library_sha256"]
     records = indexes(settings.data_dir)
     item = records.get(digest)
@@ -136,7 +155,7 @@ def save(settings, database, row, pages, enlarged):
     ):
         return None
     result = analyse(pages, gather(database, row, records), enlarged)
-    done = {"text": reader_text.METHOD}
+    done = {"text": reader_text.METHOD, "text_reads": text_reads(item) + 1}
     proposal = {**item, **done}
     outcome = result.outcome
     if outcome == "certain" and not settings.reader_confirm_ocr:
@@ -150,6 +169,34 @@ def save(settings, database, row, pages, enlarged):
         }
         if item.get("alternates"):
             proposal["alternates"] = item["alternates"]
+    elif done["text_reads"] >= MAX_TEXT_READS:
+        # The reads are used up: publish the best index there is instead of
+        # parking the book in review. These carry the estimated flag so the
+        # supervisor can find and correct them afterwards.
+        best = max(
+            (s for s in (result.sections, item.get("suggested")) if s),
+            key=len,
+            default=[],
+        )
+        if best:
+            proposal = {
+                "source": "ocr",
+                "sections": best,
+                "worker": "text",
+                "estimated": True,
+                **done,
+            }
+            if item.get("alternates"):
+                proposal["alternates"] = item["alternates"]
+        else:
+            # Every pass found no chapter structure at all: one chapter.
+            proposal = {
+                "source": "single",
+                "worker": "text",
+                "estimated": True,
+                **done,
+            }
+        outcome = "estimated"
     elif result.sections and (
         result.outcome == "certain"
         or len(result.sections) >= len(item.get("suggested") or [])
