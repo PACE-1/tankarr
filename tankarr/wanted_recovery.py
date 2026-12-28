@@ -38,7 +38,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from tankarr.release_decision import Wanted, best_release
+from tankarr.release_decision import Wanted, best_release, slow_issues
 from tankarr.release_decision import decimal_number as _decimal
 from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, build_slot_search_queries
 from tankarr.volume_hunt import series_queries
@@ -318,6 +318,7 @@ def pick_chapter_release(
     publisher: str | list[str] | None = None,
     comic: bool = False,
     year: int | None = None,
+    issue_count: int | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """The one indexer result that is unmistakably this chapter of this work.
 
@@ -337,6 +338,9 @@ def pick_chapter_release(
         else tuple(publisher or ()),
         comic=comic,
         year=year,
+        slow_issues=slow_issues(results, (title,), year, issue_count)
+        if comic
+        else frozenset(),
     )
     chosen, decisions = best_release(results, wanted)
     if chosen is not None:

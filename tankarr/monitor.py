@@ -1121,13 +1121,22 @@ class ReleaseMonitor:
     @staticmethod
     def _comic_run(
         manga: dict[str, Any], metadata: dict[str, Any] | None
-    ) -> tuple[bool, int | None]:
-        """Whether the series is a comic, and the year its run began."""
+    ) -> tuple[bool, int | None, int | None]:
+        """Whether the series is a comic, the year its run began, and how many
+        issues it has once it has ended."""
 
         from tankarr.series_category import is_comic
+        from tankarr.series_summary import publication_summary
 
         year = int((metadata or {}).get("year") or manga.get("year") or 0) or None
-        return is_comic(manga, metadata), year
+        if not is_comic(manga, metadata):
+            return False, year, None
+        issues = None
+        if publication_summary(manga, metadata)["status"] == "ended":
+            issues = (metadata or {}).get("chapter_count")
+            if manga.get("expected_count_unit_override") == "chapter":
+                issues = manga.get("expected_count_override") or issues
+        return True, year, int(issues or 0) or None
 
     def _creators_for(self, manga_id: str) -> list[str]:
         """The work's authors, as the catalogue names them: a release that
@@ -2069,7 +2078,7 @@ class ReleaseMonitor:
         # itself; go straight to the book that holds it.
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
         title = str(manga["title"])
-        comic, year = self._comic_run(manga, metadata)
+        comic, year, issue_count = self._comic_run(manga, metadata)
 
         def pick() -> tuple[dict[str, Any] | None, str]:
             return pick_chapter_release(
@@ -2079,6 +2088,7 @@ class ReleaseMonitor:
                 publisher=publishers,
                 comic=comic,
                 year=year,
+                issue_count=issue_count,
             )
 
         if volumes_only:
@@ -2340,7 +2350,7 @@ class ReleaseMonitor:
         pending = self.database.pending_chapters(manga_id)
         publishers, _single = self._publishers_for(manga_id)
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
-        comic, year = self._comic_run(manga, metadata)
+        comic, year, issue_count = self._comic_run(manga, metadata)
         return SeriesWanted(
             manga_id=manga_id,
             titles=tuple(self._hunt_titles(manga)),
@@ -2359,6 +2369,7 @@ class ReleaseMonitor:
             profile=self.database.profile_for(manga),
             comic=comic,
             year=year,
+            issue_count=issue_count,
         )
 
     @property

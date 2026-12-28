@@ -489,6 +489,8 @@ is therefore grabbed automatically only when its release name opens with the
 title and carries a year that fits the run. A year before the series began is
 another run. A release without a year, or dated long after a monthly comic (a
 yearly one, for annuals) would have reached that number, is a match to confirm.
+A finished comic of at most six issues may be slower: when a search for one of
+its issues finds no copy dated in time, a later one is grabbed.
 A range of issues or a collected edition is never taken for one issue.
 
 The indexers are asked with care. A chapter costs at most three indexer

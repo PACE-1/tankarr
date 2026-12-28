@@ -22,7 +22,12 @@ from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, utc_now
 from tankarr.failures import LOCAL, SERVICE
 from tankarr.redaction import redact_secrets
-from tankarr.release_decision import SeriesWanted, TitleRules, decide_for_series
+from tankarr.release_decision import (
+    SeriesWanted,
+    TitleRules,
+    decide_for_series,
+    slow_issues,
+)
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.service import RecoveryBlocked
 
@@ -231,10 +236,13 @@ class PendingReleases:
                 if resting:
                     release["download"] = None
                 decision, books, chapter = decide_for_series(
-                    # Its family was judged when it was found.
+                    # Its family was judged when it was found, and its date.
                     release,
                     series,
                     corroborated=frozenset(series.titles),
+                    slow=slow_issues(
+                        [], series.titles, series.year, series.issue_count
+                    ),
                 )
                 if not decision.accepted or rules.refusal(release):
                     self._delete(row["id"])  # filled meanwhile, or not wanted

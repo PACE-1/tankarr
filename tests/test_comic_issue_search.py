@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from tankarr.release_decision import SeriesWanted, decide_for_series
+from tankarr.config import Settings
+from tankarr.release_decision import (
+    SeriesWanted,
+    decide_for_series,
+    explain_results,
+)
 from tankarr.release_kind import title_matches_release
 from tankarr.torrent_utils import (
     build_slot_search_queries,
@@ -257,3 +262,62 @@ def test_a_search_of_the_whole_series_judges_issues_by_the_same_rules():
     assert unclear[2] is None and "which run" in unclear[0].reasons[0]
     owned = decide_for_series(offer("Batman 005 (2016)"), series)
     assert not owned[0].accepted
+
+
+@pytest.mark.parametrize(
+    ("issue_count", "issue", "names", "taken"),
+    [
+        # Five issues from 2020 to 2022: a finished mini-series may be slow.
+        (5, "5", ["Harbor 005 (2022)"], "Harbor 005 (2022)"),
+        (5, "5", ["Harbor 005 (2023)"], None),
+        # Running, or long enough to have been restarted by then.
+        (None, "5", ["Harbor 005 (2022)"], None),
+        (12, "5", ["Harbor 005 (2022)"], None),
+        # The number dated in time is there too: the later one is the next run.
+        (5, "5", ["Harbor 005 (2022)", "Harbor 005 (2021)"], "Harbor 005 (2021)"),
+        (5, "5", ["Harbor 005 (2022)", "Harbor 005 (2021) (dead)"], None),
+    ],
+)
+def test_a_finished_mini_series_may_be_slow(issue_count, issue, names, taken):
+    def offers():
+        return [offer(name, seeders=0 if "dead" in name else 9) for name in names]
+
+    chosen, _reason = pick_chapter_release(
+        offers(),
+        title="Harbor",
+        chapter=issue,
+        comic=True,
+        year=2020,
+        issue_count=issue_count,
+    )
+    assert (chosen and chosen["title"]) == taken
+    # A search by hand says the same.
+    series = SeriesWanted(
+        manga_id="m",
+        titles=("Harbor",),
+        chapters=frozenset({issue}),
+        comic=True,
+        year=2020,
+        issue_count=issue_count,
+    )
+    for slot in ({"chapter": issue}, {}):
+        shown = offers()
+        explain_results(shown, series, Settings(), **slot)
+        accepted = [item["title"] for item in shown if item["decision"]["accepted"]]
+        assert accepted == ([taken] if taken else [])
+
+
+def test_only_a_finished_comic_counts_its_issues(monitor):  # noqa: F811
+    manga = {
+        "category_override": "comic",
+        "year": 2020,
+        "status_override": "ended",
+        "expected_count_override": 5,
+        "expected_count_unit_override": "chapter",
+    }
+    assert monitor._comic_run(manga, None) == (True, 2020, 5)
+    books = {**manga, "expected_count_unit_override": "volume"}
+    assert monitor._comic_run(books, None) == (True, 2020, None)
+    assert monitor._comic_run(books, {"chapter_count": 6}) == (True, 2020, 6)
+    running = {**manga, "status_override": "continuing"}
+    assert monitor._comic_run(running, None) == (True, 2020, None)
