@@ -661,7 +661,8 @@ between paged and vertical display for the current session and between
 
 Turning pages records nothing. **Save bookmark** in the reader records one
 resume point per series, the book and the page, and the series page then offers
-**Continue from bookmark**. The **Bookmarks** page lists them all.
+**Continue from bookmark**. The **Bookmarks** page lists them all, together with
+those saved in [Tankarr Reader](reader-app.md), the app for iPhone and iPad.
 
 ## External readers
 

@@ -427,6 +427,10 @@ reader shows pages: **Automatic**, **Manga (right to left)** or
 **Webtoon (vertical)**. See
 [Built-in reader and bookmarks](how-it-works.md#built-in-reader-and-bookmarks).
 
+**Tankarr Reader**, the companion app for iPhone and iPad, needs none of these
+settings: it connects to Tankarr itself with your login. See
+[Tankarr Reader](reader-app.md).
+
 **Discover reader** tries the reader addresses already configured and the usual
 Docker service names (`komga:25600`, `kavita:5000`, `stump:10801`, `grimmory:6060`) and fills in
 the fields for the reader it finds; it never scans your network, and nothing is

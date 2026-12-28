@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 PUBLIC_HEALTHCHECK_PATHS = frozenset({"/api/health", "/api/ready"})
 LOGIN_PATH = "/api/auth/login"
+# Tankarr Reader signs in here by itself and cannot fill in a proxy's login page.
+READER_APP_PATH = "/v1/"
 PUBLIC_AUTH_PATHS = frozenset(
     {
         "/api/auth/status",
@@ -610,6 +612,10 @@ class AuthenticationManager:
             headers.get(API_KEY_HEADER) or bearer_token(headers.get("authorization"))
         ):
             return True
+        if self.method == "external" and route_path(scope).startswith(READER_APP_PATH):
+            # The proxy lets the app through without its own sign-in, so an
+            # address that vouches for everything else proves nothing here.
+            return False
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return True
         if self.method == "external":
