@@ -71,6 +71,20 @@ the built-in reader, nothing to install.
 
 If Tankarr is useful to you, a star on GitHub helps other readers find it.
 
+## New: Backwater, for your music
+
+<img src="https://raw.githubusercontent.com/Renzodef/backwater/main/docs/assets/icon.png" width="72" alt="Backwater icon" align="right">
+
+If you keep your comics on your own server, you may keep your music there too.
+**[Backwater](https://github.com/Renzodef/backwater)** is the new app from the
+maker of Tankarr: a quiet, native player for your own
+[Navidrome](https://www.navidrome.org) server on iPhone, iPad and CarPlay, with
+synced lyrics, offline albums and a queue you can edit. It is free and open
+source, with no account and no tracking.
+
+**[Get it on the App Store](https://apps.apple.com/app/id6850771382)** (iOS 26 or
+later), or look at the [source and screenshots](https://github.com/Renzodef/backwater).
+
 ## Quick start
 
 Tankarr is distributed as a Docker image on the GitHub Container Registry.
