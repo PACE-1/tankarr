@@ -8,7 +8,8 @@ from fastapi import HTTPException
 
 from tankarr.reader_index import indexes
 from tankarr.reader_scan import inventory, ordered, persist
-from tankarr.reader_text import METHOD, valid
+from tankarr.reader_text import valid
+from tankarr.reader_text_index import text_pending
 
 LEASE_SECONDS = 600
 
@@ -54,7 +55,7 @@ class ReviewQueue:
     @staticmethod
     def eligible(item, engine):
         if engine == "text":
-            return item.get("text") != METHOD
+            return text_pending(item)
         # A local vision worker can pick up an OCR miss exactly once.
         return not item.get("worker") or (
             item["worker"] == "ocr" and not item.get("suggested") and engine == "vision"

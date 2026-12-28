@@ -422,11 +422,28 @@ def test_local_addresses_may_skip_the_login_when_the_operator_allows_it(
         ).status_code
         == 401
     )
+    # A remote client cannot spoof a local address by prepending it: the
+    # trusted proxy appends the real client, and that entry decides.
+    for spoofed in (
+        "127.0.0.1, 8.8.4.4",
+        "127.0.0.1, 8.8.4.4, 172.18.0.2",
+    ):
+        assert (
+            proxied.get("/api/manga", headers={"X-Forwarded-For": spoofed}).status_code
+            == 401
+        )
     # Forwarding headers from an address Tankarr does not trust: nobody is local.
     stranger = TestClient(app, client=("10.9.9.9", 40000))
     assert (
         stranger.get(
             "/api/manga", headers={"X-Forwarded-For": "192.168.1.20"}
+        ).status_code
+        == 401
+    )
+    # Naming the untrusted proxy itself in the chain proves nothing either.
+    assert (
+        stranger.get(
+            "/api/manga", headers={"X-Forwarded-For": "10.9.9.9, 8.8.4.4"}
         ).status_code
         == 401
     )
