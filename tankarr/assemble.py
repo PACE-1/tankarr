@@ -859,6 +859,8 @@ def register_assemble_routes(
             ImportLimitError,
             OSError,
             zipfile.BadZipFile,
+            # A missing book cover, as the whole-series route reports it.
+            ValueError,
         ) as exc:
             raise HTTPException(
                 409, {"message": str(exc), "missing_chapters": []}
