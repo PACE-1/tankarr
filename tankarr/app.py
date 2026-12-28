@@ -4565,8 +4565,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "discarded": {},
                 "results": [],
             }
+            # Internet Archive is a release source of its own: a comic added
+            # by hand is searched there with Prowlarr off as well.
             if manga["preferred_language"] == "en" and (
-                prowlarr.enabled and prowlarr.configured
+                (prowlarr.enabled and prowlarr.configured) or torrents.direct_available
             ):
                 try:
                     torrent_result = await torrents.search(manga_id, query, limit=50)
@@ -4787,6 +4789,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     state=state,
                     message=f"{reason} Interactive Search is still available.",
                 )
+                return response
+
+            # A comic issue is asked as the Wanted pass asks it: the indexers,
+            # and Internet Archive, which keeps single issues as files.
+            if (
+                request.chapter is not None
+                and not volumes_only
+                and manga["preferred_language"] == "en"
+                and is_comic(
+                    manga, (database.get_series_metadata(manga_id) or {}).get("data")
+                )
+                and (
+                    (prowlarr.enabled and prowlarr.configured)
+                    or torrents.direct_available
+                )
+            ):
+                outcome = await monitor._recover_one_chapter(
+                    manga, {"chapter": request.chapter, "volume": None}
+                )
+                if grabbed := int(outcome.get("grabbed") or 0):
+                    response.update(
+                        state="queued",
+                        grabbed=grabbed,
+                        message="The best verified release was sent to download.",
+                    )
                 return response
 
             # Whole-volume releases can be selected from Prowlarr by the same

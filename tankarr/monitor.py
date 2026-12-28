@@ -1748,6 +1748,14 @@ class ReleaseMonitor:
         )
         manga = self.database.get_manga(manga_id)
         english = str(manga.get("preferred_language") or "") == "en"
+        # Internet Archive holds single issues of comics, so an issue can be
+        # asked there with Prowlarr off; a manga chapter cannot.
+        issues_ready = indexers_ready or (
+            getattr(torrents, "direct_available", False)
+            and self._comic_run(
+                manga, (self.database.get_series_metadata(manga_id) or {}).get("data")
+            )[0]
+        )
         # A series followed by volume has already been through the book hunt,
         # which *is* its indexer rung: recording what it found is what lets a
         # book slot reach a verdict instead of sitting on one channel forever.
@@ -1760,10 +1768,10 @@ class ReleaseMonitor:
         )
         if not chapter_slots:
             return {"grabbed": 0, "searched": 0}
-        if not indexers_ready or not english:
+        if not issues_ready or not english:
             reason = (
                 "Prowlarr is not configured"
-                if not indexers_ready
+                if not issues_ready
                 else "the indexers Tankarr can read are English-only"
             )
             for row in chapter_slots:
@@ -2043,6 +2051,7 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """Ask the indexers for one chapter, then for the book that holds it."""
 
+        from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
         from tankarr.pending_releases import SlotFilled, grab_or_wait
         from tankarr.series_summary import publication_summary
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
@@ -2099,14 +2108,15 @@ class ReleaseMonitor:
             queries = chapter_queries(title, chapter, publishers)
         for query in queries:
             try:
-                # Indexers only: archive.org holds whole books and is asked
-                # once per pass by the book rung, never chapter by chapter.
+                # Indexers only for a manga chapter: archive.org holds its
+                # books and is asked once per pass by the book rung. A comic
+                # issue is a file of its own there, so it is asked too.
                 result = await torrents.search(
                     manga_id,
                     query,
                     limit=75,
                     _include_download_ref=True,
-                    sources=("prowlarr",),
+                    sources=("prowlarr", DIRECT_PROVIDER) if comic else ("prowlarr",),
                 )
             except Exception as exc:  # noqa: BLE001 - next query / next cycle
                 errors.append(f"{type(exc).__name__}: {exc}"[:120])
