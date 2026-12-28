@@ -71,6 +71,7 @@ import type {
   UnitCoverage,
 } from "../types";
 import { locale, msg, t, tn } from "../i18n";
+import { grabNotice } from "../grabNotice";
 
 type LogicalChapter = ChapterSlot;
 
@@ -875,7 +876,7 @@ export default function SeriesPage({ id }: { id: string }) {
             className="btn"
             disabled={busy}
             aria-expanded={seriesPackSearchOpen}
-            title={t("Search Prowlarr manually for whole-series and multi-volume packs")}
+            title={t("Search the release sources manually for whole-series and multi-volume packs")}
             onClick={() => setSeriesPackSearchId((value) => value === id ? null : id)}
           >
             <Icon name="search" /> {t("Series Pack Search")}
@@ -1722,8 +1723,8 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
   const grab = async (release: TorrentRelease) => {
     setBusy(true);
     try {
-      await api.grabTorrent(manga.id, release.provider, release.id);
-      notify("success", t("{title} added to qBittorrent.", { title: release.title }));
+      const job = await api.grabTorrent(manga.id, release.provider, release.id);
+      notify("success", grabNotice(release.title, job));
       await loadDownloads();
     } catch (caught) {
       notify("error", String(caught));
@@ -1799,7 +1800,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
           <div>
             <h2>{t("Series Pack Search")}</h2>
             <div className="search-scope">
-              <StatusPill kind="provider">{t("Prowlarr")}</StatusPill>
+              <StatusPill kind="provider">{t("Prowlarr and direct sources")}</StatusPill>
               <span className="muted small">{t("Series and multi-volume releases")}</span>
             </div>
           </div>
@@ -1895,7 +1896,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                 aria-busy={searching}
               >
                 {searching ? <Spinner /> : <Icon name="search" />}
-                {searching ? t("Searching Prowlarr…") : t("Search Prowlarr")}
+                {searching ? t("Searching…") : t("Search")}
               </button>
             </form>
           )}
