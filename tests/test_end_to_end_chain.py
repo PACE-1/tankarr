@@ -735,3 +735,63 @@ def test_a_comic_lives_in_its_own_folder_and_survives_a_missing_disk(tmp_path):
         assert not list(comics.rglob("*.cbz"))
         chain.wait_until_wanted((None, "1"))
         assert chain.client.delete(f"/api/library/roots/{folder}").status_code == 200
+
+
+def test_an_issue_is_searched_on_internet_archive_without_prowlarr(
+    tmp_path: Path, monkeypatch
+):
+    """A comic with Prowlarr off: the issue dialog lists the archive's books (#239)."""
+    from tankarr.internet_archive import PROVIDER_NAME, InternetArchiveClient
+
+    name = f"{TITLE} 002 (2021)"
+    asked: list[str] = []
+
+    async def archive(_client, title, language, limit=50):
+        asked.append(title)
+        return [
+            {
+                "id": "b" * 40,
+                "provider": PROVIDER_NAME,
+                "protocol": "http",
+                "indexer": "Internet Archive",
+                "title": name,
+                "language": "en",
+                "category": "Internet Archive",
+                "size_bytes": 30_000_000,
+                "seeders": 0,
+                "leechers": 0,
+                "downloads": 3,
+                "info_hash": "b" * 40,
+                "publish_at": None,
+                "source_url": "https://archive.org/details/fixture",
+                "download_ref": "https://archive.org/download/fixture/issue.cbz",
+                "volume": None,
+                "chapter": "2",
+                "match_score": 100,
+            }
+        ]
+
+    monkeypatch.setattr(InternetArchiveClient, "search", archive)
+    chain = Chain(tmp_path, catalogue_work(status="releasing"))
+    chain.settings = {
+        "wanted_search_enabled": False,
+        "prowlarr_enabled": False,
+        "internet_archive_enabled": True,
+    }
+    with chain.running():
+        chain.add(chapters=2, category="comic")
+        found = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search", json={"chapter": "2"}
+        ).json()["torrent"]
+        automatic = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search/automatic",
+            json={"chapter": "2"},
+        ).json()
+        grabbed = [item["title"] for item in chain.get("/api/torrents")]
+
+    assert automatic["state"] == "queued", automatic
+    assert grabbed == [name]
+    assert asked == [TITLE]
+    assert found["providers"] == {PROVIDER_NAME: 1}
+    assert [item["title"] for item in found["results"]] == [name]
+    assert chain.network.queries == []

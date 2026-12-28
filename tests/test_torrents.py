@@ -2434,3 +2434,37 @@ async def test_the_same_question_is_asked_once_whoever_wants_the_reference(
     assert trusted["results"][0]["download_ref"] == "secret"
     assert "download_ref" not in public["results"][0]
     assert "download_ref" not in again["results"][0]
+
+
+@pytest.mark.asyncio
+async def test_one_archive_answer_serves_every_issue_query(tmp_path: Path):
+    """archive.org is asked by title, so the queries for 40 issues of one comic
+    in a pass cost one request, not 40 (#239)."""
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    seed(database)
+    service = FakeService(tmp_path / "downloads")
+    service.settings.data_dir = tmp_path / "data"
+    archive = FakeArchive(tmp_path / "source.cbz", [direct_release()])
+    asked: list[str] = []
+    answer = archive.search
+
+    async def counted(title, language, limit=50):
+        asked.append(title)
+        return await answer(title, language, limit)
+
+    archive.search = counted  # type: ignore[method-assign]
+    manager = TorrentManager(
+        database,
+        service,  # type: ignore[arg-type]
+        SuccessfulImporter(),  # type: ignore[arg-type]
+        FakeMetadata(),  # type: ignore[arg-type]
+        FakeProwlarr(),  # type: ignore[arg-type]
+        FakeQBitTorrent(tmp_path / "download"),  # type: ignore[arg-type]
+        internet_archive=archive,
+    )
+
+    for query in ("Kamui 082", "Kamui #82", "Kamui 083"):
+        found = await manager.search("kamui", query)
+        assert [item["id"] for item in found["results"]] == [direct_release()["id"]]
+    assert len(asked) == 1

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from tankarr.config import Settings
+from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.release_decision import (
     SeriesWanted,
     decide_for_series,
@@ -321,3 +324,61 @@ def test_only_a_finished_comic_counts_its_issues(monitor):  # noqa: F811
     assert monitor._comic_run(books, {"chapter_count": 6}) == (True, 2020, 6)
     running = {**manga, "status_override": "continuing"}
     assert monitor._comic_run(running, None) == (True, 2020, None)
+
+
+class ArchiveOnly(Indexers):
+    """Internet Archive on, Prowlarr off (#239)."""
+
+    direct_available = True
+    prowlarr = SimpleNamespace(enabled=False, configured=False)
+
+    def __init__(self, answers=lambda query: []):
+        super().__init__(answers)
+        self.sources: list[tuple[str, ...] | None] = []
+
+    async def search(self, manga_id: str, query: str, **kwargs) -> dict:
+        self.sources.append(kwargs.get("sources"))
+        return await super().search(manga_id, query, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_an_issue_is_asked_of_internet_archive_without_prowlarr(
+    monitor,  # noqa: F811
+):
+    database = monitor.database
+    database.update_manga("m", {"category_override": "comic", "year": 1938})
+    name = "Orphan Work 082 (1938)"
+    monitor.torrents = ArchiveOnly(
+        lambda query: [offer(name, provider=DIRECT_PROVIDER)]
+    )
+    database.update_torrent_download = lambda *_args, **_kwargs: None
+
+    outcome = await monitor.recover_wanted_slots(
+        {
+            "manga": {"id": "m"},
+            "chapters": [{"id": "x", "chapter": "82", "expected": True}],
+        },
+        {},
+    )
+
+    assert outcome == {"grabbed": 1, "searched": 1}
+    assert monitor.torrents.grabbed == [name]
+    assert DIRECT_PROVIDER in (monitor.torrents.sources[0] or ())
+
+
+@pytest.mark.asyncio
+async def test_a_manga_chapter_still_needs_prowlarr(monitor):  # noqa: F811
+    monitor.torrents = ArchiveOnly()
+
+    outcome = await monitor.recover_wanted_slots(
+        {
+            "manga": {"id": "m"},
+            "chapters": [{"id": "x", "chapter": "82", "expected": True}],
+        },
+        {},
+    )
+
+    assert outcome == {"grabbed": 0, "searched": 0}
+    assert monitor.torrents.queries == []
+    attempts = monitor.database.wanted_attempts("m")["chapter:82"]
+    assert any(item["detail"] == "Prowlarr is not configured" for item in attempts)

@@ -70,6 +70,8 @@ COMPLETE_QBIT_STATES = frozenset(
 CHECKING_QBIT_STATES = frozenset({"checkingdl", "checkingup", "checkingresumedata"})
 # A batched qBittorrent answer is reused within one pass for this long.
 TORRENT_STATE_MAX_AGE_SECONDS = 5.0
+#: How long one archive.org answer for a title is reused.
+DIRECT_ANSWER_SECONDS = 600.0
 # Seeding cleanup visits retained torrents in groups of this size.
 SEEDED_CLEANUP_BATCH = 200
 # qBittorrent pauses/stops a finished torrent once its ratio or seeding-time
@@ -229,6 +231,31 @@ class TorrentManager:
         self._release_cache: dict[
             tuple[str, str, str], tuple[float, dict[str, Any]]
         ] = {}
+        #: archive.org answers by work title, whatever the query: one answer
+        #: serves every issue of a comic searched in one pass.
+        self._direct_answers: dict[str, tuple[float, int, list[Any]]] = {}
+
+    async def _direct_search(self, title: str, limit: int) -> list[Any]:
+        """archive.org's books for a title, asked at most once in ten minutes."""
+
+        key = title.casefold()
+        now = time.monotonic()
+        remembered = self._direct_answers.get(key)
+        if (
+            remembered is not None
+            and now - remembered[0] < DIRECT_ANSWER_SECONDS
+            and (remembered[1] >= limit or len(remembered[2]) < remembered[1])
+        ):
+            return remembered[2][:limit]
+        batch = await self.internet_archive.search(title, "en", limit=limit)
+        for stale in [
+            item
+            for item, (at, _limit, _batch) in self._direct_answers.items()
+            if now - at >= DIRECT_ANSWER_SECONDS
+        ]:
+            del self._direct_answers[stale]
+        self._direct_answers[key] = (now, limit, batch)
+        return batch
 
     @property
     def settings(self):
@@ -866,9 +893,7 @@ class TorrentManager:
                 if source == DIRECT_PROVIDER:
                     # The archive is asked by identity, not by the indexer
                     # phrasing: the work's own title, once per pass.
-                    batch = await self.internet_archive.search(
-                        str(manga["title"]), "en", limit=limit
-                    )
+                    batch = await self._direct_search(str(manga["title"]), limit)
                 else:
                     batch = await self.prowlarr.search(search_query, "en", limit=limit)
             except Exception as exc:  # noqa: BLE001 - fall back to the next source

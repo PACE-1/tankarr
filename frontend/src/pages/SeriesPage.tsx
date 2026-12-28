@@ -856,28 +856,30 @@ export default function SeriesPage({ id }: { id: string }) {
               >
                 <Icon name="refresh" /> {metadataRefreshing ? t("Refreshing…") : t("Refresh")}
               </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                aria-busy={searchMissingRunning}
-                onClick={() => void searchAllMissing()}
-              >
-                {searchMissingRunning ? <Spinner /> : <Icon name="search" />}
-                {searchMissingRunning ? t("Searching Missing…") : t("Search Missing")}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                aria-expanded={seriesPackSearchOpen}
-                title={t("Search Prowlarr manually for whole-series and multi-volume packs")}
-                onClick={() => setSeriesPackSearchId((value) => value === id ? null : id)}
-              >
-                <Icon name="search" /> {t("Series Pack Search")}
-              </button>
             </>
           ) : null}
+          {/* A series added by hand has no source to refresh, but the
+              indexers and Internet Archive can still be searched for it. */}
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            aria-busy={searchMissingRunning}
+            onClick={() => void searchAllMissing()}
+          >
+            {searchMissingRunning ? <Spinner /> : <Icon name="search" />}
+            {searchMissingRunning ? t("Searching Missing…") : t("Search Missing")}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            aria-expanded={seriesPackSearchOpen}
+            title={t("Search Prowlarr manually for whole-series and multi-volume packs")}
+            onClick={() => setSeriesPackSearchId((value) => value === id ? null : id)}
+          >
+            <Icon name="search" /> {t("Series Pack Search")}
+          </button>
           <button type="button" className="btn" disabled={busy} onClick={() => setShowEdit(true)}>
             <Icon name="edit" /> {t("Edit")}
           </button>
