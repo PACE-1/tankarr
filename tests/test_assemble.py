@@ -776,3 +776,31 @@ async def test_change_after_the_hash_is_refused_inside_the_transaction(
         row["provider"] == "assembled" for row in database.list_all_chapters("manga-1")
     )
     assert not list(service.settings.library_dir.rglob("Example - v012 [en].cbz"))
+
+
+def test_a_book_without_a_cover_is_refused_with_the_reason(complete_book):
+    """One book, as the whole-series route already does: 409, not 500 (#236)."""
+    database, service, _assembler, paths = complete_book
+
+    def no_cover(*_args):
+        raise ValueError(
+            "A book cover is required. Supply a volume poster before importing."
+        )
+
+    service.import_artwork = no_cover
+    app = FastAPI()
+    register_assemble_routes(app, database, service)
+
+    with TestClient(app) as client:
+        preview = client.post("/api/manga/manga-1/volumes/12/assemble?dry_run=true")
+        response = client.post(
+            "/api/manga/manga-1/volumes/12/assemble",
+            params={"confirmation_snapshot": preview.json()["confirmation_snapshot"]},
+        )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == {
+        "message": "A book cover is required. Supply a volume poster before importing.",
+        "missing_chapters": [],
+    }
+    assert all(path.exists() for path in paths)
