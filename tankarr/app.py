@@ -4472,15 +4472,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await service.rerank_queued_jobs(manga_id)
         return result
 
-    async def explain_search(manga_id: str, results: list[dict], **slot) -> None:
-        """Say of each indexer result what the automatic rules make of it."""
+    async def explain_search(
+        manga_id: str, results: list[dict], *, series: Any = None, **slot
+    ) -> Any:
+        """Say of each indexer result what the automatic rules make of it.
+
+        Returns what the series is missing, for the next call to reuse.
+        """
 
         if not results:
-            return
+            return series
         from tankarr.release_decision import explain_results
 
-        series = await asyncio.to_thread(monitor.series_wanted, manga_id)
+        if series is None:
+            series = await asyncio.to_thread(monitor.series_wanted, manga_id)
         explain_results(results, series, torrents.settings, **slot)
+        return series
 
     @app.post("/api/manga/{manga_id}/chapters/search")
     async def search_chapter_releases(manga_id: str, request: ChapterSearchRequest):
@@ -4548,6 +4555,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 is_comic=is_comic(manga, series_metadata.get("data")),
                 aliases=titles[1:],
             )
+            slot = {"chapter": request.chapter, "volume": request.volume}
+            series = None
             torrent_result: dict = {
                 "provider": "aggregate",
                 "providers": {},
@@ -4584,8 +4593,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             number and number == canonical_number(request.chapter)
                         )
 
+                    def accepted(item: dict) -> bool:
+                        return bool(item["decision"]["accepted"])
+
+                    # A release of this slot that cannot be taken, one without
+                    # seeders for instance, does not end the search.
+                    series = await explain_search(
+                        manga_id, torrent_result["results"], **slot
+                    )
                     if fallback_queries and not any(
-                        map(fills_slot, torrent_result["results"])
+                        map(accepted, torrent_result["results"])
                     ):
                         used_fallbacks: list[str] = []
                         for fallback_query in fallback_queries:
@@ -4600,9 +4617,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     *extra["results"],
                                 ]
                             }
+                            merged = list(combined.values())
+                            series = await explain_search(
+                                manga_id, merged, series=series, **slot
+                            )
                             # What was asked for is not cut off by the limit.
-                            merged = sorted(
-                                combined.values(), key=fills_slot, reverse=True
+                            merged.sort(
+                                key=lambda item: (accepted(item), fills_slot(item)),
+                                reverse=True,
                             )
                             torrent_result["results"] = cap_per_protocol(merged, 50)
                             discarded = Counter(torrent_result["discarded"])
@@ -4622,7 +4644,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                     *extra["providers"],
                                 }
                             }
-                            if any(map(fills_slot, extra["results"])):
+                            if any(map(accepted, merged)):
                                 break
                         if used_fallbacks:
                             torrent_result["query"] = (
@@ -4639,10 +4661,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             direct_releases = explain_releases(database, manga_id, direct_releases)
             await explain_search(
-                manga_id,
-                torrent_result["results"],
-                chapter=request.chapter,
-                volume=request.volume,
+                manga_id, torrent_result["results"], series=series, **slot
             )
             return {
                 "manga_id": manga_id,
