@@ -8,7 +8,7 @@ refused, a score to rank the accepted ones by, and the reason in words.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -294,6 +294,8 @@ class Wanted:
     #: the other runs of the same title.
     comic: bool = False
     year: int | None = None
+    #: The issues that may have come out later than a monthly's (slow_issues).
+    slow_issues: frozenset[Decimal] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -437,8 +439,7 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     kind = classify_release(title=name)
     if kind.kind in {"rejected", "pack"}:
         return _reject(_kind_refusal(kind, "an issue"))
-    full_title = " ".join(wanted.title.split())
-    title = TRAILING_YEAR_PATTERN.sub("", full_title)
+    title, began = _run_of(wanted.title, wanted.year)
     found = _issue_of_release(title, name)
     if found is None:
         return _reject("does not name one issue of this work")
@@ -450,8 +451,6 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
         or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
     ):
         return _reject("not an issue: book-sized")
-    named_year = _YEAR.search(full_title[len(title) :])
-    began = int(named_year.group()) if named_year else wanted.year
     review: str | None
     if began is None:
         review = _identity_review_reason(title, name, list(wanted.publishers))
@@ -462,6 +461,8 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     else:
         # A year of a monthly is twelve numbers; a year of an annual is one.
         per_year = 1 if title.casefold().endswith(" annual") else 12
+        if number in wanted.slow_issues:
+            per_year = min(per_year, 4)
         if (dated or began) > began + 1 + int(number) // per_year:
             review = "release is dated long after this issue was due"
         else:
@@ -469,6 +470,47 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     if review:
         return _review(release, review)
     return _ranked(release, wanted, f"issue {number}")
+
+
+def _run_of(title: str, year: int | None) -> tuple[str, int | None]:
+    """The title without its year, and the year the run began."""
+
+    full_title = " ".join(title.split())
+    bare = TRAILING_YEAR_PATTERN.sub("", full_title)
+    named_year = _YEAR.search(full_title[len(bare) :])
+    return bare, int(named_year.group()) if named_year else year
+
+
+#: The longest finished run that counts as a mini-series.
+MINI_SERIES_ISSUES = 6
+
+
+def slow_issues(
+    results: list[dict[str, Any]],
+    titles: Iterable[str],
+    year: int | None,
+    issue_count: int | None,
+) -> frozenset[Decimal]:
+    """The issues of a finished mini-series that may have come out late.
+
+    "The Last Ronin" took from 2020 to 2022 for five issues. A longer title is
+    more often restarted within that time (Black Cat in 2019 and in 2020), and
+    where the search also holds the number dated in time, a later one is the
+    next run: both stay a question.
+    """
+
+    if issue_count is None or not 0 < issue_count <= MINI_SERIES_ISSUES:
+        return frozenset()
+    in_time: set[Decimal] = set()
+    for title, began in (_run_of(item, year) for item in titles):
+        for release in results:
+            found = _issue_of_release(title, str(release.get("title") or ""))
+            if found is None or began is None:
+                continue
+            number, run, dated = found
+            if (run or began) == began and began <= (dated or 0) <= began + 1:
+                in_time.add(number)
+    return frozenset(map(Decimal, range(1, issue_count + 1))) - in_time
 
 
 def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
@@ -607,6 +649,8 @@ class SeriesWanted:
     profile: QualityProfile | None = None
     comic: bool = False
     year: int | None = None
+    #: How many issues a comic has, once it has ended.
+    issue_count: int | None = None
 
 
 def corroborated_titles(
@@ -630,6 +674,7 @@ def decide_slot(
     volume: int | None = None,
     chapter: str | None = None,
     corroborated: frozenset[str] = frozenset(),
+    slow: frozenset[Decimal] = frozenset(),
 ) -> Decision:
     """Judge a release for one slot, by every title the series goes by."""
 
@@ -651,6 +696,7 @@ def decide_slot(
                 family_corroborated=title in corroborated,
                 comic=series.comic,
                 year=series.year,
+                slow_issues=slow,
             ),
         )
         if decision.accepted:
@@ -667,6 +713,7 @@ def decide_for_series(
     series: SeriesWanted,
     *,
     corroborated: frozenset[str] = frozenset(),
+    slow: frozenset[Decimal] = frozenset(),
 ) -> tuple[Decision, tuple[int, ...], str | None]:
     """Judge a release against every missing item of a series.
 
@@ -682,7 +729,7 @@ def decide_for_series(
         # An issue names no unit, so its kind cannot be read from the name.
         near_miss: Decision | None = None
         for chapter in series.chapters:
-            decision = decide_slot(release, series, chapter=chapter)
+            decision = decide_slot(release, series, chapter=chapter, slow=slow)
             if decision.accepted:
                 return decision, (), chapter
             near_miss = decision if decision.review else near_miss
@@ -803,14 +850,15 @@ def explain_results(
             book = int(number)
             series = replace(series, volumes=series.volumes | {book})
     corroborated = corroborated_titles(results, series)
+    slow = slow_issues(results, series.titles, series.year, series.issue_count)
     for release in results:
         candidate = rules.apply(release)
         if refusal := rules.refusal(release):
             decision = _reject(refusal)
         elif chapter is None and volume is None:
-            decision = decide_for_series(candidate, series, corroborated=corroborated)[
-                0
-            ]
+            decision = decide_for_series(
+                candidate, series, corroborated=corroborated, slow=slow
+            )[0]
         elif chapter is None and book is None:
             decision = _reject("automatic search only asks for whole volume numbers")
         else:
@@ -820,6 +868,7 @@ def explain_results(
                 volume=book,
                 chapter=chapter,
                 corroborated=corroborated,
+                slow=slow,
             )
         release["decision"] = {
             "accepted": decision.accepted,

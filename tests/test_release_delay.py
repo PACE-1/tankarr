@@ -480,3 +480,30 @@ def test_a_repack_replaces_the_owned_book(tmp_path: Path):
         opened = chain.get(f"/api/reader/books/{before['id']}")
         assert opened["page_count"] == 4
         assert chain.network.grabs == [FIRST, repack]
+
+
+def test_a_late_issue_of_a_mini_series_is_found_waits_and_is_grabbed(tmp_path: Path):
+    chain = delayed(tmp_path)
+    chain.settings |= {"feed_sync_enabled": False, "wanted_search_enabled": True}
+    late = "Harbor Lantern 005 (2022) (Digital)"
+    chain.network.release(late, seeders=5)
+    with chain.running():
+        added = chain.client.post(
+            "/api/manga/manual",
+            json={
+                "title": "Harbor Lantern",
+                "authors": ["Someone"],
+                "original_language": "en",
+                "year": 2020,
+                "expected_book_count": 5,
+                "expected_unit": "issues",
+                "status": "ended",
+                "work_type": "comic",
+                "monitor_mode": "all",
+            },
+        )
+        assert added.status_code in {200, 201}, added.text
+        chain.wait("the issue", lambda: waiting(chain) == [late])
+        # Judged once more when its delay is over.
+        an_hour_passes(chain, late)
+        chain.wait("a grab", lambda: chain.network.grabs == [late])
