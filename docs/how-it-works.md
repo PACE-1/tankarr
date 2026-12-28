@@ -837,7 +837,9 @@ Turning pages records nothing, unless you [send your progress to
 AniList](integrations.md#reading-progress-to-anilist). **Save bookmark** in the
 reader records one resume point per series and
 [user](configuration.md#users-and-roles), the book and the page, and the series
-page then offers **Continue from bookmark**. The **Bookmarks** page lists them all.
+page then offers **Continue from bookmark**. The **Bookmarks** page lists them all,
+together with those saved in [Tankarr Reader](reader-app.md), the app for iPhone
+and iPad.
 
 **Maximum page width** in **Settings → Reader** (advanced, off by default)
 makes large pages load faster on a slow connection. A page wider than the limit

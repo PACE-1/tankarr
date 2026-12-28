@@ -70,6 +70,7 @@ nav:
   - Using Tankarr:
       - How Tankarr works: how-it-works.md
       - Integrations: integrations.md
+      - Tankarr Reader for iPhone and iPad: reader-app.md
       - Operator workflows: operator-workflows.md
       - Translation fallback: translation.md
   - Operations:

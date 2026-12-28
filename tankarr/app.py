@@ -190,6 +190,7 @@ from tankarr.read_model_cache import (
     cache_time_revision,
     next_publication,
 )
+from tankarr.reader_app import register_reader_app_routes
 from tankarr.reader_discovery import discover_reader as discover_local_reader
 from tankarr.reader_scan import run_indexer
 from tankarr.reader_text_index import ReaderText
@@ -366,6 +367,7 @@ STATUS_SNAPSHOT_SECONDS = 30.0
 SNAPSHOT_REWRITE_SECONDS = 6 * 3600.0
 # A pass over the downloads that lasts longer is reported in System.
 SLOW_IMPORT_PASS = timedelta(minutes=10)
+READER_APP_REFRESH_SECONDS = 5.0
 EMPTY_METADATA_COVERAGE: dict[str, int] = {
     "series_total": 0,
     "series_enriched": 0,
@@ -3333,6 +3335,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             shown = await run_api_blocking(requester_library.render, payload, user)
             return await snapshot_response("library-requester", shown, request)
         return await snapshot_response("library", payload, request)
+
+    async def reader_app_library(refresh: bool) -> bytes:
+        if library_cache["payload"] is None:
+            return await cached_library_payload()
+        schedule_library_refresh()
+        if refresh:
+            # A cold rebuild can outlast the app's patience. The snapshot is
+            # complete, and the next request gets the exact counts.
+            await asyncio.wait(
+                {library_cache["refresh_task"]}, timeout=READER_APP_REFRESH_SECONDS
+            )
+        return library_cache["payload"]
 
     @app.get("/api/manga/{manga_id}/preview")
     async def preview_manga(
@@ -7251,8 +7265,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_chapter_map_routes(app, database, service)
     register_verified_book_routes(app, database, service)
     register_library_root_routes(app, service, library_moves)
-    books = register_native_reader_routes(app, settings, database)
+    books, native_reader = register_native_reader_routes(app, settings, database)
     register_opds_routes(app, settings, database, metadata, books)
+    register_reader_app_routes(
+        app,
+        settings,
+        database,
+        native_reader,
+        library_snapshot=reader_app_library,
+        series_metadata=metadata.metadata_for,
+        cover=series_metadata_artwork_thumbnail,
+    )
     reader_text.queue = app.state.reader_workers
     app.state.reader_workers.local = reader_text
     register_reader_vision_routes(app, reader_vision)

@@ -13,7 +13,7 @@ import re
 import stat as stat_module
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -25,7 +25,7 @@ from PIL import Image
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from tankarr.access import CurrentUser
+from tankarr.access import CurrentUser, Principal
 from tankarr.anilist_progress import reader_state
 from tankarr.archive import is_junk_name
 from tankarr.config import Settings
@@ -243,7 +243,7 @@ def _release_key(release: dict[str, Any]) -> tuple[object, ...]:
     )
 
 
-def _book_label(release: dict[str, Any]) -> str:
+def book_label(release: dict[str, Any]) -> str:
     if str(release.get("release_unit") or "chapter") == "volume" and release.get(
         "volume"
     ):
@@ -342,7 +342,7 @@ def _reader_direction(manga: dict[str, Any], display_mode: str) -> str:
     )
 
 
-def _readable_releases(database: Database, manga_id: str) -> list[dict[str, Any]]:
+def readable_releases(database: Database, manga_id: str) -> list[dict[str, Any]]:
     """Managed books with a library file, then books adopted in a readable format."""
 
     from tankarr.readonly_libraries import readable_adopted_releases
@@ -361,12 +361,12 @@ def native_reader_link(
     database: Database, manga_id: str, *, user_id: int
 ) -> dict[str, Any]:
     manga = database.get_manga(manga_id, include_logical_counts=False)
-    releases = _readable_releases(database, manga_id)
+    releases = readable_releases(database, manga_id)
     books = [
         {
             "chapter_id": str(item["id"]),
             "book_id": str(item["id"]),
-            "label": _book_label(item),
+            "label": book_label(item),
             "url": f"#/reader/{item['id']}",
         }
         for item in releases
@@ -377,7 +377,7 @@ def native_reader_link(
         resume = {
             "chapter_id": str(bookmark["chapter_id"]),
             "page_index": int(bookmark["page_index"]),
-            "label": _book_label(bookmark),
+            "label": book_label(bookmark),
             "url": f"#/reader/{bookmark['chapter_id']}?page={int(bookmark['page_index']) + 1}",
         }
     first_url = books[0]["url"] if books else None
@@ -396,9 +396,20 @@ def native_reader_link(
     }
 
 
+@dataclass(frozen=True)
+class NativeReaderRoutes:
+    """The built-in reader's operations, for the API of the Tankarr Reader app."""
+
+    read_book: Callable[[str, Principal], Any]
+    read_page: Callable[..., Awaitable[Response]]
+    list_bookmarks: Callable[[Principal], list[dict[str, Any]]]
+    save_bookmark: Callable[[str, dict[str, object], Principal], dict[str, Any]]
+    delete_bookmark: Callable[[str, Principal], Response]
+
+
 def register_native_reader_routes(
     app: FastAPI, settings: Settings, database: Database
-) -> BookAccess:
+) -> tuple[BookAccess, NativeReaderRoutes]:
     # Bound decompression memory while allowing nearby pages to load together.
     page_reads = asyncio.Semaphore(2)
     smaller = ReaderPageCache(settings.data_dir / "cache" / "reader-pages", settings)
@@ -412,7 +423,7 @@ def register_native_reader_routes(
                 "manga_title": item["manga_title"],
                 "manga_cover_url": item["manga_cover_url"],
                 "chapter_id": item["chapter_id"],
-                "label": _book_label(item),
+                "label": book_label(item),
                 "page_index": item["page_index"],
                 "updated_at": item["updated_at"],
                 "url": f"#/reader/{item['chapter_id']}?page={item['page_index'] + 1}",
@@ -569,7 +580,7 @@ def register_native_reader_routes(
         )
         display_mode, display_mode_source = _reader_mode(settings, manga, path, pages)
         reading_direction = _reader_direction(manga, display_mode)
-        ordered = _readable_releases(database, manga_id)
+        ordered = readable_releases(database, manga_id)
         ids = [str(item["id"]) for item in ordered]
         position = ids.index(release_id) if release_id in ids else -1
         entries = indexes(settings.data_dir)
@@ -586,7 +597,7 @@ def register_native_reader_routes(
             ):
                 nav["index_suggestions"] = record.get("suggested", [])
 
-        label = _book_label(release)
+        label = book_label(release)
         if nav.get("chapter_span"):
             label += f" · Ch. {nav['chapter_span']}"
         bookmark = database.reader_bookmark(manga_id, user_id=user_id)
@@ -763,4 +774,12 @@ def register_native_reader_routes(
         database.clear_reader_bookmark(manga_id, user_id=user.user_id)
         return Response(status_code=204)
 
-    return BookAccess(release_and_pages, open_reader_page, read_settled, page_reads)
+    return BookAccess(
+        release_and_pages, open_reader_page, read_settled, page_reads
+    ), NativeReaderRoutes(
+        read_book=read_book,
+        read_page=read_page,
+        list_bookmarks=list_bookmarks,
+        save_bookmark=save_bookmark,
+        delete_bookmark=delete_reader_bookmark,
+    )
