@@ -423,6 +423,27 @@ def _issue_of_release(
     )
 
 
+def issue_number_in_name(
+    titles: Iterable[str], year: int | None, name: str
+) -> str | None:
+    """The one issue a file or release name gives, read as the search reads it.
+
+    "Jumbo Comics 105 November 1947" is issue 105 and "Jumbo Comics 091
+    1946.09" issue 91: the date after the number is not a volume. A name that
+    does not open with a title of the series, or that holds a range, is None.
+    """
+
+    for item in titles:
+        title, _began = _run_of(str(item or ""), year)
+        if not title.strip():
+            continue
+        found = _issue_of_release(title, name)
+        if found is not None:
+            # normalize() writes 100 as 1E+2; "f" spells it out again.
+            return format(found[0].normalize(), "f")
+    return None
+
+
 def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     """Whether a release is this issue of this run of a comic.
 
