@@ -1884,3 +1884,85 @@ def test_a_chapter_number_is_read_whole(stem, chapter, hint):
 @pytest.mark.parametrize("stem", ["Example Vol 0.5", "Example 0.5"])
 def test_a_half_book_keeps_its_zero(stem):
     assert infer_numbered_name(stem) == ("Example", "0.5", None)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Not an archive, although the name says so.
+        "Broken Book v03.cbz",
+        # Refused before any file is read.
+        "../outside.cbz",
+    ],
+)
+def test_a_failed_library_import_adds_no_series(tmp_path: Path, path: str):
+    """The error is reported and the library stays as it was (#235)."""
+    import_root = tmp_path / "incoming"
+    import_root.mkdir()
+    (import_root / "Broken Book v03.cbz").write_text("not a zip file")
+    (tmp_path / "outside.cbz").write_text("not a zip file either")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        import_dir=import_root,
+        monitor_enabled=False,
+    )
+    provision_library_identity(settings)
+    with TestClient(create_app(settings)) as client:
+        wait_until_ready(client)
+        response = client.post(
+            "/api/import",
+            json={
+                "groups": [
+                    {
+                        "title": "Broken Book",
+                        "items": [{"path": path, "volume": "3"}],
+                    }
+                ],
+                "language": "en",
+            },
+        )
+        assert response.status_code == 202, response.text
+        state = wait_for_import(client)
+        library = client.get("/api/manga").json()
+
+    assert state["imported"] == 0
+    assert state["series"] == 0
+    assert len(state["errors"]) == 1
+    assert library == []
+
+
+def test_a_failed_import_into_an_existing_series_keeps_it(tmp_path: Path):
+    import_root = tmp_path / "incoming"
+    build_import_tree(import_root)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        import_dir=import_root,
+        monitor_enabled=False,
+    )
+    provision_library_identity(settings)
+    with TestClient(create_app(settings)) as client:
+        assert import_group(client, "Example Saga")["errors"] == []
+        (import_root / "Author Name - Example Saga 9.cbz").write_text("not a zip")
+        response = client.post(
+            "/api/import",
+            json={
+                "groups": [
+                    {
+                        "title": "Example Saga",
+                        "authors": ["Author Name"],
+                        "items": [
+                            {"path": "Author Name - Example Saga 9.cbz", "volume": "9"}
+                        ],
+                    }
+                ],
+                "language": "en",
+            },
+        )
+        assert response.status_code == 202, response.text
+        state = wait_for_import(client)
+        titles = [item["title"] for item in client.get("/api/manga").json()]
+
+    assert len(state["errors"]) == 1
+    assert "Example Saga" in titles
