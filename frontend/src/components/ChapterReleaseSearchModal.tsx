@@ -16,6 +16,7 @@ import {
   useApp,
 } from "../components";
 import { locale, t, tn } from "../i18n";
+import { grabNotice } from "../grabNotice";
 import { DiscardedResults } from "./DiscardedResults";
 import { ReleaseVerdict } from "./ReleaseVerdict";
 import { SlotHistory } from "./SlotHistory";
@@ -149,11 +150,11 @@ export function ChapterReleaseSearchModal({
   const grabTorrent = async (release: TorrentRelease) => {
     setBusy(true);
     try {
-      await api.grabTorrent(manga.id, release.provider, release.id);
+      const job = await api.grabTorrent(manga.id, release.provider, release.id);
       setQueuedIds((current) =>
         new Set(current).add(`${release.provider}:${release.id}`),
       );
-      notify("success", t("{title} added to qBittorrent.", { title: release.title }));
+      notify("success", grabNotice(release.title, job));
       await onQueued();
     } catch (caught) {
       notify("error", String(caught));
