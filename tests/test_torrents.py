@@ -1089,6 +1089,32 @@ def test_review_reason_separates_a_language_doubt_from_an_unnumbered_book(
     assert _torrent_review_reason({"status": "downloading"}) is None
 
 
+def test_a_refused_import_can_still_be_confirmed_while_its_payload_is_kept():
+    """The refusal fails the job and tells the operator to confirm the
+    language: the API must say so, or no page offers the action."""
+
+    from tankarr.app import _torrent_review_reason
+
+    assert (
+        _torrent_review_reason(
+            {"status": "failed", "language_evidence": {"verdict": "review"}}
+        )
+        == "language"
+    )
+    retired = {"verdict": "review", "payload_retirement_key": "0123abcd"}
+    assert (
+        _torrent_review_reason({"status": "failed", "language_evidence": retired})
+        is None
+    )
+    assert (
+        _torrent_review_reason(
+            {"status": "failed", "language_evidence": {"verdict": "confirmed"}}
+        )
+        is None
+    )
+    assert _torrent_review_reason({"status": "failed"}) is None
+
+
 @pytest.mark.asyncio
 async def test_skip_unnumbered_imports_the_identified_books_only(tmp_path: Path):
     """A pack often bundles other works with no number of their own; the

@@ -152,3 +152,21 @@ it("ignores a pending history response after unmount", async () => {
   expect(notify).not.toHaveBeenCalled();
   expect(screen.queryByRole("link", { name: "Beta" })).toBeNull();
 });
+
+it("imports a release refused for its language once the operator confirms it", async () => {
+  const refused = { ...torrent, status: "failed", review_reason: "language" as const, message: "Import refused: OCR could not confirm the pages are English; confirm the language to import them." };
+  vi.mocked(api.history).mockResolvedValue(page([], [refused]));
+  const imported = vi.spyOn(api, "importTorrent").mockResolvedValue({ ...torrent, status: "imported" });
+  history();
+  await screen.findByRole("link", { name: "Beta" });
+  fireEvent.click(within(row("Beta")).getByRole("button", { name: "Confirm the language and import" }));
+  await waitFor(() => expect(imported).toHaveBeenCalledWith(7, { confirmLanguage: true }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith("success", "Release imported."));
+});
+
+it("offers no language confirmation for other failures", async () => {
+  vi.mocked(api.history).mockResolvedValue(page([], [{ ...torrent, status: "failed", review_reason: null }]));
+  history();
+  await screen.findByRole("link", { name: "Beta" });
+  expect(within(row("Beta")).queryByRole("button", { name: "Confirm the language and import" })).toBeNull();
+});

@@ -1733,10 +1733,10 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
     }
   };
 
-  const importDownload = async (download: TorrentDownload) => {
+  const importDownload = async (download: TorrentDownload, confirmLanguage = false) => {
     setBusy(true);
     try {
-      const updated = await api.importTorrent(download.id);
+      const updated = await api.importTorrent(download.id, { confirmLanguage });
       notify(
         updated.status === "failed" ? "error" : "success",
         updated.status === "failed" ? updated.message : t("Torrent release imported into the Comics library."),
@@ -1844,6 +1844,11 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                   {download.status === "completed" ? (
                     <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void importDownload(download)}>
                       <Icon name="library" /> {t("Import now")}
+                    </button>
+                  ) : null}
+                  {download.review_reason === "language" ? (
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void importDownload(download, true)}>
+                      <Icon name="library" /> {t("Confirm the language and import")}
                     </button>
                   ) : null}
                   {download.status === "failed" ? (

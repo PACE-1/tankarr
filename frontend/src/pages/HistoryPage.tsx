@@ -141,6 +141,22 @@ export default function HistoryPage() {
     }
   };
 
+  const confirmLanguage = async (row: HistoryRow) => {
+    setBusy(true);
+    try {
+      const updated = await api.importTorrent(row.id, { confirmLanguage: true });
+      notify(
+        updated.status === "imported" ? "success" : "error",
+        updated.status === "imported" ? t("Release imported.") : updated.message,
+      );
+      await Promise.all([reload.current(), refreshJobs()]);
+    } catch (caught) {
+      notify("error", String(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeJob = async (jobId: number) => {
     setBusy(true);
     try {
@@ -231,6 +247,18 @@ export default function HistoryPage() {
                   </td>
                   <td className="col-date muted" data-label={t("Updated")}>{formatDate(job.updated_at)}</td>
                   <td className="col-actions" data-label={t("Actions")}>
+                    {job.torrent?.review_reason === "language" ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        disabled={busy}
+                        title={t("Confirm the language and import")}
+                        aria-label={t("Confirm the language and import")}
+                        onClick={() => void confirmLanguage(job)}
+                      >
+                        <Icon name="library" size={15} />
+                      </button>
+                    ) : null}
                     {job.status === "failed" ? (
                       <button
                         type="button"
