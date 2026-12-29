@@ -201,9 +201,9 @@ def coverage_for_units(
     # The English edition's own volume count, when the catalogue states it:
     # Kodansha's two Queen Emeraldas omnibuses are the books the operator can
     # own, not the four the Japanese original was bound into.
-    volume_reference = managed_volume_count(metadata) or _positive_int(
-        metadata.get("volume_count")
-    )
+    volume_reference = managed_volume_count(
+        metadata, manga.get("preferred_language")
+    ) or _positive_int(metadata.get("volume_count"))
     return {
         "chapters": {
             "available": len(chapter_numbers),

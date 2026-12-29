@@ -306,7 +306,7 @@ class VolumeGate:
         # The publisher's note "34 volumes (complete)" proves more books than a
         # list that lacks some of them.
         self.released_through = (
-            max(self.listed_through, managed_volume_count(metadata) or 0)
+            max(self.listed_through, managed_volume_count(metadata, language) or 0)
             if self.known
             else None
         )

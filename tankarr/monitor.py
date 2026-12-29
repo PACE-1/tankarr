@@ -1188,7 +1188,13 @@ class ReleaseMonitor:
 
         metadata_row = self.database.get_series_metadata(manga_id)
         data = (metadata_row or {}).get("data") or {}
-        managed = managed_volume_count(data)
+        try:
+            language = self.database.get_manga(
+                manga_id, include_logical_counts=False
+            ).get("preferred_language")
+        except KeyError:
+            language = None
+        managed = managed_volume_count(data, language)
         if managed:
             return managed
         try:

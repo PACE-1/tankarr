@@ -220,8 +220,13 @@ def count_is_reliable(metadata: dict[str, Any] | None, field: str) -> bool:
     return confidence in (None, AGREED)
 
 
-def managed_volume_count(metadata: dict[str, Any] | None) -> int | None:
+def managed_volume_count(
+    metadata: dict[str, Any] | None, language: str | None = None
+) -> int | None:
     """Volumes the managed (English) edition has, when the catalogue says.
+
+    ``language`` is the series' language: the English edition's note says
+    nothing about a French or Italian shelf, so it counts for English only.
 
     Only a *complete* edition is the work's extent. Kana's Billy Bat ("1
     Volume; Ongoing") and VIZ's Pineapple Army ("2 Volumes - Dropped") are
@@ -230,6 +235,8 @@ def managed_volume_count(metadata: dict[str, Any] | None) -> int | None:
     partial edition names a publisher, never a total.
     """
 
+    if language is not None and str(language).strip().casefold() not in {"", "en"}:
+        return None
     edition = (metadata or {}).get("managed_edition") or {}
     note = str(edition.get("note") or "")
     if _EDITION_OMNIBUS.search(note) or _EDITION_VOLUMES.search(note):

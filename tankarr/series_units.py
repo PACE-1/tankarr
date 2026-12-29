@@ -138,7 +138,7 @@ def build_series_units(
     webtoon = _is_webtoon(metadata)
     entries = effective_entries(edition_entries(chapter_map, metadata))
     edition_limit = effective_edition_book_count(manga) or managed_volume_count(
-        metadata
+        metadata, manga.get("preferred_language")
     )
     catalogue_volume_count = (metadata or {}).get("volume_count")
     try:
@@ -427,11 +427,15 @@ def build_series_units(
         and expected_books > chapter_cardinality
         and not complete_owned_edition
     ):
-        expected_books = managed_volume_count(metadata)
+        expected_books = managed_volume_count(metadata, manga.get("preferred_language"))
     # Decimal numbering is the publisher's own, so its book count is the one
     # those chapters belong to. A later volume of the original edition is
     # listed from the catalogue; it is not expected yet.
-    published_books = _positive((metadata or {}).get("english_volume_count"))
+    published_books = (
+        _positive((metadata or {}).get("english_volume_count"))
+        if str(manga.get("preferred_language") or "en").strip().casefold() == "en"
+        else None
+    )
     if (
         published_books
         and expected_books
@@ -482,7 +486,7 @@ def build_series_units(
         and catalogue_volume_count <= MAX_CANONICAL_SEQUENCE
         and not edition_count
         and not manual_expected_count
-        and not managed_volume_count(metadata)
+        and not managed_volume_count(metadata, manga.get("preferred_language"))
         and (not chapter_cardinality or catalogue_volume_count <= chapter_cardinality)
     ):
         for number in range(1, catalogue_volume_count + 1):
@@ -609,10 +613,19 @@ def build_series_units(
         if slot.get("chapter") is not None
     }
     added_catalogue = False
+    # The publisher's chapters are of its own language: VIZ's English list
+    # is not a row to search for an Italian shelf.
+    tracker_language = (
+        str(((metadata or {}).get("official_tracker") or {}).get("language") or "en")
+        .strip()
+        .casefold()
+    )
     official_uncollected = [
         label
         for raw in (metadata or {}).get("official_uncollected_chapters") or ()
         if (label := canonical_label(raw)) is not None
+        and tracker_language
+        == str(manga.get("preferred_language") or "en").strip().casefold()
     ]
     for label in official_uncollected:
         if label in present_chapters or label in assignments:

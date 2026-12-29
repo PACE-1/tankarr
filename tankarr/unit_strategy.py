@@ -319,7 +319,7 @@ def _expected_volumes(manga: dict[str, Any], metadata: dict[str, Any]) -> int | 
     edition = _positive(manga.get("edition_book_count"))
     if edition:
         return edition
-    managed = managed_volume_count(metadata)
+    managed = managed_volume_count(metadata, manga.get("preferred_language"))
     if managed:
         return managed
     if count_is_reliable(metadata, "volume"):

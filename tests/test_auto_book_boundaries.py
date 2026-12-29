@@ -752,6 +752,13 @@ def test_mujina_decimal_chapters_and_catalogue_books_stay_exact():
         assert not unassigned[label].get("catalogue_only")
     assert unassigned["9.1"]["searchable"] is True
 
+    # VIZ's English chapters are not rows of an Italian shelf.
+    italian = build_series_units(
+        {**manga, "preferred_language": "it"}, metadata, releases, viz_map
+    )
+    labels = {s["chapter"] for s in italian["unassigned_chapters"]}
+    assert not labels & {"8.4", "8.5", "8.6", "9.1"}
+
 
 def test_one_piece_ongoing_tracks_chapters_beyond_exact_map_up_to_1202():
     from tankarr.series_form import apply_series_form

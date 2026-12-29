@@ -268,3 +268,24 @@ def test_a_slot_keeps_the_day_it_was_first_seen(tmp_path: Path):
 )
 def test_state_follows_the_date_and_the_library(release_date, confidence, facts, state):
     assert slot_state(release_date, confidence, today=TODAY, **facts) == state
+
+
+def test_the_english_edition_note_does_not_set_another_languages_shelf(
+    tmp_path: Path,
+):
+    """A French series with ten books out wanted 34: the note on the complete
+    English edition was read for every language."""
+
+    database = library(
+        tmp_path,
+        [work(str(number), "2024-01-01", language="fr") for number in range(1, 11)],
+        volumes=34,
+        status="ended",
+        language="fr",
+        managed_edition={"note": "34 Volumes - Complete", "complete": True},
+    )
+    metadata = database.get_series_metadata("m")["data"]
+    gate = VolumeGate(database.get_manga("m"), metadata)
+    assert gate.released_through == 10
+    assert gate.withheld(11)
+    assert wanted(tmp_path, database) == list(range(1, 11))
