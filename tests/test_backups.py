@@ -155,7 +155,7 @@ def test_corrupt_source_does_not_publish_or_prune(backups):
 
 def test_backup_timeout_does_not_publish_or_prune(backups, monkeypatch):
     original = backups.create()
-    readings = iter([0, 181])
+    readings = iter([0, 1801])
     monkeypatch.setattr(backup_module, "monotonic", lambda: next(readings))
     with pytest.raises(TimeoutError):
         backups.create()

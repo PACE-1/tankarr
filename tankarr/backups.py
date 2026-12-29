@@ -76,7 +76,7 @@ class DatabaseBackups:
         ]
 
     def _copy(self, target: Path) -> None:
-        deadline = monotonic() + 180
+        deadline = monotonic() + 1800
 
         def progress(_status: int, _remaining: int, _total: int) -> None:
             if monotonic() > deadline:
