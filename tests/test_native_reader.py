@@ -642,6 +642,48 @@ def test_reader_index_review_and_opt_in(tmp_path):
         assert not db.reader_bookmark("series-1")
 
 
+def test_a_book_without_chapters_says_so_wherever_it_is_listed(tmp_path):
+    import json
+
+    app, db = seed_reader(tmp_path)
+    with TestClient(app) as client:
+        wait_for_library(client)
+        for number in (1, 2):
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE chapter_release SET library_sha256=? WHERE id=?",
+                    (str(number) * 64, f"book-{number}"),
+                )
+        body = {"revision": "1" * 64, "sections": [], "single": True}
+        assert (
+            client.put("/api/reader/books/book-1/index", json=body).status_code == 200
+        )
+
+        manifest = client.get("/api/reader/books/book-1").json()
+        assert manifest["book_title"] == "Volume 1 · No chapters"
+        assert manifest["no_chapters"] is True
+        assert "chapter_span" not in manifest
+        rows = client.get("/api/manga/series-1/chapters").json()
+        assert [row.get("no_chapters") for row in rows] == [True, None]
+        books = client.get("/api/manga/series-1/units").json()["books"]
+        assert [book.get("no_chapters") for book in books] == [True, None]
+        app_books = client.get("/v1/series/series-1").json()["books"]
+        assert [book["label"] for book in app_books] == [
+            "Volume 1 · No chapters",
+            "Volume 2",
+        ]
+
+        # A mark that nobody checked, or a book left out for another reason,
+        # does not say anything about the chapters.
+        records = tmp_path / "data" / "reader-scans.json"
+        scans = json.loads(records.read_text())
+        for entry in ({"source": "single"}, {"source": "excluded", "worker": "manual"}):
+            scans["2" * 64] = {"release_id": "book-2", "pages": 2, **entry}
+            records.write_text(json.dumps(scans))
+            title = client.get("/api/reader/books/book-2").json()["book_title"]
+            assert title == "Volume 2"
+
+
 def test_only_verified_duplicate_editions_are_omitted_from_sequence(tmp_path):
     import json
 

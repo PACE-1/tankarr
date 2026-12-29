@@ -1410,6 +1410,8 @@ export type ChapterNavigation = {
   index_revision?: string;
   index_suggestions?: [string,number][];
   chapter_span?: string;
+  /** Checked: this book is not divided into chapters. */
+  no_chapters?: boolean;
   chapter_markers?: { number: string; page_index: number }[];
 };
 export type ReaderBook = ChapterNavigation & {

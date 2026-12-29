@@ -785,7 +785,7 @@ def load_series_units(
         content=content,
         frontier=frontier,
     )
-    from tankarr.reader_index import alternate_ids, indexes, navigation
+    from tankarr.reader_index import alternate_ids, chapter_summary, indexes
 
     entries_by_digest = indexes(database.path.parent)
     hidden = alternate_ids(releases, entries_by_digest)
@@ -799,7 +799,7 @@ def load_series_units(
     for book in units["books"]:
         release = by_id.get(book.get("open_release_id"))
         if release:
-            book.update(navigation(release, entries_by_digest))
+            book.update(chapter_summary(release, entries_by_digest))
             if check := languages.get(release["id"]):
                 book["language_check"] = {
                     key: check[key]

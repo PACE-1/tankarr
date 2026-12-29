@@ -393,7 +393,7 @@ function ChapterEditor({book,revision,page,onPreview,onSave}:{
   const dialog = useRef<HTMLDialogElement>(null);
   const initial = book.chapter_markers?.map(m => [m.number,m.page_index] as const) ?? book.index_suggestions ?? [];
   const [text,setText] = useState(() => initial.map(([n,p]) => n+" "+(p+1)).join("\n"));
-  const [single,setSingle] = useState(false);
+  const [single,setSingle] = useState(book.no_chapters === true);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const sections = text.split("\n").filter(line=>line.trim()).map((line):[string,number] => {

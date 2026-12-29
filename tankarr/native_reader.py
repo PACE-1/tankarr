@@ -26,6 +26,8 @@ from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database
 from tankarr.reader_index import (
     alternate_ids,
+    chapter_suffix,
+    chapter_summary,
     indexes,
     navigation,
     without_chapters,
@@ -486,7 +488,7 @@ def register_native_reader_routes(
         ids = [str(item["id"]) for item in ordered]
         position = ids.index(release_id) if release_id in ids else -1
         entries = indexes(settings.data_dir)
-        nav = navigation(release, entries, len(pages))
+        nav = chapter_summary(release, entries, len(pages))
         digest = release.get("library_sha256")
         record = entries.get(digest)
         if release.get("release_unit") == "volume" and digest:
@@ -499,9 +501,7 @@ def register_native_reader_routes(
             ):
                 nav["index_suggestions"] = record.get("suggested", [])
 
-        label = book_label(release)
-        if nav.get("chapter_span"):
-            label += f" · Ch. {nav['chapter_span']}"
+        label = book_label(release) + chapter_suffix(nav)
         bookmark = database.reader_bookmark(manga_id)
         page_index = (
             min(max(int(bookmark.get("page_index") or 0), 0), len(pages) - 1)

@@ -48,6 +48,18 @@ it("does not label unmapped chapters as absent when the edition files are owned"
   expect(screen.getByText(/All expected book files present/)).toBeTruthy();
 });
 
+it("says when a book has no chapters", () => {
+  view(data([
+    book("1", [], { owned: true, no_chapters: true }),
+    book("2", [], { owned: true, chapter_span: "4–9" }),
+    book("3", [], { owned: true }),
+  ], { uniform: "books" }));
+  const heading = (volume: string) => within(screen.getByRole("region", { name: `Book ${volume}` })).getByRole("heading").textContent;
+  expect(heading("1")).toBe("Book 1 · No chapters");
+  expect(heading("2")).toBe("Book 2 · Chapters 4–9");
+  expect(heading("3")).toBe("Book 3");
+});
+
 it("reports a book in another language and leaves it readable", () => {
   const check = { expected: "en", source: "pages", pages_read: 226 } as const;
   view(data([

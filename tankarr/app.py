@@ -4372,7 +4372,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         try:
             manga = database.get_manga(manga_id)
-            from tankarr.reader_index import alternate_ids, indexes, navigation
+            from tankarr.reader_index import alternate_ids, chapter_summary, indexes
 
             rows = database.list_chapters(
                 manga_id,
@@ -4384,9 +4384,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 hidden = alternate_ids(rows, entries)
                 rows = [r for r in rows if r["id"] not in hidden]
             for row in rows:
-                nav = navigation(row, entries)
-                if nav:
-                    row["chapter_span"] = nav["chapter_span"]
+                chapters = chapter_summary(row, entries)
+                for key in ("chapter_span", "no_chapters"):
+                    if key in chapters:
+                        row[key] = chapters[key]
             return rows
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc

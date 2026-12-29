@@ -634,7 +634,8 @@ a contents page agree with the corresponding chapter headings. Unconfirmed
 proposals stay out of navigation until reviewed.
 
 One-shots, prose books and other volumes without chapters can be marked with
-**No chapters** in Edit index. They then count as complete. The series and
+**No chapters** in Edit index. They then count as indexed, and lists show
+“No chapters” beside the volume number. The series and
 metadata audits list the remaining books under `missing_chapter_index` and skip
 the marked ones. To leave a book out of every indexing pass for another reason,
 send `{"revision": "…", "sections": [], "excluded": true}` to

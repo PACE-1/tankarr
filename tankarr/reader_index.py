@@ -61,9 +61,33 @@ def without_chapters(release: dict[str, Any], entries: dict) -> bool:
     entry = entries.get(release.get("library_sha256"))
     if not (isinstance(entry, dict) and entry.get("release_id") == release["id"]):
         return False
-    if entry.get("source") == "excluded":
-        return True
+    return entry.get("source") == "excluded" or _verified_single(entry)
+
+
+def _verified_single(entry: dict) -> bool:
     return entry.get("source") == "single" and _read_single(entry)
+
+
+def chapter_summary(
+    release: dict[str, Any], entries: dict, pages: int | None = None
+) -> dict:
+    """The chapters of a book for lists and titles, or that it has none.
+
+    A book left out of indexing for another reason says nothing: its chapters
+    are unknown.
+    """
+    found = navigation(release, entries, pages)
+    if found or not without_chapters(release, entries):
+        return found
+    entry = entries[release["library_sha256"]]
+    return {"no_chapters": True} if _verified_single(entry) else {}
+
+
+def chapter_suffix(summary: dict) -> str:
+    """What follows the volume number in a title."""
+    if summary.get("chapter_span"):
+        return f" · Ch. {summary['chapter_span']}"
+    return " · No chapters" if summary.get("no_chapters") else ""
 
 
 def alternate_ids(releases, entries):
