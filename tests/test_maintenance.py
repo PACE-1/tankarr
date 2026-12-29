@@ -447,3 +447,18 @@ async def test_library_cleanup_requires_opt_in_and_a_successful_backup(context):
     service.automatic_library_cleanup.assert_awaited_once()
     assert worker.status()["cleanup"] == {"archives_recycled": 0}
     assert worker.status()["jobs"]["cleanup"]["status"] == "ok"
+
+
+async def test_run_now_waits_for_a_nightly_pass_under_way(context):
+    """Run now during the nightly window must not answer "ok" having run
+    nothing because the scheduled pass holds the lock."""
+    worker = MaintenanceWorker(*context)
+    await worker._lock.acquire()
+    forced = asyncio.create_task(
+        worker.run_once(datetime.now().astimezone(), force=True)
+    )
+    await asyncio.sleep(0.05)
+    assert not forced.done()
+    worker._lock.release()
+    await asyncio.wait_for(forced, 5)
+    assert all(job["last_attempt_at"] for job in worker.status()["jobs"].values())

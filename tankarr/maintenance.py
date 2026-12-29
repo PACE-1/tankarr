@@ -219,7 +219,11 @@ class MaintenanceWorker:
 
         now = now or datetime.now().astimezone()
         nightly = force or 3 <= now.hour < 6
-        if self._lock.locked() or (not nightly and not self._state["repair_pending"]):
+        # "Run now" waits for a nightly pass that is under way instead of
+        # answering success without running anything.
+        if not force and (
+            self._lock.locked() or (not nightly and not self._state["repair_pending"])
+        ):
             return
         async with self._lock:
             for name in JOB_NAMES:
