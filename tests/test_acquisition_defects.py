@@ -373,3 +373,24 @@ async def test_a_backlog_stops_at_the_series_query_budget(monitor):
     await remembers_searches(monitor.recover_wanted_slots)(entry)
     assert len(asked) == MAX_QUERIES_PER_SERIES // 2
     assert asked[0] == "60"
+
+
+def test_a_failed_upgrade_grabbed_again_by_hand_replaces_nothing(tmp_path):
+    manager = torrent_manager(tmp_path, FakeProwlarr(), FakeQBitTorrent(tmp_path))
+    database = manager.database
+    first = database.create_torrent_download("kamui", release())
+    database.update_torrent_download(
+        first["id"],
+        status="failed",
+        client_id="old-client",
+        content_path=tmp_path / "old",
+        replaces={"kamui-v01": "/library/Kamui v01.cbz"},
+    )
+    assert database.get_torrent_download(first["id"])["replaces"]
+    again = database.create_torrent_download("kamui", release())
+    assert again["id"] == first["id"]
+    reused = database.get_torrent_download(first["id"])
+    # The earlier attempt's promise to replace an owned book is gone.
+    assert reused["replaces"] is None
+    assert reused["client_id"] is None
+    assert reused["content_path"] is None

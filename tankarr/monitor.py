@@ -772,6 +772,9 @@ class ReleaseMonitor:
 
         manga = self.database.get_manga(manga_id)
         data = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
+        # A fresh search: the book asked for by an earlier Wanted pass
+        # is asked again, not reported from that pass.
+        self._last_book_hunt.pop(manga_id, None)
         self.hunting.add(manga_id)
         try:
             if volumes:
@@ -2145,6 +2148,10 @@ class ReleaseMonitor:
             titles=(str(manga["title"]),),
             chapters=frozenset({chapter}),
             publishers=tuple(publishers),
+            # A comic issue is judged by its run, as the search judged it.
+            comic=comic,
+            year=year,
+            issue_count=issue_count,
         )
         if chosen is not None:
             try:

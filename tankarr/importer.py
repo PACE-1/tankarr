@@ -257,8 +257,10 @@ def _pdf_extract(
 ) -> list[Path]:
     if not pdf_tools_available():
         raise RuntimeError("PDF import requires the pdfinfo and pdftoppm tools")
-    render_root = target.parent / "pdf"
-    render_root.mkdir(parents=True, exist_ok=True)
+    (target.parent / "pdf").mkdir(parents=True, exist_ok=True)
+    # One folder per PDF: a page another PDF of the pack left behind under
+    # the same name can never stand in for a page this one did not write.
+    render_root = Path(tempfile.mkdtemp(prefix="render-", dir=target.parent / "pdf"))
     limits = limits or ImportLimits()
     page_count = _pdf_page_count(path, limits=limits)
     if page_count <= 0:

@@ -1087,7 +1087,10 @@ class TranslationManager:
                     or self.settings.translation_backend != "auto"
                     or request["ai"]
                     != {
-                        "base_url": self.settings.translation_ai_url,
+                        # Compared as it was sent: without a trailing slash,
+                        # or every check called it changed and the job was
+                        # started over without end.
+                        "base_url": _sent_url(self.settings.translation_ai_url),
                         "model": self.settings.translation_ai_model,
                         "api_key": self.settings.translation_ai_api_key,
                     }
@@ -1205,3 +1208,14 @@ class TranslationManager:
             await self.service.notifier.chapter_imported(manga, imported["chapter"])
         await self.service._request_komga_reconciliation(True)
         await asyncio.to_thread(shutil.rmtree, self.directory(job), True)
+
+
+def _sent_url(value: str | None) -> str | None:
+    """The AI address as a request sends it (no trailing slash)."""
+
+    if not value:
+        return value
+    try:
+        return validate_translation_url(value)
+    except ValueError:
+        return value

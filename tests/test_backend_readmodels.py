@@ -360,3 +360,26 @@ def test_acquisition_explanations_share_the_real_gates_without_changing_selectio
     reasons = {}
     assert database.preferred_missing_releases("series", explain=reasons) == []
     assert "up to date" in reasons["chapter-1"][0]
+
+
+def test_a_book_download_starting_or_ending_refreshes_its_library_card(audit_app):
+    database = audit_app.state.database
+    seed(database)
+    with database.connect() as connection:
+        connection.execute(
+            "INSERT INTO torrent_download (manga_id, source, source_id, info_hash, "
+            "title, language, category, size_bytes, seeders, leechers, trusted, "
+            "remake, source_url, torrent_url, status, progress, message, "
+            "created_at, updated_at) VALUES ('series', 'nyaa', '1', ?, 'Series v01', "
+            "'en', 'manga', 0, 0, 0, 0, 0, 'https://x.test', 'https://x.test', "
+            "'adding', 0, '', '2026-01-01', '2026-01-01')",
+            ("d" * 40,),
+        )
+    started = manga_revisions(database)["series"]
+    with database.connect() as connection:
+        connection.execute("UPDATE torrent_download SET progress=0.5")
+    # Progress alone is not a change of the card.
+    assert manga_revisions(database)["series"] == started
+    with database.connect() as connection:
+        connection.execute("UPDATE torrent_download SET status='imported'")
+    assert manga_revisions(database)["series"] != started

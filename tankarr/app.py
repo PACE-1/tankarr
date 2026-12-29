@@ -2735,6 +2735,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # A managed-file operation reached a book in a read-only library.
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
+    @app.exception_handler(RecoveryBlocked)
+    async def recovery_blocked(_request: Request, exc: RecoveryBlocked):
+        # Start-up recovery still holds changes: say so, not a bare 500.
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
     @app.exception_handler(LibraryRootUnavailable)
     async def library_folder_away(request: Request, exc: LibraryRootUnavailable):
         user = scope_principal(request.scope)
@@ -5290,10 +5295,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             payload = dict(review["payload"] or {})
             payload.setdefault("id", review["candidate_id"])
-            result = _public_torrent_download(
-                await torrents.grab_known_release(str(review["manga_id"]), payload),
-                settings,
-            )
+            try:
+                grabbed = await torrents.grab_known_release(
+                    str(review["manga_id"]), payload
+                )
+            except ValueError as exc:
+                # The release is no longer offered: give the reason.
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            result = _public_torrent_download(grabbed, settings)
         database.resolve_match_review(review_id, "accepted")
         return {"review": review_id, "resolution": "accepted", "result": result}
 

@@ -103,6 +103,14 @@ def local_preflight(
         f"library_{root.id}": f"Library folder {root.label}"
         for root in service.roots.additional()
     }
+    # An extra folder whose disk is not mounted is an empty, writable folder:
+    # only its marker tells it apart.
+    unmounted: dict[str, str] = {}
+    for root in service.roots.additional():
+        try:
+            service.roots.resolve(root)
+        except Exception as exc:  # noqa: BLE001 - LibraryRootUnavailable, reported
+            unmounted[f"library_{root.id}"] = str(exc)
     for name, path, writable in (
         ("data", settings.data_dir, True),
         ("library", settings.library_dir, True),
@@ -119,6 +127,9 @@ def local_preflight(
         title = titles.get(name) or name.replace("_", " ").title()
         required = os.R_OK | os.X_OK | (os.W_OK if writable else 0)
         accessible = path.is_dir() and os.access(path, required)
+        if name in unmounted:
+            add(name, f"{title} directory", "error", unmounted[name])
+            continue
         add(
             name,
             f"{title} directory",

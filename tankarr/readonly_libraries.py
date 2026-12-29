@@ -749,10 +749,18 @@ class ReadOnlyLibraries:
                 message = "Series not found" if isinstance(exc, KeyError) else str(exc)
                 result["errors"].append({"group": group["title"], "error": message})
                 continue
-            async with self.service._mutation_lock:
-                outcome = await asyncio.to_thread(
-                    self._register_group, record["id"], root, group, manga, progress
+            try:
+                async with self.service._mutation_lock:
+                    outcome = await asyncio.to_thread(
+                        self._register_group, record["id"], root, group, manga, progress
+                    )
+            except OSError as exc:
+                # A file renamed or a share gone since the scan: report this
+                # series and go on with the others.
+                result["errors"].append(
+                    {"group": group["title"], "error": f"{type(exc).__name__}: {exc}"}
                 )
+                continue
             for name in ("registered", "updated", "unchanged"):
                 result[name] += outcome[name]
             for name in ("duplicates", "unresolved", "conflicts"):

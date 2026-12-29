@@ -776,3 +776,19 @@ def test_the_built_in_reader_opens_books_of_every_folder(installation):
         installation.client.get("/api/reader/books/chapter-2/pages/0").status_code
         == 403
     )
+
+
+def test_preflight_reports_an_extra_folder_whose_disk_is_not_mounted(tmp_path):
+    from tankarr.library_roots import MARKER
+    from tankarr.operations import local_preflight
+
+    database, service, _reader = make_service(tmp_path)
+    comics = tmp_path / "comics"
+    root_id = add_folder(service, comics, label="Comics")
+    checks = {c["id"]: c for c in local_preflight(service.settings, service)["checks"]}
+    assert checks[f"library_{root_id}"]["status"] == "ok"
+    # The disk is gone: an empty folder is left at the mount point.
+    (comics / MARKER).unlink()
+    checks = {c["id"]: c for c in local_preflight(service.settings, service)["checks"]}
+    assert checks[f"library_{root_id}"]["status"] == "error"
+    assert "not be mounted" in checks[f"library_{root_id}"]["detail"]
