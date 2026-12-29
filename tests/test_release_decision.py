@@ -232,3 +232,38 @@ def test_complete_volumes_only_refuses_a_chapter_by_that_name():
     )
     assert not decision.accepted and chapter is None
     assert decision.reasons == ("only complete volumes are downloaded",)
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Übel Blatt", "Ubel Blatt v03 (Digital)"),
+        ("JoJo's Bizarre Adventure", "JoJos Bizarre Adventure v03 (Digital)"),
+        ("Spice and Wolf", "Spice & Wolf v03 (Digital)"),
+        ("Spy×Family", "Spy x Family v03 (Digital)"),
+        ("River Birds", "BOOM.Studios-River.Birds.Vol.03"),
+        ("The Japanese Garden", "The Japanese Garden v03 (Digital)"),
+    ],
+)
+def test_spelling_variants_and_publisher_prefixes_name_the_same_work(title, name):
+    series = SeriesWanted(
+        manga_id="m1", titles=(title,), volumes=frozenset({3}), volume_count=5
+    )
+    decision, books, _chapter = decide_for_series(_usenet(name), series)
+    assert decision.accepted, decision.reasons
+    assert books == (3,)
+
+
+def test_a_pack_of_issues_is_not_a_book_or_one_chapter():
+    for name in ("River Birds 001-040", "River Birds #1-72"):
+        decision, books, chapter = decide_for_series(_usenet(name), SERIES)
+        assert not decision.accepted
+        assert "pack of issues" in decision.reasons[0]
+        assert (books, chapter) == ((), None)
+
+
+def test_a_light_novel_is_not_the_manga():
+    decision, _books, _chapter = decide_for_series(
+        _usenet("River Birds v03 (Light Novel)"), SERIES
+    )
+    assert not decision.accepted and "light novel" in decision.reasons[0]

@@ -150,6 +150,22 @@ def spelled_out(name: str) -> str:
     return " ".join(str(name or "").replace("×", " x ").split())
 
 
+_APOSTROPHE_IN_WORD = re.compile(r"(?<=\w)['’ʼ`´](?=\w)")
+
+
+def identity_text(name: str) -> str:
+    """A name as two spellings of one title compare: "Übel Blatt" and
+    "Ubel Blatt", "JoJo's" and "JoJos", "Spice & Wolf" and "Spice and Wolf",
+    "SPY×FAMILY" and "Spy x Family". For comparing names, not for queries."""
+
+    text = unicodedata.normalize("NFKD", spelled_out(name))
+    text = "".join(
+        character for character in text if not unicodedata.combining(character)
+    )
+    text = _APOSTROPHE_IN_WORD.sub("", text)
+    return " ".join(text.replace("&", " and ").split())
+
+
 def book_queries(title: str, volume: int) -> list[str]:
     """One book by number, when the series queries buried it: "Mars" on a
     usenet indexer is seventy-five rows of Mars Attacks and Warlord of Mars
@@ -225,7 +241,7 @@ def build_slot_search_queries(
 
 
 def _normalized_words(value: str) -> set[str]:
-    normalized = unicodedata.normalize("NFKD", value).casefold()
+    normalized = identity_text(value).casefold()
     words: set[str] = set()
     for token in re.findall(r"[a-z0-9]+", normalized):
         if token.isdigit():

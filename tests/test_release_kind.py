@@ -1,3 +1,5 @@
+import pytest
+
 from tankarr.release_kind import classify_release
 
 
@@ -110,3 +112,46 @@ def test_the_creators_name_may_follow_the_title_and_the_leading_the_is_optional(
         "The Ghost in the Shell", "GHOST IN THE SHELL masamune shirow [TPB]"
     )
     assert not title_matches_release("Monster", "Monster War v01", ["Naoki Urasawa"])
+
+
+@pytest.mark.parametrize(
+    ("name", "volumes"),
+    [
+        ("Series Volumes 01-16", (1, 16)),
+        ("Series (Volumes 1-11 + Overture)", (1, 11)),
+        ("Series Vols 1-4 (Digital)", (1, 4)),
+        ("Series TPB 1-10", (1, 10)),
+        ("Series v01-72", (1, 72)),
+    ],
+)
+def test_book_ranges_with_any_marker_and_long_runs_are_packs(name, volumes):
+    kind = classify_release(title=name)
+    assert kind.kind == "pack"
+    assert (kind.volumes[0], kind.volumes[-1]) == volumes
+
+
+@pytest.mark.parametrize(
+    "name", ["Series 001-040", "Series #1-72", "Series (01 - 75)", "Series c010-020"]
+)
+def test_issue_and_chapter_ranges_are_packs_of_issues(name):
+    kind = classify_release(title=name)
+    assert kind.kind == "issues"
+
+
+def test_years_are_not_issue_ranges():
+    assert classify_release(title="Series v01 (2019-2020)").kind == "volume"
+    assert classify_release(title="Batman 1990-2001").kind != "issues"
+
+
+def test_light_novels_are_refused_and_title_words_are_not_tags():
+    novel = classify_release(title="Series v05 (Light Novel)")
+    assert novel.kind == "rejected" and "light novel" in novel.evidence[0]
+    assert classify_release(title="The Japanese Garden v01").kind == "rejected"
+    garden = classify_release(
+        title="The Japanese Garden v01", work_title="The Japanese Garden"
+    )
+    assert garden.kind == "volume" and garden.volume == "1"
+    tagged = classify_release(
+        title="The Japanese Garden v01 [Japanese]", work_title="The Japanese Garden"
+    )
+    assert tagged.kind == "rejected"
