@@ -1200,5 +1200,8 @@ class TranslationManager:
                 message="Imported machine translation",
                 result_chapter_id=imported["chapter"]["id"],
             )
+        if not imported.pop("_already_imported", False):
+            # The same "chapter imported" news a downloaded book sends.
+            await self.service.notifier.chapter_imported(manga, imported["chapter"])
         await self.service._request_komga_reconciliation(True)
         await asyncio.to_thread(shutil.rmtree, self.directory(job), True)

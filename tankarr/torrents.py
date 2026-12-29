@@ -1341,6 +1341,35 @@ class TorrentManager:
     def _imports_held(self) -> bool:
         return bool((self.service.local_fault() or {}).get("paused"))
 
+    async def _notify_failed(self, polled: list[dict[str, Any]]) -> None:
+        """Say which of the polled downloads failed in this pass.
+
+        "On download failed" covers every download job, not only the ones a
+        catalogue source fetches: a refused import, a SABnzbd failure or a
+        stalled torrent is the same news for the operator.
+        """
+
+        notifier = getattr(self.service, "notifier", None)
+        if notifier is None or not polled:
+            return
+        for before in polled:
+            try:
+                job = self.database.get_torrent_download(int(before["id"]))
+            except KeyError:
+                continue  # removed meanwhile
+            if job.get("status") != "failed":
+                continue
+            try:
+                title = self.database.get_manga(
+                    str(job["manga_id"]), include_logical_counts=False
+                )["title"]
+            except KeyError:
+                title = str(job.get("title") or "")
+            detail = redact_secrets(
+                f"{job.get('title') or ''}: {job.get('message') or 'Download failed'}"
+            )[:500]
+            await notifier.job_failed(title, detail)
+
     async def poll_once(self) -> dict[str, int]:
         async with self._operation_lock:
             checked = 0
@@ -1467,6 +1496,7 @@ class TorrentManager:
                     self.database.update_torrent_download(
                         job["id"], message=redact_secrets(str(exc))[:500]
                     )
+            await self._notify_failed(jobs)
             if unreachable is not None:
                 # Usenet and direct jobs were served; the outage still counts
                 # as a failed poll, so the status page shows it.

@@ -548,6 +548,39 @@ async def test_a_full_disk_in_sabnzbd_does_not_blocklist_the_release(tmp_path: P
     assert (failed["status"], failed["failure_scope"]) == ("failed", "local")
 
 
+@pytest.mark.asyncio
+async def test_a_failed_indexer_download_is_notified_once(tmp_path: Path):
+    """The "on download failed" event is about every download, not only catalogue jobs:
+    a SABnzbd failure reaches the notification channels, and a job that was
+    already failed is not announced again on the next pass."""
+
+    from unittest.mock import AsyncMock
+
+    database = _database(tmp_path)
+    item = _prowlarr_item(usenet_release(), info_hash="b" * 40)
+    sab = FakeSAB(tmp_path / "download")
+    manager = _manager(tmp_path, database, item, sab=sab)
+    manager.service.notifier = SimpleNamespace(job_failed=AsyncMock(return_value=True))
+    job = database.create_torrent_download("kamui", item)
+    database.set_torrent_download_protocol(job["id"], "usenet")
+    database.update_torrent_download(job["id"], status="queued", client_id="nzo_1")
+    sab.state = {
+        "where": "history",
+        "status": "Failed",
+        "fail_message": "Not on your server(s)",
+        "cat": "tankarr",
+    }
+
+    await manager.poll_once()
+    await manager.poll_once()
+
+    assert database.get_torrent_download(job["id"])["status"] == "failed"
+    manager.service.notifier.job_failed.assert_awaited_once()
+    title, detail = manager.service.notifier.job_failed.await_args.args
+    assert title == database.get_manga("kamui")["title"]
+    assert "Not on your server(s)" in detail
+
+
 def test_the_chapter_ladder_follows_the_same_rule():
     item = {
         "id": "x",

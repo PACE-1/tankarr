@@ -741,6 +741,25 @@ async def test_receipt_checked_and_machine_provenance_published(translation, tmp
 
 
 @pytest.mark.asyncio
+async def test_a_published_translation_is_announced_like_a_download(
+    translation, tmp_path
+):
+    """The "on chapter imported" event covers machine translations too."""
+
+    manager, database, service, source = translation
+    service.notifier.chapter_imported = AsyncMock(return_value=True)
+    job = stage(manager, source, tmp_path)
+    output = output_archive(manager, job, tmp_path)
+    await manager._publish(job, output, manager.directory(job) / "source.cbz")
+    result = manager.store.get(job["id"])
+    service.notifier.chapter_imported.assert_awaited_once()
+    manga, chapter = service.notifier.chapter_imported.await_args.args
+    assert manga["id"] == source["manga_id"]
+    assert chapter["id"] == result["result_chapter_id"]
+    assert chapter["provider"] == "translated"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "receipt",
     [
