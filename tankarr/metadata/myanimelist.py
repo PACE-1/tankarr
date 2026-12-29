@@ -9,14 +9,21 @@ one fewer catalogue when it decides whether a number is corroborated.
 
 from __future__ import annotations
 
+import time
 from typing import Any
+
+import httpx
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings
 from tankarr.metadata.base import MetadataSource, clean_text
-from tankarr.providers.base import ProviderHTTP
+from tankarr.providers.base import ProviderHTTP, ProviderUnavailableError
 
 API_URL = "https://api.jikan.moe/v4/manga"
+# After Jikan could not be reached, every series of a refresh would wait
+# through the same timeouts and retries again: skip it for this long.
+PAUSE_SECONDS = 10 * 60
+CONNECT_TIMEOUT_SECONDS = 5.0
 
 PUBLICATION_STATUS = {
     "finished": "ended",
@@ -129,12 +136,28 @@ class MyAnimeListMetadataSource(MetadataSource):
         self.api = ProviderHTTP(
             headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
             timeout_seconds=settings.request_timeout_seconds,
+            connect_timeout_seconds=CONNECT_TIMEOUT_SECONDS,
             requests_per_second=1.0,
         )
+        self.paused_until = 0.0
 
     @property
     def configured(self) -> bool:
         return True
+
+    def _paused_seconds(self) -> int:
+        return max(0, round(self.paused_until - time.monotonic()))
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        remaining = self._paused_seconds()
+        if not remaining:
+            return None
+        minutes = max(1, -(-remaining // 60))
+        return (
+            f"Not reachable; skipped for {minutes} more minute"
+            f"{'s' if minutes != 1 else ''}"
+        )
 
     async def search_series(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         return []
@@ -143,7 +166,16 @@ class MyAnimeListMetadataSource(MetadataSource):
         token = clean_text(external_id)
         if not token.isdigit():
             raise ValueError("MyAnimeList identifiers are numeric")
-        response = await self.api.request("GET", f"{API_URL}/{token}")
+        if self._paused_seconds():
+            raise ProviderUnavailableError(
+                "MyAnimeList was not reachable a few minutes ago; skipped for now"
+            )
+        try:
+            response = await self.api.request("GET", f"{API_URL}/{token}")
+        except (ProviderUnavailableError, httpx.TransportError):
+            self.paused_until = time.monotonic() + PAUSE_SECONDS
+            raise
+        self.paused_until = 0.0
         payload = response.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
             message = (

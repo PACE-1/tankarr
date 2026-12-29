@@ -1184,3 +1184,46 @@ def test_an_extras_folder_does_not_hide_an_adopted_folder_book(
     unsupported = {item["path"]: item["reason"] for item in scan["unsupported"]}
     assert set(unsupported) == {"Mixed", "Saga/Vol 1/extras"}
     assert "Loose pages not adopted: 3" in unsupported["Mixed"]
+
+
+def test_a_file_error_in_one_series_does_not_stop_the_adoption(
+    tmp_path: Path, app_settings: Settings, monkeypatch
+):
+    from tankarr.readonly_libraries import ReadOnlyLibraries
+
+    collection = tmp_path / "collection"
+    make_volume_zip(collection / "Quiet Saga" / "Quiet Saga v01.cbz")
+    make_volume_zip(collection / "Loud Saga" / "Loud Saga v01.cbz")
+    register = ReadOnlyLibraries._register_group
+
+    def flaky(self, root_id, root, group, manga, progress):
+        if group["title"] == "Quiet Saga":
+            raise FileNotFoundError("Quiet Saga v01.cbz")
+        return register(self, root_id, root, group, manga, progress)
+
+    monkeypatch.setattr(ReadOnlyLibraries, "_register_group", flaky)
+    with TestClient(create_app(app_settings)) as client:
+        wait_until_ready(client)
+        database: Database = client.app.state.database
+        add_series(database, "quiet", "Quiet Saga", "none")
+        add_series(database, "loud", "Loud Saga", "none")
+        root = client.post(
+            "/api/readonly-libraries", json={"path": str(collection)}
+        ).json()
+        keys = {
+            group["title"]: group["key"]
+            for group in client.get(
+                f"/api/readonly-libraries/{root['id']}/scan"
+            ).json()["groups"]
+        }
+        result = client.post(
+            f"/api/readonly-libraries/{root['id']}/adopt",
+            json={
+                "groups": [
+                    {"key": keys["Quiet Saga"], "target_manga_id": "quiet"},
+                    {"key": keys["Loud Saga"], "target_manga_id": "loud"},
+                ]
+            },
+        ).json()
+        assert [item["group"] for item in result["errors"]] == ["Quiet Saga"]
+        assert result["registered"] == 1

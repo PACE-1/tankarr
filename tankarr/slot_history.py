@@ -251,7 +251,9 @@ def release_failures(
                 after,
                 since.isoformat() if since else "",
                 manga_id,
-                "Removed from qBittorrent outside Tankarr%",
+                # Removed by hand in qBittorrent or in SABnzbd: either way the
+                # operator's choice, not a fault of the release.
+                "Removed from % outside Tankarr%",
             ),
         ).fetchall()
     return [

@@ -18,7 +18,7 @@ import {
   seriesCoverUrl,
   useHashRoute,
 } from "./components";
-import { seriesCounts } from "./seriesStatus";
+import { seriesCounts } from "./seriesCounts";
 import type { Route } from "./components";
 import type { AuthStatus, Health, Manga } from "./types";
 import { msg, t } from "./i18n";
@@ -239,6 +239,8 @@ const NAV_ITEMS: NavItem[] = [
   { path: "#/system", page: "system", label: msg("System"), icon: "system" },
 ];
 
+let healthFailures = 0;
+
 const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Route; finishSetup: (skipped?: boolean) => void }) {
   switch (route.page) {
     case "library":
@@ -264,6 +266,7 @@ const PageRouter = memo(function PageRouter({ route, finishSetup }: { route: Rou
     case "import":
       return <ImportPage />;
     case "settings":
+    case "keys":
       return <SettingsPage />;
     case "users":
       return <UsersPage />;
@@ -317,11 +320,14 @@ export default function App({
     );
   }, []);
 
+  // One failed poll keeps the last answer: menus and warnings stay. Offline
+  // after the second failure in a row.
   const refreshHealth = useCallback(async () => {
     try {
       setHealth(await api.health());
+      healthFailures = 0;
     } catch {
-      setHealth(null);
+      if (++healthFailures > 1) setHealth(null);
     }
   }, []);
 

@@ -42,7 +42,12 @@ class Rule:
 
 
 class QuotaReached(ValueError):
-    """The message is for the user."""
+    """The message is for the user. ``left``: what the limit still allows,
+    so a smaller wish may fit where this one did not."""
+
+    def __init__(self, message: str, left: int = 0):
+        super().__init__(message)
+        self.left = left
 
 
 def wish_size(scope: str, volumes: tuple[int, ...], work: Mapping[str, Any]) -> int:
@@ -137,7 +142,8 @@ class RequestRules:
             period = "1 day" if quota["days"] == 1 else f"{quota['days']} days"
             raise QuotaReached(
                 f"This asks for {needed} {unit}. You have {quota['left']} of "
-                f"{quota['limit']} left for {period}"
+                f"{quota['limit']} left for {period}",
+                left=int(quota["left"]),
             )
 
 

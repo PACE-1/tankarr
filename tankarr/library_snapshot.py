@@ -34,6 +34,8 @@ WANTED_REVISION_TABLES = (
     "download_job",
     "source_health",
     "source_failure",
+    # A book download starting or ending changes a card's pending volumes.
+    "torrent_download",
 )
 
 
@@ -105,6 +107,19 @@ def install_revision_triggers(connection) -> None:
                         "AND (OLD.status IS NOT NEW.status "
                         "OR OLD.chapter_id IS NOT NEW.chapter_id "
                         "OR OLD.manga_id IS NOT NEW.manga_id)"
+                    )
+            if table == "torrent_download":
+                # Status changes only: progress is written every few seconds.
+                alias = "OLD" if operation == "DELETE" else "NEW"
+                series_clock = (
+                    "INSERT INTO read_model_series_revision(manga_id,revision) "
+                    f"VALUES ({alias}.manga_id, 1) ON CONFLICT(manga_id) DO UPDATE "
+                    "SET revision=revision+1; "
+                )
+                if operation == "UPDATE":
+                    condition = (
+                        "WHEN OLD.status IS NOT NEW.status "
+                        "OR OLD.manga_id IS NOT NEW.manga_id"
                     )
             trigger_name = f"read_model_{table}_{operation.lower()}"
             connection.execute(f"DROP TRIGGER IF EXISTS {trigger_name}")

@@ -456,6 +456,9 @@ def test_audit_skips_books_marked_as_having_no_chapters(tmp_path, mark):
         assert ReaderText(app.state.settings, db).next_volume() is None
         payload = {"revision": "b" * 64, "sections": [["1", 0]]}
         path = "/api/reader/books/book-2/index"
+        # An unknown page count is no reason to refuse (it was a 500).
+        with db.connect() as conn:
+            conn.execute("UPDATE chapter_release SET pages=NULL WHERE id='book-2'")
         assert client.put(path, json=payload).status_code == 200
         assert index_findings(db) == {}
 

@@ -13,13 +13,13 @@ import tempfile
 import time
 import zipfile
 from collections.abc import AsyncIterable
-from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 from urllib.parse import urlsplit
 
 from tankarr.archive import (
     IMAGE_SUFFIXES,
+    archive_page_key,
     is_junk_name,
     is_page_name,
     package_cbz_validated,
@@ -125,22 +125,6 @@ def natural_key(text: str) -> tuple:
     return tuple(
         int(token) if token.isdigit() else token.lower()
         for token in re.split(r"(\d+)", text)
-    )
-
-
-def archive_page_key(text: str) -> tuple:
-    """Sort decimal chapter folders numerically, keeping page-name ordering.
-
-    Splitting a whole path on integer digits puts ``ch4.1/`` before
-    ``ch004/`` because the decimal point sorts before the path separator.
-    Only directory numbers are decimals here: flat page names such as
-    ``page1.10.jpg`` retain their ordinary natural ordering.
-    """
-
-    tokens = re.split(r"(\d+(?:\.\d+)?(?=[^/\\]*[/\\])|\d+)", text)
-    return tuple(
-        (Decimal(token) if "." in token else int(token)) if index % 2 else token.lower()
-        for index, token in enumerate(tokens)
     )
 
 
@@ -273,8 +257,10 @@ def _pdf_extract(
 ) -> list[Path]:
     if not pdf_tools_available():
         raise RuntimeError("PDF import requires the pdfinfo and pdftoppm tools")
-    render_root = target.parent / "pdf"
-    render_root.mkdir(parents=True, exist_ok=True)
+    (target.parent / "pdf").mkdir(parents=True, exist_ok=True)
+    # One folder per PDF: a page another PDF of the pack left behind under
+    # the same name can never stand in for a page this one did not write.
+    render_root = Path(tempfile.mkdtemp(prefix="render-", dir=target.parent / "pdf"))
     limits = limits or ImportLimits()
     page_count = _pdf_page_count(path, limits=limits)
     if page_count <= 0:

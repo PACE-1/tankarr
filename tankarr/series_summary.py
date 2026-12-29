@@ -328,6 +328,10 @@ def library_status(
         state = "missing_files"
     elif missing_indexing:
         state = "missing_indexing"
+    elif int(counts.get("total_count") or 0) <= 0:
+        # Nothing expected and nothing on disk is not a complete series: the
+        # count is unknown (no source indexes it yet).
+        state = "unknown"
     else:
         state = "complete"
     return {

@@ -529,3 +529,19 @@ def test_the_store_refuses_what_the_screen_does_not_offer(tmp_path: Path):
     for change in (lambda: store.update(1, role="requester"), lambda: store.delete(1)):
         with pytest.raises(UserError):
             change()
+
+
+def test_a_provider_name_never_passes_for_an_account_with_a_password(
+    tmp_path: Path,
+):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    store = UserStore(database)
+    local = store.create_local(**READER)
+    for name in (READER["username"], READER["username"].upper()):
+        user = store.oidc_user(f"issuer\n{name}", name, role=None)
+        assert user.id != local.id
+        assert user.username == f"{name} (OpenID Connect)"
+    assert store.oidc_user("issuer\nother", "someone", role=None).username == (
+        "someone"
+    )

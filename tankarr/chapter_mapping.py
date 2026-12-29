@@ -1542,7 +1542,7 @@ def build_chapter_index(
         str((metadata.get("provenance") or {}).get("volume_count") or "").strip()
         or None
     )
-    managed_volumes = managed_volume_count(metadata)
+    managed_volumes = managed_volume_count(metadata, manga.get("preferred_language"))
     if managed_volumes:
         # The managed (English) edition is the one the library can complete.
         expected_volume_total = managed_volumes

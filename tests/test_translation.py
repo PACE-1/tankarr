@@ -1404,3 +1404,13 @@ async def test_transient_queue_errors_do_not_cancel_running_hooks(
         await asyncio.wait_for(loop, 20)
     assert finished == {long_job["id"], short_job["id"]}
     assert not cancelled
+
+
+def test_ai_address_is_compared_as_it_is_sent():
+    from tankarr.translation import _sent_url
+
+    # A trailing slash in Settings must not read as a changed address on
+    # every check (that restarted the job without end).
+    assert _sent_url("http://ai.example/v1/") == _sent_url("http://ai.example/v1")
+    assert _sent_url("") == ""
+    assert _sent_url(None) is None

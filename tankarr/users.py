@@ -323,6 +323,10 @@ class UserStore:
         """
 
         username = clean_text(username, 200) or "OpenID Connect"
+        if self.name_taken(username):
+            # Never shown under the name of an account with a password: the
+            # two would be mistaken for one person in lists and logs.
+            username = f"{username[:180]} (OpenID Connect)"
         with self.database.connect() as connection:
             row = connection.execute(
                 "SELECT id FROM user_account WHERE identity=?", (identity,)

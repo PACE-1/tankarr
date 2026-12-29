@@ -14,15 +14,24 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from tankarr.torrent_utils import release_number_hints, spelled_out
+from tankarr.torrent_utils import identity_text, release_number_hints
 
 BOOK_MIN_PAGES = 120
 CHAPTER_MAX_PAGES = 90
 BOOK_MIN_BYTES = 40 * 1024 * 1024
 CHAPTER_MAX_BYTES = 60 * 1024 * 1024
 PACK_RANGE = re.compile(
-    r"(?i)(?:^|[\s._\-[(])(?:v|vol(?:ume)?|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vol(?:ume)?|t)?\.?\s*0*(\d+)(?![a-z0-9])"
+    r"(?i)(?:^|[\s._\-[(])(?:v|vols?|volumes?|tpb|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vols?|volumes?|tpb|t)?\.?\s*0*(\d+)(?![a-z0-9])"
 )
+#: The most books one pack is read as; "v01-72" is one series' whole run.
+MAX_PACK_BOOKS = 300
+# Issues or chapters numbered without a volume marker: "Series 001-040",
+# "Series #1-72", "Series (01 - 75)". Years ("1990-2001") are not ranges.
+ISSUE_RANGE = re.compile(
+    r"(?i)(?:^|[\s._\-[(])(?:\#|issues?[\s._]*\#?|c|ch(?:apters?)?\.?)?\s*"
+    r"(?!(?:19|20)\d{2}\b)0*(\d{1,4})\s*[-–~]\s*\#?0*(\d{1,4})(?![\d.]*\d)(?![a-z])"
+)
+LIGHT_NOVEL = re.compile(r"(?i)\blight[\s._-]*novels?\b|[\[(]\s*LN\s*[\])]")
 COVER_TO_COVER = re.compile(r"(?i)\(c2c\)|\bc2c\b|cover.to.cover")
 VOLUME_WORD = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:v|vol(?:ume)?|tome|t)\.?\s*0*(\d+)(?![a-z0-9])"
@@ -49,11 +58,43 @@ NON_ENGLISH = re.compile(
 
 @dataclass(frozen=True)
 class ReleaseKind:
-    kind: str  # "chapter" | "volume" | "pack" | "unknown" | "rejected"
+    # "chapter" | "volume" | "pack" | "issues" | "unknown" | "rejected"
+    # ("issues" is a pack of numbered issues or chapters, not of books)
+    kind: str
     volume: str | None = None
     volumes: tuple[int, ...] = ()
     chapter: str | None = None
     evidence: tuple[str, ...] = field(default_factory=tuple)
+
+
+# Publisher names that open a release name: "VIZ.Media-Kingdom.Vol.10",
+# "BOOM.Studios-Series.Vol.03". Only a prefix joined to the rest by a dash.
+_PUBLISHER_PREFIX = re.compile(
+    r"(?i)^\s*(?:[\[(][^\])]*[\])]\s*)*"
+    r"(?:(?:[a-z0-9&']+[\s._]){0,3}?(?:studios|comics|press|media|publishing|books|entertainment)"
+    r"|kodansha(?:[\s._]usa)?|yen[\s._]press|seven[\s._]seas|dark[\s._]horse|idw|vertical|tokyopop)"
+    r"[\s._]*-[\s._]*"
+)
+
+
+def without_publisher_prefix(name: str) -> str:
+    """The release name without a leading publisher ("BOOM.Studios-")."""
+
+    stripped = _PUBLISHER_PREFIX.sub("", name, count=1)
+    return stripped if stripped.strip() else name
+
+
+def without_title(name: str, work_title: str | None) -> str:
+    """The release name with the work's own title taken out, so that words of
+    the title ("The Japanese Garden") are not read as tags."""
+
+    words = re.findall(r"[a-z0-9]+", identity_text(work_title or "").casefold())
+    if not words:
+        return name
+    pattern = (
+        r"(?<![a-z0-9])" + r"[^a-z0-9]+".join(map(re.escape, words)) + r"(?![a-z0-9])"
+    )
+    return re.sub(pattern, " ", identity_text(name), flags=re.IGNORECASE)
 
 
 def classify_release(
@@ -62,21 +103,34 @@ def classify_release(
     pages: int | None = None,
     size_bytes: int | None = None,
     language: str = "en",
+    work_title: str | None = None,
 ) -> ReleaseKind:
     name = " ".join(str(title or "").split())
     evidence: list[str] = []
-    if language.casefold() == "en" and NON_ENGLISH.search(name):
+    tags = without_title(name, work_title)
+    if language.casefold() == "en" and NON_ENGLISH.search(tags):
         return ReleaseKind("rejected", evidence=("non-English tag in the name",))
-    if OTHER_EDITION.search(name):
+    if OTHER_EDITION.search(tags):
         return ReleaseKind("rejected", evidence=("another edition of the work",))
+    if LIGHT_NOVEL.search(tags):
+        return ReleaseKind("rejected", evidence=("a light novel, not the comic",))
     span = PACK_RANGE.search(name)
     if span:
         first, last = int(span.group(1)), int(span.group(2))
-        if 0 < first <= last and last - first < 60:
+        if 0 < first <= last and last - first < MAX_PACK_BOOKS:
             return ReleaseKind(
                 "pack",
                 volumes=tuple(range(first, last + 1)),
                 evidence=(f"volume range {first}-{last}",),
+            )
+    span = ISSUE_RANGE.search(tags)
+    if span:
+        first, last = int(span.group(1)), int(span.group(2))
+        if 0 <= first < last:
+            return ReleaseKind(
+                "issues",
+                chapter=f"{first}-{last}",
+                evidence=(f"issue or chapter range {first}-{last}",),
             )
     volume_hint, chapter_hint = release_number_hints(name)
     if pages is not None and pages > 0:
@@ -139,7 +193,7 @@ def title_tokens(value: str) -> list[str]:
 
     return [
         token
-        for token in re.split(r"[^a-z0-9]+", spelled_out(value).casefold())
+        for token in re.split(r"[^a-z0-9]+", identity_text(value).casefold())
         if token
     ]
 
@@ -196,6 +250,8 @@ def _looks_like_book_number(value: str | None) -> bool:
 
 __all__ = [
     "BOOK_MIN_PAGES",
+    "without_publisher_prefix",
+    "without_title",
     "ReleaseKind",
     "classify_release",
     "title_matches_release",

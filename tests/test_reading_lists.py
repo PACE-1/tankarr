@@ -334,3 +334,34 @@ def test_a_user_blocked_during_a_run_asks_for_nothing_more(site):
     link(site, site.reader, Blocking(1, 2, 3))
     run(site)
     assert [group["external_id"] for group in site.queue()] == ["1"]
+
+
+def test_large_titles_at_the_top_do_not_hold_back_smaller_ones(site, monkeypatch):
+    """With a volume limit, five long series at the top of the list made every
+    title after them wait, also those that fit."""
+
+    original = site.catalogue.get_series
+
+    async def sized(external_id: str) -> dict:
+        record = await original(external_id)
+        record["volume_count"] = 20 if int(record["external_id"]) <= 6 else 1
+        return record
+
+    monkeypatch.setattr(site.catalogue, "get_series", sized)
+    allow(site, quota=3, quota_unit="volumes")
+    link(site, site.reader, AniList(*range(1, 10)))
+    run(site)
+    assert [group["external_id"] for group in site.queue()] == ["7", "8", "9"]
+    assert status(site.reader)["waiting"] == 6
+
+
+def test_an_unlinked_list_asks_for_nothing_more(site):
+    class Unlinking(AniList):
+        def __call__(self, request):
+            if request.method == "GET" and self.lookups:
+                site.reader.delete("/api/reading-list")
+            return super().__call__(request)
+
+    link(site, site.reader, Unlinking(1, 2, 3))
+    run(site)
+    assert [group["external_id"] for group in site.queue()] == ["1"]

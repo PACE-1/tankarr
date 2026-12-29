@@ -670,3 +670,62 @@ def test_the_upgrade_adds_empty_tables(tmp_path: Path):
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         for table in ("title_request", "series_setup"):
             assert not connection.execute(f"SELECT 1 FROM {table}").fetchall()
+
+
+def test_another_language_of_a_title_in_the_library_is_not_called_available(site):
+    """In the library in English, asked for in French: approving it searched
+    nothing French and the user was later told everything was there."""
+
+    site.app.state.settings.search_languages = "en,fr"
+    first = site.ask(site.reader)
+    manga_id = site.answer("approve", 1, first["id"])["library_manga_id"]
+    for volume in "123":
+        site.own(manga_id, volume)
+    french = site.ask(site.second, language="fr")
+    assert french["state"] == "pending"
+    refused = site.answer("approve", 1, french["id"], status=409)["detail"]
+    assert "English" in refused and "French" in refused
+    site.sync()
+    assert site.states(site.second) == ["pending"]
+
+
+def test_new_releases_only_is_following_and_an_old_volume_is_not_news(site):
+    first = site.ask(site.reader, scope="volumes", volumes=[2])
+    manga_id = site.answer("approve", 1, first["id"])["library_manga_id"]
+    site.own(manga_id, "2")
+    future = site.ask(site.second, scope="future")
+    site.answer("approve", 1, future["id"])
+    assert site.states(site.second) == ["following"]
+    with site.database.connect() as connection:
+        connection.execute(
+            "UPDATE title_request SET decided_at='2000-01-01' WHERE id=?",
+            (future["id"],),
+        )
+        connection.execute(
+            "UPDATE chapter_release SET library_added_at='1999-01-01' WHERE manga_id=?",
+            (manga_id,),
+        )
+    site.own(manga_id, "1")  # filled in later, but older than volume 2
+    with site.database.connect() as connection:
+        progress = connection.execute(
+            "SELECT progress FROM title_request WHERE id=?", (future["id"],)
+        ).fetchone()[0]
+    assert progress == "none"
+    site.own(manga_id, "3")
+    with site.database.connect() as connection:
+        progress = connection.execute(
+            "SELECT progress FROM title_request WHERE id=?", (future["id"],)
+        ).fetchone()[0]
+    assert progress == "part"
+    assert site.states(site.second) == ["following"]
+
+
+def test_open_requests_stay_listed_beyond_the_history(site, monkeypatch):
+    from tankarr import request_routes
+
+    monkeypatch.setattr(request_routes, "HISTORY", 2)
+    oldest = site.ask(site.reader, 1)
+    for number in (377, 66):
+        site.answer("approve", number, site.ask(site.reader, number)["id"])
+    rows = site.reader.get("/api/requests").json()["requests"]
+    assert oldest["id"] in [row["id"] for row in rows]

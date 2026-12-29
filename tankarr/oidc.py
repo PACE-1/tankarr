@@ -29,7 +29,7 @@ from tankarr.auth import (
     too_many_attempts,
 )
 from tankarr.config import Settings
-from tankarr.users import User, UserStore
+from tankarr.users import User, UserStore, same_name
 
 logger = logging.getLogger(__name__)
 FLOW_SECONDS = 600
@@ -207,7 +207,11 @@ def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) ->
         ),
         subject,
     )
-    user = users.oidc_user(_identity(claims, settings), name.strip()[:200], role=role)
+    name = name.strip()[:180]
+    if same_name(name, settings.auth_username):
+        # Never shown under the first administrator's name.
+        name = f"{name} (OpenID Connect)"
+    user = users.oidc_user(_identity(claims, settings), name, role=role)
     if user.disabled:
         raise ValueError("The account is disabled")
     return user

@@ -804,3 +804,26 @@ def test_a_book_without_a_cover_is_refused_with_the_reason(complete_book):
         "missing_chapters": [],
     }
     assert all(path.exists() for path in paths)
+
+
+def test_a_bookmark_past_the_end_of_a_chapter_goes_to_its_last_page(
+    complete_book, tmp_path
+):
+    """It used to stop the chapter from being retired, with a server error."""
+
+    database, _service, assembler, _paths = complete_book
+    database.save_reader_bookmark("manga-1", "chapter-55.5", page_index=9, user_id=1)
+    with database.read_snapshot():
+        plan = assembler._plan("manga-1", "12")
+    workspace = tmp_path / "package"
+    workspace.mkdir()
+    packaged = assembler._package(plan, workspace)
+    result, retirement = assembler._publish_and_retire(
+        plan, packaged, assembler._confirmation(plan)
+    )
+    bookmark = database.reader_bookmark("manga-1", user_id=1)
+    assert (bookmark["chapter_id"], bookmark["page_index"]) == (
+        result["chapter"]["id"],
+        3,
+    )
+    assert retirement["chapters_reset"] == 3

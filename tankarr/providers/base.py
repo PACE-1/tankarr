@@ -115,6 +115,7 @@ class ProviderHTTP:
         backoff_base_seconds: float = 1.0,
         backoff_cap_seconds: float = 30.0,
         follow_redirects: bool = True,
+        connect_timeout_seconds: float | None = None,
     ):
         self.limiter = RateLimiter(requests_per_second)
         self.max_attempts = max(1, max_attempts)
@@ -123,7 +124,14 @@ class ProviderHTTP:
         self._client = async_client(
             headers=headers or {},
             auth=auth,
-            timeout=httpx.Timeout(timeout_seconds),
+            timeout=httpx.Timeout(
+                timeout_seconds,
+                connect=(
+                    min(connect_timeout_seconds, timeout_seconds)
+                    if connect_timeout_seconds
+                    else timeout_seconds
+                ),
+            ),
             follow_redirects=follow_redirects,
         )
 

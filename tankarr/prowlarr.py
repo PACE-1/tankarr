@@ -518,8 +518,15 @@ class ProwlarrClient:
                         return "magnet", location
                     current = self._safe_download_ref(location, normalized_hash)
                     continue
-                if response.status_code in {401, 403}:
+                if response.status_code == 401:
                     raise ProwlarrError("Prowlarr rejected the API key")
+                if response.status_code == 403:
+                    # Prowlarr passes on the indexer's own refusal (a login,
+                    # a ratio rule): the key itself was accepted.
+                    raise ProwlarrError(
+                        "The indexer refused the download (HTTP 403); "
+                        "check the indexer in Prowlarr"
+                    )
                 try:
                     response.raise_for_status()
                 except httpx.HTTPError as exc:

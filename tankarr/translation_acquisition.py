@@ -142,6 +142,71 @@ def release_language(title: str, language: str) -> bool:
     )
 
 
+def _single_number(value: object) -> str | None:
+    number = canonical_number(value)
+    return number if number and re.fullmatch(r"\d+(?:\.\d+)?", number) else None
+
+
+def _slot_keys(items: list[dict]) -> set[str]:
+    """Slot keys of missing items: books and, for series followed in
+    chapters or issues, single chapters."""
+
+    keys = set()
+    for item in items:
+        try:
+            keys.add(slot_key(item))
+        except ValueError:
+            continue
+    return keys
+
+
+def release_slots(kind) -> set[str]:
+    """The slots one classified release can fill.
+
+    A book or a pack fills books. A single numbered chapter or issue
+    ("Series 004 (Italian)") fills that chapter; a chapter range does not
+    name one slot and is left alone.
+    """
+
+    if kind.kind == "pack":
+        numbers = [_single_number(volume) for volume in kind.volumes]
+        return {f"volume:{number}" for number in numbers if number is not None}
+    if kind.kind == "volume":
+        number = _single_number(kind.volume)
+        return {f"volume:{number}"} if number is not None else set()
+    if kind.kind == "chapter":
+        number = _single_number(kind.chapter)
+        return {f"chapter:{number}"} if number is not None else set()
+    return set()
+
+
+def _item_slot(item: dict, job: dict, planned: set[str], *, single: bool) -> str:
+    chapter = canonical_number(item.get("chapter"))
+    if chapter is not None:
+        return f"chapter:{chapter}"
+    volume = canonical_number(item.get("volume"))
+    if volume is not None:
+        # A bare number ("Series 004") names an issue or a chapter as often
+        # as a book: the slot the request planned from the release name
+        # decides for a single archive.
+        if (
+            (single or item.get("bare_number"))
+            and not item.get("explicit_volume")
+            and f"chapter:{volume}" in planned
+            and f"volume:{volume}" not in planned
+        ):
+            return f"chapter:{volume}"
+        return f"volume:{volume}"
+    if not single:
+        return ""
+    # One archive without a number inside: the release name decided the slot.
+    for unit, hint in (("chapter", "chapter_hint"), ("volume", "volume_hint")):
+        number = canonical_number(job.get(hint))
+        if number is not None and f"{unit}:{number}" in planned:
+            return f"{unit}:{number}"
+    return ""
+
+
 class TranslationAcquisition:
     def __init__(self, manager, torrents):
         self.manager = manager
@@ -202,11 +267,7 @@ class TranslationAcquisition:
             .get("translation_request", {})
             .get("slots", [])
         }
-        missing = {
-            slot_key(item)
-            for item in self.manager._missing(manga_id)
-            if item.get("chapter") in {None, ""} and slot_key(item) not in known | taken
-        }
+        missing = _slot_keys(self.manager._missing(manga_id)) - known - taken
         if not missing:
             return 0
         target = self.manager.release_sources._target(manga_id)
@@ -287,15 +348,10 @@ class TranslationAcquisition:
                 return grabbed
             self.manager.service.assert_mutations_allowed()
             kind = classify_release(title=release["title"], language=language)
-            if kind.kind not in {"volume", "pack"}:
-                continue
-            volumes = kind.volumes if kind.kind == "pack" else (kind.volume,)
-            selected = {
-                f"volume:{canonical_number(volume)}" for volume in volumes
-            } & missing
-            selected &= {
-                slot_key(item) for item in self.manager._missing(manga_id)
-            } - self.manager.store.slots(manga_id, manga["preferred_language"])
+            selected = release_slots(kind) & missing
+            selected &= _slot_keys(
+                self.manager._missing(manga_id)
+            ) - self.manager.store.slots(manga_id, manga["preferred_language"])
             if not selected:
                 continue
             if (
@@ -355,7 +411,10 @@ class TranslationAcquisition:
             )
         self.manager.service.assert_mutations_allowed()
         scan = await asyncio.to_thread(
-            self.manager.importer.scan_torrent_content, content
+            self.manager.importer.scan_torrent_content,
+            content,
+            release_title=str(job.get("title") or ""),
+            manga_id=manga["id"],
         )
         owned = self.database.list_chapters(manga["id"], request["target_language"])
         planned = {
@@ -374,18 +433,17 @@ class TranslationAcquisition:
                 or path.suffix.casefold() not in ARCHIVE_SUFFIXES
             ):
                 continue
-            volume = canonical_number(item.get("volume"))
-            if volume is None and len(scan["items"]) == 1:
-                volume = canonical_number(job.get("volume_hint"))
-            if item.get("chapter") or f"volume:{volume}" not in planned:
+            key = _item_slot(item, job, planned, single=len(scan["items"]) == 1)
+            if key not in planned:
                 continue
+            unit, number = key.split(":", 1)
             source = {
                 "id": f"torrent:{job['id']}:{hashlib.sha256(item['path'].encode()).hexdigest()[:16]}",
                 "provider": "upload",
                 "language": request["source_language"],
-                "chapter": None,
-                "volume": volume,
-                "release_unit": "volume",
+                "chapter": number if unit == "chapter" else None,
+                "volume": number if unit == "volume" else None,
+                "release_unit": unit,
                 "title": job["title"],
                 "source_url": job.get("source_url", ""),
                 "source_name": job.get("indexer"),

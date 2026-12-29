@@ -1508,3 +1508,86 @@ def test_public_match_review_hides_the_download_reference():
 
     source_review = {"id": 2, "kind": "source", "payload": {"provider_manga_id": "x"}}
     assert _public_match_review(source_review) == source_review
+
+
+def test_expected_refusals_give_a_reason_not_a_server_error(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        wait_ready(client)
+        # Changes held by start-up recovery: 503 with the reason.
+        service = app.state.service
+        service.last_deletion_recovery = {"recovery_blocked": True}
+        held = client.delete("/api/manga/manga-1/release-source-preference")
+        assert held.status_code == 503, held.text
+        assert "recovery" in held.json()["detail"]
+        service.last_deletion_recovery = None
+        # A review whose release is no longer offered: 409 with the reason.
+        database = app.state.database
+        database.upsert_manga(
+            {
+                "id": "manga-1",
+                "provider": "local",
+                "title": "Review Test",
+                "description": "",
+                "authors": [],
+                "original_language": "ja",
+                "status": "completed",
+                "available_languages": ["en"],
+            },
+            "en",
+            "none",
+        )
+        database.add_match_review(
+            "manga-1",
+            kind="release",
+            provider="prowlarr",
+            candidate_id="gone",
+            title="Review Test v01",
+            payload={"title": "Review Test v01"},
+            resolution="",
+        )
+        review_id = database.list_match_reviews()[0]["id"]
+        accepted = client.post(f"/api/reviews/{review_id}/accept")
+        assert accepted.status_code == 409, accepted.text
+
+
+def test_a_stopped_download_worker_is_a_system_alert(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        wait_ready(client)
+        alerts = client.get("/api/system/status").json()["alerts"]
+        assert "download_worker" not in {alert["key"] for alert in alerts}
+
+        class Ended:
+            def done(self):
+                return True
+
+            def cancelled(self):
+                return False
+
+            def exception(self):
+                return RuntimeError("worker crashed")
+
+        worker = app.state.worker
+        running, worker.task = worker.task, Ended()
+        try:
+            alerts = client.get("/api/system/status").json()["alerts"]
+        finally:
+            worker.task = running
+        stopped = next(a for a in alerts if a["key"] == "download_worker")
+        assert stopped["level"] == "danger"
+        assert "worker crashed" in stopped["detail"]

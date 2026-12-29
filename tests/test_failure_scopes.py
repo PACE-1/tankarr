@@ -758,3 +758,26 @@ async def test_a_finished_torrent_for_a_full_folder_does_not_hold_the_others(
     assert stored["status"] == "completed"
     assert "Library folder Comics is full" in stored["message"]
     assert manager.service.local_fault() is None
+
+
+@pytest.mark.asyncio
+async def test_a_job_planned_for_an_old_library_folder_is_planned_again(
+    tmp_path: Path,
+):
+    """The library folder setting changed while a download was queued: its
+    recorded path is outside the library. It used to raise before any error
+    handling, stay queued and block the one download slot for good."""
+
+    database, service, (job, _later) = download_fixture(tmp_path)
+    old = tmp_path / "old-library" / "Example" / "Example c001.cbz"
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE download_job SET planned_path=? WHERE id=?", (str(old), job["id"])
+        )
+
+    await service.process_download_job(job["id"])
+
+    current = database.get_job(job["id"])
+    assert current["status"] == "completed", current["message"]
+    assert Path(current["planned_path"]).is_relative_to(service.settings.library_dir)
+    assert not old.exists()

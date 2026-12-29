@@ -203,7 +203,15 @@ class FeedSync:
         # Only now: a crash before this point reads the same releases again.
         await asyncio.to_thread(self.database.record_feed_releases, seen)
         if result["gaps"]:
-            self._state["gap"] = {"at": utc_now(), "searched": []}
+            current = self._state.get("gap")
+            if current:
+                # A gap while the last one is still being caught up: finish
+                # that list first, or the same first series are asked again
+                # at every gap and the later ones never. The series already
+                # asked are asked once more for the new gap afterwards.
+                current.setdefault("again_at", utc_now())
+            else:
+                self._state["gap"] = {"at": utc_now(), "searched": []}
         elif left:
             # The next read may not reach back to them: searched for as well.
             gap = self._state.get("gap") or {"searched": list(entries)}
@@ -531,7 +539,10 @@ class FeedSync:
             return 0
         pending = [item for item in entries if item not in gap["searched"]]
         if not pending:
-            self._state.pop("gap")
+            if gap.get("again_at"):
+                self._state["gap"] = {"at": gap["again_at"], "searched": []}
+            else:
+                self._state.pop("gap")
             return 0
         if self.monitor.wanted_search_running:
             return 0  # that pass is asking already; continue in a later cycle

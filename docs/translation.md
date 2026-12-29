@@ -113,7 +113,9 @@ must first be separated into their individual books. Native library imports keep
 their usual language rules.
 
 When Prowlarr is enabled, fallback searches its configured indexers once per
-title for explicitly numbered foreign books and packs. A release is eligible
+title for explicitly numbered foreign books and packs, and, for series followed
+in chapters or issues, for single numbered chapters or issues ("Series 004
+(Italian)"). Chapter or issue ranges are not taken. A release is eligible
 only when the name claims exactly one source language. That language is kept,
 and the book is translated into the series language. The library language
 profile does not choose which source languages qualify. A release with no

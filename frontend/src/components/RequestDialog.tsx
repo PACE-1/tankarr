@@ -55,13 +55,15 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const chosen = scope === "volumes" ? parseVolumes(volumes) : [];
-  const ready = scope !== "volumes" || Boolean(chosen?.length);
+  // Nothing left of the limit: the server would refuse the request.
+  const spent = (options.quota?.left ?? 1) <= 0;
+  const ready = !spent && (scope !== "volumes" || Boolean(chosen?.length));
 
   const send = async () => {
     setSaving(true);
     try {
       const request = await api.createRequest({ title_id: work.id, scope, volumes: chosen ?? [], language, note });
-      notify("success", request.state === "approved"
+      notify("success", request.state === "approved" || request.state === "following"
         ? t("{title} is already on its way.", { title: work.title })
         : t("{title} requested.", { title: work.title }));
       onRequested(request);

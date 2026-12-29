@@ -507,3 +507,46 @@ def test_a_late_issue_of_a_mini_series_is_found_waits_and_is_grabbed(tmp_path: P
         # Judged once more when its delay is over.
         an_hour_passes(chain, late)
         chain.wait("a grab", lambda: chain.network.grabs == [late])
+
+
+def test_a_book_searched_for_by_hand_does_not_wait_for_the_delay(tmp_path: Path):
+    """Asked for by hand, an ignored book waited behind the delay, the reply
+    said it was sent to the client, and the waiting release was then dropped
+    without a word. A search by hand is the operator's choice: it is taken."""
+
+    chain = delayed(tmp_path)
+    chain.settings |= {"feed_sync_enabled": False}
+    chain.network.release(FIRST, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.database.set_volume_monitor_override(chain.manga_id, "1", "ignored")
+        found = chain.client.post(
+            f"/api/manga/{chain.manga_id}/chapters/search/automatic",
+            json={"volume": "1"},
+        )
+        assert found.status_code == 200, found.text
+        assert found.json()["state"] == "queued"
+        assert chain.network.grabs == [FIRST]
+        assert waiting(chain) == []
+
+
+def test_a_release_whose_client_failed_every_time_stops_waiting(tmp_path: Path):
+    chain = delayed(tmp_path)
+    chain.network.release(FIRST, seeders=5)
+    answer, down = chain.network.qbittorrent, [True]
+    chain.network.qbittorrent = lambda r: Response(503) if down[0] else answer(r)
+    with chain.running():
+        chain.add()
+        chain.wait("the first release", lambda: waiting(chain) == [FIRST])
+        an_hour_passes(chain, FIRST)
+        chain.wait_for_status(FIRST, "failed")
+        assert waiting(chain) == [FIRST]
+        # The same fault of this host came back every time: no automatic
+        # retry will come, so it would wait with a due time in the past.
+        with chain.database.connect() as connection:
+            connection.execute(
+                "UPDATE torrent_download SET failure_scope='local', failure_count=3"
+            )
+        chain.wait("an empty list", lambda: not waiting(chain))
+        (job,) = chain.database.list_torrent_downloads(manga_id=chain.manga_id)
+        assert "no longer waiting" in job["message"]

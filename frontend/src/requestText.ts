@@ -40,6 +40,7 @@ export function requestStateLabel(state: RequestState): { label: string; kind: s
   switch (state) {
     case "pending": return { label: t("Requested"), kind: "info" };
     case "approved": return { label: t("Approved"), kind: "info" };
+    case "following": return { label: t("Following"), kind: "info" };
     case "declined": return { label: t("Declined"), kind: "danger" };
     case "partly_available": return { label: t("Partly available"), kind: "warn" };
     case "available": return { label: t("Available"), kind: "success" };

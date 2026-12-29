@@ -7703,11 +7703,10 @@ class Database:
                 target_id, page_ranges = assembled_bookmark_target
                 for bookmark in self.bookmarks_in(found):
                     offset, pages = page_ranges[bookmark["chapter_id"]]
-                    page = bookmark["page_index"]
-                    if not 0 <= page < pages:
-                        raise ValueError(
-                            "The bookmarked page is outside the source chapter"
-                        )
+                    # A bookmark past the chapter's last page (its file was
+                    # replaced, or the page was dropped) goes to that last
+                    # page; it must not stop the chapter from being retired.
+                    page = min(max(0, int(bookmark["page_index"])), max(0, pages - 1))
                     self.save_reader_bookmark(
                         manga_id,
                         target_id,
@@ -8543,6 +8542,21 @@ class Database:
                 ),
             )
             return cursor.rowcount == 1
+
+    def forget_queued_plan(self, job_id: int, planned_path: str) -> bool:
+        """Drop the recorded library path of a queued job, if still that one.
+
+        Used when the library folder moved after the job was queued: the old
+        path is outside the library and the job is planned again.
+        """
+
+        with self.connect() as connection:
+            changed = connection.execute(
+                "UPDATE download_job SET planned_path=NULL, updated_at=? "
+                "WHERE id=? AND status='queued' AND planned_path=?",
+                (utc_now(), job_id, planned_path),
+            ).rowcount
+        return bool(changed)
 
     def claim_queued_job(
         self,
@@ -10709,7 +10723,8 @@ class Database:
                         seeders=?, leechers=?, trusted=?, remake=?, volume_hint=?,
                         chapter_hint=?, publish_at=?, source_url=?, torrent_url=?,
                         status='adding', progress=0, failure_scope='',
-                        qbit_state=NULL, client_id=NULL,
+                        qbit_state=NULL, client_id=NULL, content_path=NULL,
+                        replaces_json=NULL,
                         metadata_since=NULL, stalled_since=NULL, message=?,
                         updated_at=?
                     WHERE id=?
@@ -10859,15 +10874,21 @@ class Database:
                 for row in rows:
                     status = dict(row)
                     scope = status.pop("failure_scope")
+                    failures = int(status.pop("failure_count") or 0)
                     retryable = torrent_failure_retryable(
                         status["status"],
                         scope,
-                        status.pop("failure_count"),
+                        failures,
                         status.pop("updated_at"),
                     )
                     if status["status"] == "failed" and scope in {"local", "service"}:
                         # False: not the fault of the release, but not yet.
                         status["retryable"] = retryable
+                        # A local fault that came back every time is never
+                        # tried again automatically: only the operator's Retry.
+                        status["given_up"] = (
+                            scope == "local" and failures >= TORRENT_RETRY_CAP
+                        )
                     history[status.pop("info_hash")] = status
         return history
 

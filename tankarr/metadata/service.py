@@ -1530,6 +1530,10 @@ class MetadataService:
             ):
                 if canonical.get(key) is None and previous_data.get(key) is not None:
                     canonical[key] = previous_data[key]
+                    if key == "english_volume_count":
+                        # Kept from an earlier refresh: the dated list of this
+                        # refresh may correct it, also downwards.
+                        canonical["_english_volume_count_carried"] = True
 
         previous_report = previous_data.get("boundary_map") or {}
         current_policy = previous_report.get("policy") == BOUNDARY_POLICY_VERSION
@@ -2265,11 +2269,16 @@ class MetadataService:
             manga_id, records, canonical=canonical, force=force, rematched=rematched
         )
         published = released_volume_count(self.database, manga_id, "en")
+        carried = canonical.pop("_english_volume_count_carried", False)
         if published:
             # VIZ is the secondary check: it can only add a book the catalogue
-            # has not listed yet.
-            canonical["english_volume_count"] = max(
-                published, canonical.get("english_volume_count") or 0
+            # has not listed yet. A count carried over from an earlier refresh
+            # is not a check of this one: the list of this refresh decides,
+            # so a corrected catalogue lowers it again.
+            canonical["english_volume_count"] = (
+                published
+                if carried
+                else max(published, canonical.get("english_volume_count") or 0)
             )
         sync_slots(self.database, manga_id, canonical)
         canonical["volume_releases"] = volume_releases(

@@ -451,3 +451,10 @@ def test_incomplete_binding_is_not_a_complete_edition():
     )
     assert edition["complete"] is False
     assert managed_volume_count({"managed_edition": edition}) is None
+
+
+def test_the_english_edition_count_is_for_english_shelves_only():
+    edition = {"volume_count": 34, "complete": True}
+    assert managed_volume_count({"managed_edition": edition}, "en") == 34
+    assert managed_volume_count({"managed_edition": edition}, None) == 34
+    assert managed_volume_count({"managed_edition": edition}, "fr") is None

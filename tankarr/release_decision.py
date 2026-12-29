@@ -19,11 +19,12 @@ from tankarr.release_kind import (
     ReleaseKind,
     classify_release,
     title_matches_release,
+    without_publisher_prefix,
 )
 from tankarr.torrent_utils import (
     TRAILING_YEAR_PATTERN,
+    identity_text,
     release_match_score,
-    spelled_out,
 )
 
 DIGITAL_MARKER = re.compile(r"\(digital\)|\bdigital\b", re.I)
@@ -40,6 +41,7 @@ _KIND_NAMES = {
     "chapter": "a chapter",
     "volume": "a book",
     "pack": "a pack of books",
+    "issues": "a pack of issues or chapters",
     "unknown": "an unnumbered file",
 }
 
@@ -188,7 +190,7 @@ def _identity_review_reason(
     publishers: list[str],
     creators: tuple[str, ...] | list[str] = (),
 ) -> str | None:
-    words = IDENTITY_WORD.findall(title.casefold())
+    words = IDENTITY_WORD.findall(identity_text(title).casefold())
     if not words:
         return "missing work title"
     # A book can lead with the correct title and still be a different work.
@@ -204,7 +206,7 @@ def _identity_review_reason(
     original = "".join(character for character in title if character.isalnum())
     if len(words) == 1 and original.isupper() and len(original) <= 5:
         return None
-    release_words = set(IDENTITY_WORD.findall(release_title.casefold()))
+    release_words = set(IDENTITY_WORD.findall(identity_text(release_title).casefold()))
     # The author's name in the release is as good as the publisher's:
     # "Dominion Tank Police masamune shirow" is Shirow's Dominion.
     for creator in creators:
@@ -265,14 +267,21 @@ def family_corroborates(
 def _title_leads(title: str, release_title: str) -> bool:
     """Whether the release title begins with the work's title as a word."""
 
-    words = IDENTITY_WORD.findall(spelled_out(title).casefold())
+    words = IDENTITY_WORD.findall(identity_text(title).casefold())
     if not words:
         return False
-    text = spelled_out(release_title).casefold()
-    # Release names often open with a group tag: "[Group] And v01".
-    text = re.sub(r"^\s*(\[[^\]]*\]\s*|\([^)]*\)\s*)+", "", text)
-    lead = IDENTITY_WORD.findall(text)[: len(words)]
-    return lead == words
+    # Release names often open with a group tag ("[Group] And v01") or a
+    # publisher ("BOOM.Studios-Series.Vol.03"); a title that itself ends in
+    # "Comics" or "Press" is tried as it stands first.
+    for name in dict.fromkeys([release_title, without_publisher_prefix(release_title)]):
+        text = re.sub(
+            r"^\s*(\[[^\]]*\]\s*|\([^)]*\)\s*)+",
+            "",
+            identity_text(name).casefold(),
+        )
+        if IDENTITY_WORD.findall(text)[: len(words)] == words:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -355,6 +364,7 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
         title=name,
         pages=release.get("pages"),
         size_bytes=release.get("size_bytes"),
+        work_title=wanted.title,
     )
     if kind.kind != "chapter":
         return _reject(_kind_refusal(kind, "a chapter"))
@@ -401,7 +411,7 @@ def _issue_of_release(
     number follows "Batman".
     """
 
-    words = re.findall(r"[^\W_]+", title.casefold())
+    words = re.findall(r"[^\W_]+", identity_text(title).casefold())
     if words[:1] == ["the"] and len(words) > 1:
         words = words[1:]
     if not words:
@@ -410,8 +420,14 @@ def _issue_of_release(
         r"\s*(?:the[\s._-]+)?" + r"[\W_]*".join(map(re.escape, words)) + r"(?![^\W_])",
         re.IGNORECASE,
     )
-    name = _LEADING_TAGS.sub("", name)
-    opening = lead.match(name)
+    found = None
+    for text in dict.fromkeys([name, without_publisher_prefix(name)]):
+        text = _LEADING_TAGS.sub("", identity_text(text))
+        opening = lead.match(text)
+        found = _ISSUE_AFTER_TITLE.match(text, opening.end()) if opening else None
+        if found is not None:
+            name = text
+            break
     found = _ISSUE_AFTER_TITLE.match(name, opening.end()) if opening else None
     if found is None:
         return None
@@ -457,8 +473,8 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     if number is None:
         return _reject("the slot has no issue number to search for")
     name = str(release.get("title") or "")
-    kind = classify_release(title=name)
-    if kind.kind in {"rejected", "pack"}:
+    kind = classify_release(title=name, work_title=wanted.title)
+    if kind.kind in {"rejected", "pack", "issues"}:
         return _reject(_kind_refusal(kind, "an issue"))
     title, began = _run_of(wanted.title, wanted.year)
     found = _issue_of_release(title, name)
@@ -546,8 +562,10 @@ def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
         # the work; the rest ("Queen of Mars", "Biker Mice from Mars")
         # are other works and not even a question, family or no family.
         return _reject(identity)
-    kind = classify_release(title=name, size_bytes=release.get("size_bytes"))
-    if kind.kind in {"rejected", "chapter"}:
+    kind = classify_release(
+        title=name, size_bytes=release.get("size_bytes"), work_title=wanted.title
+    )
+    if kind.kind in {"rejected", "chapter", "issues"}:
         return _reject(_kind_refusal(kind, "a book"))
     if kind.kind == "pack":
         if volume not in kind.volumes:
@@ -745,6 +763,7 @@ def decide_for_series(
         title=str(release.get("title") or ""),
         pages=release.get("pages"),
         size_bytes=release.get("size_bytes"),
+        work_title=series.titles[0] if series.titles else None,
     )
     if series.comic:
         # An issue names no unit, so its kind cannot be read from the name.
@@ -756,6 +775,8 @@ def decide_for_series(
             near_miss = decision if decision.review else near_miss
         if near_miss is not None:
             return near_miss, (), None
+    if kind.kind == "issues":
+        return _reject(_kind_refusal(kind, "one book or chapter")), (), None
     if kind.kind == "chapter":
         offered = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))
         if offered is None:
@@ -837,7 +858,10 @@ def _missing_slots(
         title=str(release.get("title") or ""),
         pages=release.get("pages"),
         size_bytes=release.get("size_bytes"),
+        work_title=series.titles[0] if series.titles else None,
     )
+    if kind.kind == "issues":
+        return []
     if kind.kind == "pack":
         return [(item, None) for item in sorted(series.volumes & set(kind.volumes))]
     number = decimal_number(kind.chapter) or decimal_number(release.get("chapter"))

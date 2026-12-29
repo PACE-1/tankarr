@@ -2381,6 +2381,7 @@
   "Approve": "Approva",
   "Approve {title}": "Approva {title}",
   "Approved": "Approvata",
+  "Following": "Seguita",
   "Decline": "Rifiuta",
   "Decline {title}": "Rifiuta {title}",
   "Declined": "Rifiutata",
@@ -2573,8 +2574,6 @@
   },
   "Books without a chapter index: {volumes}.": "Libri senza indice dei capitoli: {volumes}.",
   "{count} missing + index": "{count} mancanti + indice",
-  "Index missing": "Indice mancante",
-  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli.",
   "Add a comic by hand": "Aggiungi un fumetto a mano",
   "{title} added.": "{title} aggiunto.",
   "Optional. Separate names with commas.": "Facoltativo. Separa i nomi con virgole.",
@@ -2587,5 +2586,11 @@
   "The series has ended": "La serie è conclusa",
   "Issue titles, dates and covers need a Metron account. Once it is set up, pin the comic under Metadata sources on the series page.": "Titoli, date e copertine degli albi richiedono un account Metron. Una volta configurato, fissa il fumetto in Fonti dei metadati nella pagina della serie.",
   "Title": "Titolo",
-  "Confirm the language and import": "Conferma la lingua e importa"
+  "Confirm the language and import": "Conferma la lingua e importa",
+  "No chapter index": "Senza indice dei capitoli",
+  "The books themselves are imported; only their chapter navigation is missing.": "I libri sono già importati; manca solo la navigazione per capitoli.",
+  "Library: No chapter index": "Libreria: senza indice dei capitoli",
+  "No more suggestions for now.": "Per ora nessun altro suggerimento.",
+  "source": "fonte",
+  "release": "uscita"
 }

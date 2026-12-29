@@ -711,3 +711,30 @@ def test_a_generic_zero_placeholder_is_not_an_explicit_prologue():
     ]
     _info, selected = select_releases({"status": "ongoing"}, {}, releases)
     assert "0" not in {item["chapter"] for item in selected}
+
+
+def test_running_work_without_a_chapter_source_follows_its_published_books():
+    """SPY×FAMILY with Suwayomi off: no chapter is offered anywhere, but the
+    English books already out are known. Following chapters wanted nothing."""
+
+    manga = {"preferred_language": "en"}
+    metadata = {
+        "status": "ongoing",
+        "volume_count": 16,
+        "volume_releases": {
+            "language": "en",
+            "released_through": 16,
+            "announced": {"17": "2099-01-01"},
+            "dates": {},
+        },
+    }
+    info = resolve_series_unit(manga, metadata, [])
+    assert info["unit"] == "volumes"
+    assert "no source offers chapters" in info["reason"]
+    # Another language's list says nothing about the books of this one.
+    assert (
+        resolve_series_unit({"preferred_language": "fr"}, metadata, [])["unit"]
+        == "chapters"
+    )
+    # As soon as a source offers chapters, the running work follows them.
+    assert resolve_series_unit(manga, metadata, [ch("90")])["unit"] == "chapters"

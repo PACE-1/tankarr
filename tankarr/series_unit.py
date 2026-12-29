@@ -201,9 +201,9 @@ def coverage_for_units(
     # The English edition's own volume count, when the catalogue states it:
     # Kodansha's two Queen Emeraldas omnibuses are the books the operator can
     # own, not the four the Japanese original was bound into.
-    volume_reference = managed_volume_count(metadata) or _positive_int(
-        metadata.get("volume_count")
-    )
+    volume_reference = managed_volume_count(
+        metadata, manga.get("preferred_language")
+    ) or _positive_int(metadata.get("volume_count"))
     return {
         "chapters": {
             "available": len(chapter_numbers),
@@ -220,6 +220,21 @@ def coverage_for_units(
             "owned": owned_volumes,
         },
     }
+
+
+def _published_books(manga: dict[str, Any], metadata: dict[str, Any]) -> int:
+    """How many books of the series' language are out, as far as is known."""
+
+    from tankarr.release_slots import VolumeGate
+
+    gate = VolumeGate(manga, metadata)
+    if gate.known:
+        return gate.listed_through
+    tracker = metadata.get("official_tracker") or {}
+    language = str(manga.get("preferred_language") or "en").strip().casefold()
+    if tracker and str(tracker.get("language") or "en").casefold() == language:
+        return _positive_int(tracker.get("volume_count")) or 0
+    return 0
 
 
 def resolve_series_unit(
@@ -293,6 +308,15 @@ def resolve_series_unit(
             return {
                 "unit": "volumes",
                 "reason": "continuing work: only books are offered",
+                "override": False,
+            }
+        if not has_chapters and _published_books(manga, metadata):
+            # Without a chapter source nothing would ever be wanted, and every
+            # indexer book would be refused as "holds no missing volume",
+            # although the books already out are known.
+            return {
+                "unit": "volumes",
+                "reason": "continuing work: no source offers chapters, so its published books are followed",
                 "override": False,
             }
         return {

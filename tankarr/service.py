@@ -5521,28 +5521,35 @@ class TankarrService:
                 continue
             try:
                 root = self._series_root(manga)
-                chapter_pages = content.page_signatures(
+                chapter_pages, chapter_page_of = content.page_signatures_with_pages(
                     self._recorded_library_path(str(source["library_path"]), root)
                 )
-                book_pages = content.page_signatures(
+                book_pages, book_page_of = content.page_signatures_with_pages(
                     self._recorded_library_path(str(book["library_path"]), root)
                 )
             except (OSError, UnsafeLibraryPath, ValueError):
-                chapter_pages, book_pages = [], []
+                chapter_pages, chapter_page_of, book_pages, book_page_of = (
+                    [],
+                    [],
+                    [],
+                    [],
+                )
             targets = {}
             for page in sorted(bookmarked):
                 targets[page] = 0
-                if not book_pages or not 0 <= page < len(chapter_pages):
+                # A spread is two signatures and one page: look the page up
+                # by its first signature, and answer with the book's page.
+                if not book_pages or page not in chapter_page_of:
                     continue
+                signature = chapter_pages[chapter_page_of.index(page)]
                 distances = [
-                    content._distance(candidate, chapter_pages[page])
-                    for candidate in book_pages
+                    content._distance(candidate, signature) for candidate in book_pages
                 ]
                 if min(distances) <= content.MATCH_BITS:
-                    targets[page] = distances.index(min(distances))
+                    targets[page] = book_page_of[distances.index(min(distances))]
                 else:
                     first = content.align(chapter_pages, book_pages).first_index
-                    targets[page] = first or 0
+                    targets[page] = book_page_of[first] if first else 0
             moves[str(source["id"])] = str(book["id"]), targets
         return moves
 
@@ -9894,10 +9901,28 @@ class TankarrService:
                     job_id, message=f"Waiting for the library: {exc}"[:300]
                 )
                 return
+            recorded_plan: Path | None = None
             if queued.get("planned_path"):
-                planned_path = self._recorded_library_path(
-                    str(queued["planned_path"]), library_root
-                )
+                try:
+                    recorded_plan = self._recorded_library_path(
+                        str(queued["planned_path"]), library_root
+                    )
+                except UnsafeLibraryPath:
+                    # The library folder changed since the job was queued: the
+                    # recorded path is outside it now. Nothing was written there
+                    # by this job's plan that can be recovered, so plan again
+                    # instead of raising on every pick and blocking the queue.
+                    logger.info(
+                        "Download job %s: planned path is outside the library; planning again",
+                        job_id,
+                    )
+                    if not self.database.forget_queued_plan(
+                        job_id, str(queued["planned_path"])
+                    ):
+                        return
+                    queued = {**queued, "planned_path": None}
+            if recorded_plan is not None:
+                planned_path = recorded_plan
                 try:
                     planned_path = await self._finish_import_thread(
                         self._replan_legacy_replacement_locked,

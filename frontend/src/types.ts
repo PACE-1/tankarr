@@ -16,7 +16,7 @@ export type PublicationSummary = {
 };
 
 export type LibraryStatus = {
-  state: "complete" | "missing_files" | "missing_indexing" | "missing_both";
+  state: "complete" | "missing_files" | "missing_indexing" | "missing_both" | "unknown";
   missing_indexing_volumes: string[];
 };
 
@@ -1183,7 +1183,7 @@ export type DiscoverList = {
 };
 
 export type RequestScope = "all" | "volumes" | "future";
-export type RequestState = "pending" | "approved" | "declined" | "partly_available" | "available" | "failed";
+export type RequestState = "pending" | "approved" | "following" | "declined" | "partly_available" | "available" | "failed";
 
 /** What the interface of a requester needs to know about the installation. */
 export type RequestOptions = {

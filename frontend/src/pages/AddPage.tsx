@@ -215,7 +215,8 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
             setSelected(null);
           }}
         />
-      ) : selected ? (
+      ) : selected && health ? (
+        // Opened once the default language is known, never on a guess.
         <AddModal
           work={selected}
           initialLanguage={configuredDefault}

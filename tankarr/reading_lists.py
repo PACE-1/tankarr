@@ -27,8 +27,16 @@ from tankarr.import_lists import (
     ImportListError,
     ImportListPause,
     ImportListSkip,
+    ImportListTooLarge,
 )
-from tankarr.requests import RequestError, RequestLimit, Requests, TitleHidden, Wish
+from tankarr.requests import (
+    RequestError,
+    RequestLimit,
+    Requests,
+    RequestTooLarge,
+    TitleHidden,
+    Wish,
+)
 
 if TYPE_CHECKING:
     from tankarr.config import Settings
@@ -150,6 +158,11 @@ class ReadingLists:
             current = self.users.get(user_id)
             if current is None or not current.active:
                 raise ImportListPause
+            # Unlinked, or linked to another list, while this run was going:
+            # nothing more is asked for in the name of the old list.
+            still = await asyncio.to_thread(self.get, user_id)
+            if still is None or still["username"] != linked["username"]:
+                raise ImportListPause
             try:
                 await self.requests.create(
                     current.principal(),
@@ -158,6 +171,10 @@ class ReadingLists:
                     announce=False,
                     trusted=asked < AUTOMATIC_PER_RUN,
                 )
+            except RequestTooLarge as exc:
+                # Larger than what the limit has left: the smaller titles
+                # after it are asked for, not held back behind it.
+                raise ImportListTooLarge from exc
             except RequestLimit as exc:
                 raise ImportListPause from exc
             except (TitleHidden, RequestError) as exc:
