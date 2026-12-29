@@ -35,7 +35,13 @@ type SortKey = "title" | "author" | "year" | "added" | "updated";
 type SortDirection = "asc" | "desc";
 type LibrarySortState = { key: SortKey; direction: SortDirection };
 type PublicationFilter = "all" | "continuing" | "hiatus" | "ended" | "unknown";
-type AvailabilityFilter = "all" | "up_to_date" | "missing";
+type AvailabilityFilter = "all" | "up_to_date" | "missing" | "missing_indexing";
+
+/** The filters one library badge answers to: "missing + index" is both. */
+function availabilityGroups(key: string): AvailabilityFilter[] {
+  if (key === "missing_both") return ["missing", "missing_indexing"];
+  return [key as AvailabilityFilter];
+}
 type LibraryFilterState = {
   publication: PublicationFilter;
   availability: AvailabilityFilter;
@@ -51,6 +57,7 @@ const AVAILABILITY_FILTERS = new Set<AvailabilityFilter>([
   "all",
   "up_to_date",
   "missing",
+  "missing_indexing",
 ]);
 const LIBRARY_PAGE_SIZE = 30;
 
@@ -146,7 +153,7 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
     const availability = new Set<AvailabilityFilter>();
     for (const item of indexedLibrary) {
       publication.add(item.publication as PublicationFilter);
-      availability.add(item.availability as AvailabilityFilter);
+      for (const group of availabilityGroups(item.availability)) availability.add(group);
     }
     return { publication, availability };
   }, [indexedLibrary]);
@@ -244,7 +251,7 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
     const textFilter = normalizeSearch(deferredFilter.trim());
     return sortedLibrary.filter((item) =>
       (statusFilters.publication === "all" || item.publication === statusFilters.publication) &&
-      (statusFilters.availability === "all" || item.availability === statusFilters.availability) &&
+      (statusFilters.availability === "all" || availabilityGroups(item.availability).includes(statusFilters.availability)) &&
       (!languageFilter || item.language === languageFilter) &&
       (!categoryFilter || item.category === categoryFilter) &&
       (!textFilter || item.text.includes(textFilter)),
@@ -345,6 +352,9 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
             ) : null}
             {availableStatusFilters.availability.has("missing") ? (
               <option value="missing">{t("Library: Missing")}</option>
+            ) : null}
+            {availableStatusFilters.availability.has("missing_indexing") ? (
+              <option value="missing_indexing">{t("Library: No chapter index")}</option>
             ) : null}
           </select>
           {languages.length > 1 ? (

@@ -3273,6 +3273,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     for key in (
                         "publication",
                         "library_count",
+                        "library_status",
                         "library_status_override",
                         "status_override",
                         "preferred_language",

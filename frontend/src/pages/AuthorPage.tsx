@@ -28,6 +28,7 @@ function libraryView(work: AuthorPageData["works"][number]) {
     status_override: library.status_override ?? null,
     library_count: library.library_count ?? undefined,
     library_status_override: library.library_status_override ?? null,
+    library_status: library.library_status ?? null,
     chapter_count: library.chapter_count ?? 0,
     downloaded_count: library.downloaded_count ?? 0,
     metadata: null,

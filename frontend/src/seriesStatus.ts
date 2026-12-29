@@ -185,17 +185,6 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
       ),
     };
   }
-  if (indexingVolumes.length > 0) {
-    return {
-      key: "missing_indexing",
-      label: t("Index missing"),
-      kind: "warn",
-      title:
-        indexingTitle +
-        " " +
-        t("The books themselves are imported; only their chapter navigation is missing."),
-    };
-  }
   if (summary.short_of_books) {
     // The catalogues agree on the books; a book holds several chapters, so a
     // library with no more chapters than the work has books is short however
@@ -206,6 +195,18 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
       label: t("{count} indexed", { count: downloaded }),
       kind: "warn",
       title: t("{count}. How many {noun} the work has is not corroborated, but the catalogues agree it runs to {books} books: {downloaded} {noun} cannot be all of it. The sources index no more; the rest has to come from elsewhere.", { count, noun, books, downloaded }),
+    };
+  }
+  if (indexingVolumes.length > 0) {
+    // Secondary: the books are all here, only their chapter jumps are not.
+    return {
+      key: "missing_indexing",
+      label: t("No chapter index"),
+      kind: "info",
+      title:
+        indexingTitle +
+        " " +
+        t("The books themselves are imported; only their chapter navigation is missing. Open a book in the reader to build its index."),
     };
   }
   if (summary.reference_unknown) {

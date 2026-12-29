@@ -32,7 +32,7 @@ describe("libraryStatus chapter indexing", () => {
     } as Manga);
 
     expect(badge.key).toBe("missing_indexing");
-    expect(badge.label).toBe("Index missing");
+    expect(badge.label).toBe("No chapter index");
     expect(badge.title).toContain("3, 5");
   });
 
@@ -49,6 +49,19 @@ describe("libraryStatus chapter indexing", () => {
     expect(badge.label).toBe("2 missing + index");
     expect(badge.title).toContain("still missing");
     expect(badge.title).toContain("chapter index: 3");
+  });
+
+  it("says a series is short of books before it mentions the index", () => {
+    const badge = libraryStatus({
+      ...series({
+        reference_unknown: true,
+        short_of_books: true,
+        volume_progress: { owned: 0, expected: 24 },
+      }),
+      library_status: { state: "missing_indexing", missing_indexing_volumes: ["3"] },
+    } as Manga);
+
+    expect(badge.key).toBe("missing");
   });
 
   it("stays up to date when no indexing was reported missing", () => {

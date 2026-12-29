@@ -15,11 +15,24 @@ def index_findings(database: Any, manga_id: str | None = None) -> dict[str, list
     if not records:
         # Chapter indexing was never used in this library.
         return {}
-    missing: dict[str, list[str]] = defaultdict(list)
+    missing: dict[str, set[str]] = defaultdict(set)
+    indexed: set[str] = set()
+    languages: dict[str, str | None] = {}
     for row in inventory(database, manga_id):
-        if without_chapters(row, records) or navigation(row, records):
+        series = str(row["manga_id"])
+        if series not in languages:
+            languages[series] = _series_language(database, series)
+        if languages[series] is None or row.get("language") not in {
+            None,
+            languages[series],
+        }:
+            # A translated copy or another language's edition of a book is
+            # not the book the reader navigates; comics have no chapters.
             continue
-        missing[row["manga_id"]].append(str(row["volume"] or "?"))
+        if without_chapters(row, records) or navigation(row, records):
+            indexed.add(series)
+            continue
+        missing[series].add(str(row["volume"] or "?"))
 
     def order(number):
         try:
@@ -27,6 +40,8 @@ def index_findings(database: Any, manga_id: str | None = None) -> dict[str, list
         except ValueError:
             return (1, 0.0, number)
 
+    # Only a series whose chapters someone has started to index: one indexed
+    # book elsewhere in the library says nothing about this series.
     return {
         mid: [
             {
@@ -37,4 +52,20 @@ def index_findings(database: Any, manga_id: str | None = None) -> dict[str, list
             }
         ]
         for mid, numbers in missing.items()
+        if mid in indexed
     }
+
+
+def _series_language(database: Any, manga_id: str) -> str | None:
+    """The series' language, or None for a series without chapters (comics)."""
+
+    from tankarr.series_category import is_comic
+
+    try:
+        manga = database.get_manga(manga_id, include_logical_counts=False)
+    except KeyError:
+        return None
+    metadata = (database.get_series_metadata(manga_id) or {}).get("data") or {}
+    if is_comic(manga, metadata):
+        return None
+    return str(manga.get("preferred_language") or "") or None
