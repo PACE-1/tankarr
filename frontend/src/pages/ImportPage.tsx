@@ -243,7 +243,10 @@ export default function ImportPage() {
   const setTarget = (group: ImportGroup, target: string) => {
     const manga = libraryById.get(target);
     const nextDefault = manga ? effectiveSeriesUnit(manga) : inferredGroupUnit(group);
-    const nextUnit = group.items.some((item) => item.volume || item.chapter)
+    const numbered = group.items.filter((item) => item.volume || item.chapter);
+    // A bare "001" is read as a volume; in a series followed in chapters or
+    // issues it is the chapter or issue, as an automatic import files it.
+    const nextUnit = numbered.length && !(manga && nextDefault === "chapters" && numbered.every((item) => item.unlabelled_number))
       ? inferredGroupUnit(group)
       : nextDefault;
     setTargets((current) => ({ ...current, [group.key]: target }));

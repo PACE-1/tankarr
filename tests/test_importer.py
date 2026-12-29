@@ -1594,6 +1594,28 @@ def test_scan_groups_scene_release_packs_as_one_series(tmp_path: Path):
             assert "bare_number" not in item and "explicit_volume" not in item
 
 
+def test_scan_marks_a_number_that_names_no_unit(tmp_path: Path):
+    """A name like "Comic 001 (2024).cbz" is read as volume 1 but says nothing of its
+    unit: the page files it as an issue when the series follows issues."""
+    import_root = tmp_path / "incoming"
+    make_volume_zip(import_root / "Comic" / "Comic 001 (2024).cbz")
+    make_volume_zip(import_root / "Saga" / "Saga v02 (2024).cbz")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        import_dir=import_root,
+        monitor_enabled=False,
+    )
+    provision_library_identity(settings)
+    with TestClient(create_app(settings)) as client:
+        payload = client.get("/api/import/scan").json()
+    items = {group["title"]: group["items"][0] for group in payload["groups"]}
+    assert items["Comic"]["volume"] == "1"
+    assert items["Comic"]["unlabelled_number"] is True
+    assert items["Saga"]["volume"] == "2"
+    assert "unlabelled_number" not in items["Saga"]
+
+
 def test_torrent_scan_reads_bare_numbers_next_to_volumes_as_chapters(tmp_path: Path):
     """A pack of "v01-17 + 148-224" holds chapters 148-224, not volume 148."""
     pack = tmp_path / "Dandadan (Digital) (1r0n)"
