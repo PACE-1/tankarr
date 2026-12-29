@@ -322,12 +322,19 @@ def _torrent_review_reason(download: dict) -> str | None:
     runs first and would refuse the import again.
     """
 
-    if str(download.get("status") or "") != "review":
-        return None
+    status = str(download.get("status") or "")
     evidence = download.get("language_evidence")
-    if isinstance(evidence, dict) and evidence.get("verdict") == "review":
-        return "language"
-    return "content"
+    language = isinstance(evidence, dict) and evidence.get("verdict") == "review"
+    if status == "failed":
+        # A refused import fails the job but keeps the payload for review,
+        # unless the payload went to the recycle bin; only then is there
+        # nothing left to confirm.
+        if language and not evidence.get("payload_retirement_key"):
+            return "language"
+        return None
+    if status != "review":
+        return None
+    return "language" if language else "content"
 
 
 def _public_torrent_download(download: dict, settings: Settings) -> dict:
