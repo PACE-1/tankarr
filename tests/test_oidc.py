@@ -313,3 +313,18 @@ def test_oidc_rejects_unsafe_configuration_without_echoing_secrets(tmp_path, cha
         Settings.model_validate(values)
     assert "fixture-client-secret" not in str(error.value)
     assert "fixture-password" not in str(error.value)
+
+
+def test_a_provider_name_never_passes_for_the_first_administrator(tmp_path):
+    from tankarr.database import Database
+    from tankarr.oidc import account_for
+    from tankarr.users import UserStore
+
+    settings = settings_at(tmp_path, oidc_admin_groups="tankarr-admins")
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    users = UserStore(database)
+    claims = {"sub": "someone", "iss": ISSUER, "preferred_username": "Fixture-User"}
+    user = account_for(claims, settings, users)
+    assert user.username == "Fixture-User (OpenID Connect)"
+    assert user.role == "requester"
