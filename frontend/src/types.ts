@@ -1752,6 +1752,8 @@ export type ImportItem = {
   volume: string | null;
   chapter: string | null;
   chapter_title: string;
+  /** The number came without a unit ("Series 001.cbz"). */
+  unlabelled_number?: boolean;
 };
 
 export type ImportGroup = {

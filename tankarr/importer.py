@@ -1153,7 +1153,13 @@ class LibraryImporter:
             members.sort(key=lambda item: natural_key(item["path"]))
             authors, title = split_author_title(members[0]["series_hint"])
             parent = (root / members[0]["path"]).parent
+            bare = {id(item) for item in members if item.get("bare_number")}
             ambiguous = LibraryImporter._resolve_pack_numbers(members, parent.name)
+            for item in members:
+                # "Series 001.cbz" names no unit: the page files it under the
+                # unit of the series it is imported into, not as a volume.
+                if id(item) in bare and item["volume"] is not None:
+                    item["unlabelled_number"] = True
             if (
                 len(members) == 1
                 and members[0]["volume"] is None

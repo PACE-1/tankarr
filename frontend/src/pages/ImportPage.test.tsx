@@ -66,3 +66,25 @@ it("uploads an EPUB chosen in the file picker and lists what was left out", asyn
   expect(await screen.findByText("Series v01.epub · EPUB is DRM-protected")).toBeTruthy();
   expect(screen.getByText("notes.docx · Unsupported file type")).toBeTruthy();
 });
+
+it("files a bare number as the issue of a series followed in issues", async () => {
+  vi.mocked(api.library).mockResolvedValue([{ id: "comic", title: "Comic", authors: [], preferred_language: "en", effective_series_unit: "chapters" } as unknown as Manga]);
+  const bare = group("bare", "1", null);
+  bare.items[0].unlabelled_number = true;
+  const [target] = await scan([bare]);
+  fireEvent.change(target, { target: { value: "comic" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import 1 selected" }));
+  await waitFor(() => expect(api.importStart).toHaveBeenCalled());
+  const [entry] = vi.mocked(api.importStart).mock.calls[0][0];
+  expect([entry.unit, entry.items[0].volume, entry.items[0].chapter]).toEqual(["chapters", null, "1"]);
+});
+
+it("keeps an explicit volume a volume in a series followed in chapters", async () => {
+  vi.mocked(api.library).mockResolvedValue([{ id: "comic", title: "Comic", authors: [], preferred_language: "en", effective_series_unit: "chapters" } as unknown as Manga]);
+  const [target] = await scan([group("explicit", "2", null)]);
+  fireEvent.change(target, { target: { value: "comic" } });
+  fireEvent.click(screen.getByRole("button", { name: "Import 1 selected" }));
+  await waitFor(() => expect(api.importStart).toHaveBeenCalled());
+  const [entry] = vi.mocked(api.importStart).mock.calls[0][0];
+  expect([entry.unit, entry.items[0].volume]).toEqual(["volumes", "2"]);
+});
