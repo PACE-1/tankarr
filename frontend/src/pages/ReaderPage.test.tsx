@@ -303,3 +303,31 @@ it("reports a finished book only for a reader who sends progress, after a stay o
     vi.useRealTimers();
   }
 });
+
+it("seeks with the slider without capturing the pointer, which stops Safari's thumb", async () => {
+  vi.spyOn(api, "readerBook").mockResolvedValue({
+    release_id: "book-3", manga_id: "series-1", series_title: "Example", book_title: "Volume 3",
+    display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 10, page_index: 0,
+    bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+  });
+  render(<ReaderPage id="book-3" initialPage={null} />);
+  await screen.findByAltText("Page 1 of 10");
+  const slider = screen.getByRole("slider") as HTMLInputElement;
+  const capture = vi.fn();
+  slider.setPointerCapture = capture;
+  fireEvent.pointerDown(slider, { isPrimary: true, button: 0, pointerId: 1 });
+  fireEvent.change(slider, { target: { value: "7" } });
+  // The number previews; the page itself waits for the release.
+  expect(screen.getByText("7 / 10")).toBeTruthy();
+  expect(screen.getByAltText("Page 1 of 10")).toBeTruthy();
+  // Released away from the slider: the window still hears it.
+  fireEvent.pointerUp(window, { isPrimary: true, button: 0, pointerId: 1 });
+  expect(await screen.findByAltText("Page 7 of 10")).toBeTruthy();
+  expect(capture).not.toHaveBeenCalled();
+  // A cancelled drag keeps the page.
+  fireEvent.pointerDown(slider, { isPrimary: true, button: 0, pointerId: 2 });
+  fireEvent.change(slider, { target: { value: "2" } });
+  fireEvent(window, new Event("pointercancel"));
+  expect(await screen.findByText("7 / 10")).toBeTruthy();
+  expect(screen.getByAltText("Page 7 of 10")).toBeTruthy();
+});
