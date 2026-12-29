@@ -83,6 +83,8 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
     window.matchMedia?.("(max-width: 720px), (pointer: coarse)").matches ?? false);
   const [seekPage, setSeekPage] = useState<number | null>(null);
   const seeking = useRef(false);
+  const stopSeekListener = useRef<() => void>(() => {});
+  useEffect(() => () => stopSeekListener.current(), []);
   const pendingScrollPage = useRef<number | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const preloadedPages = useRef<Map<number, HTMLImageElement>>(new Map());
@@ -397,21 +399,31 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
             if (!event.isPrimary || event.button !== 0) return;
             seeking.current = true;
             setSeekPage(page);
-            event.currentTarget.setPointerCapture(event.pointerId);
+            // No setPointerCapture: once the page captures the pointer, Safari's
+            // range thumb stops following it and the value falls back to 1.
+            // The window hears the release wherever the pointer is.
+            const input = event.currentTarget;
+            stopSeekListener.current();
+            const end = (release: PointerEvent) => {
+              stopSeekListener.current();
+              if (!seeking.current) return;
+              seeking.current = false;
+              if (release.type === "pointerup") goToPage(Number(input.value) - 1);
+              setSeekPage(null);
+            };
+            window.addEventListener("pointerup", end);
+            window.addEventListener("pointercancel", end);
+            stopSeekListener.current = () => {
+              window.removeEventListener("pointerup", end);
+              window.removeEventListener("pointercancel", end);
+              stopSeekListener.current = () => {};
+            };
           }}
           onChange={(event) => {
             const target = Number(event.target.value) - 1;
             if (seeking.current) setSeekPage(target);
             else goToPage(target);
           }}
-          onPointerUp={(event) => {
-            if (!seeking.current) return;
-            seeking.current = false;
-            goToPage(Number(event.currentTarget.value) - 1);
-            setSeekPage(null);
-          }}
-          onLostPointerCapture={() => { seeking.current = false; setSeekPage(null); }}
-          onPointerCancel={() => { seeking.current = false; setSeekPage(null); }}
         />
         {markers.length > 0 && <datalist id="reader-chapter-starts">
           {markers.map(({ number, page_index }) => <option key={page_index} value={page_index + 1} label={number} />)}
