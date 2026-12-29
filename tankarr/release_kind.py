@@ -184,7 +184,7 @@ def classify_release(
 
 
 ALLOWED_AFTER_TITLE = re.compile(
-    r"^(?:(?:v|vol|volume|tome|t|ch|chapter|c)\d*|digital|complete|omnibus|deluxe|edition|master|color|colored|colour|coloured|hybrid|manga|comic|comics|ebook|\d+|20\d\d|19\d\d)$"
+    r"^(?:(?:v|vol|vols|volume|volumes|tome|t|tpb|ch|chapter|c)\d*|digital|complete|omnibus|deluxe|edition|master|color|colored|colour|coloured|hybrid|manga|comic|comics|ebook|\d+|20\d\d|19\d\d)$"
 )
 
 

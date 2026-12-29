@@ -254,6 +254,22 @@ def test_spelling_variants_and_publisher_prefixes_name_the_same_work(title, name
     assert books == (3,)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "River Birds Volumes 02-03 (Digital)",
+        "River Birds Vols 2-3",
+        "River Birds TPB 2-3",
+        "River Birds (Volumes 2-3 + Overture)",
+    ],
+)
+def test_a_book_range_with_a_spelled_out_marker_is_a_pack_of_this_work(name):
+    # The range word follows the title; it is not the rest of another title.
+    decision, books, _chapter = decide_for_series(_usenet(name), SERIES)
+    assert decision.accepted, decision.reasons
+    assert books == (2, 3)
+
+
 def test_a_pack_of_issues_is_not_a_book_or_one_chapter():
     for name in ("River Birds 001-040", "River Birds #1-72"):
         decision, books, chapter = decide_for_series(_usenet(name), SERIES)
