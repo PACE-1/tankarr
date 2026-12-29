@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from tankarr.access import CurrentUser, Principal
 from tankarr.anilist_progress import reader_state
-from tankarr.archive import is_junk_name
+from tankarr.archive import archive_page_key, is_junk_name
 from tankarr.config import Settings
 from tankarr.content_limit import visible_series
 from tankarr.database import ADOPTED_PROVIDER, Database
@@ -144,7 +144,8 @@ def archive_page_names(archive: zipfile.ZipFile) -> tuple[str, ...]:
         and not is_junk_name(item.filename)
         and Path(item.filename).suffix.casefold() in IMAGE_SUFFIXES
     ]
-    return tuple(sorted(pages, key=_natural_key))
+    # Chapter folders by number, decimals included: "ch4.1/" after "ch004/".
+    return tuple(sorted(pages, key=archive_page_key))
 
 
 def _book_path(
@@ -546,10 +547,14 @@ def register_native_reader_routes(
         if (
             not digest
             or payload.get("revision") != digest
-            or (release["pages"] > 0 and len(pages) != release["pages"])
+            # An unknown page count (None) is not a changed book.
+            or (int(release.get("pages") or 0) > 0 and len(pages) != release["pages"])
             or release["release_unit"] != "volume"
         ):
             raise HTTPException(409, "Book changed. Reopen the reader.")
+        if not int(release.get("pages") or 0):
+            # Counted now; the index and the audit compare against it.
+            database.set_release_pages(release_id, len(pages))
         release["pages"] = len(pages)
         sections = payload.get("sections")
         entry = {"release_id": release_id, "pages": len(pages), "sections": sections}

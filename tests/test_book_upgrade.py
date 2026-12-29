@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -392,3 +393,44 @@ async def test_every_users_bookmark_follows_into_another_edition(tmp_path):
         user_id: (item["chapter_id"], item["page_index"])
         for user_id, item in moved.items()
     } == {1: ("vol-1", 9), 2: ("vol-1", 3 + length + 4), 3: ("vol-1", 3 + length + 1)}
+
+
+def _spread_book(path: Path, front_spread: int, seeds: list[int]) -> None:
+    """A book whose first page is a double-page spread, then single pages."""
+
+    import io
+    import random
+
+    from PIL import Image, ImageDraw
+
+    _pages_cbz(path, seeds)
+    rng = random.Random(front_spread)
+    image = Image.new("L", (600, 450), 255)
+    draw = ImageDraw.Draw(image)
+    for _ in range(20):
+        x0, y0 = rng.randrange(540), rng.randrange(380)
+        draw.rectangle((x0, y0, x0 + 60, y0 + 60), fill=rng.randrange(0, 120))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("000.png", buffer.getvalue())
+
+
+@pytest.mark.asyncio
+async def test_a_spread_before_the_bookmark_does_not_move_it_too_far(tmp_path):
+    """A spread is one page and two signatures: the bookmark went to the
+    signature's position, one page too far for every spread before it."""
+
+    from tankarr.content_alignment import page_signatures_with_pages
+
+    db, service, _, library, _ = _upgrade_series(tmp_path)
+    path = _import_book(db, library, "1", [*_seeds("1"), *_seeds("2")])
+    _spread_book(path, 700, [*_seeds("1"), *_seeds("2")])
+    signatures, pages = page_signatures_with_pages(path)
+    assert len(signatures) == len(pages) == 1 + 1 + 16
+    assert pages[:3] == [0, 0, 1]
+    db.save_reader_bookmark("manga-1", "c1", page_index=6, user_id=1)
+    async with service._mutation_lock:
+        service._delete_duplicate_chapter_files_locked("manga-1")
+    moved = db.reader_bookmark("manga-1", user_id=1)
+    assert (moved["chapter_id"], moved["page_index"]) == ("vol-1", 1 + 6)

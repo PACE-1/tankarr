@@ -135,6 +135,38 @@ def page_signatures(path: Path) -> list[int]:
     return page_signatures_from_images(images())
 
 
+def page_signatures_with_pages(path: Path) -> tuple[list[int], list[int]]:
+    """Signatures in reader order, and the page index each one belongs to.
+
+    A spread gives two signatures for one page, and an unreadable page none,
+    so a signature's position is not a page number: bookmarks need the page.
+    """
+
+    from PIL import Image, UnidentifiedImageError
+
+    from tankarr.native_reader import archive_page_names
+
+    signatures: list[int] = []
+    pages: list[int] = []
+    try:
+        archive = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile):
+        return [], []
+    with archive:
+        for index, name in enumerate(archive_page_names(archive)):
+            try:
+                with archive.open(name) as member:
+                    payload = member.read()
+                with Image.open(BytesIO(payload)) as image:
+                    image.load()
+                    found = page_signatures_from_images([image])
+            except (OSError, ValueError, UnidentifiedImageError, zipfile.BadZipFile):
+                continue
+            signatures.extend(found)
+            pages.extend([index] * len(found))
+    return signatures, pages
+
+
 def verified_page_digests(path: Path) -> list[bytes]:
     """Identify every readable page exactly. Never skip a broken page or split spreads."""
     from PIL import Image

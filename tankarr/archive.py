@@ -4,11 +4,13 @@ import ctypes
 import errno
 import hashlib
 import os
+import re
 import shutil
 import sys
 import uuid
 import zipfile
 from collections.abc import Callable
+from decimal import Decimal
 from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -334,3 +336,19 @@ def count_archive_pages(path: Path) -> int:
             for name in archive.namelist()
             if not name.endswith("/") and Path(name).suffix.lower() in IMAGE_SUFFIXES
         )
+
+
+def archive_page_key(text: str) -> tuple:
+    """Sort decimal chapter folders numerically, keeping page-name ordering.
+
+    Splitting a whole path on integer digits puts ``ch4.1/`` before
+    ``ch004/`` because the decimal point sorts before the path separator.
+    Only directory numbers are decimals here: flat page names such as
+    ``page1.10.jpg`` retain their ordinary natural ordering.
+    """
+
+    tokens = re.split(r"(\d+(?:\.\d+)?(?=[^/\\]*[/\\])|\d+)", text)
+    return tuple(
+        (Decimal(token) if "." in token else int(token)) if index % 2 else token.lower()
+        for index, token in enumerate(tokens)
+    )

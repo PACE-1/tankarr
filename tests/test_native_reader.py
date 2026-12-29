@@ -1022,3 +1022,21 @@ def test_worker_full_pass_confirms_server_contents_in_reader(tmp_path, monkeypat
         ]
         assert not db.reader_bookmark("series-1", user_id=1)
         assert not index_worker.run_one(client)
+
+
+def test_decimal_chapter_folders_are_read_after_their_whole_chapter():
+    import io
+
+    from tankarr.native_reader import archive_page_names
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in ("ch4.1/001.jpg", "ch004/002.jpg", "ch004/001.jpg", "ch5/001.jpg"):
+            archive.writestr(name, b"x")
+    with zipfile.ZipFile(buffer) as archive:
+        assert archive_page_names(archive) == (
+            "ch004/001.jpg",
+            "ch004/002.jpg",
+            "ch4.1/001.jpg",
+            "ch5/001.jpg",
+        )

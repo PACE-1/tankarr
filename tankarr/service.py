@@ -5521,28 +5521,35 @@ class TankarrService:
                 continue
             try:
                 root = self._series_root(manga)
-                chapter_pages = content.page_signatures(
+                chapter_pages, chapter_page_of = content.page_signatures_with_pages(
                     self._recorded_library_path(str(source["library_path"]), root)
                 )
-                book_pages = content.page_signatures(
+                book_pages, book_page_of = content.page_signatures_with_pages(
                     self._recorded_library_path(str(book["library_path"]), root)
                 )
             except (OSError, UnsafeLibraryPath, ValueError):
-                chapter_pages, book_pages = [], []
+                chapter_pages, chapter_page_of, book_pages, book_page_of = (
+                    [],
+                    [],
+                    [],
+                    [],
+                )
             targets = {}
             for page in sorted(bookmarked):
                 targets[page] = 0
-                if not book_pages or not 0 <= page < len(chapter_pages):
+                # A spread is two signatures and one page: look the page up
+                # by its first signature, and answer with the book's page.
+                if not book_pages or page not in chapter_page_of:
                     continue
+                signature = chapter_pages[chapter_page_of.index(page)]
                 distances = [
-                    content._distance(candidate, chapter_pages[page])
-                    for candidate in book_pages
+                    content._distance(candidate, signature) for candidate in book_pages
                 ]
                 if min(distances) <= content.MATCH_BITS:
-                    targets[page] = distances.index(min(distances))
+                    targets[page] = book_page_of[distances.index(min(distances))]
                 else:
                     first = content.align(chapter_pages, book_pages).first_index
-                    targets[page] = first or 0
+                    targets[page] = book_page_of[first] if first else 0
             moves[str(source["id"])] = str(book["id"]), targets
         return moves
 

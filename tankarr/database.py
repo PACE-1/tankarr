@@ -7703,11 +7703,10 @@ class Database:
                 target_id, page_ranges = assembled_bookmark_target
                 for bookmark in self.bookmarks_in(found):
                     offset, pages = page_ranges[bookmark["chapter_id"]]
-                    page = bookmark["page_index"]
-                    if not 0 <= page < pages:
-                        raise ValueError(
-                            "The bookmarked page is outside the source chapter"
-                        )
+                    # A bookmark past the chapter's last page (its file was
+                    # replaced, or the page was dropped) goes to that last
+                    # page; it must not stop the chapter from being retired.
+                    page = min(max(0, int(bookmark["page_index"])), max(0, pages - 1))
                     self.save_reader_bookmark(
                         manga_id,
                         target_id,
