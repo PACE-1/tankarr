@@ -149,12 +149,16 @@ class PendingReleases:
                 raise SlotFilled("already in the library or on its way")
             if not by_hand and self._ignored(manga_id).intersection(map(str, books)):
                 raise SlotFilled("set to Ignored")
-            due = self.due_at(release) <= datetime.now(UTC)
-            waits = not due or any(
-                chapter == row["chapter"]
-                if chapter
-                else not set(books).isdisjoint(row["volumes"])
-                for row in self._rows(manga_id)
+            # A search by hand is the operator's choice: it does not wait.
+            due = by_hand or self.due_at(release) <= datetime.now(UTC)
+            waits = not by_hand and (
+                not due
+                or any(
+                    chapter == row["chapter"]
+                    if chapter
+                    else not set(books).isdisjoint(row["volumes"])
+                    for row in self._rows(manga_id)
+                )
             )
             if not waits and only_wanted:
                 series = await asyncio.to_thread(self._wanted, manga_id, books)
@@ -231,8 +235,26 @@ class PendingReleases:
             )
             choices = []
             for row, release in zip(waiting, releases, strict=True):
+                download = release["download"] or {}
+                if download.get("given_up"):
+                    # Its client failed every time: no automatic retry will
+                    # come, so it would wait here for good. The failed
+                    # download keeps the error and the Retry button.
+                    self._delete(row["id"])
+                    self.database.update_torrent_download(
+                        int(download["id"]),
+                        message=(
+                            f"{download.get('message') or 'Download failed'}"
+                            " · no longer waiting: use Retry to try it again"
+                        )[:300],
+                    )
+                    logger.warning(
+                        "Gave up a waiting release after repeated failures: %s",
+                        redact_secrets(str(row["release"].get("title") or "")),
+                    )
+                    continue
                 # Its client was away, and it is too early to try again.
-                resting = (release["download"] or {}).get("retryable") is False
+                resting = download.get("retryable") is False
                 if resting:
                     release["download"] = None
                 decision, books, chapter = decide_for_series(

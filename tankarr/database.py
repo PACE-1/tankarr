@@ -10874,15 +10874,21 @@ class Database:
                 for row in rows:
                     status = dict(row)
                     scope = status.pop("failure_scope")
+                    failures = int(status.pop("failure_count") or 0)
                     retryable = torrent_failure_retryable(
                         status["status"],
                         scope,
-                        status.pop("failure_count"),
+                        failures,
                         status.pop("updated_at"),
                     )
                     if status["status"] == "failed" and scope in {"local", "service"}:
                         # False: not the fault of the release, but not yet.
                         status["retryable"] = retryable
+                        # A local fault that came back every time is never
+                        # tried again automatically: only the operator's Retry.
+                        status["given_up"] = (
+                            scope == "local" and failures >= TORRENT_RETRY_CAP
+                        )
                     history[status.pop("info_hash")] = status
         return history
 

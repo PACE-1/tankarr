@@ -674,6 +674,13 @@ def test_a_failure_of_this_host_starts_no_search(tmp_path: Path):
         update(job["id"], status="failed", message=REMOVED_EXTERNALLY)
         assert release_failures(chain.database) == []
         update(job["id"], status="queued")
+        update(
+            job["id"],
+            status="failed",
+            message=REMOVED_EXTERNALLY.replace("qBittorrent", "SABnzbd"),
+        )
+        assert release_failures(chain.database) == []
+        update(job["id"], status="queued")
         update(job["id"], status="failed", message="No peers")
         (failure,) = release_failures(chain.database, volume="1")
         assert failure["release_title"] == job["title"]

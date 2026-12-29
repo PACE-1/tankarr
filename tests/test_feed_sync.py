@@ -279,6 +279,23 @@ def test_a_gap_is_made_up_for_by_searching_a_few_series_per_cycle(tmp_path, page
     assert home.searches == names  # each once, then the gap is closed
 
 
+def test_a_gap_at_every_read_still_reaches_every_series(tmp_path):
+    """Each read had a gap: the list restarted and later series were never
+    asked. They are asked in turn, then the earlier ones once more."""
+
+    names = [f"Work {letter}" for letter in "ABCDE"]
+    home = Installation(tmp_path, *(series(name, 1) for name in names))
+    home.post_others(10)
+    home.cycle()
+    for _ in range(2):
+        home.post_others(FEED_PAGE_SIZE * (MAX_PAGES + 1))
+        assert home.cycle()["gaps"] == ["Indexer 1"]
+    assert home.searches == names
+    home.cycle()  # the list is done; the later gap starts it once more
+    home.cycle()
+    assert home.searches[len(names) :] == names[:3]
+
+
 def test_a_suspended_indexer_is_named_and_its_absence_is_a_gap_later(tmp_path):
     home = Installation(tmp_path, series("Work A", 1), indexers=2)
     for indexer in (1, 2):
