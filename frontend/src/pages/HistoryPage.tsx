@@ -186,7 +186,8 @@ export default function HistoryPage() {
       </div>
       {loadError ? <LoadError message={loadError} retryLabel={t("Retry history")} retry={() => void load()} loading={loading} hasData={total > 0} /> : null}
       {history === null ? (
-        <Spinner />
+        // A failed first load shows its error with Retry, not a spinner.
+        loadError ? null : <Spinner />
       ) : total === 0 ? (
         loadError ? null : <EmptyState icon="history" title={t("No history yet")} />
       ) : history.total === 0 ? (

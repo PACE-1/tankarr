@@ -519,6 +519,15 @@ function currentRoute(): Route {
 }
 
 export function parseRoute(hash: string): Route {
+  // A malformed escape in a link (%E0%A4%A) opens the library, not a blank app.
+  try {
+    return routeOf(hash);
+  } catch {
+    return { page: "library" };
+  }
+}
+
+function routeOf(hash: string): Route {
   const raw = (legacyToolsRedirect(hash) ?? hash).replace(/^#\/?/, "");
   const [path, search] = raw.split("?");
   const parameters = new URLSearchParams(search ?? "");

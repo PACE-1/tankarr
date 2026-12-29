@@ -387,7 +387,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
         <input
           aria-label={t("Current page")}
           aria-orientation={verticalSlider ? "vertical" : "horizontal"}
-          aria-valuetext={`Page ${sliderPage + 1} of ${book.page_count}`}
+          aria-valuetext={t("Page {page} of {total}", { page: sliderPage + 1, total: book.page_count })}
           dir={displayMode === "manga" ? readingDirection : "ltr"}
           style={{ writingMode: verticalSlider ? "vertical-lr" : "horizontal-tb" }}
           list={markers.length ? "reader-chapter-starts" : undefined}

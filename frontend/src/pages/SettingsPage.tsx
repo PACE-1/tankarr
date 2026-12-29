@@ -1260,7 +1260,9 @@ export default function SettingsPage() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
     const fromHash = new URLSearchParams(window.location.hash.split("?")[1]).get("tab") as SettingsTab | null;
-    return fromHash && TABS.some((tab) => tab.id === fromHash) ? fromHash : "general";
+    if (fromHash && TABS.some((tab) => tab.id === fromHash)) return fromHash;
+    // #/keys, the requesters' App keys page: an administrator's are here.
+    return window.location.hash.startsWith("#/keys") ? "security" : "general";
   });
   const [showAdvanced, setShowAdvanced] = useState<boolean>(() => window.localStorage.getItem("tankarr.settings.advanced") === "1");
   const toggleAdvanced = () =>
@@ -1505,7 +1507,7 @@ export default function SettingsPage() {
       }
       setProviderTests((current) => ({
         ...current,
-        [provider]: result.ok ? `OK — ${detail}` : `Failed: ${result.error}`,
+        [provider]: result.ok ? t("OK — {detail}", { detail }) : t("Failed: {error}", { error: result.error }),
       }));
     } catch (caught) {
       setProviderTests((current) => ({ ...current, [provider]: String(caught) }));

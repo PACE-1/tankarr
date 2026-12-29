@@ -55,7 +55,12 @@ export function RecommendedRow({ select, onAdd, onLoaded }: {
           <button ref={undo} type="button" className="btn btn-small" onClick={() => void change(hidden, false)}>{t("Undo")}</button>
         </p>
       ) : null}
-      {list && !works.length ? <p className="muted">{t("No titles match the filters.")}</p> : null}
+      {list && !works.length ? (
+        <p className="muted">
+          {/* Only a filter that removed titles is blamed for an empty row. */}
+          {select(list.results).length ? t("No more suggestions for now.") : t("No titles match the filters.")}
+        </p>
+      ) : null}
       {works.length ? (
         <TitleStrip
           works={works}

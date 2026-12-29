@@ -202,3 +202,7 @@ it("says why a title is recommended, and hides one with a way back", async () =>
   expect(await screen.findByText("Because you read First, Second")).toBeTruthy();
   expect(dismiss).toHaveBeenLastCalledWith("mb:1", false);
 });
+
+it("opens the library for a malformed address instead of a blank app", () => {
+  expect(parseRoute("#/series/%E0%A4%A")).toEqual({ page: "library" });
+});

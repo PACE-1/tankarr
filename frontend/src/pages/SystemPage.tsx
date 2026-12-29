@@ -189,7 +189,7 @@ export default function SystemPage() {
                     onClick={() => {
                       void api
                         .dismissAlert(alert.key, alert.signature ?? alert.title)
-                        .then(load);
+                        .then(load, (error) => notify("error", String(error)));
                     }}
                   >
                     <Icon name="close" size={14} />
@@ -235,7 +235,7 @@ export default function SystemPage() {
                     </strong>
                     <div className="muted small">
                       {[
-                        `${review.source_name ?? review.provider} · ${review.kind === "source" ? "source" : "release"}`,
+                        `${review.source_name ?? review.provider} · ${review.kind === "source" ? t("source") : t("release")}`,
                         `${Math.round(review.confidence * 100)}%`,
                         review.reason,
                       ].join(" · ")}
