@@ -16,7 +16,7 @@ export type PublicationSummary = {
 };
 
 export type LibraryStatus = {
-  state: "complete" | "missing_files" | "missing_indexing" | "missing_both";
+  state: "complete" | "missing_files" | "missing_indexing" | "missing_both" | "unknown";
   missing_indexing_volumes: string[];
 };
 

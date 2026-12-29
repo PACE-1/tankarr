@@ -548,7 +548,7 @@ def test_manual_edition_total_and_library_status_keep_real_file_counts_visible()
 
 
 def test_library_status_combines_files_and_indexing():
-    complete = {"missing_count": 0}
+    complete = {"missing_count": 0, "total_count": 4}
     missing_files = {"missing_count": 2}
     assert library_status(complete, []) == {
         "state": "complete",
@@ -565,6 +565,10 @@ def test_library_status_combines_files_and_indexing():
     }
     # Not checked is not the same as checked and clean.
     assert library_status(complete, None) is None
+    # Nothing expected is not complete: the count is unknown.
+    assert library_status({"missing_count": 0, "total_count": 0}, [])["state"] == (
+        "unknown"
+    )
 
 
 def _volume_fixture(downloaded_slots, raw_missing_count=0):
