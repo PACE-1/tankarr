@@ -176,7 +176,10 @@ Two options match the other *arr applications' authentication settings:
   authenticates users itself (Authelia, Authentik, Caddy `forward_auth`,
   Traefik middlewares). Tankarr then accepts requests only from
   `TANKARR_AUTH_TRUSTED_PROXIES` and shows the user name the proxy sends in
-  `Remote-User`. Never expose port 8787 past that proxy.
+  `Remote-User`. Every request the proxy lets through is the first
+  administrator: the name is only shown, and the accounts and roles in
+  Settings → Users do not apply. Use OpenID Connect when people need their own
+  accounts and requester roles. Never expose port 8787 past that proxy.
 
 ```caddyfile
 tankarr.example.com {
