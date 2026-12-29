@@ -1,6 +1,9 @@
 /* Tankarr — Sonarr-family dark theme with a tankobon-red accent. */
 
 :root {
+  /* Native controls (selects, checkboxes, scrollbars, pickers) in their dark
+     form: WebKit draws a select's own light face and ignores its background. */
+  color-scheme: dark;
   --bg: #202020;
   --bg-sidebar: #2a2a2a;
   --bg-topbar: #262626;
@@ -625,6 +628,11 @@ h3 {
   .reader-tool {
     padding-inline: 8px;
     font-size: 12px;
+  }
+
+  /* iOS Safari zooms the page into a field whose text is under 16px. */
+  select.reader-tool {
+    font-size: 16px;
   }
 
   .reader-actions {
