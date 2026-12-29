@@ -610,3 +610,66 @@ async def test_hunt_retries_a_release_that_failed_for_another_reason(
     ]
     assert await acquisition.hunt("manga-1", ["ja"]) == 1
     assert [c.args[2] for c in acquisition.torrents.grab.await_args_list] == ["outage"]
+
+
+@pytest.mark.asyncio
+async def test_issue_followed_series_grabs_a_single_foreign_issue(
+    translation, monkeypatch
+):
+    manager, _database, _service, _source = translation
+    acquisition = setup_acquisition(manager, monkeypatch)
+    monkeypatch.setattr(
+        manager,
+        "_missing",
+        lambda _id: [
+            {"volume": None, "chapter": "4", "expected": True},
+            {"volume": None, "chapter": "5", "expected": True},
+        ],
+    )
+    acquisition.torrents.prowlarr.search.return_value = [
+        foreign("range", 1, title="Example #1-72 (Italian)"),
+        foreign("book", 2, title="Example v01 (Italian)"),
+        foreign("issue", 3, title="Example 004 (2024) (Italian)"),
+    ]
+    assert await acquisition.hunt("manga-1", ["it"]) == 1
+    acquisition.torrents.grab.assert_awaited_once_with(
+        "manga-1",
+        "prowlarr",
+        "issue",
+        translation={
+            "source_language": "it",
+            "target_language": "en",
+            "slots": ["chapter:4"],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_completed_foreign_issue_is_staged_as_a_chapter(
+    translation, tmp_path, monkeypatch
+):
+    manager, database, _service, _source = translation
+    acquisition = setup_acquisition(manager, monkeypatch)
+    item = {
+        **release(),
+        "provider": "prowlarr",
+        "title": "Example 004 (2024) (Italian)",
+        "language": "it",
+    }
+    job = database.create_torrent_download("manga-1", item)
+    request = {"source_language": "it", "target_language": "en", "slots": ["chapter:4"]}
+    job = database.update_torrent_download(
+        job["id"],
+        status="completed",
+        chapter_hint="4",
+        language_evidence={"translation_request": request},
+    )
+    content = tmp_path / "Example 004 (2024) (Italian).cbz"
+    content.write_bytes(source_cbz())
+    result = await acquisition.stage_torrent(job, content)
+    assert result["status"] == "imported", result["message"]
+    queued = manager.store.list()
+    assert len(queued) == 1
+    assert queued[0]["source"]["chapter"] == "4"
+    assert queued[0]["source"]["volume"] is None
+    assert queued[0]["source"]["release_unit"] == "chapter"
