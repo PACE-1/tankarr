@@ -5571,6 +5571,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "signature": f"{fault['since']}",
                 }
             )
+        task = worker.task
+        if task is not None and task.done():
+            # The worker ended: nothing queued downloads until a restart.
+            stopped = worker.status()
+            alerts.append(
+                {
+                    "level": "danger",
+                    "key": "download_worker",
+                    "title": "The download worker stopped",
+                    "detail": (
+                        (
+                            f"{redact_secrets(stopped['error'])}. "
+                            if stopped["error"]
+                            else ""
+                        )
+                        + "Queued downloads wait until Tankarr is restarted."
+                    ),
+                    "href": "#/activity",
+                    "signature": str(stopped["error"] or "stopped"),
+                }
+            )
         started = torrents.pass_started_at
         if started and datetime.now(UTC) - started > SLOW_IMPORT_PASS:
             waiting = database.count_torrent_downloads(statuses=POLLABLE_STATUSES)

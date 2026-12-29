@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
+import { LoadError } from "../components/LoadError";
 import {
   Cover,
   EmptyState,
@@ -84,16 +85,20 @@ export default function AuthorPage({ id }: { id: string }) {
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [workPage, setWorkPage] = useState(1);
 
+  // A load that failed is not an author that does not exist: only a 404 is.
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setFailed(null);
     api
       .authorPage(id)
       .then((result) => {
         if (!cancelled) setPage(result);
       })
       .catch((error) => {
-        if (!cancelled) notify("error", String(error));
+        if (!cancelled && !(error instanceof ApiError && error.status === 404)) setFailed(String(error));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -101,7 +106,7 @@ export default function AuthorPage({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, notify]);
+  }, [id, attempt]);
 
   useEffect(() => {
     if (!page || page.last_refreshed_at || page.last_refresh_error) return;
@@ -211,14 +216,19 @@ export default function AuthorPage({ id }: { id: string }) {
   if (!page) {
     return (
       <div className="page">
-        <EmptyState icon="library" title={t("Author not found")} />
+        {failed ? (
+          <LoadError message={failed} retryLabel={t("Retry")} retry={() => setAttempt((count) => count + 1)} />
+        ) : (
+          <EmptyState icon="library" title={t("Author not found")} />
+        )}
       </div>
     );
   }
 
   return (
     <div className="page">
-      {selectedWork ? (
+      {/* Opened once the default language is known, never on a guess. */}
+      {selectedWork && health ? (
         <AddModal
           work={selectedWork}
           initialLanguage={defaultLanguage}

@@ -59,7 +59,8 @@ export function useAddTitle() {
       onClose={() => setSelected(null)}
       onRequested={(request) => change(selected.id, { title_state: request.state })}
     />
-  ) : (
+  ) : !health ? null : (
+    // Opened once the default language is known, never on a guess.
     <AddModal
       work={selected as MangaSummary}
       initialLanguage={enabled.includes(preferred) ? preferred : enabled[0]}

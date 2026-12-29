@@ -1556,3 +1556,38 @@ def test_expected_refusals_give_a_reason_not_a_server_error(tmp_path: Path):
         review_id = database.list_match_reviews()[0]["id"]
         accepted = client.post(f"/api/reviews/{review_id}/accept")
         assert accepted.status_code == 409, accepted.text
+
+
+def test_a_stopped_download_worker_is_a_system_alert(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        wait_ready(client)
+        alerts = client.get("/api/system/status").json()["alerts"]
+        assert "download_worker" not in {alert["key"] for alert in alerts}
+
+        class Ended:
+            def done(self):
+                return True
+
+            def cancelled(self):
+                return False
+
+            def exception(self):
+                return RuntimeError("worker crashed")
+
+        worker = app.state.worker
+        running, worker.task = worker.task, Ended()
+        try:
+            alerts = client.get("/api/system/status").json()["alerts"]
+        finally:
+            worker.task = running
+        stopped = next(a for a in alerts if a["key"] == "download_worker")
+        assert stopped["level"] == "danger"
+        assert "worker crashed" in stopped["detail"]

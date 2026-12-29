@@ -1,5 +1,8 @@
 import type { BoundaryMapReport, LibraryCountSummary, Manga, SeriesUnits } from "./types";
 import { msg, t, tn } from "./i18n";
+import { seriesCounts } from "./seriesCounts";
+
+export { seriesCounts };
 
 export type SeriesStatusBadge = {
   key:
@@ -83,30 +86,6 @@ export function publicationStatus(manga: Manga): SeriesStatusBadge {
     kind: "muted",
     title: t("Tankarr cannot yet determine whether future chapters are expected."),
   };
-}
-
-export function seriesCounts(manga: Manga): LibraryCountSummary {
-  const available = Math.max(0, manga.chapter_count);
-  const downloaded = Math.max(0, manga.downloaded_count);
-  return (
-    manga.library_count ?? {
-      unit: "chapter",
-      available_count: available,
-      downloaded_count: downloaded,
-      expected_count: null,
-      total_count: available,
-      missing_count: Math.max(0, available - downloaded),
-      indexed_missing_count: Math.max(0, available - downloaded),
-      unindexed_missing_count: 0,
-      source: null,
-      metadata_field: "chapter_count",
-      count_conflict: false,
-      catalogue_expected_count: null,
-      catalogue_source: null,
-      segmentation_differs: false,
-      count_note: null,
-    }
-  );
 }
 
 export function countNoun(unit: LibraryCountSummary["unit"], count: number) {
@@ -206,7 +185,7 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
       title:
         indexingTitle +
         " " +
-        t("The books themselves are imported; only their chapter navigation is missing. Open a book in the reader to build its index."),
+        t("The books themselves are imported; only their chapter navigation is missing."),
     };
   }
   if (summary.reference_unknown) {
