@@ -1183,7 +1183,7 @@ export type DiscoverList = {
 };
 
 export type RequestScope = "all" | "volumes" | "future";
-export type RequestState = "pending" | "approved" | "declined" | "partly_available" | "available" | "failed";
+export type RequestState = "pending" | "approved" | "following" | "declined" | "partly_available" | "available" | "failed";
 
 /** What the interface of a requester needs to know about the installation. */
 export type RequestOptions = {

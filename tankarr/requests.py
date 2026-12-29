@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from tankarr.access import Principal
 from tankarr.catalogue import catalogue_card, parse_catalogue_id
 from tankarr.content_limit import rating_allowed, series_visible
+from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.monitoring import FUTURE_MONITOR_MODES
 from tankarr.request_rules import QuotaReached, RequestRules, wish_size
 
@@ -100,6 +101,10 @@ class RequestError(ValueError):
 
 class RequestLimit(RequestError):
     """Not now: the user's limit, or too many requests that wait."""
+
+
+class RequestTooLarge(RequestLimit):
+    """The limit has room, only not for a title this large."""
 
 
 class AlreadyDecided(RequestError):
@@ -272,6 +277,8 @@ class RequestStore:
                 try:
                     self.rules.check(user_id, size)
                 except QuotaReached as exc:
+                    if exc.left > 0:
+                        raise RequestTooLarge(str(exc)) from exc
                     raise RequestLimit(str(exc)) from exc
                 automatic = trusted and self.rules.get(user_id).auto_approve
             try:
@@ -423,12 +430,23 @@ class RequestStore:
 
         for row in self.open():
             manga_id = owners.get(row["external_id"])
-            if manga_id is not None and row["manga_id"] is None:
-                try:
-                    with self.database.write_snapshot():
-                        self.settle(manga_id, row["external_id"])
-                except sqlite3.IntegrityError:
-                    pass  # deleted again just now
+            if manga_id is None or row["manga_id"] is not None:
+                continue
+            try:
+                language = self.database.get_manga(
+                    manga_id, include_logical_counts=False
+                )["preferred_language"]
+            except KeyError:
+                continue
+            if language != row["language"]:
+                # In the library in another language: still a question for
+                # an administrator, not answered by the series there.
+                continue
+            try:
+                with self.database.write_snapshot():
+                    self.settle(manga_id, row["external_id"], request_ids=[row["id"]])
+            except (sqlite3.IntegrityError, AlreadyDecided):
+                pass  # deleted or answered again just now
 
 
 def _decode(row: sqlite3.Row) -> dict[str, Any]:
@@ -438,6 +456,12 @@ def _decode(row: sqlite3.Row) -> dict[str, Any]:
     return decoded
 
 
+def language_label(code: str | None) -> str:
+    """ "English" for "en"; the code itself when it is not listed."""
+
+    return dict(SUPPORTED_LANGUAGES).get(str(code or ""), str(code or ""))
+
+
 def shown_state(row: Mapping[str, Any]) -> str:
     """The one state a request is shown with."""
 
@@ -445,6 +469,9 @@ def shown_state(row: Mapping[str, Any]) -> str:
         return str(row["state"])
     if row["manga_id"] is None:
         return "failed"
+    if row["scope"] == "future":
+        # New releases have no end: the series follows them for this user.
+        return "following"
     return {"part": "partly_available", "complete": "available"}.get(
         row["progress"], "approved"
     )
@@ -514,6 +541,13 @@ class Requests:
             raise TitleHidden(title)
         covered = False
         progress = "none"
+        if manga_id is not None and await asyncio.to_thread(
+            self._language_of, manga_id
+        ) not in {None, wish.language}:
+            # The library has the title in another language: none of it is
+            # what this user asked for, and only an administrator can say
+            # whether the series changes language.
+            manga_id = None
         if manga_id is not None:
             if wish.scope != "future":
                 progress = await self._progress(
@@ -541,6 +575,16 @@ class Requests:
         )
         await self.approve_automatic(request_id)
         return request_id
+
+    def _language_of(self, manga_id: str) -> str | None:
+        try:
+            return str(
+                self.database.get_manga(manga_id, include_logical_counts=False)[
+                    "preferred_language"
+                ]
+            )
+        except KeyError:
+            return None
 
     def _covered(self, manga_id: str, wish: Wish) -> bool:
         """Whether the series is already set to bring all of this."""
@@ -599,6 +643,14 @@ class Requests:
         from tankarr.service import AlreadyInLibrary
 
         manga_id = await self._owner(external_id)
+        if manga_id is not None:
+            current = await asyncio.to_thread(self._language_of, manga_id)
+            if current not in {None, language}:
+                raise RequestError(
+                    f"The library keeps this title in {language_label(current)}; "
+                    f"nothing in {language_label(language)} would be searched. "
+                    "Change the series' language first, or decline the request"
+                )
         if manga_id is None:
             record = await self.catalogue_record(external_id)
             try:
@@ -735,6 +787,11 @@ class Requests:
         return self._library.series
 
     async def _progress(self, row: Mapping[str, Any]) -> str:
+        if await asyncio.to_thread(self._language_of, row["manga_id"]) not in {
+            None,
+            row["language"],
+        }:
+            return "none"
         if row["scope"] == "all":
             return (await self.library_state()).get(row["manga_id"], "none")
         return await asyncio.to_thread(self._partial_progress, row)
@@ -750,7 +807,9 @@ class Requests:
                 ).fetchone()
             )
         if row["scope"] == "future":
-            return "complete" if files[2] else "none"
+            # Told once when the first new book or chapter arrives; a request
+            # for what comes out next is never complete.
+            return "part" if self._newer_since(row) else "none"
         if not files[0]:
             return "none"
         known = self._volumes.get(row["id"])
@@ -774,6 +833,29 @@ class Requests:
         if row["id"]:
             self._volumes[row["id"]] = files, progress
         return progress
+
+    def _newer_since(self, row: Mapping[str, Any]) -> bool:
+        """Whether a book or chapter past the newest one owned at the
+        approval arrived since; an old volume filled in later is not new."""
+
+        decided = row["decided_at"] or ""
+        with self.database.connect() as connection:
+            return bool(
+                connection.execute(
+                    "SELECT EXISTS (SELECT 1 FROM chapter_release AS r "
+                    "WHERE r.manga_id=:m AND r.downloaded=1 "
+                    "AND r.library_added_at > :d AND ("
+                    "(r.release_unit='volume' AND CAST(r.volume AS REAL) > "
+                    "COALESCE((SELECT MAX(CAST(volume AS REAL)) FROM chapter_release "
+                    "WHERE manga_id=:m AND downloaded=1 AND release_unit='volume' "
+                    "AND COALESCE(library_added_at, '') <= :d), 0)) OR "
+                    "(r.release_unit<>'volume' AND CAST(r.chapter AS REAL) > "
+                    "COALESCE((SELECT MAX(CAST(chapter AS REAL)) FROM chapter_release "
+                    "WHERE manga_id=:m AND downloaded=1 AND release_unit<>'volume' "
+                    "AND COALESCE(library_added_at, '') <= :d), 0))))",
+                    {"m": row["manga_id"], "d": decided},
+                ).fetchone()[0]
+            )
 
     async def mark(
         self, user: Principal, titles: list[dict[str, Any]]
@@ -815,4 +897,4 @@ class Requests:
 
 
 def _wish_row(wish: Wish) -> dict[str, Any]:
-    return {"scope": wish.scope, "volumes": wish.volumes}
+    return {"scope": wish.scope, "volumes": wish.volumes, "language": wish.language}

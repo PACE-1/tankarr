@@ -61,7 +61,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
     setSaving(true);
     try {
       const request = await api.createRequest({ title_id: work.id, scope, volumes: chosen ?? [], language, note });
-      notify("success", request.state === "approved"
+      notify("success", request.state === "approved" || request.state === "following"
         ? t("{title} is already on its way.", { title: work.title })
         : t("{title} requested.", { title: work.title }));
       onRequested(request);

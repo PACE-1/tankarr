@@ -80,7 +80,8 @@ class TitleRequest(BaseModel):
     volumes: list[int]
     language: str
     note: str
-    #: pending, approved, declined, partly_available, available or failed.
+    #: pending, approved, following (new releases only, once approved),
+    #: declined, partly_available, available or failed.
     state: str
     #: Waiting for an answer, so it can still be withdrawn.
     open: bool
@@ -165,7 +166,7 @@ def register_api_v1_routes(
     ) -> TitleRequestPage:
         """Your own requests, the latest first."""
 
-        found = requests.list(user)
+        found = requests.list(user, None)
         start = (page - 1) * page_size
         return TitleRequestPage(
             items=[own(request) for request in found[start : start + page_size]],

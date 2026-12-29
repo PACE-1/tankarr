@@ -86,7 +86,9 @@ class Refusal(BaseModel):
 class OwnRequests:
     """What a user does with their own requests; ``/api/v1`` offers the same."""
 
-    list: Callable[[Principal], list[dict[str, Any]]]
+    #: ``list(user)`` gives the open requests and the latest answered ones;
+    #: ``list(user, None)`` all of them, for a paged list.
+    list: Callable[..., list[dict[str, Any]]]
     create: Callable[[NewRequest, Principal], Awaitable[dict[str, Any]]]
     withdraw: Callable[[int, Principal], None]
 
@@ -165,11 +167,21 @@ def register_request_routes(
                 exc.status_code, "Requests in this language are not possible"
             ) from exc
 
-    def own(user: Principal) -> list[dict[str, Any]]:
-        rows = store.rows(
-            "request.user_id=? ORDER BY request.id DESC LIMIT ?",
-            (user.user_id, HISTORY),
-        )
+    def own(user: Principal, history: int | None = HISTORY) -> list[dict[str, Any]]:
+        """The user's requests, newest first: every open one, which can still
+        be withdrawn, and the latest ``history`` (all with ``None``)."""
+
+        if history is None:
+            rows = store.rows(
+                "request.user_id=? ORDER BY request.id DESC", (user.user_id,)
+            )
+        else:
+            rows = store.rows(
+                "request.user_id=? AND (request.state IN ('pending', 'failed') "
+                "OR request.id IN (SELECT id FROM title_request WHERE user_id=? "
+                "ORDER BY id DESC LIMIT ?)) ORDER BY request.id DESC",
+                (user.user_id, user.user_id, history),
+            )
         visible = visible_series(requests.database, user)
         shown = []
         for row in rows:

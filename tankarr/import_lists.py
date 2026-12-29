@@ -143,6 +143,11 @@ class ImportListPause(Exception):  # noqa: N818 - a verdict, not a failure
     """This entry has to wait; it is not recorded and comes up again."""
 
 
+class ImportListTooLarge(ImportListPause):
+    """This entry waits, but a smaller one after it may still fit: it does
+    not count towards the pauses that stop a run."""
+
+
 class AniListImportList:
     """Sync an AniList user's manga list into the library."""
 
@@ -424,8 +429,9 @@ class AniListImportList:
                         settings.default_language,
                         settings.import_list_monitor_mode,
                     )
-                except ImportListPause:
-                    paused += 1
+                except ImportListPause as pause:
+                    if not isinstance(pause, ImportListTooLarge):
+                        paused += 1
                     summary["waiting"] = summary.get("waiting", 0) + 1
                     continue
                 except ImportListSkip as skip:
