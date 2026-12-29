@@ -629,7 +629,7 @@ class AniListProgress:
         """The first sync: the books before each bookmark count as read, and
         the bookmarked one if the bookmark is on its last page."""
 
-        from tankarr.native_reader import _readable_releases
+        from tankarr.native_reader import readable_releases
 
         visible = visible_series(self.database, user)
         targets: dict[str, dict[str, Any]] = {}
@@ -638,7 +638,7 @@ class AniListProgress:
             if visible is not None and manga_id not in visible:
                 continue
             read: list[dict[str, Any]] = []
-            for release in _readable_releases(self.database, manga_id):
+            for release in readable_releases(self.database, manga_id):
                 if release["id"] == mark["chapter_id"]:
                     pages = release.get("pages") or 0
                     if pages and mark["page_index"] >= pages - 1:

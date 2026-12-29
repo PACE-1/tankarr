@@ -33,7 +33,7 @@ from tankarr.access import CurrentUser
 from tankarr.auth import OPDS_PATH
 from tankarr.content_limit import visible_series
 from tankarr.database import ADOPTED_PROVIDER, Database
-from tankarr.native_reader import BookAccess, _book_label, _readable_releases
+from tankarr.native_reader import BookAccess, book_label, readable_releases
 from tankarr.reader_page_cache import JpegPageCache
 from tankarr.readonly_libraries import READER_FORMATS
 
@@ -279,7 +279,7 @@ def register_opds_routes(
             # Not readable now: an app could do nothing with it.
             return
         entry = ElementTree.SubElement(root, f"{{{ATOM}}}entry")
-        label = f"{series['title']} - {_book_label(release)}"
+        label = f"{series['title']} - {book_label(release)}"
         _element(entry, f"{{{ATOM}}}title", label)
         name = f"urn:tankarr:book:{quote(release_id, safe='')}"
         _element(entry, f"{{{ATOM}}}id", name)
@@ -315,7 +315,7 @@ def register_opds_routes(
             series = database.get_manga(manga_id, include_logical_counts=False)
         except KeyError as exc:
             raise HTTPException(404, "Series not found") from exc
-        books = _readable_releases(database, manga_id)
+        books = readable_releases(database, manga_id)
         root = feed(
             ACQUISITION,
             f"series:{quote(manga_id, safe='')}",
@@ -402,7 +402,7 @@ def register_opds_routes(
             content, media_type, digest = await run_in_threadpool(artwork)
         except (KeyError, OSError):
             # A series that only exists as files: its first book has a cover.
-            books = await run_in_threadpool(_readable_releases, database, manga_id)
+            books = await run_in_threadpool(readable_releases, database, manga_id)
             if not books:
                 raise HTTPException(404, "Cover not found") from None
             return await book_cover(request, str(books[0]["id"]))
@@ -439,7 +439,7 @@ def register_opds_routes(
             series = database.get_manga(
                 str(release["manga_id"]), include_logical_counts=False
             )
-            label = f"{series['title']} - {_book_label(release)}"
+            label = f"{series['title']} - {book_label(release)}"
             return OpenBookResponse(handle, f"{_file_name(label)}.cbz")
         except BaseException:
             handle.close()

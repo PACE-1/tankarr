@@ -45,8 +45,10 @@ def normalize_url_base(value: object) -> str:
     if any(character in text for character in "?#\\ ") or "//" in text:
         raise ValueError("url_base must be a plain path such as /tankarr")
     normalized = "/" + text.strip("/")
-    if normalized in {"/api", "/assets"}:
-        raise ValueError("url_base cannot shadow Tankarr's own /api or /assets paths")
+    if normalized in {"/api", "/assets", "/v1"}:
+        raise ValueError(
+            "url_base cannot shadow Tankarr's own /api, /assets or /v1 paths"
+        )
     return normalized
 
 

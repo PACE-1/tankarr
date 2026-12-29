@@ -57,7 +57,9 @@ Mylar3, Kapowarr or Suwayomi, read [how Tankarr compares](comparison.md).
 2. [Get started](getting-started.md): connect sources and add your first series.
 3. Look up any option in the [configuration reference](configuration.md).
 4. Connect your other services: [integrations](integrations.md).
-5. Keep it up to date: [upgrading and release channels](upgrading.md).
+5. Read on your iPhone or iPad with [Tankarr Reader](reader-app.md), the
+   companion app.
+6. Keep it up to date: [upgrading and release channels](upgrading.md).
 
 Questions? Read the [FAQ](faq.md) or ask in the
 [discussions](https://github.com/Renzodef/tankarr/discussions).

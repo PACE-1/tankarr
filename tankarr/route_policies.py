@@ -40,6 +40,18 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "GET /opds/books/{release_id}/cover": READING,
     "GET /opds/books/{release_id}/pages/{page_index}": READING,
     "GET /opds/books/{release_id}/file/{filename}": READING,
+    # Tankarr Reader app: the first administrator's login, or another admin's
+    "GET /v1/status": ADMIN,
+    "GET /v1/library": ADMIN,
+    "GET /v1/series/{series_id}": ADMIN,
+    "GET /v1/series/{series_id}/cover": ADMIN,
+    "GET /v1/series/{series_id}/catalogues": ADMIN,
+    "GET /v1/books/{book_id}": ADMIN,
+    "GET /v1/books/{release_id}/pages/{page_index}": ADMIN,
+    "GET /v1/bookmarks": ADMIN,
+    "PUT /v1/series/{series_id}/bookmark": ADMIN,
+    "DELETE /v1/series/{series_id}/bookmark": ADMIN,
+    "GET /v1/{path:path}": ADMIN,
     # /api/acquisition
     "POST /api/acquisition/preview": ADMIN,
     # /api/anilist-progress: every user's own AniList account

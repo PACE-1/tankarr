@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 PUBLIC_HEALTHCHECK_PATHS = frozenset({"/api/health", "/api/ready"})
 LOGIN_PATH = "/api/auth/login"
 STATUS_PATH = "/api/auth/status"
+# Tankarr Reader signs in here by itself and cannot fill in a proxy's login page.
+READER_APP_PATH = "/v1/"
 PUBLIC_AUTH_PATHS = frozenset(
     {
         STATUS_PATH,
@@ -1136,6 +1138,10 @@ class AuthenticationManager:
         if is_opds_path(route_path(scope)):
             # A reader app sends its key only when it is asked for one. Let in
             # without asking, it would show everything to whoever has a limit.
+            return None
+        if self.method == "external" and route_path(scope).startswith(READER_APP_PATH):
+            # The proxy lets the app through without its own sign-in, so an
+            # address that vouches for everything else proves nothing here.
             return None
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return self.owner()

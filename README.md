@@ -71,6 +71,40 @@ the built-in reader, nothing to install.
 
 If Tankarr is useful to you, a star on GitHub helps other readers find it.
 
+## Tankarr Reader, the companion app
+
+**[Tankarr Reader](https://apps.apple.com/app/tankarr-reader/id6828301550)** puts
+the library Tankarr builds on your iPhone and iPad. Sign in with your Tankarr
+address and login, and read: covers and search, paged or continuous reading,
+books and chapters saved for offline, and bookmarks shared with the web reader.
+It is free, with no account and no tracking.
+
+<p align="center">
+  <img src="docs/assets/screenshots/reader-app-library.webp" width="30%" alt="The library in Tankarr Reader on an iPhone">
+  <img src="docs/assets/screenshots/reader-app-series.webp" width="30%" alt="A series in Tankarr Reader, with its chapters">
+  <img src="docs/assets/screenshots/reader-app-page.webp" width="30%" alt="A page open in Tankarr Reader">
+</p>
+
+**[Get it on the App Store](https://apps.apple.com/app/tankarr-reader/id6828301550)**
+(iOS 17 or later, and Macs with Apple silicon). It needs Tankarr 0.25 or later
+and nothing else on the server: the [guide](docs/reader-app.md) shows how to
+connect it. The [source code](https://github.com/Renzodef/tankarr-reader) is on
+GitHub.
+
+## New: Backwater, for your music
+
+<img src="https://raw.githubusercontent.com/Renzodef/backwater/main/docs/assets/icon.png" width="72" alt="Backwater icon" align="right">
+
+If you keep your comics on your own server, you may keep your music there too.
+**[Backwater](https://github.com/Renzodef/backwater)** is the new app from the
+maker of Tankarr: a quiet, native player for your own
+[Navidrome](https://www.navidrome.org) server on iPhone, iPad and CarPlay, with
+synced lyrics, offline albums and a queue you can edit. It is free and open
+source, with no account and no tracking.
+
+**[Get it on the App Store](https://apps.apple.com/app/id6850771382)** (iOS 26 or
+later), or look at the [source and screenshots](https://github.com/Renzodef/backwater).
+
 ## Quick start
 
 Tankarr is distributed as a Docker image on the GitHub Container Registry.
@@ -121,6 +155,7 @@ The full documentation lives at **<https://renzodef.github.io/tankarr/>**
 | [Getting started](docs/getting-started.md) | First login, setup checklist, adding series, monitoring profiles, your first download |
 | [Configuration](docs/configuration.md) | Every `TANKARR_*` environment variable and its default |
 | [Integrations](docs/integrations.md) | Suwayomi, Prowlarr, qBittorrent, SABnzbd, Internet Archive, Komga, Kavita, Stump, Grimmory, notifications (ntfy, Discord, Telegram, Apprise, webhooks), Prometheus |
+| [Tankarr Reader](docs/reader-app.md) | The companion app for iPhone and iPad: connecting it, offline reading, reverse proxies |
 | [How Tankarr works](docs/how-it-works.md) | Identity, numbering, official editions, Wanted recovery, page quality |
 | [Compared with other tools](docs/comparison.md) | Where Tankarr sits next to Mylar3, Kapowarr, Suwayomi and readers like Komga |
 | [Screenshots](docs/screenshots.md) | Every page of the interface |
