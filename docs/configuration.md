@@ -662,7 +662,8 @@ volumes and the known chapter lists narrow down the expected numbers.
 
 The result is a suggestion to confirm in Chapter index. Turn on **Publish confirmed
 OCR matches** to publish it directly when the hints agree on every opening; partial
-results always stay suggestions. Each file revision is read once.
+results always stay suggestions. Each file revision is read once. The same text
+also tells [which language the volume is in](how-it-works.md#manual-imports-report-the-language-they-never-wait-for-it).
 Pages stay on the machine and the models are part of the package.
 
 The reading runs on one processor core at the lowest priority, one volume at a

@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { LibraryDate } from "./LibraryDate";
-import { Cover, Icon, StatusPill } from "../components";
+import { Cover, Icon, StatusPill, detectedLanguageName } from "../components";
 import type { ReaderLink, SeriesBookGroup, SeriesUnitChapter, SeriesUnits, VolumeMonitorState } from "../types";
 import { msg, t, tn } from "../i18n";
 
@@ -110,6 +110,11 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
       </h3>
       <div className="book-row-mid">
         <StatusPill kind={book.ignored ? "muted" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : t(PLAN_LABEL[plan])}</StatusPill>
+        {book.language_check && book.language_check.verdict !== "confirmed" ? <StatusPill kind="warn">
+          <span title={t("Pages read: {count}. This is only a report: the book stays in the library and can be read.", { count: book.language_check.pages_read })}>
+            {book.language_check.detected ? t("Looks like {language}", { language: detectedLanguageName(book.language_check.detected) }) : t("Language unclear")}
+          </span>
+        </StatusPill> : null}
         {containsBookmark ? <a className="bookmark-location" href={bookmark.url} target="_blank" rel="noreferrer">
           <Icon name="bookmark" size={14} /> {t("{label} · page {page} · Continue", { label: bookmark.label, page: bookmark.page_index + 1 })}
         </a> : null}

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -174,6 +175,14 @@ def _english_dialogue_pages(texts: list[str]) -> int:
         >= 4
         for text in texts
     )
+
+
+def _page_languages(texts: list[str]) -> dict[str, int]:
+    """How many sampled pages read as each language, for the report on the book."""
+
+    from tankarr.book_language import page_language
+
+    return dict(Counter(found for text in texts if (found := page_language(text))))
 
 
 def _without_repeated_lines(texts: list[str]) -> list[str]:
@@ -487,6 +496,8 @@ def _widen_inconclusive_sample(
     dialogue = _english_dialogue_pages(noisy)
     if _english_dialogue_pages(sampled) > _english_dialogue_pages(unique):
         evidence["repeated_text_review_required"] = True
+    evidence["sample_pages"] = [index + 1 for index in sorted([*indexes, *extra])]
+    evidence["page_languages"] = _page_languages(unique)
     evidence["widened_sample"] = {
         "sampled_pages": len(extra),
         "confirmed_pages": confirmed,
@@ -609,6 +620,9 @@ def audit_english_pages(
     evidence.update(
         {
             "sampled_pages": len(indexes),
+            "sample_pages": [index + 1 for index in indexes],
+            "dialogue_pages": _english_dialogue_pages(unique),
+            "page_languages": _page_languages(unique),
             "successful_samples": len(texts),
             "failed_samples": failures,
             "engine": "tesseract-eng",

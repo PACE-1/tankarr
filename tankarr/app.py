@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import threading
 import zipfile
+import zlib
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -84,7 +85,7 @@ from tankarr.import_lists import (
     ImportListError,
     ImportListSkip,
 )
-from tankarr.importer import LanguageReviewRequired, LibraryImporter
+from tankarr.importer import LibraryImporter
 from tankarr.index_audit import index_findings
 from tankarr.internet_archive import InternetArchiveClient
 from tankarr.komga import KomgaClient
@@ -1699,7 +1700,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         blocked = database.blocked_releases(manga_id)
         quality = database.page_quality(manga_id)
+        languages = {
+            check["chapter_id"]: {
+                key: check[key]
+                for key in (
+                    "expected",
+                    "detected",
+                    "confidence",
+                    "verdict",
+                    "source",
+                    "sample_pages",
+                    "pages_read",
+                    "reason",
+                    "checked_at",
+                )
+            }
+            for check in database.language_checks(manga_id)
+        }
         for chapter in manga["chapters"]:
+            chapter["language_check"] = languages.get(str(chapter["id"]))
             block = blocked.get(str(chapter["id"]))
             chapter["blocked"] = block is not None
             chapter["block_reason"] = block["reason"] if block else None
@@ -6211,13 +6230,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except LanguageReviewRequired as exc:
+        except (zipfile.BadZipFile, zlib.error) as exc:
             raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": str(exc),
-                    "language_evidence": exc.evidence,
-                },
+                status_code=409, detail=f"The archive is damaged: {exc}"
             ) from exc
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

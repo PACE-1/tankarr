@@ -202,9 +202,14 @@ it("lists Reader and book cover problems even with no page anomalies", async () 
     ...report, files: [], metadata_findings: [
       { code: "missing_series_artwork", label: "Series cover" },
       { code: "missing_volume_artwork", label: "Book covers", book_numbers: ["2", "7.5"] },
+      { code: "book_language", label: "Languages", series_language: "en", books: [
+        { chapter_id: "a", number: "1", unit: "volume", detected_language: "ja", confidence: 1, verdict: "different" },
+        { chapter_id: "b", number: "4", unit: "volume", detected_language: null, confidence: 0, verdict: "unconfirmed" },
+      ] },
     ],
   });
   dialog(client);
   expect(await screen.findByText(/The Reader cannot load the series cover/)).toBeTruthy();
   expect(screen.getByText(/Choose a cover for each of these books: 2, 7.5/)).toBeTruthy();
+  expect(screen.getByText(/kept in English.*Book 1 \(Japanese\), Book 4 \(unclear\)/)).toBeTruthy();
 });

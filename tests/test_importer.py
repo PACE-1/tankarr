@@ -443,14 +443,10 @@ def test_manual_archive_parts_attach_to_an_existing_remote_series(
 
 
 @pytest.mark.parametrize(
-    ("filename", "expected_status"),
-    [
-        ("Example volume 1 [en].zip", 201),
-        ("Example volume 1 [ja].zip", 409),
-    ],
+    "filename", ["Example volume 1 [en].zip", "Example volume 1 [ja].zip"]
 )
 def test_manual_language_confirmation_overrides_ocr_script_false_positive(
-    tmp_path: Path, monkeypatch, filename: str, expected_status: int
+    tmp_path: Path, monkeypatch, filename: str
 ):
     import_root = tmp_path / "incoming"
     archive = import_root / filename
@@ -510,10 +506,10 @@ def test_manual_language_confirmation_overrides_ocr_script_false_positive(
             },
         )
 
-    assert response.status_code == expected_status, response.text
-    if expected_status == 201:
-        assert response.json()["language_evidence"]["manual_confirmation"] is True
-        assert response.json()["books"] == 1
+    assert response.status_code == 201, response.text
+    assert response.json()["language_evidence"]["manual_confirmation"] is True
+    assert response.json()["language_checks"][0]["verdict"] == "confirmed"
+    assert response.json()["books"] == 1
 
 
 def test_browser_upload_imports_a_volume_into_the_selected_series(tmp_path: Path):

@@ -48,6 +48,20 @@ it("does not label unmapped chapters as absent when the edition files are owned"
   expect(screen.getByText(/All expected book files present/)).toBeTruthy();
 });
 
+it("reports a book in another language and leaves it readable", () => {
+  const check = { expected: "en", source: "pages", pages_read: 226 } as const;
+  view(data([
+    book("1", [], { owned: true, open_release_id: "owned-book", language_check: { ...check, detected: "pt", verdict: "different" } }),
+    book("2", [], { owned: true, language_check: { ...check, detected: null, verdict: "unconfirmed" } }),
+    book("3", [], { owned: true, language_check: { ...check, detected: "en", verdict: "confirmed" } }),
+  ], { uniform: "books" }));
+  const first = within(screen.getByRole("region", { name: "Book 1" }));
+  expect(first.getByText("Looks like Portuguese").title).toContain("226");
+  expect(first.getAllByRole("link").length).toBeGreaterThan(0);
+  expect(within(screen.getByRole("region", { name: "Book 2" })).getByText("Language unclear")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Book 3" })).queryByText(/Looks like|unclear/)).toBeNull();
+});
+
 it("does not present guessed chapter contents for an owned book", () => {
   const guessed = book("5", [chapter("131", { releases: [{ id: "bad-source" } as SeriesUnitChapter["releases"][number]] })], {
     owned: true, estimated: true, chapter_range: { first: "14", last: "131" },

@@ -24,6 +24,7 @@ from PIL import Image
 from tankarr import page_quality
 from tankarr.archive import IMAGE_SUFFIXES
 from tankarr.artwork_thumbnails import ARTWORK_THUMBNAIL_VERSION, ArtworkThumbnailCache
+from tankarr.book_language import language_findings
 from tankarr.chapter_map import canonical_label
 from tankarr.chapter_mapping import build_chapter_index
 from tankarr.cover_audit import cover_findings
@@ -221,6 +222,9 @@ class SeriesAudit:
             )
             metadata_findings.extend(
                 index_findings(self.database, manga_id).get(manga_id, [])
+            )
+            metadata_findings.extend(
+                language_findings(self.database, manga_id).get(manga_id, [])
             )
             catalogue_cleanup = {
                 "last_chapter": index.get("edition_chapter_limit"),
