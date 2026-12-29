@@ -8544,6 +8544,21 @@ class Database:
             )
             return cursor.rowcount == 1
 
+    def forget_queued_plan(self, job_id: int, planned_path: str) -> bool:
+        """Drop the recorded library path of a queued job, if still that one.
+
+        Used when the library folder moved after the job was queued: the old
+        path is outside the library and the job is planned again.
+        """
+
+        with self.connect() as connection:
+            changed = connection.execute(
+                "UPDATE download_job SET planned_path=NULL, updated_at=? "
+                "WHERE id=? AND status='queued' AND planned_path=?",
+                (utc_now(), job_id, planned_path),
+            ).rowcount
+        return bool(changed)
+
     def claim_queued_job(
         self,
         job_id: int,
