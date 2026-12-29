@@ -560,3 +560,44 @@ async def test_the_preferred_indexer_supplies_what_several_have():
     found = await client.search("Example")
     assert [item["indexer_id"] for item in found] == [12]
     assert found.discarded == {"duplicate of another result": 1}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_indexer_refusal_is_not_called_a_rejected_api_key():
+    mock_indexers()
+    proxy_url = f"{BASE_URL}/10/download?apikey=secret-api-key&link=opaque&file=Example"
+    respx.get(f"{BASE_URL}/api/v1/search").mock(
+        return_value=Response(
+            200,
+            json=[
+                {
+                    "guid": "https://tracker.invalid/details/1",
+                    "magnetUrl": proxy_url,
+                    "protocol": "torrent",
+                    "infoHash": INFO_HASH,
+                    "indexerId": 10,
+                    "indexer": "Private tracker",
+                    "title": "Example v01",
+                    "categories": [{"id": 7030, "name": "Books/Comics"}],
+                }
+            ],
+        )
+    )
+    download = respx.get(f"{BASE_URL}/10/download?link=opaque&file=Example").mock(
+        return_value=Response(403)
+    )
+    settings = Settings(
+        prowlarr_enabled=True,
+        prowlarr_url=BASE_URL,
+        prowlarr_api_key="secret-api-key",
+        prowlarr_indexer_ids="10",
+        prowlarr_categories="7030",
+    )
+    client = ProwlarrClient(settings)
+
+    result = await client.search("Example")
+    with pytest.raises(ProwlarrError, match="indexer refused") as caught:
+        await client.resolve_download(result[0]["download_ref"], result[0]["info_hash"])
+    assert "API key" not in str(caught.value)
+    assert download.called
