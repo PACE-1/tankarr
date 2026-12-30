@@ -162,7 +162,7 @@ translations for one language, and anything missing falls back to English.
 Wrap every string a user can see:
 
 ```tsx
-t("Refresh view")                                 // plain text
+t("Select a series")                              // plain text
 t("Monitored: {mode}", { mode })                  // interpolation
 tn(count, "{count} chapter", "{count} chapters")  // plurals (CLDR rules)
 msg("Comics")                                     // a string kept in a data table; render it with t()
