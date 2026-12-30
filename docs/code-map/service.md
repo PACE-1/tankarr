@@ -8,6 +8,15 @@ Paths are relative to the repository root. `S:123` means `tankarr/service.py:123
 
 It does not own SQL and release selection (`database.py`), ranking rules (`source_ranking.py`), scheduling (`monitor.py`, `worker.py`, `maintenance.py`, `app.py`), source protocols (`providers/`), metadata matching (`metadata/`) or archive building (`archive.py`). Do not add those here.
 
+### Parts in their own modules
+
+`TankarrService` stays the one class that callers use. It inherits its parts, so every method keeps its name, and the state stays in `TankarrService.__init__`. The parts import shared errors, records and constants from `service_common.py`, never from `service.py`. Move one area per pull request, without changing a statement. A test that replaces a module-level name, such as `tankarr.service.install_atomically`, must name the module where the method now lives. The regions and line numbers below are those of `fec3f23`, before the split.
+
+| Module | Class | Holds |
+|---|---|---|
+| `service_paths.py` | `LibraryPaths` | Library roots, recorded paths, the shared-file guard, path checks, the library identity file |
+| `service_common.py` | | Errors, `FileQuarantine`, `LibraryRelocation`, constants |
+
 ## 2. Regions
 
 | Lines | Main functions | What it does |
