@@ -957,3 +957,25 @@ def test_ongoing_chapter_mode_series_materializes_searchable_catalogue_chapters(
         row["catalogue_only"] and row["searchable"] and not row["expected"]
         for row in result["unassigned_chapters"]
     )
+
+
+def test_a_book_far_off_the_edition_size_hides_no_missing_or_duplicate_chapter():
+    entries = [
+        MapEntry((str(n),), (str(2 * n - 1), str(2 * n)), True, "operator")
+        for n in range(1, 6)
+    ]
+    result = build_series_units(
+        manga(),
+        {"status": "completed", "volume_count": 5, "chapter_count": 10},
+        [*(book(n, pages=200) for n in range(1, 5)), book(5, pages=90), chapter(9)],
+        entries,
+    )
+    group = {group["volume"]: group for group in result["books"]}
+    assert not group["4"]["suspect"]
+    assert group["5"]["suspect"]
+    assert "90 pages against an edition of about 200" in group["5"]["retirement_note"]
+    assert group["5"]["duplicate_release_ids"] == []
+    assert {row["chapter"]: row["missing"] for row in group["5"]["chapters"]} == {
+        "9": False,
+        "10": True,
+    }
