@@ -255,6 +255,13 @@ class LibraryOrganizer:
                 ", ".join(protection.unavailable),
             )
             return {}
+        if protection.unclear(root):
+            logger.info(
+                "Untracked files in %s are left alone: it and a read-only library "
+                "are separate network mounts, and may show the same files",
+                root,
+            )
+            return {}
         others = [f"{item.path}{os.sep}" for item in self.roots.additional()]
         prefix = f"{root}{os.sep}"
         if prefix in others:
@@ -269,7 +276,7 @@ class LibraryOrganizer:
                 continue
         files = {}
         for parent, folders, names in os.walk(root):
-            if protection.shares(Path(parent)):
+            if protection.shares(Path(parent)) or protection.unclear(Path(parent)):
                 folders.clear()
                 continue
             folders[:] = [name for name in folders if not name.startswith(".")]
