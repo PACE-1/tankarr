@@ -377,12 +377,17 @@ export default function ImportPage() {
       <div className="toolbar import-toolbar">
         <h1 className="page-title">{t("Library Import")}</h1>
         <div className="toolbar-group">
-          <button type="button" className="btn" onClick={() => fileInput.current?.click()} disabled={busy}>
-            <Icon name="upload" /> {t("Choose files")}
-          </button>
-          <button type="button" className="btn" onClick={() => folderInput.current?.click()} disabled={busy}>
-            <Icon name="library" /> {t("Choose folder")}
-          </button>
+          {/* Before the first choice, the panel below offers these two. */}
+          {scan ? (
+            <>
+              <button type="button" className="btn" onClick={() => fileInput.current?.click()} disabled={busy}>
+                <Icon name="upload" /> {t("Choose files")}
+              </button>
+              <button type="button" className="btn" onClick={() => folderInput.current?.click()} disabled={busy}>
+                <Icon name="library" /> {t("Choose folder")}
+              </button>
+            </>
+          ) : null}
           <button type="button" className="btn" onClick={() => void runDropScan()} disabled={busy}>
             <Icon name="search" /> {t("Scan drop folder")}
           </button>
@@ -444,10 +449,10 @@ export default function ImportPage() {
           <Icon name="upload" size={48} />
           <h2>{t("Choose files or a folder")}</h2>
           <div className="toolbar-group">
-            <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+            <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()} disabled={busy}>
               <Icon name="upload" /> {t("Choose files")}
             </button>
-            <button type="button" className="btn" onClick={() => folderInput.current?.click()}>
+            <button type="button" className="btn" onClick={() => folderInput.current?.click()} disabled={busy}>
               <Icon name="library" /> {t("Choose folder")}
             </button>
           </div>

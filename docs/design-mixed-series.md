@@ -140,7 +140,7 @@ at most four opted-in books per cycle and defers during active imports. Books th
 fail back off and do not count towards those four.
 
 ## 6. Audit
-“Audit files” opens from the series actions. It lists every downloaded
+“Audit files” opens from **More** on the series page. It lists every downloaded
 file across languages and sources, with page counts, numbering, source and
 anomaly flags. First/last-page thumbnails are generated lazily through a
 single bounded archive worker and cached by file fingerprint; the list itself

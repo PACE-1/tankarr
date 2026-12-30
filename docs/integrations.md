@@ -222,7 +222,7 @@ sends torrent results to [qBittorrent](#qbittorrent) and NZB results to
 
 In **Settings → Indexers & torrents**, panel **Prowlarr indexers**:
 
-1. Turn on **Enabled** and enter the **Server URL**: the address of Prowlarr as
+1. Turn on **Use Prowlarr** and enter the **Server URL**: the address of Prowlarr as
    Tankarr reaches it, without a path, for example `http://prowlarr:9696`.
 2. Paste the **API key** from Prowlarr → Settings → General → Security.
 3. Click **Test & load indexers** to load the indexers and their categories.
@@ -448,7 +448,7 @@ removed once the book is in the library.
   followed in English.
 
 It is on by default. In **Settings → Indexers & torrents**, panel
-**Internet Archive (direct download)**, **Enabled**
+**Internet Archive (direct download)**, **Use the Internet Archive**
 (`TANKARR_INTERNET_ARCHIVE_ENABLED`) includes archive.org in the series release
 search and the Wanted book search, and **Test archive.org** runs a sample search.
 

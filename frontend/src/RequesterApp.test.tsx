@@ -40,6 +40,6 @@ it("shows a requester the library and the books, and asks for nothing an adminis
 
   act(() => { window.location.hash = `#/series/${series.id}`; });
   expect((await screen.findByRole("link", { name: "Volume 1" })).getAttribute("href")).toBe("#/reader/example-book");
-  expect(screen.getByRole("link", { name: "Continue from bookmark" }).getAttribute("href")).toBe("#/reader/example-book?page=5");
+  expect(screen.getByRole("link", { name: "Continue reading" }).getAttribute("href")).toBe("#/reader/example-book?page=5");
   expect(asked.filter((path) => !(path in replies))).toEqual([]);
 });

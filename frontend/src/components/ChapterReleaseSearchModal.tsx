@@ -164,7 +164,7 @@ export function ChapterReleaseSearchModal({
   };
 
   return (
-    <Modal
+    <Modal keepsInput={false}
       wide
       title={t("Interactive Search · {title} · {chapter}", { title: manga.title, chapter: chapterLabel(target.volume, target.chapter) })}
       onClose={onClose}

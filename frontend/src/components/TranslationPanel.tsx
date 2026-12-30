@@ -53,6 +53,8 @@ export default function TranslationPanel({ manga }: { manga: Manga }) {
       <td>{["failed", "cancelled"].includes(job.status) ? <button className="btn btn-ghost" disabled={busy || !data?.enabled} onClick={() => void run(() => api.retryTranslation(job.id))}>{t("Retry")}</button> : job.status !== "completed" ? <button className="btn btn-ghost" disabled={busy} onClick={() => void run(() => api.cancelTranslation(job.id))}>{t("Cancel")}</button> : null}</td>
     </tr>)}</tbody></table></div>;
   }
+  // Off and nothing waiting: no panel above the chapters of every series.
+  if (!error && (!data || (!data.enabled && currentJobs.length === 0))) return null;
   return <section className="panel" aria-label={t("Translation fallback")}>
     <div className="panel-header"><h2>{t("Translation fallback")}</h2>{busy ? <Spinner /> : null}</div>
     <p className="muted small">{t("Missing books and chapters can be translated into {language}. Machine translations retain their source and model in the archive metadata.", { language: languageName(manga.preferred_language) })}</p>

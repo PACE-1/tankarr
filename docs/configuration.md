@@ -406,8 +406,8 @@ key is created on the first start in `api-key` in the data directory (mode
 old key stops working at once. It grants the same access as the login, and a
 wrong key is slowed down like a wrong password.
 
-[Tankarr Reader](reader-app.md), the app for iPhone and iPad, uses the login and
-not the API key.
+[Tankarr Reader](reader-app.md), the app for iPhone and iPad, uses the login of
+any account and not the API key.
 
 ```sh
 curl -H "X-Api-Key: $API_KEY" http://localhost:8787/api/system/health
@@ -470,6 +470,7 @@ page:
 | --- | --- | --- |
 | See the library and search the catalogue | yes | yes, without file paths and sources |
 | Read, with own bookmarks and reading view | yes | yes |
+| Use [Tankarr Reader](reader-app.md) | yes | yes, within the content limit |
 | Request titles, see and withdraw own requests | adds them directly | yes |
 | Approve or decline requests | yes | no |
 | Add, delete, import, queue | yes | no |
