@@ -37,3 +37,19 @@ it("shows released books in the month and announced ones in the upcoming list", 
   const march = screen.getByRole("list", { name: "March 2027" });
   expect((await within(march).findByRole("link")).textContent).toContain("Announced");
 });
+
+it("shows three books of a full day, the rest on request, and explains the colours", async () => {
+  const busy = ["1", "2", "3", "4", "5"].map((volume) => entry(volume, "2026-12-15", "grabbed"));
+  vi.spyOn(api, "calendar").mockResolvedValue(busy);
+  vi.spyOn(api, "calendarFeed").mockResolvedValue({ key: null });
+  render(<AppActionsContext.Provider value={actions}><CalendarPage /></AppActionsContext.Provider>);
+  const grid = screen.getByRole("list", { name: "December 2026" });
+  const more = await within(grid).findByRole("button", { name: "+2 more" });
+  expect(within(grid).getAllByRole("link")).toHaveLength(3);
+  fireEvent.click(more);
+  expect(within(grid).getAllByRole("link")).toHaveLength(5);
+  fireEvent.click(within(grid).getByRole("button", { name: "Show fewer" }));
+  expect(within(grid).getAllByRole("link")).toHaveLength(3);
+  expect(within(screen.getByRole("list", { name: "Legend" })).getAllByRole("listitem").map((item) => item.textContent))
+    .toEqual(["Announced", "Released", "Wanted", "Grabbed", "Imported"]);
+});

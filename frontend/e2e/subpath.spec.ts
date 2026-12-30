@@ -14,8 +14,8 @@ test("the interface, its assets and the API work under a URL base", async ({ pag
   await expect(page.locator(".poster-card")).toHaveCount(30);
   expect(page.url()).toContain("/tankarr/");
   await page.locator('a.nav-item[href="#/wanted"]').click();
-  await expect(page.locator(".wanted-table tbody tr")).toHaveCount(20);
-  await page.locator(".wanted-table tbody tr").first().getByRole("link").first().click();
+  await expect(page.locator(".wanted-table tbody tr:not(.wanted-group)")).toHaveCount(20);
+  await page.locator(".wanted-table .wanted-group").first().getByRole("link").first().click();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);

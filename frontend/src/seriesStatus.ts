@@ -208,6 +208,51 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
   };
 }
 
+const COUNT_SOURCES: Record<string, string> = {
+  "manual edition override": msg("set by you"),
+  "manual edition": msg("set by you"),
+  "edition on disk": msg("edition on disk"),
+  "publisher releases": msg("publisher's release list"),
+  "complete read chapter map": msg("chapter map of the books"),
+  mangabaka: "MangaBaka",
+  anilist: "AniList",
+  myanimelist: "MyAnimeList",
+  mangaupdates: "MangaUpdates",
+  mangadex: "MangaDex",
+  kitsu: "Kitsu",
+  suwayomi: "Suwayomi",
+};
+
+/** Who says how many books or chapters there are: "VIZ English edition". */
+export function expectedCountSource(manga: Manga): string | null {
+  const { source, expected_count, reference_unknown } = seriesCounts(manga);
+  if (!source || expected_count === null || reference_unknown || source === "available sources") return null;
+  const publisher = manga.metadata?.managed_edition?.publisher;
+  if (publisher && source === `${publisher} edition`) return t("{publisher} English edition", { publisher });
+  const name = (value: string) => (COUNT_SOURCES[value] ? t(COUNT_SOURCES[value]) : value);
+  // "consensus:mangabaka,anilist": the catalogues that agree.
+  if (source.startsWith("consensus:")) return source.slice(10).split(",").map((item) => name(item.trim())).join(", ");
+  if (source.startsWith("catalogue ")) return t("work catalogue");
+  return name(source);
+}
+
+/** Why Tankarr does not search this series by itself, or null when it does. */
+export function automaticSearchNotice(manga: Manga): string | null {
+  if (manga.status_override === "ended") {
+    return t("Automatic searches and refreshes are off: the publication status was set to Ended by hand. To turn them on again, choose Automatic under Edit.");
+  }
+  if (manga.library_status_override === "up_to_date") {
+    return t("Automatic searches are off: the library status was set to Up to date by hand, so nothing counts as missing. To turn them on again, choose Automatic under Edit.");
+  }
+  if (manga.monitor_mode === "none") {
+    return t("Automatic searches are off for this series: its monitoring is Manual. Only books and chapters you monitor yourself are searched.");
+  }
+  if (manga.monitor_mode === "on_completion") {
+    return t("Automatic searches start when the work is completed: until then only books and chapters you monitor yourself are searched.");
+  }
+  return null;
+}
+
 /**
  * Only the operator can say which chapters belong to which book: every source
  * answered, none has a map, and chapters on disk wait to become books.

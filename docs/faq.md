@@ -159,7 +159,7 @@ their own schedule; you can always start a scan from the reader itself.
 
 ### A downloaded chapter is wrong or unreadable
 
-Open the series and use **Audit files**: it lists every downloaded file with
+Open the series and use **More**, **Audit files**: it lists every downloaded file with
 its source, page count and detected anomalies, and lets you retire a bad file
 or reject a source that keeps supplying wrong files for that series. Tankarr
 also measures page geometry after every import and replaces chapters that are

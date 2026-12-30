@@ -5,9 +5,10 @@ import { AppActionsContext, AppContext, parseRoute } from "../components";
 import { RequestOptionsContext } from "../components/RequestDialog";
 import { formatVolumes, parseVolumes } from "../requestText";
 import RequesterApp from "../RequesterApp";
-import type { AuthStatus, Health, MangaSummary, RequestGroup, RequestOptions, TitleRequest } from "../types";
+import type { AuthStatus, Health, Manga, MangaSummary, ReaderLink, RequestGroup, RequestOptions, TitleRequest } from "../types";
 import AddPage from "./AddPage";
 import MyRequestsPage from "./MyRequestsPage";
+import RequesterSeriesPage from "./RequesterSeriesPage";
 import RequestsPage from "./RequestsPage";
 
 const options: RequestOptions = { languages: ["en", "it"], default_language: "en", discovery_enabled: false, quota: null };
@@ -259,4 +260,55 @@ it("links and removes an AniList list", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove list" }));
   expect(await screen.findByLabelText("AniList user name")).toBeTruthy();
   expect(unlink).toHaveBeenCalled();
+});
+
+it("warns before approval when the library has the title in another language", async () => {
+  const requests = [
+    { ...asked({ id: 5, language: "fr" }), username: "reader" },
+    { ...asked({ id: 6, language: "en" }), username: "second" },
+  ];
+  vi.spyOn(api, "requestQueue").mockResolvedValue({ open: [group({ library: { manga_id: "one", language: "en" }, requests })], answered: [] });
+  mount(<RequestsPage />, null);
+  expect(await screen.findAllByText(/In the library in English, asked for French\./)).toHaveLength(1);
+  expect(screen.getByRole("link", { name: "Open series" }).getAttribute("href")).toBe("#/series/one");
+});
+
+const book = (number: number, volume: string | null) => ({
+  chapter_id: `c${number}`, book_id: `c${number}`, label: `Chapter ${number}`, unit: "chapter" as const, volume, url: `#/reader/c${number}`,
+});
+const reader = (extra: Partial<ReaderLink> = {}) => ({
+  reader: "tankarr" as const, configured: true, available: true, title_id: "mb:1",
+  books: [book(1, "1"), book(2, "1"), book(3, "2"), book(4, "2"), book(5, null)], bookmark: null, ...extra,
+});
+const owned = { id: "one", title: "Work 1", authors: [], preferred_language: "en", status: "ongoing" } as unknown as Manga;
+
+it("starts a requester's series with Continue, groups by volume and dims what is read", async () => {
+  vi.spyOn(api, "manga").mockResolvedValue(owned);
+  vi.spyOn(api, "readerLink").mockResolvedValue(reader({
+    bookmark: { chapter_id: "c4", page_index: 2, label: "Chapter 4", url: "#/reader/c4?page=3" },
+  }));
+  const create = vi.spyOn(api, "createRequest").mockResolvedValue(asked());
+  mount(<RequesterSeriesPage id="one" />);
+  expect((await screen.findByRole("link", { name: "Continue reading" })).getAttribute("href")).toBe("#/reader/c4?page=3");
+  const groups = [...document.querySelectorAll<HTMLDetailsElement>("details.requester-group")];
+  expect(groups.map((node) => [node.querySelector("strong")!.textContent, node.open])).toEqual([["Volume 1", false], ["Volume 2", true], ["Chapters", false]]);
+  expect(groups[0].textContent).toContain("2 of 2 read");
+  expect([...document.querySelectorAll(".book-read")].map((node) => node.getAttribute("href"))).toEqual(["#/reader/c1", "#/reader/c2", "#/reader/c3"]);
+  expect(document.querySelector('[aria-current="true"]')?.textContent).toContain("Chapter 4");
+
+  fireEvent.click(screen.getByRole("button", { name: "Request more" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send request" }));
+  await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ title_id: "mb:1", scope: "all" })));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("offers the first book without a bookmark, and splits a long run without volumes", async () => {
+  vi.spyOn(api, "manga").mockResolvedValue(owned);
+  vi.spyOn(api, "readerLink").mockResolvedValue(reader({ title_id: null, books: Array.from({ length: 51 }, (_, index) => book(index + 1, null)) }));
+  mount(<RequesterSeriesPage id="one" />);
+  expect((await screen.findByRole("link", { name: "Start reading" })).getAttribute("href")).toBe("#/reader/c1");
+  expect([...document.querySelectorAll("details strong")].map((node) => node.textContent)).toEqual(["Chapter 1 – Chapter 25", "Chapter 26 – Chapter 50", "Chapter 51"]);
+  expect(document.querySelector(".book-read")).toBeNull();
+  // A series the catalogue does not know cannot be asked for.
+  expect(screen.queryByRole("button", { name: "Request more" })).toBeNull();
 });

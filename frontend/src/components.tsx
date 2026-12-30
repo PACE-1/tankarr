@@ -611,6 +611,23 @@ export function authorPath(authorId: string) {
 
 export type Toast = { id: number; kind: "success" | "error" | "info"; text: string };
 
+/** The messages in the corner: announced to screen readers, and closable. */
+export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
+  return (
+    <div className="toast-stack">
+      {toasts.map((toast) => (
+        <div key={toast.id} className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
+          <Icon name={toast.kind === "success" ? "check" : toast.kind === "error" ? "alert" : "activity"} />
+          <span>{toast.text}</span>
+          <button type="button" className="toast-close" onClick={() => onDismiss(toast.id)} aria-label={t("Close message")}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export type AppState = {
   health: Health | null;
   refreshJobs: () => Promise<void>;
@@ -789,6 +806,7 @@ export function Modal({
   footer,
   wide,
   className = "",
+  keepsInput = true,
 }: {
   title: string;
   onClose: () => void;
@@ -796,6 +814,8 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
   className?: string;
+  /** False when nothing typed or chosen here is worth a question on closing. */
+  keepsInput?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -812,8 +832,14 @@ export function Modal({
       visible.removeEventListener("scroll", update);
     };
   }, []);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  // Escape and a click outside are easy to do by accident; Cancel and Close are not.
+  const changed = useRef(false);
+  const dismiss = () => {
+    if (keepsInput && changed.current && !window.confirm(t("Close and discard your changes?"))) return;
+    onClose();
+  };
+  const closeRef = useRef(dismiss);
+  closeRef.current = dismiss;
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -827,7 +853,14 @@ export function Modal({
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     )].filter((element) => element.getClientRects().length > 0 && !element.closest("[inert]"));
     const focusFirst = () => (focusable()[0] ?? dialog).focus();
-    focusFirst();
+    // Start in the first field. Without one, on the dialog itself: its title is
+    // read out, and Enter neither closes nor confirms anything. A text field on
+    // a touch screen would open the keyboard over the dialog.
+    if (!dialog.contains(document.activeElement)) {
+      const field = focusable().find((element) => element.closest(".modal-body") && element.matches("input, select, textarea"));
+      const opensKeyboard = field?.matches('textarea, input:not([type="checkbox"]):not([type="radio"])') && window.matchMedia?.("(pointer: coarse)").matches;
+      (field && !opensKeyboard ? field : dialog).focus();
+    }
     const listener = (event: KeyboardEvent) => {
       if (openDialogs.at(-1) !== dialog) return;
       if (event.key === "Escape") {
@@ -858,7 +891,7 @@ export function Modal({
     };
   }, []);
   return (
-    <div className="modal-backdrop" style={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" style={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined} onMouseDown={(event) => event.target === event.currentTarget && dismiss()}>
       <div ref={dialogRef} className={`modal ${wide ? "modal-wide" : ""} ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
@@ -866,7 +899,13 @@ export function Modal({
             <Icon name="close" />
           </button>
         </div>
-        <div className="modal-body">{children}</div>
+        <div
+          className="modal-body"
+          onChange={(event) => { if ((event.target as HTMLInputElement).type !== "search") changed.current = true; }}
+          onClick={(event) => { if ((event.target as Element).closest("[aria-pressed]")) changed.current = true; }}
+        >
+          {children}
+        </div>
         {footer ? <div className="modal-footer">{footer}</div> : null}
       </div>
     </div>

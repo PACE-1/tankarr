@@ -363,3 +363,20 @@ it("counts a short last webtoon image as the last page once the scroll reaches t
   await scrollTo(1299.5);
   expect(screen.getByRole("button", { name: "Next book ↓" })).toBeTruthy();
 });
+
+it("keeps the phone toolbar to back, title, page, bookmark and settings", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+  vi.spyOn(api, "readerBook").mockResolvedValue({
+    release_id: "book-1", manga_id: "series-1", series_title: "Example", book_title: "Volume 1",
+    display_mode: "manga", display_mode_source: "automatic", reading_direction: "rtl", page_count: 5, page_index: 0,
+    bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+  });
+  render(<ReaderPage id="book-1" initialPage={null} />);
+  const settings = await screen.findByRole("button", { name: "Reader settings" });
+  expect(screen.getByRole("button", { name: "Save bookmark" }).textContent?.trim()).toBe("");
+  expect(screen.queryByRole("button", { name: "Fit width" })).toBeNull();
+  fireEvent.click(settings);
+  expect(settings.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Fit width" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "My view for this series" })).toBeTruthy();
+});
