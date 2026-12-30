@@ -53,7 +53,8 @@ class AddManualMangaRequest(BaseModel):
     original_title: ManualText | None = None
     work_type: ManualText | None = None
     alternate_titles: list[ManualText] = Field(default_factory=list, max_length=50)
-    original_language: str = Field(min_length=2, max_length=16)
+    # Nothing when it is not known: a comic by an unlisted publisher.
+    original_language: str | None = Field(min_length=2, max_length=16)
     language: str = Field(default="en", min_length=2, max_length=16)
     year: int | None = Field(default=None, ge=1, le=9999, strict=True)
     description: str = Field(default="", max_length=20000)
@@ -66,10 +67,10 @@ class AddManualMangaRequest(BaseModel):
 
     @field_validator("original_language", "language")
     @classmethod
-    def normalize_language(cls, value: str) -> str:
+    def normalize_language(cls, value: str | None) -> str | None:
         from tankarr.languages import normalize_language_code
 
-        return normalize_language_code(value)
+        return None if value is None else normalize_language_code(value)
 
 
 class UpdateMangaRequest(BaseModel):

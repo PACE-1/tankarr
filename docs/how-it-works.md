@@ -52,6 +52,13 @@ same as **Add**. A year in the search
 ("Batman 2016") picks the run that began in it. A **Collected edition** is a line
 of books that reprints the issues of another run.
 
+Indexers and archive.org are only searched for English. When you follow comics in
+another language, **Add New** says so and lets you add the run in English
+instead; in the other language it is found only when one of your own sources has
+it. Comic Vine names no language. Tankarr knows the larger English-language
+publishers, shows their runs first, and records English as the original
+language of these only.
+
 The issues of a run are those that Comic Vine lists, not a count from 1: Civil
 War II is #0 to #8, and a title that went back to its old numbering can run from
 #789 to #801. Issues with other labels ("1.MU", "½") are part of the count but
@@ -598,7 +605,7 @@ cover or a sample. Import it by hand if it is complete. Files already in the
 library are not checked again.
 
 The indexers are asked with care. A chapter costs at most three indexer
-searches per pass (an issue of a comic six), a channel that answered "nobody
+searches per pass (an issue of a comic eight), a channel that answered "nobody
 has it" is not asked again for seven days, and a series gets about 40 indexer searches per pass. The same
 question is never asked twice in one pass, and books are not asked for by number
 when the indexers have nothing at all under the title. Slots

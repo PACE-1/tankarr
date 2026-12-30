@@ -69,6 +69,59 @@ def test_runs_that_share_a_name_get_their_own_title():
     assert normalize_volume(panini)["title"] == "Secret Wars (2015, Panini)"
 
 
+@pytest.mark.parametrize(
+    ("publisher", "english"),
+    [
+        ("Marvel", True),
+        ("Boom! Studios", True),
+        ("Valiant", True),
+        ("Valiant Entertainment", True),
+        ("Rebellion", True),
+        ("Titan Comics", True),
+        ("Archie Comics", True),
+        ("Oni Press", True),
+        ("Panini Comics", False),
+        ("Marvel Italia", False),
+        ("Dark Horse Deutschland", False),
+        ("Comics", False),
+        (None, False),
+    ],
+)
+def test_only_known_publishers_make_a_run_english(publisher, english):
+    run = volume(1, "Harbinger", 9)
+    run["publisher"] = {"name": publisher}
+    record = normalize_volume(run)
+    assert record["original_language"] == ("en" if english else None)
+    named = english or publisher is None
+    assert record["title"] == (
+        "Harbinger (2015)" if named else f"Harbinger (2015, {publisher})"
+    )
+
+
+@pytest.mark.parametrize("publisher", ["Valiant", "Panini"])
+def test_a_run_is_stored_with_the_original_language_that_is_known(
+    tmp_path: Path, monkeypatch, publisher
+):
+    found = volume(1, "Harbinger", 9)
+    found["publisher"] = {"name": publisher}
+    search_returns(monkeypatch, found)
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+        (run,) = client.get("/api/search/comics?q=harbinger").json()["results"]
+        added = client.post(
+            "/api/manga/manual",
+            json={
+                "title": run["title"],
+                "work_type": "Comic",
+                "original_language": run["original_language"],
+                "expected_unit": "issues",
+                "expected_book_count": 9,
+            },
+        )
+        assert added.status_code == 201, added.text
+        known = "en" if publisher == "Valiant" else None
+        assert added.json()["original_language"] == known
+
+
 def test_a_run_not_numbered_from_one_is_marked():
     run = volume(1, "Old Run", 2)
     run["first_issue"] = {"issue_number": "500"}
