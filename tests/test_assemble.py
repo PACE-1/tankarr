@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from tankarr import archive as archive_module
 from tankarr import service as service_module
+from tankarr import service_organizer
 from tankarr.archive import sha256, validate_cbz
 from tankarr.assemble import AssemblyConflict, BookAssembler, register_assemble_routes
 from tankarr.chapter_map import MapEntry
@@ -712,6 +713,7 @@ def write_transactions(complete_book, monkeypatch):
         (archive_module, "sha256"),
         (archive_module, "validate_cbz"),
         (service_module, "sha256"),
+        (service_organizer, "sha256"),
         (service_module, "validate_cbz"),
         (service_module, "install_atomically"),
     ):
