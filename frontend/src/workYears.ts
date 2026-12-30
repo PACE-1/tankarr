@@ -38,6 +38,11 @@ function editionPublicationYear(work: WorkYearInput): number | null {
   return Math.min(...candidates.map((edition) => validYear(edition.publication_year)!));
 }
 
+/** A comic run is called "Secret Wars (2015)": its year is not said twice. */
+export function titleNamesYear(title: string, label: string): boolean {
+  return /\((\d{4})(?:, [^()]*)?\)$/.exec(title.trim())?.[1] === label;
+}
+
 export function workYears(work: WorkYearInput): WorkYears {
   const original =
     validYear(work.metadata?.work?.year) ??

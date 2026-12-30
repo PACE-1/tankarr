@@ -43,7 +43,7 @@ import {
   useApp,
 } from "../components";
 import { automaticSearchNotice, countNoun, expectedCountSource, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
-import { workYears } from "../workYears";
+import { titleNamesYear, workYears } from "../workYears";
 import { categoryLabel, seriesCategory } from "../seriesCategory";
 import type {
   CanonicalMetadata,
@@ -635,7 +635,7 @@ export default function SeriesPage({ id }: { id: string }) {
           <div className="series-info">
             <h1>
               {manga.title}
-              {years.label ? (
+              {years.label && !titleNamesYear(manga.title, years.label) ? (
                 <span className="muted series-year" title={years.title ?? undefined}> ({years.label})</span>
               ) : null}
             </h1>

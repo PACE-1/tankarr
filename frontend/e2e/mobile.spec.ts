@@ -128,3 +128,26 @@ test("mobile: AniList progress is connected, previewed and started with the keyb
   await page.getByRole("button", { name: "Start sending" }).press("Enter");
   await expect(page.getByText("Nothing has been sent yet.")).toBeVisible();
 });
+
+for (const width of [320, 360, 390]) {
+  test(`mobile ${width}: a wanted item stays readable beside a long action`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const recovery = { verdict: "exhausted", summary: "Nothing found", channels: [] };
+    await page.route("**/api/wanted?*", route => route.fulfill({ json: [{
+      manga: { id: "browser-000", title: "Browser Series 000", provider: "catalogue", source_name: null, cover_url: null, preferred_language: "en", monitor_mode: "all" },
+      chapters: [{ id: "slot", volume: null, chapter: "12", title: null, provider: "expected", source_name: null, publish_at: null, recovery }],
+      unmapped_expected_count: 0, expected_count: 12, expected_source: null,
+    }] }));
+    await page.goto("/#/wanted");
+    const row = page.locator(".wanted-table tr:has(td.col-wanted-item)");
+    await expect(row.getByRole("button", { name: /Stop monitoring series/ })).toBeVisible();
+    const [item, status, actions, whole] = await Promise.all([".col-wanted-item", ".col-status", ".col-actions"].map(cell => row.locator(cell).boundingBox()).concat(row.boundingBox()));
+    const text = await row.locator(".col-wanted-item").evaluate(cell => ({ needed: cell.scrollWidth, shown: cell.clientWidth }));
+    await page.screenshot({ path: test.info().outputPath("wanted-phone.png") });
+    expect(text.needed).toBeLessThanOrEqual(text.shown + 1);
+    expect(item!.x + item!.width).toBeLessThanOrEqual(status!.x + 1);
+    expect(status!.y + status!.height).toBeLessThanOrEqual(actions!.y + 1);
+    expect(await row.locator(".col-actions").evaluate(cell => cell.scrollWidth - cell.clientWidth)).toBeLessThanOrEqual(1);
+    expect(actions!.x + actions!.width).toBeLessThanOrEqual(whole!.x + whole!.width + 1);
+  });
+}

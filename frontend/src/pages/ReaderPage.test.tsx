@@ -16,6 +16,7 @@ it("opens a manga manifest that predates reading direction metadata", async () =
   render(<ReaderPage id="book-1" initialPage={null} />);
   expect(await screen.findByRole("button", { name: "Pages · RTL" })).toBeTruthy();
   expect((screen.getByRole("slider") as HTMLInputElement).dir).toBe("rtl");
+  expect(document.querySelector(".native-reader.rtl")).not.toBeNull();
 });
 
 it("preloads nearby pages after the visible page loads", async () => {
@@ -231,6 +232,8 @@ it("uses left-to-right paging for a Chinese book", async () => {
   await act(async () => {});
   expect((screen.getByRole("slider") as HTMLInputElement).dir).toBe("ltr");
   expect(screen.getByRole("button", { name: "Pages · LTR" })).toBeTruthy();
+  // The style sheet turns the footer around only for this class.
+  expect(document.querySelector(".native-reader.rtl")).toBeNull();
   fireEvent.keyDown(document.body, { key: "ArrowRight" });
   expect(screen.getByText("2 / 3")).toBeTruthy();
   fireEvent.keyDown(document.body, { key: "ArrowLeft" });

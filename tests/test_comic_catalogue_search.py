@@ -93,3 +93,115 @@ async def test_a_failed_request_does_not_carry_the_key(tmp_path: Path):
         await source.get_series("1")
     assert "topsecret" not in str(failed.value)
     await source.aclose()
+
+
+def search_returns(monkeypatch, *volumes):
+    async def search(self, query, limit=10):
+        return [normalize_volume(item) for item in volumes]
+
+    monkeypatch.setattr(ComicVineMetadataSource, "search_series", search)
+
+
+def add_run(client, run):
+    added = client.post(
+        "/api/manga/manual",
+        json={
+            "title": run["title"],
+            "work_type": "Comic",
+            "original_language": "en",
+            "expected_unit": "issues",
+            "expected_book_count": run["issue_count"],
+            "monitor_mode": "none",
+        },
+    )
+    assert added.status_code in (200, 201), added.text
+    return added.json()["id"]
+
+
+def test_a_year_in_the_search_leads_to_the_run_of_that_year(
+    tmp_path: Path, monkeypatch
+):
+    search_returns(
+        monkeypatch,
+        volume(1, "Secret Wars Too", 5, "2015"),
+        volume(2, "Secret Wars", 12, "1984"),
+        volume(3, "Secret Wars", 9, "2015"),
+        volume(4, "Secret Wars 2099", 5, "2015"),
+    )
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+
+        def order(query):
+            runs = client.get("/api/search/comics", params={"q": query}).json()
+            return [run["id"] for run in runs["results"]]
+
+        assert order("Secret Wars 2015")[:2] == ["3", "2"]
+        assert order("secret wars (1984)")[:2] == ["2", "3"]
+        # A number that is part of the name is not a year to look for.
+        assert order("Secret Wars 2099")[0] == "4"
+
+
+def test_another_run_of_the_same_name_and_year_can_be_added(
+    tmp_path: Path, monkeypatch
+):
+    search_returns(
+        monkeypatch,
+        volume(1, "King in Black", 5, "2021"),
+        volume(2, "King in Black", 1, "2021"),
+        volume(3, "King in Black", 1, "2021"),
+    )
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+
+        def runs():
+            found = client.get("/api/search/comics?q=king in black").json()["results"]
+            return {run["id"]: run for run in found}
+
+        first = add_run(client, runs()["1"])
+        # Without a pin the title is all there is to go by.
+        assert runs()["2"]["library_manga_id"] == first
+        client.app.state.database.replace_manual_metadata_correlations(
+            first, {"comicvine": {"external_id": "1", "url": ""}}
+        )
+        book = runs()["2"]
+        assert runs()["1"]["library_manga_id"] == first
+        assert book["library_manga_id"] is None
+        assert book["shares_title"] is True
+        assert book["title"] == "King in Black (1 issue) (2021)"
+        second = add_run(client, book)
+        assert second != first
+        client.app.state.database.replace_manual_metadata_correlations(
+            second, {"comicvine": {"external_id": "2", "url": ""}}
+        )
+        assert runs()["2"]["library_manga_id"] == second
+        assert runs()["3"]["title"] == "King in Black (Comic Vine 3) (2021)"
+
+
+def test_runs_that_call_themselves_adult_are_marked(tmp_path: Path, monkeypatch):
+    original = volume(1, "Sunset Story", 5)
+    original["description"] = "<p>An erotic romance.</p>"
+    translation = volume(2, "Sunset Story", 5)
+    translation["description"] = "<p>Czech publication.</p>"
+    press = volume(3, "Quiet Title", 2)
+    press["publisher"] = {"name": "Eros Comix"}
+    neurotic = volume(4, "Everyday Tale", 2)
+    neurotic["description"] = "<p>A neurotic hero. For mature readers.</p>"
+    search_returns(monkeypatch, original, translation, press, neurotic)
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+        runs = client.get("/api/search/comics?q=story").json()["results"]
+    assert {run["id"]: run["content_rating"] for run in runs} == {
+        "1": "erotica",
+        "2": "erotica",
+        "3": "erotica",
+        "4": None,
+    }
+
+
+def test_a_description_keeps_headings_lists_and_cells_apart():
+    run = volume(1, "Secret Wars", 9)
+    run["description"] = (
+        "<p>Worlds <b>col</b>lide.</p><h2>Collected Editions</h2>"
+        "<ul><li>One</li><li>Two</li></ul>"
+        "<table><tr><th>Issue</th><th>Date</th></tr><tr><td>1</td><td>May</td></tr></table>"
+    )
+    assert normalize_volume(run)["description"] == (
+        "Worlds collide.\nCollected Editions\nOne\nTwo\nIssue Date\n1 May"
+    )

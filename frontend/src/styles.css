@@ -420,7 +420,7 @@ h3 {
   width: 26px;
 }
 
-.native-reader.manga .reader-footer {
+.native-reader.rtl .reader-footer {
   flex-direction: row-reverse;
 }
 
@@ -765,12 +765,12 @@ h3 {
   }
 
   .reader-footer > .btn:first-child,
-  .native-reader.manga .reader-footer > .btn:last-child {
+  .native-reader.rtl .reader-footer > .btn:last-child {
     grid-column: 1;
   }
 
   .reader-footer > .btn:last-child,
-  .native-reader.manga .reader-footer > .btn:first-child {
+  .native-reader.rtl .reader-footer > .btn:first-child {
     grid-column: 2;
   }
 }
@@ -4805,7 +4805,7 @@ select.input option {
   }
 
   .wanted-table tr {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, auto);
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
       "item status actions"
       "release release release";
@@ -4827,6 +4827,15 @@ select.input option {
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 0;
+  }
+
+  /* An action with a label gets its own line: it would cover the item. */
+  .wanted-table tr:has(.chapter-actions .btn-small) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "item status"
+      "release release"
+      "actions actions";
   }
 
   .queue-row-actions .btn-small {

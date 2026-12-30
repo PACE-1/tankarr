@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
   Cover,
@@ -27,6 +27,7 @@ import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
 
 const CATALOGUE = "catalogue";
+const BY_HAND = "by-hand";
 const RESULT_PAGE_SIZE = 20;
 
 const ADULT_RATINGS = new Set(["erotica", "pornographic"]);
@@ -42,6 +43,13 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
   const [selected, setSelected] = useState<MangaSummary | null>(null);
   const [resultPage, setResultPage] = useState(1);
   const [byHand, setByHand] = useState(false);
+  // The open dialog. An addition that ends after it was closed, or after the
+  // page was left, must not take the user away from where they are.
+  const dialog = useRef<string | null>(null);
+  useEffect(() => {
+    dialog.current = selected?.id ?? (byHand ? BY_HAND : null);
+    return () => { dialog.current = null; };
+  }, [selected, byHand]);
   // Off until an administrator asks, on every visit: nobody meets it by accident.
   const [showAdult, setShowAdult] = useState(false);
 
@@ -134,7 +142,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
 
       {/* The search that the address holds, so typing does not ask anew. */}
       {!requester && initialQuery.trim().length >= 2 && !/mangabaka\.(org|dev)\//i.test(initialQuery) ? (
-        <ComicResults query={initialQuery.trim()} language={configuredDefault} />
+        <ComicResults query={initialQuery.trim()} language={configuredDefault} showAdult={showAdult} />
       ) : null}
 
       {failed !== null ? (
@@ -223,7 +231,9 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
           initialTitle={pastedId ? "" : query.trim()}
           language={configuredDefault}
           onClose={() => setByHand(false)}
-          onAdded={async (id) => navigate(`/series/${encodeURIComponent(id)}`)}
+          onAdded={async (id) => {
+            if (dialog.current === BY_HAND) navigate(`/series/${encodeURIComponent(id)}`);
+          }}
         />
       ) : null}
       {selected && requester ? (
@@ -244,8 +254,9 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
           languageOptions={languageOptions}
           onClose={() => setSelected(null)}
           onAdded={async (id) => {
-            setSelected(null);
             await refreshJobs();
+            if (dialog.current !== selected.id) return;
+            setSelected(null);
             navigate(`/series/${encodeURIComponent(id)}`);
           }}
         />
