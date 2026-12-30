@@ -50,6 +50,13 @@ Comic Vine identity and searches for the issues at once. A year in the search
 ("Batman 2016") picks the run that began in it. A **Collected edition** is a line
 of books that reprints the issues of another run.
 
+The issues of a run are those that Comic Vine lists, not a count from 1: Civil
+War II is #0 to #8, and a title that went back to its old numbering can run from
+#789 to #801. Issues with other labels ("1.MU", "½") are part of the count but
+are not searched for. When Comic Vine gives no complete list, a run that does not
+start at #1 is added with nothing monitored. Lowering the expected count takes
+the first issues of the list, raising it goes on after the last one.
+
 Comic Vine has no age ratings. Tankarr hides a run as adult when its name,
 description or publisher says so; a run whose record says nothing is shown. When
 the library already has another run of the same name and year, the new one gets a

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { request } from "../api";
+import { api, request } from "../api";
 import { Cover, Icon, navigate, Spinner, StatusPill, useAppActions } from "../components";
 import { t, tn } from "../i18n";
 import type { Manga } from "../types";
@@ -55,7 +55,7 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
   const add = async (run: ComicRun) => {
     setAdding(run.id);
     const started = visit.current;
-    const follow = run.numbered_from_one && !run.shares_title;
+    let follow = run.numbered_from_one && !run.shares_title;
     try {
       const work = {
         title: run.title,
@@ -66,14 +66,13 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
         expected_unit: "issues",
         expected_book_count: run.issue_count,
         description: run.description,
-        // Other numbering would want issues that do not exist, and releases do
-        // not tell runs of one name and year apart: want none yet.
+        // With other numbering the list of issues comes first, and releases
+        // do not tell runs of one name and year apart: want none yet.
         monitor_mode: follow ? "all" : "none",
       };
       const added = await request<Manga>("/api/manga/manual", { method: "POST", body: JSON.stringify(work) });
       notify("success", t("{title} added.", { title: added.title }));
       if (run.shares_title) notify("error", t("The library has another run with this name and year. Nothing is downloaded until you choose."));
-      else if (!run.numbered_from_one) notify("error", t("The issues of this run are not numbered from 1. Nothing is downloaded until you choose."));
       // Covers and issue details come with the Comic Vine identity.
       await request(`/api/manga/${encodeURIComponent(added.id)}/metadata/correlations`, {
         method: "PUT",
@@ -81,6 +80,14 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
       }).catch((caught) => {
         notify("error", caught instanceof Error ? caught.message : String(caught));
       });
+      if (!follow && !run.shares_title) {
+        // An issue #0, or a run that starts at #789: the list says which there are.
+        const known = await request<Manga>(`/api/manga/${encodeURIComponent(added.id)}`).catch(() => null);
+        if (known?.metadata?.issue_numbers?.length) {
+          await api.updateManga(added.id, { monitor_mode: "all" });
+          follow = true;
+        } else notify("error", t("The issues of this run are not numbered from 1, and Comic Vine did not list them. Nothing is downloaded until you choose."));
+      }
       // Every issue is Wanted now. Look for them at once, without holding the page.
       if (follow) void request(`/api/manga/${encodeURIComponent(added.id)}/search`, { method: "POST" }).catch((caught) => {
         notify("error", caught instanceof Error ? caught.message : String(caught));

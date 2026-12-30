@@ -671,6 +671,8 @@ def _prologue_releases(
     ]
     if not zero:
         return []
+    if "0" in ((metadata or {}).get("issue_numbers") or ()):
+        return zero  # the catalogue lists an issue #0 of this run
     catalogue_total = _positive_int((metadata or {}).get("chapter_count"))
     if catalogue_total is None:
         from tankarr.source_numbering import title_number

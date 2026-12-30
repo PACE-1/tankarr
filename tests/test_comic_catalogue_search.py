@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import respx
 from fastapi.testclient import TestClient
 
 from tankarr.app import create_app
@@ -28,9 +29,7 @@ def make_app(tmp_path: Path, **extra):
         data_dir=tmp_path / "data",
         library_dir=tmp_path / "library",
         monitor_enabled=False,
-        metadata_enabled=False,
-        komga_link_enabled=False,
-        **extra,
+        **{"metadata_enabled": False, "komga_link_enabled": False, **extra},
     )
     for directory in (settings.data_dir, settings.library_dir):
         directory.mkdir(parents=True, exist_ok=True)
@@ -256,3 +255,64 @@ def test_the_run_of_a_common_name_is_found_among_its_namesakes(
         assert asked == [("Batman", 100, 1), ("Batman 1999", 100, 1)]
         order("Spider-Man 2099")
         assert asked == [("Spider-Man 2099", 100, 1)]
+
+
+def listed(numbers):
+    return [
+        {"id": index, "issue_number": number, "cover_date": "2016-07-01"}
+        for index, number in enumerate(numbers, 1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("numbers", "wanted"),
+    [
+        (range(9), range(9)),
+        (range(789, 802), range(789, 802)),
+        # The half and the lettered issue are part of the count, not numbers
+        # to look for, and #4 was never printed.
+        (["1", "1.MU", "2", "½", "3", "5"], [1, 2, 3, 5]),
+        # A listing that is cut short proves nothing: the count is all there is.
+        (["0", "1"], range(1, 10)),
+    ],
+    ids=["zero", "legacy", "gaps", "incomplete"],
+)
+def test_the_issues_of_a_run_are_those_the_catalogue_lists(
+    tmp_path: Path, monkeypatch, numbers, wanted
+):
+    numbers = [str(number) for number in numbers]
+    run = volume(7, "Civil War II", 9 if len(numbers) == 2 else len(numbers), "2016")
+
+    async def get(self, path, **_params):
+        if path == "issues":
+            issues = listed(numbers)
+            return {"results": issues, "number_of_total_results": len(issues)}
+        return {"results": [run] if path == "search" else run}
+
+    monkeypatch.setattr(ComicVineMetadataSource, "_get", get)
+    app = make_app(tmp_path, comicvine_api_key="key", metadata_enabled=True)
+    with respx.mock(assert_all_called=False) as router, TestClient(app) as client:
+        router.route().mock(return_value=httpx.Response(404))
+        added = add_run(
+            client, client.get("/api/search/comics?q=civil").json()["results"][0]
+        )
+
+        def missing():
+            entries = client.get("/api/wanted?fresh=true").json()
+            return [int(row["chapter"]) for item in entries for row in item["chapters"]]
+
+        client.patch(f"/api/manga/{added}", json={"monitor_mode": "all"})
+        assert missing() == list(range(1, run["count_of_issues"] + 1))
+        pinned = client.put(
+            f"/api/manga/{added}/metadata/correlations",
+            json={"correlations": {"comicvine": "7"}},
+        )
+        assert pinned.status_code == 200, pinned.text
+        assert missing() == list(wanted)
+        series = client.get(f"/api/manga/{added}").json()
+        index = series["chapter_index"]
+        assert index["expected_count"] == len(wanted)
+        assert index["unresolved_expected_count"] == 0
+        # Another refresh keeps the list.
+        client.post(f"/api/manga/{added}/metadata/refresh")
+        assert missing() == list(wanted)
