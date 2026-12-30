@@ -15,6 +15,7 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 | Module | Class | Holds |
 | --- | --- | --- |
 | `database_schema.py` | `DatabaseSchema` | `SCHEMA`, `SCHEMA_VERSION`, `initialize` and the start-up migrations and repairs |
+| `database_connection.py` | `DatabaseConnections` | The connection pool, `connect`, `read_snapshot` and `write_snapshot` |
 | `database_common.py` | | `utc_now`, `ADOPTED_PROVIDER` and text helpers |
 
 ## 2. Regions
