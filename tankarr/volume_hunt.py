@@ -16,6 +16,7 @@ import logging
 from random import randrange
 from typing import Any
 
+from tankarr.error_text import failure_text
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.release_decision import (
     SeriesWanted,
@@ -368,7 +369,7 @@ async def hunt_volumes(
             ):
                 pooled.setdefault(str(release.get("id")), release)
         except Exception as exc:  # noqa: BLE001 - the indexers may still offer books
-            errors.append(f"Internet Archive: {type(exc).__name__}: {exc}"[:200])
+            errors.append(f"Internet Archive: {failure_text(exc)}"[:200])
     search_sources = {"sources": ("prowlarr",)} if direct_available else {}
     numbered = not direct_available or indexer_available
     queries = series_queries(str(manga["title"]), publisher) if numbered else []
@@ -385,7 +386,7 @@ async def hunt_volumes(
                 **search_sources,
             )
         except Exception as exc:  # noqa: BLE001 - next query / next cycle
-            errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
+            errors.append(f"{query!r}: {failure_text(exc)}"[:200])
             continue
         errors.extend(str(error)[:200] for error in result.get("errors") or [])
         if query == queries[-1] and result.get("received") == 0:
@@ -455,7 +456,7 @@ async def hunt_volumes(
                 **search_sources,
             )
         except Exception as exc:  # noqa: BLE001 - next query / next cycle
-            errors.append(f"{query!r}: {type(exc).__name__}: {exc}"[:200])
+            errors.append(f"{query!r}: {failure_text(exc)}"[:200])
             continue
         errors.extend(str(error)[:200] for error in result.get("errors") or [])
         for release in automatic_candidates(
@@ -566,7 +567,7 @@ async def hunt_volumes(
                 if len(coverage) == 1
                 else f"v{coverage[0]}-{coverage[-1]}"
             )
-            errors.append(f"{label}: {type(exc).__name__}: {exc}"[:200])
+            errors.append(f"{label}: {failure_text(exc)}"[:200])
     if grabbed:
         logger.info(
             "Volume hunt for %s grabbed %s",

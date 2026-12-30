@@ -7,7 +7,7 @@ import { LoadError } from "../components/LoadError";
 import MaintenanceNotice, { maintenanceErrors } from "../components/MaintenanceNotice";
 import SystemIntegrationHealth from "../components/SystemIntegrationHealth";
 import type { MaintenanceStatus } from "../operationTypes";
-import { Icon, Spinner, StatusPill, formatBytes, formatDate, useApp, Cover, seriesPath } from "../components";
+import { Icon, Spinner, StatusPill, availabilityLabel, chapterLabel, formatBytes, formatDate, useApp, Cover, seriesPath } from "../components";
 import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview } from "../types";
 import { scheduleLabel } from "../taskLabels";
 import { t, tn } from "../i18n";
@@ -246,13 +246,11 @@ export default function SystemPage() {
                       <div className="muted small">
                         {[
                           review.payload.volume ? t("Volumes {volume}", { volume: review.payload.volume }) : null,
-                          review.payload.chapter ? t("Chapter {number}", { number: review.payload.chapter }) : null,
+                          review.payload.chapter ? chapterLabel(null, review.payload.chapter, review.manga_is_comic) : null,
                           review.payload.size,
-                          review.payload.protocol === "usenet"
-                            ? "Usenet"
-                            : typeof review.payload.seeders === "number"
-                              ? tn(review.payload.seeders, "{count} seeder", "{count} seeders")
-                              : null,
+                          review.payload.protocol || typeof review.payload.seeders === "number"
+                            ? availabilityLabel(review.payload)
+                            : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}

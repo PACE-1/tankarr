@@ -130,9 +130,9 @@ function recoveryTooltip(recovery: WantedRecovery | undefined): string {
 }
 
 /** The title of a release, unless it only repeats its number ("Chapter 12"). */
-function releaseTitle({ title, volume, chapter }: WantedChapter): string {
+function releaseTitle({ title, volume, chapter }: WantedChapter, comic = false): string {
   const plain = chapter ? `Chapter ${chapter}` : `Volume ${volume}`;
-  const repeated = [plain, chapterLabel(volume, chapter)].map(normalized);
+  const repeated = [plain, `Issue ${chapter}`, chapterLabel(volume, chapter, comic)].map(normalized);
   return title && !repeated.includes(normalized(title.trim())) ? title : "";
 }
 
@@ -421,7 +421,7 @@ export default function WantedPage() {
     try {
       if (chapter && scope === "release") {
         await api.setChapterMonitored(entry.manga.id, chapter.id, false);
-        notify("success", t("{item} is no longer monitored.", { item: chapterLabel(chapter.volume, chapter.chapter) }));
+        notify("success", t("{item} is no longer monitored.", { item: chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic) }));
       } else if (chapter?.volume && scope === "volume") {
         await api.setVolumeMonitoring(entry.manga.id, chapter.volume, "ignored");
         notify("success", t("Volume {volume} of {title} is now ignored.", { volume: chapter.volume, title: entry.manga.title }));
@@ -492,7 +492,7 @@ export default function WantedPage() {
           chapter?.provider,
           chapter?.source_name,
           chapter ? sourceLabel(chapter) : "unavailable catalogue gap",
-          chapter ? chapterLabel(chapter.volume, chapter.chapter) : "unavailable",
+          chapter ? chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic) : "unavailable",
           chapter ? null : "no source",
           chapter?.blocked ? "blocked" : null,
           chapter?.queue_status,
@@ -767,14 +767,14 @@ export default function WantedPage() {
                       const pill = chapter?.queue_status ? jobStatusPill(chapter.queue_status) : null;
                       const recovery = rowRecovery(row);
                       const title = chapter
-                        ? releaseTitle(chapter)
+                        ? releaseTitle(chapter, entry.manga.is_comic)
                         : noSources ? t("No installed source lists this work") : t("Not offered by any configured source yet");
                       const exhausted = recovery?.verdict === "exhausted";
                       return (
                         <tr key={key}>
                           <td className="col-wanted-item" data-label={t("Item")}>
                             {chapter
-                              ? chapterLabel(chapter.volume, chapter.chapter)
+                              ? chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic)
                               : noSources
                                 ? t("Whole series")
                                 : tn(unavailable, "{count} unindexed item", "{count} unindexed items")}
@@ -850,7 +850,7 @@ export default function WantedPage() {
                                 type="button"
                                 className="btn btn-ghost btn-icon"
                                 title={t("Why still wanted?")}
-                                aria-label={t("Why still wanted: {title} {item}", { title: entry.manga.title, item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : t("whole series") })}
+                                aria-label={t("Why still wanted: {title} {item}", { title: entry.manga.title, item: chapter ? chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic) : t("whole series") })}
                                 onClick={() => setExplanationKey(key)}
                               >
                                 <Icon name="info" size={16} />
@@ -869,7 +869,7 @@ export default function WantedPage() {
                                   }
                                   aria-label={ignoreScope(row) === "series"
                                     ? t("Stop monitoring series {title}", { title: entry.manga.title })
-                                    : t("Ignore {item}", { item: chapterLabel(chapter?.volume ?? null, chapter?.chapter ?? null) })}
+                                    : t("Ignore {item}", { item: chapterLabel(chapter?.volume ?? null, chapter?.chapter ?? null, entry.manga.is_comic) })}
                                   onClick={() => void ignoreRow(row)}
                                 >
                                   <Icon name="close" size={16} />
@@ -882,7 +882,7 @@ export default function WantedPage() {
                                 disabled={busy || Boolean(chapter?.queue_status)}
                                 title={t("Automatic Search: queue the best verified release")}
                                 aria-label={t("Automatic Search for {item}", {
-                                  item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : entry.manga.title,
+                                  item: chapter ? chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic) : entry.manga.title,
                                 })}
                                 onClick={() =>
                                   chapter
@@ -899,7 +899,7 @@ export default function WantedPage() {
                                   disabled={busy}
                                   title={t("Interactive Search: inspect every result")}
                                   aria-label={t("Interactive Search for {item}", {
-                                    item: chapterLabel(chapter.volume, chapter.chapter),
+                                    item: chapterLabel(chapter.volume, chapter.chapter, entry.manga.is_comic),
                                   })}
                                   onClick={() =>
                                     setInteractiveTarget({
@@ -943,7 +943,7 @@ export default function WantedPage() {
         return <WantedExplanation
           mangaId={row.entry.manga.id}
           title={row.entry.manga.title}
-          item={chapter ? chapterLabel(chapter.volume, chapter.chapter) : t("Whole series")}
+          item={chapter ? chapterLabel(chapter.volume, chapter.chapter, row.entry.manga.is_comic) : t("Whole series")}
           recovery={rowRecovery(row)}
           blockReason={chapter?.block_reason}
           busy={busy || Boolean(chapter?.queue_status)}

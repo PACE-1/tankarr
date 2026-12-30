@@ -44,9 +44,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const open = () => render(
+const open = (is_comic = false) => render(
   <ChapterReleaseSearchModal
-    manga={{ id: "m", title: "Harbor", preferred_language: "en" }}
+    manga={{ id: "m", title: "Harbor", preferred_language: "en", is_comic }}
     target={{ key: "2", chapter: "2", volume: null }}
     onClose={() => {}}
     onQueued={async () => {}}
@@ -78,4 +78,15 @@ it("does not offer what the import would refuse", async () => {
   const button = await screen.findByRole("button", { name: "Replace file" }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   expect(button.title).toContain("Delete the file first");
+});
+
+it("speaks of issues for a comic, and of seeds only for a torrent", async () => {
+  const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  torrent.results[1] = { ...torrent.results[1], protocol: "torrent", seeders: 3 };
+  open(true);
+  expect((await screen.findAllByText("Issue match")).length).toBeGreaterThan(0);
+  expect(screen.getByText("Exact issue")).toBeTruthy();
+  expect(screen.getByText("60 MiB · Usenet")).toBeTruthy();
+  expect(screen.getByText("60 MiB · 3 seeds")).toBeTruthy();
+  expect(screen.queryByText(/0 seeds/)).toBeNull();
 });

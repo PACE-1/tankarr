@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from tankarr.database import Database
+from tankarr.error_text import failure_text
+from tankarr.failures import stored_failure_blames_no_release
+from tankarr.internet_archive import InternetArchiveError
 from tankarr.qbittorrent import QBitTorrentError
 from tankarr.torrents import TorrentManager
 from tests.test_torrents import (
@@ -507,3 +512,45 @@ async def test_an_unexpected_error_of_one_download_does_not_stop_the_others(mana
         "adding",
         "downloading",
     ]
+
+
+@pytest.mark.parametrize(
+    ("error", "scope", "said"),
+    [
+        (httpx.ReadTimeout(""), "service", ("did not answer in time", "press Retry")),
+        (httpx.ConnectError(""), "service", ("cannot be reached", "press Retry")),
+        (httpx.RemoteProtocolError(""), "service", ("cut off", "press Retry")),
+        (
+            InternetArchiveError("archive.org answered HTTP 404"),
+            "",
+            ("HTTP 404", "another release"),
+        ),
+        (OSError(errno.ENOSPC, "No space left on device"), "local", ("on the host",)),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+async def test_a_failed_archive_download_says_why_and_what_to_do(
+    manager, error, scope, said
+):
+    job = manager.database.create_torrent_download("kamui", direct_release())
+    manager.internet_archive = Mock(download=AsyncMock(side_effect=error))
+    manager.service.note_local_fault = Mock()
+    await manager._direct_download(job)
+    failed = manager.database.get_torrent_download(job["id"])
+    assert (failed["status"], failed["failure_scope"] or "") == ("failed", scope)
+    # The type stays in front: stored failures are told apart by it.
+    assert failed["message"].startswith(f"{type(error).__name__}: ")
+    for words in said:
+        assert words in failed["message"]
+
+
+def test_no_error_is_without_a_text():
+    for error in (httpx.ReadTimeout(""), TimeoutError(), ConnectionResetError()):
+        text = failure_text(error)
+        assert text.startswith(f"{type(error).__name__}: ") and len(text) > 40
+        assert stored_failure_blames_no_release(text) or isinstance(
+            error, ConnectionResetError
+        )
+    assert "no reason was given" in failure_text(RuntimeError(" "))
+    # What an error does say is left as it is.
+    assert failure_text(ValueError("bad page 3")) == "ValueError: bad page 3"

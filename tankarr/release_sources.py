@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, ReleaseSourceOwned
+from tankarr.error_text import failure_text
 from tankarr.metadata.base import (
     SeriesMatchAssessment,
     assess_series_match,
@@ -533,7 +534,7 @@ class ReleaseSourceManager:
                 self.database.record_source_circuit(
                     gate_key, error=type(exc).__name__, detail=str(exc)
                 )
-            message = f"{type(exc).__name__}: {exc}"[:1000]
+            message = failure_text(exc)[:1000]
             self.database.record_release_source_result(
                 manga_id,
                 provider_name,
@@ -607,7 +608,7 @@ class ReleaseSourceManager:
                         "provider": provider.name,
                         "label": self._provider_label(provider),
                         "state": "error",
-                        "error": f"{type(exc).__name__}: {exc}"[:1000],
+                        "error": failure_text(exc)[:1000],
                     }
                 )
                 continue
@@ -685,7 +686,7 @@ class ReleaseSourceManager:
                             "provider": provider.name,
                             "label": self._provider_label(provider),
                             "state": "error",
-                            "error": f"Unable to inspect {candidate.get('title')}: {type(exc).__name__}: {exc}"[
+                            "error": f"Unable to inspect {candidate.get('title')}: {failure_text(exc)}"[
                                 :1000
                             ],
                         }
@@ -1021,7 +1022,7 @@ class ReleaseSourceManager:
                     }
                 )
             except Exception as exc:  # noqa: BLE001 - identity remains useful
-                message = f"{type(exc).__name__}: {exc}"[:1000]
+                message = failure_text(exc)[:1000]
                 self.database.record_release_source_result(
                     manga_id, provider.name, provider_manga_id, error=message
                 )

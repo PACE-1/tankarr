@@ -24,6 +24,12 @@ import {
 import type { TorrentDownload, Job, QueueSeriesSummary } from "../types";
 import { locale, t, tn } from "../i18n";
 
+/** What an indexer download was taken for, as far as its name or slot says. */
+function hintLabel(job: TorrentDownload): string {
+  if (job.volume_hint) return chapterLabel(job.volume_hint, null);
+  return job.chapter_hint ? chapterLabel(null, job.chapter_hint, job.manga_is_comic) : t("Release");
+}
+
 const TERMINAL = new Set(["completed", "failed"]);
 const TORRENT_TERMINAL = new Set(["imported", "failed", "review"]);
 const OPEN_TORRENT_STATUSES = ["adding", "queued", "downloading", "checking", "completed", "importing"];
@@ -528,7 +534,7 @@ export default function ActivityPage() {
             entry.torrents[0];
           const headline = entry.current
             ? {
-                label: chapterLabel(entry.current.chapter_volume, entry.current.chapter_number),
+                label: chapterLabel(entry.current.chapter_volume, entry.current.chapter_number, entry.current.manga_is_comic),
                 pill: jobStatusPill(entry.current.status),
                 progress: entry.current.progress,
                 message:
@@ -538,11 +544,7 @@ export default function ActivityPage() {
               }
             : busyRelease
               ? {
-                  label: busyRelease.volume_hint
-                    ? t("Volume {number}", { number: busyRelease.volume_hint })
-                    : busyRelease.chapter_hint
-                      ? t("Chapter {number}", { number: busyRelease.chapter_hint })
-                      : t("Release"),
+                  label: hintLabel(busyRelease),
                   pill: torrentPill(busyRelease.status),
                   progress: busyRelease.progress,
                   message: "",
@@ -617,15 +619,11 @@ export default function ActivityPage() {
                                   target="_blank"
                                   rel="noreferrer"
                                 >
-                                  {job.volume_hint
-                                    ? t("Volume {number}", { number: job.volume_hint })
-                                    : job.chapter_hint
-                                      ? t("Chapter {number}", { number: job.chapter_hint })
-                                      : t("Release")}
+                                  {hintLabel(job)}
                                 </a>
                               ) : (
                                 <span className="queue-item-heading">
-                                  {job.volume_hint ? t("Volume {number}", { number: job.volume_hint }) : t("Release")}
+                                  {hintLabel(job)}
                                 </span>
                               )}
                               <div className="muted small queue-item-detail" title={job.title}>
@@ -738,7 +736,7 @@ export default function ActivityPage() {
                             </td>
                             <td className="queue-item-identity" data-label={t("Item")}>
                               <span className="queue-item-heading">
-                                {chapterLabel(job.chapter_volume, job.chapter_number)}
+                                {chapterLabel(job.chapter_volume, job.chapter_number, job.manga_is_comic)}
                               </span>
                               {job.chapter_title ? (
                                 <span className="muted small queue-item-detail">{job.chapter_title}</span>

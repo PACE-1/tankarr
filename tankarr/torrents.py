@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from tankarr.database import Database, local_release_identity
+from tankarr.error_text import failure_text
 from tankarr.failures import (
     LOCAL,
     SERVICE,
@@ -314,7 +315,7 @@ class TorrentManager:
                 await self.poll_once()
                 self.last_error = None
             except Exception as exc:  # noqa: BLE001 - durable jobs remain retryable
-                self.last_error = redact_secrets(f"{type(exc).__name__}: {exc}")[:500]
+                self.last_error = redact_secrets(failure_text(exc))[:500]
             finally:
                 self.pass_started_at = None
             loop_now = asyncio.get_running_loop().time()
@@ -329,7 +330,7 @@ class TorrentManager:
                 except Exception as exc:  # noqa: BLE001 - next hour retries
                     self.last_orphan_sweep = {
                         "at": datetime.now(UTC).isoformat(),
-                        "error": redact_secrets(f"{type(exc).__name__}: {exc}")[:300],
+                        "error": redact_secrets(failure_text(exc))[:300],
                     }
             await asyncio.sleep(self.settings.torrent_poll_interval_seconds)
 
@@ -911,7 +912,7 @@ class TorrentManager:
                 errors.append(
                     {
                         "provider": source,
-                        "error": redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
+                        "error": redact_secrets(failure_text(exc))[:500],
                     }
                 )
                 source_counts[source] = 0
@@ -1347,7 +1348,7 @@ class TorrentManager:
                 self.database.update_torrent_download(
                     job["id"],
                     status="failed",
-                    message=redact_secrets(f"{type(exc).__name__}: {exc}"),
+                    message=redact_secrets(failure_text(exc)),
                     failure_scope=""
                     if _handover_unknown(exc)
                     else _handover_scope(exc),
@@ -1371,7 +1372,7 @@ class TorrentManager:
             self.database.update_torrent_download(
                 job["id"],
                 status="failed",
-                message=redact_secrets(f"{type(exc).__name__}: {exc}"),
+                message=redact_secrets(failure_text(exc)),
                 failure_scope=_handover_scope(exc),
             )
             raise
@@ -1426,7 +1427,7 @@ class TorrentManager:
         logger.error(
             "Download %s could not be checked: %s",
             job["id"],
-            redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
+            redact_secrets(failure_text(exc))[:500],
         )
 
     async def poll_once(self) -> dict[str, int]:
@@ -1646,11 +1647,22 @@ class TorrentManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the job records its failure
+            scope = self._transfer_scope(exc)
+            if scope == LOCAL:
+                advice = "Solve this on the host, then press Retry"
+            elif scope == SERVICE:
+                advice = (
+                    "archive.org may be busy: press Retry later, and the download "
+                    "continues where it stopped"
+                )
+            else:
+                advice = "Press Retry, or choose another release if it fails again"
+            reason = redact_secrets(failure_text(exc)).rstrip(". ")[:350]
             self.database.update_torrent_download(
                 job_id,
                 status="failed",
-                message=redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
-                failure_scope=self._transfer_scope(exc),
+                message=f"{reason}. {advice}.",
+                failure_scope=scope,
             )
 
     def _transfer_scope(self, exc: Exception) -> str:
@@ -2155,8 +2167,7 @@ class TorrentManager:
                 # The download itself is fine: import it once this host is.
                 status="completed" if held else "failed",
                 message=redact_secrets(
-                    f"{'Waiting for this host: ' if held else ''}"
-                    f"{type(exc).__name__}: {exc}"
+                    f"{'Waiting for this host: ' if held else ''}{failure_text(exc)}"
                 ),
                 failure_scope=self._transfer_scope(exc),
             )

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from tankarr.database import ACTIVE_DOWNLOAD_STATUSES, Database
 from tankarr.download_tuning import AdaptivePipelineConcurrency
+from tankarr.error_text import failure_text
 from tankarr.failures import pauses_downloads
 from tankarr.service import RecoveryBlocked, TankarrService
 
@@ -268,7 +269,7 @@ class DownloadWorker:
             # or notification failure here must not cancel other active slots.
             # Do not retry blindly or block another release on this error: the
             # next Wanted reconciliation can attempt recovery again.
-            self._last_job_error = f"Job {job_id} failover: {type(exc).__name__}: {exc}"
+            self._last_job_error = f"Job {job_id} failover: {failure_text(exc)}"
             logger.exception("Failed to select a replacement for job %s", job_id)
             return
         for job in replacements:
@@ -276,7 +277,7 @@ class DownloadWorker:
                 await self.enqueue(job["id"])
 
     def _note_slot_error(self, slot: int, exc: Exception) -> None:
-        self._last_job_error = f"{type(exc).__name__}: {exc}"[:300]
+        self._last_job_error = failure_text(exc)[:300]
         logger.error("Download slot %s goes on after an error", slot, exc_info=exc)
 
     async def _run_slot(self, slot: int) -> None:
@@ -355,9 +356,9 @@ class DownloadWorker:
                         # to end this slot, then the whole worker, for the
                         # life of the process. Record it, back off, go on.
                         stalled = True
-                        self._last_job_error = (
-                            f"Job {job_id}: {type(exc).__name__}: {exc}"[:300]
-                        )
+                        self._last_job_error = f"Job {job_id}: {failure_text(exc)}"[
+                            :300
+                        ]
                         logger.exception(
                             "Download job %s failed outside its own handling", job_id
                         )

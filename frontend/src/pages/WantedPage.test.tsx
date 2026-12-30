@@ -162,3 +162,11 @@ it("shows a failed download as failed, with its reason", async () => {
   const pill = await screen.findByText("Download failed");
   expect(pill.title).toContain("The archive is damaged");
 });
+
+it("calls the missing items of a comic issues", async () => {
+  const item = { id: "expected-1", volume: null, chapter: "1", title: "Issue 1", provider: "expected", source_name: null, publish_at: null };
+  wanted({ ...english, manga: { ...english.manga, is_comic: true }, chapters: [item] });
+  expect(await screen.findByText("Issue #1")).toBeTruthy();
+  expect(screen.queryByText("Chapter 1")).toBeNull();
+  expect(screen.queryByText("Issue 1")).toBeNull();
+});

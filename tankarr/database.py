@@ -104,9 +104,20 @@ QUEUE_ORDER = """
     job.id
 """
 
-JOB_SELECT = """
+
+def _is_comic(metadata: str) -> str:
+    """``series_category.is_comic`` in SQL: numbered by issue, not by chapter."""
+
+    return (
+        "(COALESCE(lower(trim(manga.category_override)), '')='comic' OR COALESCE("
+        f"json_extract({metadata}.data_json, '$.content_kind'), '')='comic')"
+    )
+
+
+JOB_SELECT = f"""
 SELECT
     job.*,
+    {_is_comic("series_artwork")} AS manga_is_comic,
     COALESCE(
         NULLIF(trim(manga.title_override), ''),
         NULLIF(trim(manga.metadata_title), ''),
@@ -139,9 +150,10 @@ LEFT JOIN source_circuit AS source_gate ON source_gate.source_key =
     source_gate_key(chapter.provider, chapter.source_url, chapter.source_name)
 """
 
-TORRENT_SELECT = """
+TORRENT_SELECT = f"""
 SELECT
     torrent.*,
+    {_is_comic("series_artwork")} AS manga_is_comic,
     COALESCE(
         NULLIF(trim(manga.title_override), ''),
         NULLIF(trim(manga.metadata_title), ''),
@@ -179,6 +191,7 @@ WITH history AS (
         "chapter.title",
         "'Volume ' || chapter.volume",
         "'Chapter ' || chapter.chapter",
+        "'Issue #' || chapter.chapter",
         "chapter.provider",
         "chapter.source_name",
         "job.status",
@@ -202,6 +215,7 @@ WITH history AS (
         "torrent.title",
         "'Volume ' || torrent.volume_hint",
         "'Chapter ' || torrent.chapter_hint",
+        "'Issue #' || torrent.chapter_hint",
         "torrent.source",
         "torrent.indexer",
         "torrent.status",
@@ -7053,10 +7067,11 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     def list_match_reviews(self, *, open_only: bool = True) -> list[dict[str, Any]]:
         with self.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT r.*, COALESCE(NULLIF(trim(m.title_override), ''), NULLIF(trim(m.metadata_title), ''), m.title) AS manga_title,
-                       m.cover_url AS manga_cover_url
-                FROM match_review r JOIN manga m ON m.id = r.manga_id
+                f"""
+                SELECT r.*, {_is_comic("artwork")} AS manga_is_comic, COALESCE(NULLIF(trim(manga.title_override), ''), NULLIF(trim(manga.metadata_title), ''), manga.title) AS manga_title,
+                       manga.cover_url AS manga_cover_url
+                FROM match_review r JOIN manga ON manga.id = r.manga_id
+                LEFT JOIN series_metadata AS artwork ON artwork.manga_id = manga.id
                 """
                 + (" WHERE r.resolved_at IS NULL" if open_only else "")
                 + " ORDER BY r.created_at DESC"
@@ -7064,6 +7079,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         result = []
         for row in rows:
             item = dict(row)
+            item["manga_is_comic"] = bool(item["manga_is_comic"])
             try:
                 item["payload"] = json.loads(item.pop("payload_json") or "{}")
             except json.JSONDecodeError:
@@ -9372,6 +9388,8 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     @staticmethod
     def _decode_torrent_download(row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
+        if "manga_is_comic" in result:
+            result["manga_is_comic"] = bool(result["manga_is_comic"])
         result["trusted"] = bool(result["trusted"])
         result["remake"] = bool(result["remake"])
         result["progress"] = float(result.get("progress") or 0)
@@ -9500,6 +9518,8 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     @staticmethod
     def _decode_job(row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
+        if "manga_is_comic" in result:
+            result["manga_is_comic"] = bool(result["manga_is_comic"])
         source_retry = float(result.pop("source_retry_at", None) or 0)
         source_failure = result.pop("source_failure_code", None)
         if result.get("status") == "queued" and source_retry > float(

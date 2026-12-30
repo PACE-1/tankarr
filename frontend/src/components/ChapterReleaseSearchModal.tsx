@@ -10,12 +10,13 @@ import {
   Modal,
   Spinner,
   StatusPill,
+  availabilityLabel,
   chapterLabel,
   formatDate,
   humanize,
   useApp,
 } from "../components";
-import { locale, t, tn } from "../i18n";
+import { locale, t } from "../i18n";
 import { grabNotice } from "../grabNotice";
 import { DiscardedResults } from "./DiscardedResults";
 import { ReleaseVerdict } from "./ReleaseVerdict";
@@ -25,6 +26,8 @@ type SeriesTarget = {
   id: string;
   title: string;
   preferred_language: string;
+  /** Numbered by issue, not by chapter. */
+  is_comic?: boolean;
 };
 
 export type ChapterSearchTarget = {
@@ -124,7 +127,7 @@ export function ChapterReleaseSearchModal({
       replace &&
       !window.confirm(
         t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
-          chapter: chapterLabel(release.volume, release.chapter),
+          chapter: chapterLabel(release.volume, release.chapter, manga.is_comic),
           source: release.source_name || release.provider,
         }),
       )
@@ -137,7 +140,7 @@ export function ChapterReleaseSearchModal({
       setQueuedIds((current) => new Set(current).add(release.id));
       notify(
         "success",
-        t("{chapter} queued from {source}.", { chapter: chapterLabel(release.volume, release.chapter), source: release.provider }),
+        t("{chapter} queued from {source}.", { chapter: chapterLabel(release.volume, release.chapter, manga.is_comic), source: release.provider }),
       );
       await onQueued();
     } catch (caught) {
@@ -161,7 +164,7 @@ export function ChapterReleaseSearchModal({
       result?.owned &&
       !window.confirm(
         t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
-          chapter: chapterLabel(target.volume, target.chapter),
+          chapter: chapterLabel(target.volume, target.chapter, manga.is_comic),
           source: release.provider_label,
         }),
       )
@@ -188,13 +191,13 @@ export function ChapterReleaseSearchModal({
   return (
     <Modal keepsInput={false}
       wide
-      title={t("Interactive Search · {title} · {chapter}", { title: manga.title, chapter: chapterLabel(target.volume, target.chapter) })}
+      title={t("Interactive Search · {title} · {chapter}", { title: manga.title, chapter: chapterLabel(target.volume, target.chapter, manga.is_comic) })}
       onClose={onClose}
       footer={<button type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
     >
       <div className="search-scope manual-search-scope">
         <StatusPill kind="provider">
-          {t("Exact")} {target.volume && !target.chapter ? "volume" : "chapter"}
+          {target.volume && !target.chapter ? t("Exact volume") : manga.is_comic ? t("Exact issue") : t("Exact chapter")}
         </StatusPill>
         <span className="muted small">{t("Direct providers and Prowlarr indexers")}</span>
       </div>
@@ -277,17 +280,17 @@ export function ChapterReleaseSearchModal({
                   </article>
                 ))}
               </div>
-            ) : <p className="muted small">{t("No verified direct release exposes this chapter yet.")}</p>}
+            ) : <p className="muted small">{manga.is_comic ? t("No source offers this issue yet.") : t("No verified direct release exposes this chapter yet.")}</p>}
           </section>
           <section>
-            <h3>{t("Torrent indexers")}</h3>
+            <h3>{t("Indexers")}</h3>
             {result.torrent.errors.map((item) => (
               <div className="banner banner-warn" key={`${item.provider}:${item.error}`}>
                 <Icon name="alert" /> {item.provider}: {item.error}
               </div>
             ))}
             {manga.preferred_language !== "en" ? (
-              <p className="muted small">{t("Torrent import currently requires English for OCR verification.")}</p>
+              <p className="muted small">{t("Importing indexer releases requires English for OCR verification.")}</p>
             ) : torrentReleases.length ? (
               <div className="manual-release-list">
                 {torrentReleases.map((release) => {
@@ -304,11 +307,11 @@ export function ChapterReleaseSearchModal({
                             {release.title}
                           </a>
                         ) : <div className="manual-release-title">{release.title}</div>}
-                        <div className="muted small">{release.size} · {tn(release.seeders ?? 0, "{count} seed", "{count} seeds")}</div>
+                        <div className="muted small">{release.size} · {availabilityLabel(release)}</div>
                       </div>
                       <div className="manual-release-details">
                         <StatusPill kind={match ? "success" : "muted"}>
-                          {match === "chapter" ? t("Chapter match") : match === "volume" ? t("Volume match") : t("Series result")}
+                          {match === "chapter" ? (manga.is_comic ? t("Issue match") : t("Chapter match")) : match === "volume" ? t("Volume match") : t("Series result")}
                         </StatusPill>
                         <span className="muted small">{t("{percent}% match", { percent: release.match_score })}</span>
                         <ReleaseVerdict decision={release.decision} />
@@ -329,7 +332,7 @@ export function ChapterReleaseSearchModal({
                   );
                 })}
               </div>
-            ) : <p className="muted small">{t("No torrent result found for “{query}”.", { query: result.torrent.query })}</p>}
+            ) : <p className="muted small">{t("No indexer result found for “{query}”.", { query: result.torrent.query })}</p>}
             <DiscardedResults discarded={result.torrent.discarded} />
           </section>
           <section>

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from tankarr.catalogue import NO_REMOTE_PROVIDERS
 from tankarr.config import Settings
 from tankarr.database import Database
+from tankarr.error_text import failure_text
 from tankarr.monitor_schedule import (
     WEEKLY_SECONDS,
     effective_status,
@@ -259,7 +260,7 @@ class ReleaseMonitor:
                 # A blocked organization or a transient database error used to
                 # end this task for the life of the process, while the status
                 # only said "running: false". The next interval retries.
-                self.last_cycle_error = f"{type(exc).__name__}: {exc}"[:300]
+                self.last_cycle_error = failure_text(exc)[:300]
                 logger.exception("Release monitor cycle failed; retrying next interval")
             try:
                 await asyncio.wait_for(
@@ -279,7 +280,7 @@ class ReleaseMonitor:
                     await self.search_wanted(trigger="scheduled")
                 except Exception as exc:  # noqa: BLE001 - one outage is not a dead scheduler
                     failed = True
-                    self.last_wanted_search_error = f"{type(exc).__name__}: {exc}"[:300]
+                    self.last_wanted_search_error = failure_text(exc)[:300]
                     logger.warning(
                         "Wanted scheduler: %s", self.last_wanted_search_error
                     )
@@ -457,7 +458,7 @@ class ReleaseMonitor:
                 logger.warning("Unable to refresh manga %s: %s", manga_id, message)
             except Exception as exc:  # noqa: BLE001 - one title must not stop the cycle
                 checked += 1
-                message = f"{type(exc).__name__}: {exc}"
+                message = failure_text(exc)
                 self._record_refresh_failure(item, message)
                 queued += await self._queue_stranded(manga_id)
                 errors.append({"manga_id": manga_id, "error": message})
@@ -497,7 +498,7 @@ class ReleaseMonitor:
             errors.append(
                 {
                     "manga_id": "*",
-                    "error": f"completed series: {type(exc).__name__}: {exc}",
+                    "error": f"completed series: {failure_text(exc)}",
                 }
             )
         due = self._due_series()
@@ -885,7 +886,7 @@ class ReleaseMonitor:
                 except RecoveryBlocked:
                     raise
                 except Exception as exc:  # noqa: BLE001 - continue other series
-                    message = f"{type(exc).__name__}: {exc}"
+                    message = failure_text(exc)
                     errors.append({"manga_id": manga_id, "error": message})
                     logger.warning(
                         "Unable to recover Wanted releases for %s: %s",
@@ -928,7 +929,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"book offers: {type(exc).__name__}: {exc}",
+                        "error": f"book offers: {failure_text(exc)}",
                     }
                 )
             try:
@@ -937,7 +938,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"content alignment: {type(exc).__name__}: {exc}",
+                        "error": f"content alignment: {failure_text(exc)}",
                     }
                 )
             try:
@@ -946,7 +947,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"chapter retirement: {type(exc).__name__}: {exc}",
+                        "error": f"chapter retirement: {failure_text(exc)}",
                     }
                 )
             try:
@@ -955,7 +956,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"duplicate cleanup: {type(exc).__name__}: {exc}",
+                        "error": f"duplicate cleanup: {failure_text(exc)}",
                     }
                 )
             if (assembly := getattr(self, "book_assembly", None)) is not None:
@@ -972,7 +973,7 @@ class ReleaseMonitor:
                     errors.append(
                         {
                             "manga_id": "*",
-                            "error": f"book assembly: {type(exc).__name__}: {exc}",
+                            "error": f"book assembly: {failure_text(exc)}",
                         }
                     )
             try:
@@ -981,7 +982,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"hiatus tracking: {type(exc).__name__}: {exc}",
+                        "error": f"hiatus tracking: {failure_text(exc)}",
                     }
                 )
             upgraded = 0
@@ -991,7 +992,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"preferred source upgrade: {type(exc).__name__}: {exc}",
+                        "error": f"preferred source upgrade: {failure_text(exc)}",
                     }
                 )
             try:
@@ -1000,7 +1001,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"book upgrade: {type(exc).__name__}: {exc}",
+                        "error": f"book upgrade: {failure_text(exc)}",
                     }
                 )
             quality = {"measured": 0, "replaced": 0}
@@ -1010,7 +1011,7 @@ class ReleaseMonitor:
                 errors.append(
                     {
                         "manga_id": "*",
-                        "error": f"page quality: {type(exc).__name__}: {exc}",
+                        "error": f"page quality: {failure_text(exc)}",
                     }
                 )
             queued += int(quality.get("replaced") or 0)
@@ -1946,7 +1947,7 @@ class ReleaseMonitor:
                     manga_id, query, limit=75, _include_download_ref=True
                 )
             except Exception as exc:  # noqa: BLE001 - next query / next cycle
-                errors.append(f"{type(exc).__name__}: {exc}"[:120])
+                errors.append(failure_text(exc)[:120])
                 continue
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
             for release in result.get("results") or []:
@@ -2159,7 +2160,7 @@ class ReleaseMonitor:
                     sources=("prowlarr", DIRECT_PROVIDER) if comic else ("prowlarr",),
                 )
             except Exception as exc:  # noqa: BLE001 - next query / next cycle
-                errors.append(f"{type(exc).__name__}: {exc}"[:120])
+                errors.append(failure_text(exc)[:120])
                 continue
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
             for release in automatic_candidates(
@@ -2221,7 +2222,7 @@ class ReleaseMonitor:
                     slot_key,
                     channel=CHANNEL_INDEXER_CHAPTER,
                     outcome=ERROR,
-                    detail=f"{type(exc).__name__}: {exc}"[:200],
+                    detail=failure_text(exc)[:200],
                 )
         elif not volumes_only:
             reviewed = any(release.get("_review") for release in pooled.values())
@@ -2325,7 +2326,7 @@ class ReleaseMonitor:
                 slot_key,
                 channel=CHANNEL_INDEXER_BOOK,
                 outcome=ERROR,
-                detail=f"{type(exc).__name__}: {exc}"[:200],
+                detail=failure_text(exc)[:200],
             )
             return {"grabbed": 0}
         outcome, detail = book_hunt_outcome(hunted, volumes=wanted_books)

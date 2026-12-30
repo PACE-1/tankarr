@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from tankarr.error_text import failure_text
 from tankarr.pending_releases import SlotFilled
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
@@ -189,7 +190,7 @@ def _answer(status: str, *reasons: str, manga_id: str | None = None) -> dict[str
 
 
 def _failed(manga_id: str, exc: Exception) -> dict[str, Any]:
-    reason = redact_secrets(f"{type(exc).__name__}: {exc}")[:200]
+    reason = redact_secrets(failure_text(exc))[:200]
     logger.warning("Pushed release not grabbed: %s", reason)
     return _answer("failed", reason, manga_id=manga_id)
 

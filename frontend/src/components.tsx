@@ -1,7 +1,7 @@
 import { ReactNode, createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { URL_BASE, serverUrl } from "./serverUrl";
 import type { Health, Manga, MonitorMode } from "./types";
-import { locale, msg, t } from "./i18n";
+import { locale, msg, t, tn } from "./i18n";
 
 /* ---------------------------------- icons --------------------------------- */
 
@@ -472,14 +472,26 @@ export function formatBytes(value: number | null | undefined) {
   return `${size.toFixed(size >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
+/** What says whether a release can be downloaded: only a torrent has seeds. */
+export function availabilityLabel(release: { protocol?: string | null; seeders?: number | null }) {
+  if (release.protocol === "usenet") return "Usenet";
+  if (release.protocol === "http") return t("Direct download");
+  return tn(release.seeders ?? 0, "{count} seed", "{count} seeds");
+}
+
 export function humanize(value: string | null | undefined) {
   if (!value) return t("Unknown");
   return value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-export function chapterLabel(volume: string | null, chapter: string | null) {
+export function chapterLabel(volume: string | null, chapter: string | null, comic = false) {
   // One canonical label everywhere, whatever the source called it:
-  // "Chapter N" for chapters, "Volume N" for whole books.
+  // "Chapter N" for chapters, "Issue #N" for comics, "Volume N" for whole books.
+  if (chapter && comic) {
+    return /^annual\s+/i.test(chapter)
+      ? t("Annual #{number}", { number: chapter.replace(/^annual\s+#?/i, "") })
+      : t("Issue #{number}", { number: chapter });
+  }
   if (chapter) return t("Chapter {number}", { number: chapter });
   if (volume) return t("Volume {number}", { number: volume });
   return t("Book");
