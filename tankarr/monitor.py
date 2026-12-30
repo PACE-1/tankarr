@@ -1462,15 +1462,21 @@ class ReleaseMonitor:
                             identifiers,
                             volume=volume,
                             require_complete_book=True,
+                            recycle=self.settings.retire_recycle,
                         )
-                        removed += int(outcome.get("files_deleted") or 0)
+                        removed += int(outcome.get("files_deleted") or 0) + int(
+                            outcome.get("files_retired") or 0
+                        )
                     deleted += removed
                     touched += int(removed > 0)
                     continue
                 if not safe:
                     continue
                 outcome = await self.service.delete_duplicate_chapter_files(
-                    manga_id, None, only={str(item["id"]) for item in safe}
+                    manga_id,
+                    None,
+                    only={str(item["id"]) for item in safe},
+                    recycle=self.settings.retire_recycle,
                 )
             except Exception as exc:  # noqa: BLE001 - one series must not stop it
                 logger.info(
@@ -1478,10 +1484,13 @@ class ReleaseMonitor:
                 )
                 continue
             touched += 1
-            deleted += int(outcome.get("files_deleted") or 0)
+            gone = int(outcome.get("files_deleted") or 0) + int(
+                outcome.get("files_retired") or 0
+            )
+            deleted += gone
             logger.info(
                 "Removed %d chapter files of %s duplicated by volume(s) %s",
-                outcome.get("files_deleted") or 0,
+                gone,
                 manga_id,
                 ", ".join(outcome.get("volumes") or []),
             )
