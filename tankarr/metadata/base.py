@@ -715,6 +715,11 @@ class MetadataSource(abc.ABC):
     def unavailable_reason(self) -> str | None:
         return None
 
+    def ready_for_background(self) -> bool:
+        """Whether work nobody waits for may use this source now."""
+
+        return True
+
     def status(self) -> dict[str, Any]:
         return {
             "name": self.name,

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import time
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,13 +13,21 @@ import httpx
 from tankarr.comic_editions import normalize_issue_number
 from tankarr.config import Settings
 from tankarr.metadata.base import MetadataSource, clean_text
-from tankarr.providers.base import ProviderHTTP
+from tankarr.providers.base import ProviderHTTP, ProviderUnavailableError
 from tankarr.release_kind import title_tokens
 
 API_URL = "https://comicvine.gamespot.com/api"
 USER_AGENT = "Tankarr (https://github.com/Renzodef/tankarr)"
 PAGE_SIZE = 100
 MAX_ISSUE_PAGES = 30
+HOUR = 3600.0
+# What a key may ask in an hour, for each kind of resource.
+HOURLY_LIMIT = 200
+# From here on background work waits, and the rest is for people. One run takes
+# two or three requests of a kind, a long one with rivals many more.
+BACKGROUND_LIMIT = 120
+# How long nothing of a kind is asked after Comic Vine said "too many".
+PAUSE_SECONDS = 900.0
 # Far above a real description, far below what a manual work accepts.
 MAX_DESCRIPTION = 5_000
 # Comic Vine names no language: these lead, and their runs need no publisher
@@ -115,6 +125,42 @@ class ComicVineError(RuntimeError):
 
 class ComicVineNotFound(ComicVineError):
     """There is no such run."""
+
+
+class ComicVineLimit(ComicVineError):
+    """The key has no requests left for now."""
+
+    quota_reason = "Hourly limit reached; Tankarr asks again when it has passed"
+
+    def __init__(self) -> None:
+        super().__init__("Comic Vine's hourly limit is reached", 429)
+
+
+class HourlyBudget:
+    """What was asked of each kind of resource in the last hour.
+
+    It starts empty with every start of Tankarr. When the key was used before,
+    or by another program, the answer of Comic Vine starts the pause.
+    """
+
+    def __init__(self) -> None:
+        self._spent: dict[str, deque[float]] = defaultdict(deque)
+        self._paused_until: dict[str, float] = {}
+
+    def left(self, resource: str, limit: int = HOURLY_LIMIT) -> int:
+        now = time.monotonic()
+        if now < self._paused_until.get(resource, now):
+            return 0
+        spent = self._spent[resource]
+        while spent and now - spent[0] >= HOUR:
+            spent.popleft()
+        return max(0, limit - len(spent))
+
+    def spend(self, resource: str, requests: int = 1) -> None:
+        self._spent[resource].extend([time.monotonic()] * requests)
+
+    def pause(self, resource: str) -> None:
+        self._paused_until[resource] = time.monotonic() + PAUSE_SECONDS
 
 
 def _number(value: object) -> int | None:
@@ -354,9 +400,9 @@ class ComicVineMetadataSource(MetadataSource):
         self.api = ProviderHTTP(
             headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
             timeout_seconds=min(settings.request_timeout_seconds, 20.0),
-            # 200 requests an hour for each kind of resource.
             requests_per_second=1.0,
         )
+        self.budget = HourlyBudget()
 
     @property
     def configured(self) -> bool:
@@ -366,31 +412,54 @@ class ComicVineMetadataSource(MetadataSource):
     def unavailable_reason(self) -> str | None:
         return None if self.configured else "Set TANKARR_COMICVINE_API_KEY"
 
+    def ready_for_background(self) -> bool:
+        """Whether work nobody waits for may ask about another run."""
+
+        return all(
+            self.budget.left(resource, BACKGROUND_LIMIT)
+            for resource in ("search", "volume", "issues")
+        )
+
     async def _get(self, path: str, **params: Any) -> dict[str, Any]:
         if not self.configured:
             raise RuntimeError("Comic Vine not configured")
+        resource = path.partition("/")[0]
+        if not self.budget.left(resource):
+            raise ComicVineLimit
+        self.budget.spend(resource)
         try:
             response = await self.api.request(
                 "GET",
                 f"{API_URL}/{path}/",
                 params={"api_key": self.api_key, "format": "json", **params},
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ProviderUnavailableError) as exc:
             # The error text holds the address, and the address holds the key.
             status = getattr(getattr(exc, "response", None), "status_code", None)
+            if isinstance(exc, ProviderUnavailableError):
+                status = exc.status_code
+                # It was sent again before it was given up.
+                self.budget.spend(resource, self.api.max_attempts - 1)
+            # 420 is its own way to say too many requests.
+            if status in {420, 429}:
+                self.budget.pause(resource)
+                raise ComicVineLimit from None
             raise (ComicVineNotFound if status == 404 else ComicVineError)(
                 f"Comic Vine request failed ({status or type(exc).__name__})",
-                # 420 is its own way to say too many requests.
-                429 if status == 420 else status or 503,
+                status or 503,
             ) from None
+        self.budget.spend(
+            resource, len(response.extensions.get("tankarr_retry_statuses", ()))
+        )
         payload = response.json()
         code = payload.get("status_code") if isinstance(payload, dict) else None
         if code == 101:
             raise ComicVineNotFound("Comic Vine has no such run", 404)
+        if code == 107:
+            self.budget.pause(resource)
+            raise ComicVineLimit
         if not isinstance(payload, dict) or payload.get("error") != "OK":
-            raise ComicVineError(
-                "Comic Vine refused the request", 429 if code == 107 else None
-            )
+            raise ComicVineError("Comic Vine refused the request")
         return payload
 
     async def search_series(

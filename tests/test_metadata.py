@@ -28,6 +28,7 @@ from tankarr.metadata.base import (
     score_series_match,
     work_title_variants,
 )
+from tankarr.metadata.comicvine import ComicVineMetadataSource
 from tankarr.metadata.mangaupdates import MangaUpdatesMetadataSource
 from tankarr.metadata.service import (
     CANONICAL_ARTWORK_DIMENSIONS,
@@ -38,6 +39,7 @@ from tankarr.metadata.service import (
     _merge_external_links,
     _provider_correlations,
 )
+from tankarr.providers.base import ProviderUnavailableError
 from tankarr.service import TankarrService
 
 
@@ -3368,3 +3370,203 @@ async def test_the_dates_of_unowned_comic_issues_are_kept(tmp_path: Path):
     # Matched to another run, the old dates are no evidence any more.
     database.forget_catalogue_work("manga-1", map_sources=(), keep_volumes=())
     assert database.issue_dates("manga-1") == {}
+
+
+def _comicvine(handler) -> ComicVineMetadataSource:
+    """The real source, answered by ``handler(resource)`` without a wait."""
+
+    source = ComicVineMetadataSource(
+        Settings(comicvine_api_key="fixture-key")  # type: ignore[call-arg]
+    )
+
+    async def request(method, url, **_options):
+        return handler(url.removeprefix("https://comicvine.gamespot.com/api/"))
+
+    source.api.request = request  # type: ignore[method-assign]
+    return source
+
+
+def _pinned_run(database: Database, run_id: str) -> str:
+    manga_id = f"run-{run_id}"
+    database.upsert_manga(
+        {
+            "id": manga_id,
+            "provider": "local",
+            "title": f"Run {run_id} (2020)",
+            "description": "",
+            "authors": [],
+            "original_language": "en",
+            "status": None,
+            "year": 2020,
+            "available_languages": ["en"],
+        },
+        "en",
+        "none",
+    )
+    database.set_manual_metadata(manga_id, {"work_type": "Comic"})
+    database.replace_manual_metadata_correlations(
+        manga_id, {"comicvine": {"external_id": run_id, "url": ""}}
+    )
+    return manga_id
+
+
+def _comicvine_answer(path: str) -> httpx.Response:
+    issues = [{"id": 9, "issue_number": "1", "store_date": "2020-01-01"}]
+    identifier = path.strip("/").rpartition("-")[2]
+    results: Any = {
+        "id": identifier,
+        "name": f"Run {identifier}",
+        "start_year": "2020",
+        "count_of_issues": 1,
+        "publisher": {"name": "Marvel"},
+    }
+    if path.startswith("issues"):
+        results = issues
+    elif path.startswith("search"):
+        results = []
+    return httpx.Response(
+        200, json={"error": "OK", "results": results, "number_of_total_results": 1}
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_a_refresh_leaves_comics_for_the_next_hour_when_the_quota_is_low(
+    tmp_path: Path, monkeypatch, force: bool
+):
+    from tankarr.metadata import comicvine
+
+    clock = [10_000.0]
+    monkeypatch.setattr(comicvine.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(comicvine, "BACKGROUND_LIMIT", 4)
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    runs = [_pinned_run(database, str(number)) for number in range(1, 7)]
+    asked: list[str] = []
+
+    def answer(path: str) -> httpx.Response:
+        asked.append(path)
+        return _comicvine_answer(path)
+
+    source = _comicvine(answer)
+    metadata = MetadataService(settings, database, None, {}, [source])  # type: ignore[arg-type]
+    try:
+        first = await metadata.run_cycle(force=force)
+        # Two requests for a volume each: the third run is not begun.
+        assert first["checked"] == 2 and first["errors"] == []
+        done = [run for run in runs if database.issue_dates(run)]
+        assert len(done) == 2
+        # Those left are not stored as matched without their dates.
+        assert sum(database.get_series_metadata(run) is not None for run in runs) == 2
+        # A person still gets an answer.
+        assert (await source.get_series("1"))["external_id"] == "1"
+        before = len(asked)
+        await metadata.run_cycle(force=False)
+        assert len(asked) == before
+        for _hour in range(2):
+            clock[0] += comicvine.HOUR + 1
+            await metadata.run_cycle(force=False)
+        assert all(database.issue_dates(run) for run in runs)
+    finally:
+        await metadata.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_run_cut_short_by_the_quota_is_completed_later(
+    tmp_path: Path, monkeypatch
+):
+    from tankarr.metadata import comicvine
+
+    clock = [10_000.0]
+    monkeypatch.setattr(comicvine.time, "monotonic", lambda: clock[0])
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    manga_id = _pinned_run(database, "7")
+    spent = [True]
+
+    def answer(path: str) -> httpx.Response:
+        if spent[0] and path.startswith("issues"):
+            return httpx.Response(200, json={"error": "Rate", "status_code": 107})
+        return _comicvine_answer(path)
+
+    metadata = MetadataService(settings, database, None, {}, [_comicvine(answer)])  # type: ignore[arg-type]
+    try:
+        await metadata.enrich_series(manga_id)
+        assert database.issue_dates(manga_id) == {}
+        spent[0] = False
+        await metadata.run_cycle(force=False)
+        assert database.issue_dates(manga_id) == {}
+        clock[0] += comicvine.PAUSE_SECONDS + 1
+        await metadata.run_cycle(force=False)
+        assert database.issue_dates(manga_id) == {Decimal(1): "2020-01-01"}
+    finally:
+        await metadata.stop()
+
+
+def _refused(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://example.test/?api_key=fixture-key")
+    return httpx.HTTPStatusError(
+        str(status), request=request, response=httpx.Response(status, request=request)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        _refused(420),
+        ProviderUnavailableError("failed after retries", status_code=429),
+        httpx.Response(200, json={"error": "Rate limit", "status_code": 107}),
+    ],
+)
+async def test_too_many_requests_pause_that_kind_of_question(refusal, monkeypatch):
+    from tankarr.metadata import comicvine
+    from tankarr.metadata.service import _source_failure_status
+
+    clock = [10_000.0]
+    monkeypatch.setattr(comicvine.time, "monotonic", lambda: clock[0])
+    asked: list[str] = []
+
+    def answer(path: str) -> httpx.Response:
+        asked.append(path)
+        if path.startswith("search"):
+            if isinstance(refusal, Exception):
+                raise refusal
+            return refusal
+        return _comicvine_answer(path)
+
+    source = _comicvine(answer)
+    for _attempt in range(3):
+        with pytest.raises(comicvine.ComicVineLimit) as failed:
+            await source.search_series("Run")
+    assert asked == ["search/"]
+    assert not source.ready_for_background()
+    status = _source_failure_status(failed.value, cached=False)
+    assert status["state"] == "rate_limited" and "Hourly" in status["reason"]
+    # Every kind of resource has a limit of its own.
+    await source.get_series("1")
+    clock[0] += comicvine.PAUSE_SECONDS + 1
+    assert source.ready_for_background()
+    await source.aclose()
+
+
+@pytest.mark.asyncio
+async def test_no_more_than_the_hourly_limit_is_ever_sent(monkeypatch):
+    from tankarr.metadata import comicvine
+
+    monkeypatch.setattr(comicvine.time, "monotonic", lambda: 10_000.0)
+    asked: list[str] = []
+
+    def answer(path: str) -> httpx.Response:
+        asked.append(path)
+        return _comicvine_answer(path)
+
+    source = _comicvine(answer)
+    for _number in range(comicvine.HOURLY_LIMIT):
+        await source.get_series("1")
+    with pytest.raises(comicvine.ComicVineLimit):
+        await source.get_series("1")
+    assert len(asked) == comicvine.HOURLY_LIMIT
+    await source.aclose()
