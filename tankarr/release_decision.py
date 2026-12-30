@@ -420,7 +420,7 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
 # title that ends in a number ("Spider-Man 2099 001").
 _ISSUE_AFTER_TITLE = re.compile(
     r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
-    r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
+    r"(?:v(?:ol(?:ume)?)?[\s._]*(?P<mark>\d+)[\s._-]+)?"
     r"(?:\#|issue[\s._]*\#?|no\b\.?)?[\s._]*"
     r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
     r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)(?![\s._]*and[\s._]+\#?\d)"
@@ -432,8 +432,12 @@ _ISSUE_AFTER_TITLE = re.compile(
 )
 _LEADING_TAGS = re.compile(r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\))\s*)+")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
-# An issue is far smaller than this; a collected edition is not.
-_MAX_ISSUE_BYTES = 160 * 1024 * 1024
+# From this size on a file without a number is a book. A numbered one is not:
+# an anniversary issue of a hundred and fifty pages takes 230 MiB.
+_BOOK_BYTES = 160 * 1024 * 1024
+# No single issue is larger or longer than this, and an omnibus is.
+_MAX_ISSUE_BYTES = 400 * 1024 * 1024
+_MAX_ISSUE_PAGES = 2 * BOOK_MIN_PAGES
 # Below the first size nothing holds the pages of an issue. Below the second a
 # release named after a variant is a post of that one cover, and any other is a
 # last resort: digital issues are several times as large.
@@ -446,7 +450,7 @@ _PREVIEW = re.compile(r"\b(?:previews?|ashcan|sampler)\b", re.IGNORECASE)
 # The same issue in a version of its own: taken when nothing else is there.
 _OTHER_VERSION = re.compile(
     r"\bdirectors?\s?(?:['’]?\s?s)?[\s._-]+cut\b|\b(?:facsimile|noir|unlettered"
-    r"|sketch(?:book)?|annotated|mobile)\b",
+    r"|sketch(?:book)?|annotated|mobile|sd)\b",
     re.IGNORECASE,
 )
 
@@ -461,12 +465,14 @@ def _title_lead(title: str) -> re.Pattern[str] | None:
     words = re.findall(
         r"[^\W_]+", identity_text(title.replace(" + ", " & ")).casefold()
     )
+    plus = " + " in title
     if words[:1] == ["the"] and len(words) > 1:
         words = words[1:]
     if not words:
         return None
     parts = [
-        f"(?:{word}[\\W_]*)?"
+        # "The Wicked 2B The Divine": a "+" that was escaped for a link.
+        f"(?:{'(?:and|2b|plus)' if plus and word == 'and' else word}[\\W_]*)?"
         if word in {"and", "the"} and 0 < place < len(words) - 1
         else ("(?:vs|versus)" if word in {"vs", "versus"} else re.escape(word))
         + (r"[\W_]*" if place < len(words) - 1 else "")
@@ -489,6 +495,15 @@ def _after_title(title: str, name: str) -> Iterator[tuple[str, int]]:
             yield text, opening.end()
 
 
+def _numbered(title: str, name: str) -> tuple[str, re.Match[str]] | None:
+    """The release name that opens with the title, and its issue number."""
+
+    for text, end in _after_title(title, name):
+        if (found := _ISSUE_AFTER_TITLE.match(text, end)) is not None:
+            return text, found
+    return None
+
+
 def _issue_of_release(
     title: str, name: str
 ) -> tuple[Decimal, int | None, int | None] | None:
@@ -499,11 +514,9 @@ def _issue_of_release(
     number follows "Batman".
     """
 
-    for name, end in _after_title(title, name):
-        if (found := _ISSUE_AFTER_TITLE.match(name, end)) is not None:
-            break
-    else:
+    if (numbered := _numbered(title, name)) is None:
         return None
+    name, found = numbered
     dated = _YEAR.search(name, found.end())
     return (
         Decimal(found["number"]),
@@ -582,11 +595,12 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     if offered != number:
         return _reject(f"issue {offered}, not issue {number}")
     if (
-        int(release.get("pages") or 0) >= BOOK_MIN_PAGES
-        or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
-    ):
+        int(release.get("pages") or 0) >= _MAX_ISSUE_PAGES and not wanted.one_shot
+    ) or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES:
         return _reject("not an issue: book-sized")
     tags = without_title(name, title)
+    if not wanted.one_shot and _BOOK_MARK.search(tags):
+        return _reject("a collected edition, not a single issue")
     size = int(release.get("size_bytes") or 0)
     variant = bool(_VARIANT_COVER.search(tags))
     if _PREVIEW.search(tags):
@@ -597,19 +611,24 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
             if variant
             else "too small to hold the pages of an issue"
         )
+    first = _sold_from(number, began, wanted)
     review: str | None
     if began is None:
         review = _identity_review_reason(title, name, list(wanted.publishers))
     elif run is None and dated is None:
         review = "release does not say which run of the title it belongs to"
-    elif (run or began) != began or (dated or began) < began:
+    elif (
+        run not in {None, began, _first_year(began, wanted)}
+        or (dated or began) < min(began, first)
+        or _marks_another_run(title, name, number, wanted)
+    ):
         return _reject(f"another run of the title, not the one of {began}")
     else:
         # A year of a monthly is twelve numbers; a year of an annual is one.
-        per_year = 1 if title.casefold().endswith(" annual") else 12
+        per_year = 1 if _is_annual(title) else 12
         review = _date_question(number, dated, began, wanted, per_year)
         if review is None and wanted.rival_dates:
-            review = _rival_question(number, dated or began, wanted)
+            review = _rival_question(title, name, number, dated or began, wanted)
         if review is None:
             review = _publisher_conflict_reason(name, list(wanted.publishers))
     if review:
@@ -623,9 +642,11 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
 # How a collected edition is numbered: "v01", "Vol. 1", "TPB 1", "Book One".
 _BOOK_AFTER_TITLE = re.compile(
     r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
-    r"(?:(?:v|vols?|volume|tpb|hc|book)[\s._]*\#?(?P<number>\d{1,3})(?![\d.]*\d)"
+    r"(?:(?:v|vols?|volume|tpb|hc|book)[\s._]*\#?(?P<number>\d{1,3})(?!\d)"
+    # "v04.2018" is book 4 of 2018, and "v04.5" is no book.
+    r"(?!\.\d{1,3}(?!\d))"
     # "Hawkeye v4 001" is an issue of the fourth run, not its fourth book.
-    r"(?!\s*[-–]\s*(?:v|vol)?\.?\s*\d)(?![\s._-]+\#?\d{1,3}(?!\d))(?![a-z]))",
+    r"(?!\s*[-–]\s*(?!(?:19|20)\d{2}(?!\d))(?:v|vol)?\.?\s*\d)(?![\s._-]+\#?\d{1,3}(?!\d))(?![a-z]))",
     re.IGNORECASE,
 )
 _BOOK_MARK = re.compile(
@@ -663,7 +684,7 @@ def _decide_collected(release: dict[str, Any], wanted: Wanted) -> Decision:
                 _ONE_SHOT_AFTER_TITLE.match(text, end)
                 or _BOOK_MARK_AFTER_TITLE.match(text, end)
             )
-            and (_BOOK_MARK.search(text, end) or size >= _MAX_ISSUE_BYTES)
+            and (_BOOK_MARK.search(text, end) or size >= _BOOK_BYTES)
         ):
             offered, run = Decimal(1), None
             break
@@ -681,7 +702,7 @@ def _decide_collected(release: dict[str, Any], wanted: Wanted) -> Decision:
     if run is None and dated is None:
         review = "release does not say which run of the title it belongs to"
     elif began is not None:
-        if (run or began) != began:
+        if run not in {None, began, _first_year(began, wanted)}:
             return _reject(f"another run of the title, not the one of {began}")
         # Books come out about twice a year. A first book can be dated before
         # the year the catalogue gives the run.
@@ -726,7 +747,94 @@ def _date_question(
     return None
 
 
-def _rival_question(number: Decimal, dated: int, wanted: Wanted) -> str | None:
+def _sold_from(number: Decimal, began: int | None, wanted: Wanted) -> int:
+    """The first year that a release of this issue of the run may name.
+
+    Comic Vine gives a run the year of its first cover, and that can be the
+    year after: "Batman: Noel" of 2012 and the "Venom" of 2017 were both on
+    sale in the year before. The date of the issue itself says so.
+    """
+
+    date = wanted.issue_dates.get(number)
+    found = re.match(r"(?:19|20)\d{2}", str(date or ""))
+    if began is None or found is None:
+        return began or 0
+    year = int(found.group())
+    if wanted.one_shot and not _is_annual(wanted.title):
+        year = _release_years(date)[0] or year
+    # A run that is years older has a wrong date, or is another one.
+    return year if year == began - 1 else began
+
+
+def _first_year(began: int, wanted: Wanted) -> int:
+    """The year the first issue was on sale, as "Venom (2016) 003" has it."""
+
+    return min(
+        (_sold_from(number, began, wanted) for number in wanted.issue_dates),
+        default=began,
+    )
+
+
+def _is_annual(title: str) -> bool:
+    return bare_run_title(title).casefold().endswith(" annual")
+
+
+def _run_mark(title: str, name: str) -> int | None:
+    """2 for "Spider-Gwen v2 001": the second run of the title."""
+
+    numbered = _numbered(title, name)
+    mark = numbered[1]["mark"] if numbered else None
+    return int(mark) if mark else None
+
+
+def _rival_order(number: Decimal, wanted: Wanted) -> str | None:
+    """Whether this run is the "first" or the "last" of its name and year."""
+
+    ours = str(wanted.issue_dates.get(number) or "")
+    rivals = [str(date) for date in wanted.rival_dates.get(number, ())]
+    if not rivals or not all(len(date) >= 7 for date in (ours, *rivals)):
+        return None
+    if ours < min(rivals):
+        return "first"
+    return "last" if ours > max(rivals) else None
+
+
+def _marks_another_run(title: str, name: str, number: Decimal, wanted: Wanted) -> bool:
+    """Whether "v2" in the name is a later run than this one of the same year."""
+
+    return (_run_mark(title, name) or 1) > 1 and _rival_order(number, wanted) == "first"
+
+
+def search_years(
+    chapter: str | None,
+    title: str,
+    year: int | None,
+    issue_dates: Mapping[Decimal, str],
+) -> tuple[int, ...]:
+    """The years a release of this issue may name, the likeliest first."""
+
+    number = decimal_number(chapter)
+    if number is None:
+        return ()
+    if (date := issue_dates.get(number)) and (found := _YEAR.search(str(date))):
+        sold = int(found.group())
+        return tuple(dict.fromkeys([sold, *filter(None, _release_years(date))]))
+    first, last = _neighbour_years(number, issue_dates)
+    if first is not None and last is not None and 0 <= last - first <= 1:
+        return tuple(dict.fromkeys([first, last]))
+    _name, began = _run_of(title, year)
+    if began is None:
+        return ()
+    # Without dates: a run comes out once or twice a month.
+    issues = max(int(number) - 1, 0)
+    return tuple(dict.fromkeys([began + issues // 12, began + issues // 24]))
+
+
+def _rival_question(
+    title: str, name: str, number: Decimal, dated: int, wanted: Wanted
+) -> str | None:
+    if (_run_mark(title, name) or 1) > 1 and _rival_order(number, wanted) == "last":
+        return None  # "v2" is the later run
     for date in wanted.rival_dates.get(number, ()):
         first, last = _release_years(date)
         if first is None or last is None or first <= dated <= last:

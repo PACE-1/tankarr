@@ -8,7 +8,7 @@ import hashlib
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from urllib.parse import parse_qsl, urlsplit
 
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
@@ -22,6 +22,8 @@ VOLUME_PATTERN = re.compile(
 PACK_RANGE = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:v|vols?|volumes?|tpb|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vols?|volumes?|tpb|t)?\.?\s*0*(\d+)(?![a-z0-9])"
 )
+#: An answer with fewer rows than this was cut off by no indexer.
+SHORTEST_PAGE = 50
 #: The most books one pack is read as; "v01-72" is one series' whole run.
 MAX_PACK_BOOKS = 300
 # "c1100v2" is a second version of chapter 1100 and "ch10a" a part of chapter 10.
@@ -218,6 +220,9 @@ def book_queries(title: str, volume: int) -> list[str]:
 # Punctuation that releases leave out: "Ms Marvel", "Age of Ultron vs Marvel
 # Zombies", "Dark Nights - Metal". Some indexers look for it literally.
 _QUERY_PUNCTUATION = re.compile(r"(?<=\w)[:;,!?]+(?=\s|$)|(?<=\w\w)\.(?=\s|$)")
+# A sign that stands alone is a word no release may have: "The Wicked + The
+# Divine" is also "The Wicked & The Divine" and "The_Wicked___The_Divine".
+_LONE_SIGN = re.compile(r"(?<!\S)[^\w\s]+(?!\S)")
 
 
 def comic_search_title(title: str) -> str:
@@ -225,6 +230,13 @@ def comic_search_title(title: str) -> str:
     (2018)". Releases drop the article, and a search has to match every word."""
 
     base = _QUERY_PUNCTUATION.sub("", spelled_out(bare_run_title(title)))
+    base = " ".join(_LONE_SIGN.sub(" ", base).split()) or base
+    # "Batman: Noël" is released as "Batman Noel".
+    base = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", base)
+        if not unicodedata.combining(character)
+    )
     first, _, rest = base.partition(" ")
     # What is left of "The Flash" would find every flash there is.
     return rest if first.casefold() == "the" and " " in rest else base
@@ -238,11 +250,13 @@ def build_slot_search_queries(
     is_comic: bool = False,
     aliases: Iterable[str] = (),
     collected: bool = False,
+    years: Iterable[int] = (),
 ) -> tuple[str, list[str]]:
     """Return ``(primary_query, fallback_queries)`` for interactive slot search.
 
     ``aliases`` are other names of the work that releases may carry, and a
-    ``collected`` comic run is numbered by book.
+    ``collected`` comic run is numbered by book. ``years`` are those a release
+    of this comic issue may name, the likeliest first.
     """
 
     clean_title = spelled_out(title)
@@ -280,10 +294,40 @@ def build_slot_search_queries(
         else _comic_queries(name, chapter, volume)
         for name in names
     )
+    # An indexer answers with its newest hundred rows, and "Batman 001" has
+    # thousands: the year brings the issue of the right run among them.
+    dates = list(years) if chapter else []
+    ordered = [first[0], *(f"{first[0]} {year}" for year in dates)]
     # Every name in its usual wording, then the rarer ones of the title itself.
-    ordered = [first[0], *(queries[0] for queries in others), *first[1:]]
+    for queries in others:
+        ordered += [queries[0], *(f"{queries[0]} {year}" for year in dates[:1])]
+    ordered += first[1:]
+    if chapter and " and " in names[0].casefold():
+        # Releases write "&" as often, and an indexer looks for every word.
+        ordered.append(re.sub(r"(?i) and ", " ", first[0]))
+    if chapter:
+        # A graphic novel has no number in its name.
+        annual = re.match(r"(?i)\s*annual\b", str(chapter))
+        ordered.append(f"{names[0]} Annual" if annual else names[0])
     primary, *fallbacks = {query.casefold(): query for query in ordered}.values()
     return primary, fallbacks
+
+
+def already_answered(query: str, answers: Mapping[str, int | None]) -> bool:
+    """Whether an earlier answer holds all that this query can find.
+
+    ``answers`` has the number of rows each query brought. Indexers look for
+    every word, so "Saga 012 2013" finds nothing new once "Saga 012" got a
+    complete answer, which is one shorter than a page.
+    """
+
+    words = set(query.casefold().split())
+    return any(
+        rows is not None
+        and rows < SHORTEST_PAGE
+        and set(earlier.casefold().split()) <= words
+        for earlier, rows in answers.items()
+    )
 
 
 def _collected_queries(name: str, number: str) -> list[str]:

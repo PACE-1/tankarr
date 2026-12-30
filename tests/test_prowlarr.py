@@ -218,6 +218,21 @@ def test_indexer_raw_tags_are_used_as_language_evidence(markers):
     assert (result is None) == (markers != {"tags": ["trusted"]})
 
 
+@pytest.mark.parametrize("title", ["Mr & Mrs X 001", "Mr &amp;amp; Mrs X 001"])
+def test_an_escaped_name_is_read_as_it_was_written(title):
+    raw = {
+        "protocol": "torrent",
+        "title": title,
+        "indexerId": 10,
+        "indexer": "Fixture indexer",
+        "infoHash": INFO_HASH,
+        "magnetUrl": MAGNET,
+        "categories": [{"id": 7030, "name": "Books/Comics"}],
+    }
+    result = ProwlarrClient(Settings())._normalize_release(raw, "Mr Mrs X", "en")
+    assert result["title"] == "Mr & Mrs X 001"
+
+
 @respx.mock
 def test_settings_endpoint_probes_unsaved_prowlarr_configuration(tmp_path):
     internal_url = "http://prowlarr"
