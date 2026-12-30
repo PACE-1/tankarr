@@ -275,6 +275,10 @@ class DownloadWorker:
             if job["status"] == "queued":
                 await self.enqueue(job["id"])
 
+    def _note_slot_error(self, slot: int, exc: Exception) -> None:
+        self._last_job_error = f"{type(exc).__name__}: {exc}"[:300]
+        logger.error("Download slot %s goes on after an error", slot, exc_info=exc)
+
     async def _run_slot(self, slot: int) -> None:
         while True:
             await self._wait_for_downloads()
@@ -367,6 +371,9 @@ class DownloadWorker:
                     # worker task or mutate the queued job.
                     stalled = True
                     continue
+            except Exception as exc:  # noqa: BLE001 - one error must never end the slot
+                stalled = True
+                self._note_slot_error(slot, exc)
             finally:
                 async with self._selection_lock:
                     if self._active_tasks.get(job_id) is processing:
@@ -377,11 +384,18 @@ class DownloadWorker:
                 self.enqueued.discard(token)
                 if requeue:
                     await self.enqueue(job_id)
-                remaining = [
-                    candidate
-                    for candidate in self.database.list_queued_job_ids()
-                    if candidate not in self._active_tasks
-                ]
+                try:
+                    remaining = [
+                        candidate
+                        for candidate in self.database.list_queued_job_ids()
+                        if candidate not in self._active_tasks
+                    ]
+                except Exception as exc:  # noqa: BLE001 - see above
+                    # What still waits is unknown: keep the token, so that a
+                    # slot looks again after the pause below.
+                    stalled = True
+                    remaining = [token]
+                    self._note_slot_error(slot, exc)
                 if remaining and self.queue.empty():
                     self.enqueued.discard(remaining[0])
                     await self.enqueue(remaining[0])

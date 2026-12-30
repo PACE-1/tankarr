@@ -105,3 +105,56 @@ async def test_a_damaged_book_is_still_marked_for_review(monkeypatch, tmp_path: 
     result = await _index(monkeypatch, tmp_path, _row(book), lambda: None)
 
     assert result["a" * 64]["source"] == "review"
+
+
+def test_a_large_index_forgets_files_that_are_gone(monkeypatch, tmp_path: Path):
+    import json
+
+    from tankarr.database import Database
+
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
+    database.upsert_manga(
+        {"id": "m", "title": "M", "authors": [], "available_languages": ["en"]},
+        "en",
+        "all",
+    )
+    database.upsert_chapters(
+        "m",
+        [
+            {
+                "id": "c",
+                "volume": "1",
+                "language": "en",
+                "provider": "local",
+                "groups": [],
+                "source_url": "https://example.test/1",
+            }
+        ],
+    )
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE chapter_release SET library_sha256=? WHERE id='c'", ("a" * 64,)
+        )
+    entries = {
+        "a" * 64: {"source": "ocr"},
+        "b" * 64: {"source": "ocr"},
+        "c" * 64: {"source": "manual"},
+        "d" * 64: {"source": "single", "worker": "manual"},
+    }
+    target = tmp_path / "reader-scans.json"
+    target.write_text(json.dumps(entries))
+    unknown: dict = {}
+    clock = [1000.0]
+    monkeypatch.setattr(reader_scan.time, "monotonic", lambda: clock[0])
+
+    def prune():
+        return reader_scan.prune(tmp_path, database, unknown)
+
+    assert prune() == 0 and not unknown  # small: nothing is judged
+    monkeypatch.setattr(reader_scan, "PRUNE_INDEX_BYTES", 1)
+    assert prune() == 0  # a rewrite may be about to name this file
+    clock[0] += reader_scan.PRUNE_AFTER_SECONDS
+    assert prune() == 1
+    assert set(json.loads(target.read_text())) == set(entries) - {"b" * 64}
+    assert not unknown

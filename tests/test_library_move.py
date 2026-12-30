@@ -693,3 +693,40 @@ def test_a_series_is_moved_over_the_api(installation):  # noqa: F811
     assert client.get("/api/manga/manga-1").json()["library_root_id"] == root_id
     assert not path.exists()
     assert client.delete("/api/library/moves/nothing").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_import_that_starts_while_files_are_published_only_delays_the_move(
+    tmp_path: Path, monkeypatch
+):
+    world = shelf(tmp_path)
+    world.database.upsert_chapters("manga-1", [chapter("chapter-9", "9")])
+    job = world.database.create_job("manga-1", "chapter-9", "en")["id"]
+    publish, settle = library_move.publish_without_overwrite, world.moves._settle
+    replaced = world.files["chapter-1"]
+
+    def start_import(*args):
+        world.database.update_job(job, status="downloading")
+        return publish(*args)
+
+    async def import_first(*args):
+        # The import takes the library lock before the move is settled.
+        if world.database.get_job(job)["status"] == "downloading":
+            replaced.write_bytes(b"a better first book")
+            world.database.update_job(job, status="failed")
+        await settle(*args)
+
+    monkeypatch.setattr(library_move, "publish_without_overwrite", start_import)
+    monkeypatch.setattr(world.moves, "_settle", import_first)
+    request(world)
+    await world.moves.run_pending()
+    (journal,) = world.moves.listing()
+    assert journal["state"] == "queued"
+    assert tree(world.comics) == {}
+
+    monkeypatch.setattr(library_move, "publish_without_overwrite", publish)
+    monkeypatch.setitem(BOOKS, "chapter-1", b"a better first book")
+    books = tree(world.main)
+    due_now(world)
+    await world.moves.run_pending()
+    assert_in(world, world.comics, books)

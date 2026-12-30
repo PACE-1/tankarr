@@ -143,3 +143,24 @@ def test_the_whole_blocklist_can_be_cleared(tmp_path: Path):
     with client:
         assert client.delete("/api/release-blocklist").json() == {"removed": 2}
     assert client.get("/api/release-blocklist").json() == []
+
+
+def test_every_order_and_filter_counts_the_same_rows(tmp_path: Path):
+    _, database = _client(tmp_path)
+    _jobs(database, "ten", 5)
+    _torrent(database, "two", "a", "failed")
+    _torrent(database, "two", "b", "imported")
+
+    by_date = database.list_history()
+    by_series = database.list_history(sort="series")
+    searched = database.list_history(query="e")
+
+    def keys(page):
+        return {(row["kind"], row[row["kind"]]["id"]) for row in page["records"]}
+
+    assert keys(by_date) == keys(by_series) == keys(searched)
+    assert by_date["total"] == by_series["total"] == searched["total"] == 7
+    failed = database.list_history(state="failed")
+    assert (failed["total"], len(failed["records"])) == (1, 1)
+    stamps = [row[row["kind"]]["updated_at"] for row in by_date["records"]]
+    assert stamps == sorted(stamps, reverse=True)

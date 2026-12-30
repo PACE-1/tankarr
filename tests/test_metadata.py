@@ -2429,6 +2429,38 @@ async def test_credential_change_queues_forced_refresh_after_active_cycle(
 
 
 @pytest.mark.asyncio
+async def test_an_error_does_not_end_the_metadata_monitor(tmp_path: Path, monkeypatch):
+    settings = Settings(data_dir=tmp_path, library_dir=tmp_path / "library")
+    settings.ensure_directories()
+    database = Database(settings.database_path)
+    database.initialize()
+    service = MetadataService(settings, database, FakeKomga(), {}, [])  # type: ignore[arg-type]
+    errors: list[str | None] = []
+    waits = 0
+
+    async def cycle(*, force: bool = False) -> dict[str, Any]:
+        errors.append(service.last_cycle_error)
+        if len(errors) == 1:
+            raise RuntimeError("injected")
+        return {"checked": 0}
+
+    async def next_wait(waiting, timeout):
+        nonlocal waits
+        waiting.close()
+        waits += 1
+        if waits < 4:
+            raise TimeoutError
+
+    service.run_cycle = cycle  # type: ignore[method-assign]
+    monkeypatch.setattr("tankarr.metadata.service.asyncio.wait_for", next_wait)
+    await service._run()
+    monkeypatch.undo()
+    await service.stop()
+
+    assert errors == [None, "RuntimeError: injected", None]
+
+
+@pytest.mark.asyncio
 async def test_successful_no_match_removes_stale_provider_identity(tmp_path: Path):
     settings = Settings(data_dir=tmp_path, library_dir=tmp_path / "library")
     settings.ensure_directories()
