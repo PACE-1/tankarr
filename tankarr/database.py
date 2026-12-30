@@ -72,6 +72,7 @@ from tankarr.source_ranking import (
 )
 from tankarr.status_snapshot import install_status_revision_triggers
 from tankarr.torrent_sources import EXTERNAL_IMPORT_PROVIDERS, TORRENT_IMPORT_PROVIDERS
+from tankarr.torrent_utils import MAX_PACK_BOOKS
 from tankarr.users import USER_TABLES
 from tankarr.volume_policy import (
     VolumesOnlyRefusal,
@@ -978,6 +979,18 @@ WITH history AS (
     FROM torrent_download AS torrent
     JOIN manga ON manga.id = torrent.manga_id
     WHERE torrent.status IN ('imported', 'failed', 'review')
+)
+"""
+# The same rows without the series and the text. Counting and sorting by date
+# need neither, and joining them for every row is what makes a long history slow.
+HISTORY_ROWS_CTE = """
+WITH history AS (
+    SELECT 'job' AS kind, id, manga_id, status AS state, updated_at
+    FROM download_job WHERE status IN ('completed', 'failed')
+    UNION ALL
+    SELECT 'torrent', id, manga_id,
+        CASE status WHEN 'imported' THEN 'completed' ELSE 'failed' END, updated_at
+    FROM torrent_download WHERE status IN ('imported', 'failed', 'review')
 )
 """
 HISTORY_ORDER = {
@@ -8745,21 +8758,31 @@ class Database:
         with self.read_snapshot(), self.connect() as connection:
             counts = {"completed": 0, "failed": 0}
             for row in connection.execute(
-                HISTORY_CTE + "SELECT state, COUNT(*) AS n FROM history GROUP BY state"
+                HISTORY_ROWS_CTE
+                + "SELECT state, COUNT(*) AS n FROM history GROUP BY state"
             ):
                 counts[row["state"]] = int(row["n"])
             series = [
                 row["name"]
                 for row in connection.execute(
-                    HISTORY_CTE + "SELECT DISTINCT COALESCE(series, manga_id) AS name "
-                    "FROM history ORDER BY title_order(name)"
+                    HISTORY_ROWS_CTE
+                    + "SELECT DISTINCT COALESCE(NULLIF(trim(manga.title_override), ''), "
+                    "NULLIF(trim(manga.metadata_title), ''), manga.title, "
+                    "finished.manga_id) AS name "
+                    "FROM (SELECT DISTINCT manga_id FROM history) AS finished "
+                    "LEFT JOIN manga ON manga.id = finished.manga_id "
+                    "ORDER BY title_order(name)"
                 )
             ]
-            total = connection.execute(
-                HISTORY_CTE + "SELECT COUNT(*) FROM history" + where, parameters
-            ).fetchone()[0]
+            if text:
+                total = connection.execute(
+                    HISTORY_CTE + "SELECT COUNT(*) FROM history" + where, parameters
+                ).fetchone()[0]
+            else:
+                total = counts.get(state, 0) if state else sum(counts.values())
+            rows = HISTORY_CTE if text or sort != "updated" else HISTORY_ROWS_CTE
             page = connection.execute(
-                HISTORY_CTE
+                rows
                 + f"SELECT kind, id FROM history{where} "
                 + f"ORDER BY {order}, kind, id DESC LIMIT ? OFFSET ?",
                 (*parameters, limit, offset),
@@ -9539,7 +9562,7 @@ class Database:
                 continue
             first = int(match.group(1))
             last = int(match.group(2) or first)
-            if first < 1 or last < first or last - first > 200:
+            if first < 1 or last < first or last - first >= MAX_PACK_BOOKS:
                 continue
             result.setdefault(str(row["manga_id"]), set()).update(
                 range(first, last + 1)

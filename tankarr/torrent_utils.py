@@ -19,6 +19,11 @@ VOLUME_PATTERN = re.compile(
     r"(?:\s*[-–]\s*(?:v|vol(?:ume)?)?\.?\s*0*(\d+(?:\.\d+)?))?"
     r"(?![a-z0-9])"
 )
+PACK_RANGE = re.compile(
+    r"(?i)(?:^|[\s._\-[(])(?:v|vols?|volumes?|tpb|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vols?|volumes?|tpb|t)?\.?\s*0*(\d+)(?![a-z0-9])"
+)
+#: The most books one pack is read as; "v01-72" is one series' whole run.
+MAX_PACK_BOOKS = 300
 # "c1100v2" is a second version of chapter 1100 and "ch10a" a part of chapter 10.
 # The possessive quantifiers keep the number whole: a name that does not fit must
 # not match with its last digit cut off. What follows a dot may belong to the next
@@ -93,6 +98,16 @@ def _unpadded(number: str) -> str:
     return re.sub(r"^0+(?=\d)", "", number)
 
 
+def book_range(title: str) -> tuple[int, int] | None:
+    """The first and last book of a pack: "Volumes 1-23", "Vols. 01-23"."""
+
+    span = PACK_RANGE.search(title)
+    if span is None:
+        return None
+    first, last = int(span.group(1)), int(span.group(2))
+    return (first, last) if 0 < first <= last < first + MAX_PACK_BOOKS else None
+
+
 def release_number_hints(title: str) -> tuple[str | None, str | None]:
     """Return conservative volume/chapter (or comic issue/annual) hints."""
 
@@ -117,6 +132,9 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
         return f"{start}-{normalized_end}"
 
     volume_hint = value(volume_match)
+    if "-" not in (volume_hint or "") and (books := book_range(title)):
+        # The job has to say which books it brings, or they are grabbed again.
+        volume_hint = f"{books[0]}-{books[1]}"
     chapter_hint = value(chapter_match)
     if chapter_hint is None:
         annual_match = ANNUAL_ISSUE_PATTERN.search(title)

@@ -253,9 +253,13 @@ def family_corroborates(
         name = str(release.get("title") or "")
         if _publisher_conflict_reason(name, publishers):
             continue
-        if not _title_leads(title, name) or not title_matches_release(title, name):
+        if not _title_leads(title, name) or not title_matches_release(
+            title, name, book=True
+        ):
             continue
-        kind = classify_release(title=name, size_bytes=release.get("size_bytes"))
+        kind = classify_release(
+            title=name, size_bytes=release.get("size_bytes"), work_title=title
+        )
         if kind.kind == "pack":
             numbers.update(int(value) for value in kind.volumes)
         elif kind.kind == "volume" and str(kind.volume or "").isdigit():
@@ -391,7 +395,10 @@ _ISSUE_AFTER_TITLE = re.compile(
     r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
     r"(?:\#|issue[\s._]*\#?|no\.)?[\s._]*"
     r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
-    r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)"
+    r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)(?![\s._]*and[\s._]+\#?\d)"
+    # "100-Page Giant 001" counts pages; the issue is the other number.
+    r"(?![-–]pages?\b)"
+    r"(?![\s._]+pages?[\s._]+(?:giant|super|spectacular|special|annual)\b)"
     r"(?![\s._]+(?!(?:19|20)\d{2}(?!\d))\d)(?![a-z])",
     re.IGNORECASE,
 )
@@ -615,7 +622,7 @@ def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
                 if hinted
                 else "names no volume number"
             )
-    if not _names_the_work(wanted.title, name, wanted.creators):
+    if not _names_the_work(wanted.title, name, wanted.creators, book=True):
         return _reject("another work's name")
     if identity and not (
         wanted.family_corroborated and identity != UNVERIFIED_PUBLISHER
@@ -630,9 +637,11 @@ def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
     )
 
 
-def _names_the_work(title: str, name: str, creators: tuple[str, ...] = ()) -> bool:
+def _names_the_work(
+    title: str, name: str, creators: tuple[str, ...] = (), *, book: bool = False
+) -> bool:
     return release_match_score(title, name) >= 100 and title_matches_release(
-        title, name, creators
+        title, name, creators, book=book
     )
 
 

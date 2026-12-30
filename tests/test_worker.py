@@ -413,3 +413,71 @@ async def test_stopping_a_worker_whose_task_died_does_not_raise(tmp_path):
     assert worker.status()["running"] is False
     await worker.stop()
     assert worker.task is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["list_queued_job_heads", "list_queued_job_ids"])
+async def test_a_database_read_error_does_not_end_the_slots(
+    tmp_path: Path, monkeypatch, read: str
+):
+    import sqlite3
+
+    database = Database(tmp_path / "read.sqlite3")
+    database.initialize()
+    database.upsert_manga(
+        {"id": "work", "title": "Work", "authors": [], "available_languages": ["en"]},
+        "en",
+        "all",
+    )
+    database.upsert_chapters(
+        "work",
+        [
+            {
+                "id": f"c{number}",
+                "chapter": str(number),
+                "language": "en",
+                "provider": "local",
+                "groups": [],
+                "source_url": f"https://example.test/{number}",
+            }
+            for number in (1, 2)
+        ],
+    )
+    done = asyncio.Event()
+
+    class Service:
+        processed: list[int] = []
+
+        async def process_download_job(self, job_id):
+            self.processed.append(job_id)
+            database.update_job(job_id, status="completed")
+            if len(self.processed) == 2:
+                done.set()
+
+        async def failover_failed_release(self, _job_id):
+            return []
+
+    service = Service()
+    worker = DownloadWorker(database, service)  # type: ignore[arg-type]
+    monkeypatch.setattr(worker, "_pipeline_depth", lambda: 1)
+    monkeypatch.setattr(worker.pipeline, "slot_ceiling", lambda: 1)
+    await worker.start()
+    real, failures = getattr(database, read), []
+
+    def failing(*args):
+        if len(failures) < 1:
+            failures.append(read)
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(*args)
+
+    monkeypatch.setattr(database, read, failing)
+    # Queued after the start; only the first one wakes the slot.
+    jobs = [database.create_job("work", f"c{number}", "en")["id"] for number in (1, 2)]
+    try:
+        await worker.enqueue(jobs[0])
+        await asyncio.wait_for(done.wait(), 6)
+        assert service.processed == jobs
+        assert worker.status()["running"] is True
+        assert "disk I/O error" in worker.status()["last_job_error"]
+    finally:
+        await worker.stop()

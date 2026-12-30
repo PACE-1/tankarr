@@ -155,3 +155,19 @@ def test_light_novels_are_refused_and_title_words_are_not_tags():
         title="The Japanese Garden v01 [Japanese]", work_title="The Japanese Garden"
     )
     assert tagged.kind == "rejected"
+
+
+@pytest.mark.parametrize(
+    ("name", "hint"),
+    [
+        ("Series Volumes 1-23 (Digital)", "1-23"),
+        ("Series Vols. 01-23", "1-23"),
+        ("Series v01-23", "1-23"),
+        ("Series Vol. 5", "5"),
+        ("Series Volumes 23-1", None),
+    ],
+)
+def test_the_hint_of_a_pack_names_all_its_books(name, hint):
+    from tankarr.torrent_utils import release_number_hints
+
+    assert release_number_hints(name)[0] == hint

@@ -190,7 +190,7 @@ def offered_volumes(
     for release in results:
         name = str(release.get("title") or "")
         if release_match_score(title, name) < 100 or not title_matches_release(
-            title, name, creators
+            title, name, creators, book=True
         ):
             continue
         identity_review = _identity_review_reason(title, name, publishers, creators)
@@ -200,7 +200,9 @@ def offered_volumes(
             and identity_review != "release names an unverified publisher"
         ):
             continue
-        kind = classify_release(title=name, size_bytes=release.get("size_bytes"))
+        kind = classify_release(
+            title=name, size_bytes=release.get("size_bytes"), work_title=title
+        )
         if kind.kind == "rejected" or kind.kind == "chapter":
             continue
         if not (
@@ -463,6 +465,7 @@ async def hunt_volumes(
             kind = classify_release(
                 title=str(release.get("title") or ""),
                 size_bytes=release.get("size_bytes"),
+                work_title=str(manga["title"]),
             )
             if kind.kind == "volume" and str(kind.volume or "").isdigit():
                 found.add(int(str(kind.volume)))

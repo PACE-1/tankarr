@@ -1376,11 +1376,23 @@ class TorrentManager:
             )[:500]
             await notifier.job_failed(title, detail)
 
+    @staticmethod
+    def _note_poll_error(job: dict[str, Any], exc: Exception) -> None:
+        # Without a traceback: it could quote a URL with a key in it.
+        logger.error(
+            "Download %s could not be checked: %s",
+            job["id"],
+            redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
+        )
+
     async def poll_once(self) -> dict[str, int]:
         async with self._operation_lock:
             checked = 0
             imported = 0
             unreachable: httpx.HTTPError | None = None
+            # The first error nothing below expects. The other jobs go on; the
+            # pass still counts as failed, so the status page shows it.
+            unexpected: Exception | None = None
             # A full disk or a missing library fails every import alike.
             auto_import = self.settings.torrent_auto_import and not self._imports_held()
             # Apply the current per-file rules to unfinished legacy decisions.
@@ -1391,7 +1403,11 @@ class TorrentManager:
                     statuses=("failed",), limit=500
                 ):
                     if failed.get("qbit_state") == "recycle_pending":
-                        await self._recycle_rejected_payload(failed)
+                        try:
+                            await self._recycle_rejected_payload(failed)
+                        except Exception as exc:  # noqa: BLE001 - the next pass retries
+                            unexpected = unexpected or exc
+                            self._note_poll_error(failed, exc)
                 for previous in self.database.list_torrent_downloads(
                     statuses=("review",), limit=500
                 ):
@@ -1502,12 +1518,17 @@ class TorrentManager:
                     self.database.update_torrent_download(
                         job["id"], message=redact_secrets(str(exc))[:500]
                     )
+                except Exception as exc:  # noqa: BLE001 - one job must not stop the pass
+                    unexpected = unexpected or exc
+                    self._note_poll_error(job, exc)
             await self._notify_failed(jobs)
             if unreachable is not None:
                 # Usenet and direct jobs were served; the outage still counts
                 # as a failed poll, so the status page shows it.
                 raise unreachable
             seeded = await self._finish_seeded()
+            if unexpected is not None:
+                raise unexpected
             self.last_poll_at = datetime.now(UTC).isoformat()
             result = {"checked": checked, "imported": imported}
             if seeded:

@@ -283,3 +283,58 @@ def test_a_light_novel_is_not_the_manga():
         _usenet("River Birds v03 (Light Novel)"), SERIES
     )
     assert not decision.accepted and "light novel" in decision.reasons[0]
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Blade of the Immortal", "Blade of the Immortal Deluxe Volume 01"),
+        ("Rurouni Kenshin", "Rurouni Kenshin v01 (VIZBIG Edition)"),
+        ("Rurouni Kenshin", "Rurouni Kenshin VIZ Big v01 (Digital)"),
+        ("Rurouni Kenshin", "Rurouni Kenshin Kanzenban v01"),
+        ("River Birds", "River Birds Library Edition v01"),
+        ("Spider-Man", "Spider-Man 2099 v01"),
+        ("Spider-Man", "Spider-Man 2099 Vol. 1 (Digital)"),
+        ("Spider-Man", "Spider-Man 2099 v01-03"),
+        ("River Birds", "River Birds 2 v01"),
+    ],
+)
+def test_another_edition_or_title_is_not_the_wanted_book(title, name):
+    wanted = Wanted(
+        title=title,
+        volume=1,
+        publishers=("Marvel", "VIZ Media"),
+        wanted_volumes=frozenset({1, 2, 3}),
+    )
+    assert not decide(_usenet(name), wanted).accepted
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("River Birds", "River Birds 2019 v01 (Digital)"),
+        ("River Birds", "River Birds (2019) Vol. 1"),
+        ("River Birds", "River Birds v01 (2019) (Digital)"),
+        ("Spider-Man 2099", "Spider-Man 2099 v01"),
+        ("Deluxe Birds", "Deluxe Birds v01"),
+    ],
+)
+def test_a_year_or_a_word_of_the_title_does_not_refuse_the_book(title, name):
+    assert decide(_usenet(name), Wanted(title=title, volume=1)).accepted
+
+
+@pytest.mark.parametrize(
+    ("issue", "name", "taken"),
+    [
+        ("100", "Batman 100-Page Giant 001 (2018)", False),
+        ("100", "Batman 100 Page Giant 001 (2018)", False),
+        ("12", "Batman 012 & 013 (2016)", False),
+        ("12", "Batman 012 and 013 (2016)", False),
+        ("12", "Batman.012.and.013.(2016)", False),
+        ("100", "Batman 100 (2020) (Digital)", True),
+        ("12", "Batman 012 (2016)", True),
+    ],
+)
+def test_page_counts_and_joined_issues_are_not_one_issue(issue, name, taken):
+    wanted = Wanted(title="Batman", chapter=issue, comic=True, year=2016)
+    assert decide(_usenet(name), wanted).accepted is taken

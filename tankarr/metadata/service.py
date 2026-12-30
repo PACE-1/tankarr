@@ -1006,8 +1006,20 @@ class MetadataService:
             return
         except TimeoutError:
             pass
+        stopped = None
         while True:
-            await self.run_cycle(force=False)
+            try:
+                await self.run_cycle(force=False)
+                if stopped is not None and self.last_cycle_error == stopped:
+                    # A cycle with nothing to do leaves the last result alone.
+                    self.last_cycle_error = None
+                stopped = None
+            except Exception as exc:  # noqa: BLE001 - the next cycle tries again
+                self.current_manga_id = None
+                self.last_cycle_at = utc_now()
+                stopped = redact_secrets(f"{type(exc).__name__}: {exc}")[:1000]
+                self.last_cycle_error = stopped
+                logger.error("The metadata cycle stopped: %s", stopped)
             try:
                 # Missing/new series are discovered quickly; already enriched
                 # entries remain cached until their configured stale deadline.

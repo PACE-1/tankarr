@@ -576,7 +576,16 @@ class LibraryMoves:
             ]
             if leftovers:
                 self.service.recycle_leftover_artwork(leftovers)
-            self._publish(move, files, source_root, target_root)
+            try:
+                self._publish(move, files, source_root, target_root)
+            except (MoveWaiting, MoveError):
+                # Undone before the lock is free: an import that waits for it
+                # may replace an original, and the copy would then stay behind
+                # and stop the next try.
+                with suppress(OSError, LibraryUnavailable, MoveError):
+                    self._undo(move_id)
+                copied.clear()  # the undo deleted them
+                raise
             self._clean(move_id, fresh=True)
             return None, target_root
         free = shutil.disk_usage(target_root).free

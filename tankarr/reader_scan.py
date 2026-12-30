@@ -25,6 +25,12 @@ logger = logging.getLogger(__name__)
 _writer = threading.Lock()
 # How long a book whose file cannot be reached waits for its next scan.
 UNAVAILABLE_RETRY_SECONDS = 600
+MAX_INDEX_BYTES = 16 * 1024 * 1024
+# Entries of files that are gone are dropped only from an index this large, and
+# only when they stay unknown this long: a rewrite saves the entry of the new
+# file before the database names it.
+PRUNE_INDEX_BYTES = MAX_INDEX_BYTES // 2
+PRUNE_AFTER_SECONDS = 6 * 3600
 _heading = re.compile(
     r"^\s*(?:chapter|chap\.?|ch\.?|capitolo|cap\.?|section|sec\.?|sezione|episode|ep\.?|episodio)\s*[:#.-]?\s*(\d{1,5}(?:\.\d{1,3})?)(?![\d.])",
     re.I,
@@ -47,18 +53,70 @@ def persist(directory, row, proposal, *, manual=False, expected_review=None):
             return False
         records[digest] = {**proposal, "release_id": row["id"], "pages": row["pages"]}
         raw = json.dumps(records, separators=(",", ":")).encode()
-        if len(raw) > 16 * 1024 * 1024:
+        if len(raw) > MAX_INDEX_BYTES:
             raise ValueError("Chapter index size limit exceeded")
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
-            name = Path(out.name)
-            try:
-                out.write(raw)
-                out.flush()
-                os.fsync(out.fileno())
-                os.replace(name, target)
-            finally:
-                name.unlink(missing_ok=True)
+        _replace(target, raw)
         return True
+
+
+def _replace(target, raw):
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        name = Path(out.name)
+        try:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(name, target)
+        finally:
+            name.unlink(missing_ok=True)
+
+
+def prune(directory, database, unknown_since):
+    """Drop the entries of files the library no longer has from a large index.
+
+    ``unknown_since`` remembers between calls when a digest was first missing.
+    What a person corrected by hand stays.
+    """
+    target = directory / "reader-scans.json"
+    try:
+        if target.stat().st_size < PRUNE_INDEX_BYTES:
+            unknown_since.clear()
+            return 0
+    except FileNotFoundError:
+        return 0
+    with _writer:
+        records = json.loads(target.read_bytes())
+        with database.connect() as conn:
+            known = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT library_sha256 FROM chapter_release "
+                    "WHERE library_sha256 IS NOT NULL"
+                )
+            }
+        now = time.monotonic()
+        unknown = {
+            digest
+            for digest, entry in records.items()
+            if digest not in known
+            and not (
+                isinstance(entry, dict)
+                and "manual" in (entry.get("source"), entry.get("worker"))
+            )
+        }
+        for digest in unknown_since.keys() - unknown:
+            del unknown_since[digest]
+        gone = {
+            digest
+            for digest in unknown
+            if now - unknown_since.setdefault(digest, now) >= PRUNE_AFTER_SECONDS
+        }
+        if gone:
+            kept = {key: value for key, value in records.items() if key not in gone}
+            _replace(target, json.dumps(kept, separators=(",", ":")).encode())
+            for digest in gone:
+                del unknown_since[digest]
+        return len(gone)
 
 
 def metadata_index_hook(directory, row):
@@ -331,8 +389,19 @@ def file_unavailable(exc):
 async def run_indexer(settings, database, initialization):
     await asyncio.shield(initialization)
     retry_at = {}
+    unknown_since = {}
+    prune_at = 0.0
     while True:
         await asyncio.sleep(30)
+        if time.monotonic() >= prune_at:
+            # Also without automatic indexing: manual and vision entries grow too.
+            prune_at = time.monotonic() + PRUNE_AFTER_SECONDS / 6
+            try:
+                await asyncio.to_thread(
+                    prune, settings.data_dir, database, unknown_since
+                )
+            except Exception:
+                logger.warning("Chapter index not pruned", exc_info=True)
         if not settings.reader_auto_index:
             continue
         try:

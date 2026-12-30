@@ -825,7 +825,9 @@ its ComicInfo metadata changes.
 
 Local results are stored in `reader-scans.json` in the
 data directory. The container includes Tesseract. Without it, non-container
-installations still use embedded metadata and manual review.
+installations still use embedded metadata and manual review. Once the file is
+larger than 8 MB, entries of files that have been out of the library for six
+hours are removed from it; manual corrections stay.
 
 To exclude an individually verified alternate chapter from the reading
 sequence, add an `alternates` array to the owning volume in `reader-index.json`.

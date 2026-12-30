@@ -83,6 +83,9 @@ class SABnzbdClient:
                 redact_secrets(str(exc))
                 or f"SABnzbd request failed: {type(exc).__name__}"
             ) from None
+        except ValueError:
+            # A login or proxy page instead of the API.
+            raise SABnzbdError("SABnzbd did not answer with JSON") from None
         if isinstance(payload, dict) and payload.get("status") is False:
             raise SABnzbdError(
                 str(payload.get("error") or "SABnzbd refused the request")[:300]

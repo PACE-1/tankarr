@@ -13,18 +13,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
-from tankarr.torrent_utils import identity_text, release_number_hints
+from tankarr.torrent_utils import (
+    book_range,
+    identity_text,
+    release_number_hints,
+)
 
 BOOK_MIN_PAGES = 120
 CHAPTER_MAX_PAGES = 90
 BOOK_MIN_BYTES = 40 * 1024 * 1024
 CHAPTER_MAX_BYTES = 60 * 1024 * 1024
-PACK_RANGE = re.compile(
-    r"(?i)(?:^|[\s._\-[(])(?:v|vols?|volumes?|tpb|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vols?|volumes?|tpb|t)?\.?\s*0*(\d+)(?![a-z0-9])"
-)
-#: The most books one pack is read as; "v01-72" is one series' whole run.
-MAX_PACK_BOOKS = 300
 # Issues or chapters numbered without a volume marker: "Series 001-040",
 # "Series #1-72", "Series (01 - 75)". Years ("1990-2001") are not ranges.
 ISSUE_RANGE = re.compile(
@@ -44,7 +44,8 @@ FRENCH_TOME = re.compile(r"(?i)\bT0*(\d+)\b")
 # story twice under two numberings.
 OTHER_EDITION = re.compile(
     r"(?i)\b(?:deluxe|omnibus|collector'?s?|perfect|master|big|ultimate|definitive)[\s._-]+edition\b"
-    r"|\bomnibus\b|\b\d+\s*-?\s*in\s*-?\s*1\b"
+    r"|\bomnibus\b|\bdeluxe\b|\bviz[\s._-]?big\b|\blibrary[\s._-]+edition\b"
+    r"|\b(?:kanzenban|bunkoban|aizoban)\b|\b\d+\s*-?\s*in\s*-?\s*1\b"
 )
 NON_ENGLISH = re.compile(
     r"(?i)\b(french|français|german|deutsch|spanish|español|italian|italiano|portugu[eê]s|polish|russian|japanese|korean|chinese|vostfr|multi)\b|\[(fr|de|es|it|pt|ru|ja|jp|ko|zh)\]|\bT0*\d+\b.*\b(FRENCH|TONER)\b"
@@ -114,15 +115,13 @@ def classify_release(
         return ReleaseKind("rejected", evidence=("another edition of the work",))
     if LIGHT_NOVEL.search(tags):
         return ReleaseKind("rejected", evidence=("a light novel, not the comic",))
-    span = PACK_RANGE.search(name)
-    if span:
-        first, last = int(span.group(1)), int(span.group(2))
-        if 0 < first <= last and last - first < MAX_PACK_BOOKS:
-            return ReleaseKind(
-                "pack",
-                volumes=tuple(range(first, last + 1)),
-                evidence=(f"volume range {first}-{last}",),
-            )
+    if books := book_range(name):
+        first, last = books
+        return ReleaseKind(
+            "pack",
+            volumes=tuple(range(first, last + 1)),
+            evidence=(f"volume range {first}-{last}",),
+        )
     span = ISSUE_RANGE.search(tags)
     if span:
         first, last = int(span.group(1)), int(span.group(2))
@@ -198,15 +197,43 @@ def title_tokens(value: str) -> list[str]:
     ]
 
 
+_BOOK_MARKER = re.compile(r"^(?:v|vols?|volumes?|tome|t|tpb)(\d*)$")
+
+
+def _number_extends_title(following: list[str]) -> bool:
+    """Whether a number between the title and the volume marker belongs to
+    another title: "Spider-Man 2099 v01" is not Spider-Man. A year may stand
+    there: "Akira 2000 v03"."""
+
+    numbers = 0
+    while numbers < len(following) and following[numbers].isdecimal():
+        numbers += 1
+    marker = _BOOK_MARKER.match(following[numbers]) if following[numbers:] else None
+    if marker is None or not (
+        marker[1] or "".join(following[numbers + 1 : numbers + 2]).isdecimal()
+    ):
+        return False
+    latest = datetime.now(UTC).year + 1
+    return any(
+        len(number) != 4 or not 1900 <= int(number) <= latest
+        for number in following[:numbers]
+    )
+
+
 def title_matches_release(
-    title: str, release_name: str, creators: tuple[str, ...] | list[str] = ()
+    title: str,
+    release_name: str,
+    creators: tuple[str, ...] | list[str] = (),
+    *,
+    book: bool = False,
 ) -> bool:
     """The work's title must appear as a contiguous phrase, followed only by
     a number, a volume/chapter marker, a year, an edition word, a bracket,
     or the work's own creator ("Black Magic by Masamune Shirow").
     "Kingdom Vol.10" and "VIZ.Media-Kingdom.Vol.10" pass; "Momose Akira no
     Hatsukoi" (for *Akira*) and "Monster War v01" (for *Monster*) do not.
-    A leading "The" in the catalogue title is optional: releases drop it."""
+    A leading "The" in the catalogue title is optional: releases drop it.
+    For a ``book``, a number before the volume marker must be a year."""
 
     creator_tokens = {
         token
@@ -223,6 +250,8 @@ def title_matches_release(
             continue
         for start in range(len(found) - len(wanted) + 1):
             if found[start : start + len(wanted)] != wanted:
+                continue
+            if book and _number_extends_title(found[start + len(wanted) :]):
                 continue
             after = (
                 found[start + len(wanted)] if start + len(wanted) < len(found) else None

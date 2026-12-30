@@ -426,3 +426,84 @@ async def test_a_hand_over_cut_off_by_a_restart_is_a_local_fault(manager, usenet
     failed = database.get_torrent_download(job["id"])
     assert (failed["status"], failed["failure_scope"]) == ("failed", "local")
     assert "Interrupted before" in failed["message"]
+
+
+@pytest.mark.parametrize("name", ["Kamui Volumes 1-23", "Kamui Vols. 01-23"])
+def test_a_pack_on_its_way_holds_all_its_books(manager, name):
+    from tankarr.torrent_utils import release_number_hints
+    from tests.test_torrents import release
+
+    volume, chapter = release_number_hints(name)
+    manager.database.create_torrent_download(
+        "kamui", {**release(), "title": name, "volume": volume, "chapter": chapter}
+    )
+    assert manager.database.pending_book_volumes(["kamui"]) == {
+        "kamui": set(range(1, 24))
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_web_page_from_sabnzbd_does_not_stop_the_poll(manager):
+    import httpx
+
+    from tankarr.sabnzbd import SABnzbdClient
+    from tests.test_torrents import release, usenet_release
+
+    database = manager.database
+    torrent = database.create_torrent_download("kamui", release(info_hash="1" * 40))
+    usenet = database.create_torrent_download(
+        "kamui", {**usenet_release(), "id": "usenet-release"}
+    )
+    database.set_torrent_download_protocol(usenet["id"], "usenet")
+    database.update_torrent_download(usenet["id"], client_id="nzo")
+    manager.settings.sabnzbd_url = "http://sabnzbd.test"
+    manager.settings.sabnzbd_api_key = "fixture-key"
+    manager.sabnzbd = SABnzbdClient(manager.settings)
+    manager.sabnzbd._http = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(200, text="<html>Sign in</html>")
+        )
+    )
+    manager.qbittorrent.torrent_info = AsyncMock(
+        return_value={"category": "tankarr", "state": "downloading", "progress": 0.5}
+    )
+    try:
+        await manager.poll_once()
+    finally:
+        await manager.sabnzbd.aclose()
+    assert database.get_torrent_download(torrent["id"])["status"] == "downloading"
+    waiting = database.get_torrent_download(usenet["id"])
+    assert waiting["status"] != "failed"
+    assert waiting["message"] == "SABnzbd did not answer with JSON"
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_error_of_one_download_does_not_stop_the_others(manager):
+    from tests.test_torrents import release
+
+    database = manager.database
+    jobs = [
+        database.create_torrent_download(
+            "kamui", {**release(info_hash=digit * 40), "id": f"release-{digit}"}
+        )
+        for digit in "123"
+    ]
+    record = manager._record_qbit_state
+
+    def failing(job, current):
+        if job["id"] == jobs[1]["id"]:
+            raise TypeError("injected")
+        return record(job, current)
+
+    manager._record_qbit_state = failing
+    manager.qbittorrent.torrent_info = AsyncMock(
+        return_value={"category": "tankarr", "state": "downloading", "progress": 0.5}
+    )
+    # The pass is still reported as failed.
+    with pytest.raises(TypeError, match="injected"):
+        await manager.poll_once()
+    assert [database.get_torrent_download(job["id"])["status"] for job in jobs] == [
+        "downloading",
+        "adding",
+        "downloading",
+    ]
