@@ -7,8 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tankarr import __main__, __version__
-from tankarr import database as database_module
+from tankarr import __main__, __version__, database_schema
 from tankarr.app import create_app
 from tankarr.backups import ApplicationBackups, create_pre_migration_backup
 from tankarr.config import Settings
@@ -192,7 +191,7 @@ def test_an_upgrade_cut_off_many_times_keeps_the_backups(tmp_path, monkeypatch, 
     def bundles():
         return sorted((settings.data_dir / "backups").glob("tankarr-*.zip"))
 
-    owner = Database if hasattr(Database, place) else database_module
+    owner = Database if hasattr(Database, place) else database_schema
     real = getattr(owner, place)
 
     def cut_off(connection, **options):
@@ -223,7 +222,7 @@ def test_an_upgrade_cut_off_many_times_keeps_the_backups(tmp_path, monkeypatch, 
     # The version from before the upgrade refuses the file and leaves it alone.
     before = path.read_bytes()
     with monkeypatch.context() as patch:
-        patch.setattr(database_module, "SCHEMA_VERSION", 25)
+        patch.setattr(database_schema, "SCHEMA_VERSION", 25)
         with pytest.raises(DatabaseTooNew, match=f"schema version {SCHEMA_VERSION}, "):
             start()
     assert path.read_bytes() == before
