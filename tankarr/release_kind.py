@@ -47,6 +47,8 @@ OTHER_EDITION = re.compile(
     r"|\bomnibus\b|\bdeluxe\b|\bviz[\s._-]?big\b|\blibrary[\s._-]+edition\b"
     r"|\b(?:kanzenban|bunkoban|aizoban)\b|\b\d+\s*-?\s*in\s*-?\s*1\b"
 )
+# "Infinity 001 (2013) (Variant) (Cover ONLY)"; "(2 covers)" is a whole issue.
+COVERS_ONLY = re.compile(r"(?i)\bcovers?[\s._-]+only\b")
 NON_ENGLISH = re.compile(
     r"(?i)\b(french|français|german|deutsch|spanish|español|italian|italiano|portugu[eê]s|polish|russian|japanese|korean|chinese|vostfr|multi)\b|\[(fr|de|es|it|pt|ru|ja|jp|ko|zh)\]|\bT0*\d+\b.*\b(FRENCH|TONER)\b"
     # A Japanese volume marker ("第01-14巻", "全14巻") names a raw tankobon
@@ -115,6 +117,8 @@ def classify_release(
         return ReleaseKind("rejected", evidence=("another edition of the work",))
     if LIGHT_NOVEL.search(tags):
         return ReleaseKind("rejected", evidence=("a light novel, not the comic",))
+    if COVERS_ONLY.search(tags):
+        return ReleaseKind("rejected", evidence=("only the cover, not the pages",))
     if books := book_range(name):
         first, last = books
         return ReleaseKind(

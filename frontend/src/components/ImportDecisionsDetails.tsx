@@ -30,6 +30,7 @@ function reasonLabel(reason: string) {
     owned_conflict: msg("Already owned"),
     identical_copy: msg("Identical duplicate"),
     ambiguous_editions: msg("Multiple editions for the same book"),
+    too_few_pages: msg("Too few pages: a cover or a sample"),
   };
   return labels[reason] ? t(labels[reason]) : reason.replaceAll("_", " ");
 }

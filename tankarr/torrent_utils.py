@@ -159,6 +159,15 @@ def _format_padded_issue(number: str) -> str:
     return raw
 
 
+def _two_digit_issue(number: str) -> str | None:
+    """ "05" for issue 5: how the issues of a mini-series are often numbered.
+
+    From issue 10 on the bare number of "#12" is that same word already.
+    """
+
+    return f"{int(number):02d}" if number.isdigit() and int(number) < 10 else None
+
+
 def spelled_out(name: str) -> str:
     """A name with the multiplication sign as the letter people type for it.
 
@@ -241,12 +250,16 @@ def build_slot_search_queries(
             num = annual_match.group(1).strip().lstrip("#").lstrip("0") or "1"
             padded = _format_padded_issue(num)
             primary = f"{base_title} Annual {padded}"
+            if short := _two_digit_issue(num):
+                fallbacks.append(f"{base_title} Annual {short}")
             if padded != num:
                 fallbacks.append(f"{base_title} Annual #{num}")
             return primary, fallbacks
         num = str(chapter).strip().lstrip("#").lstrip("0") or str(chapter).strip()
         padded = _format_padded_issue(num)
         primary = f"{base_title} {padded}"
+        if short := _two_digit_issue(num):
+            fallbacks.append(f"{base_title} {short}")
         fallbacks.append(f"{base_title} #{num}")
         if volume:
             fallbacks.append(f"{base_title} Vol. {volume}")

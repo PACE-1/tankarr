@@ -810,6 +810,12 @@ export default function WantedPage() {
                                   {t("Blocked")}
                                 </span>
                               </StatusPill>
+                            ) : chapter?.recovery?.verdict === "failed" ? (
+                              <StatusPill kind="danger">
+                                <span title={recoveryTooltip(chapter.recovery)}>
+                                  {t("Download failed")}
+                                </span>
+                              </StatusPill>
                             ) : chapter?.recovery?.verdict === "needs_review" ? (
                               <StatusPill kind="warn">
                                 <span title={recoveryTooltip(chapter.recovery)}>

@@ -421,3 +421,13 @@ async def test_a_phrasing_that_finds_items_holding_no_book_is_not_the_answer():
 
     assert [r["title"] for r in releases][:1] == ["Ultra Heaven v01"]
     assert search.call_count == 2
+
+
+def test_the_year_of_the_run_is_not_part_of_the_name_searched():
+    assert search_titles("Age of Ultron vs. Marvel Zombies (2015)") == [
+        "Age of Ultron vs. Marvel Zombies"
+    ]
+    assert search_titles("The Harbor (2015)") == ["The Harbor", "Harbor"]
+    # A year that is the title, or part of it, stays.
+    assert search_titles("(2015)") == ["(2015)"]
+    assert search_titles("Blade Runner 2049") == ["Blade Runner 2049"]

@@ -78,7 +78,7 @@ def context(tmp_path, monkeypatch):
 def archive(context, name, *, extra=b""):
     path = context[3] / name
     with zipfile.ZipFile(path, "w") as output:
-        for number in range(3):
+        for number in range(4):
             output.writestr(f"{number:03}.png", PNG)
         if extra:
             output.writestr("edition.txt", extra)
@@ -593,7 +593,7 @@ async def test_one_issue_as_archive_and_pdf_takes_the_archive(context, monkeypat
     _follow_in_issues(database)
     archive(context, "Example 105 November 1947.cbz")
     (content / "Example 105 November 1947.pdf").write_bytes(b"%PDF-1.4 fixture")
-    monkeypatch.setattr("tankarr.importer._pdf_page_count", lambda *_a, **_k: 3)
+    monkeypatch.setattr("tankarr.importer._pdf_page_count", lambda *_a, **_k: 4)
 
     result = await importer.import_torrent_download(
         {**job, "title": "Example 105 November 1947"},
@@ -615,3 +615,44 @@ def test_an_archive_and_a_pdf_with_other_pages_stay_a_choice():
     assert _one_archive_beside_pdfs([cbz, pdf]) is cbz
     assert _one_archive_beside_pdfs([cbz, {**pdf, "images": 40}]) is None
     assert _one_archive_beside_pdfs([cbz, {**cbz, "path": "Example 105 b.cbz"}]) is None
+
+
+def pages(content, name, count):
+    with zipfile.ZipFile(content / name, "w") as output:
+        for number in range(count):
+            output.writestr(f"{number:03}.png", PNG)
+
+
+async def test_a_comic_file_of_one_page_is_a_cover_not_the_issue(context):
+    database, service, importer, content, job, published, _calls = context
+    database.update_manga("manga-1", {"category_override": "comic"})
+    kept = owned(context, "9", is_chapter=True)
+    pages(content, "Example 001 (2013).cbz", 1)
+    with pytest.raises(TorrentImportAmbiguous, match=r"only 1 page\(s\)"):
+        await importer.import_torrent_download(job, content, automatic_decision=True)
+    assert published == []
+    # Refusing a file changes nothing about the ones in the library.
+    assert kept.read_bytes() == b"existing file"
+
+    # The operator who looked at it may still take it.
+    await importer.import_torrent_download(job, content, confirm_language=True)
+    assert len(published) == 1
+
+
+async def test_a_short_comic_is_whole_and_a_cover_beside_it_is_left_out(context):
+    database, _service, importer, content, job, published, _calls = context
+    database.update_manga("manga-1", {"category_override": "comic"})
+    pages(content, "Example 001 (2013).cbz", 4)
+    pages(content, "Example 001 (2013) (Variant).cbz", 1)
+    result = await importer.import_torrent_download(
+        job, content, automatic_decision=True
+    )
+    assert [book["pages"] for book in published] == [4]
+    assert [item["reason"] for item in result["skip_decisions"]] == ["too_few_pages"]
+
+
+async def test_a_short_manga_chapter_is_not_measured(context):
+    _database, _service, importer, content, job, published, _calls = context
+    pages(content, "Example c001.cbz", 1)
+    await importer.import_torrent_download(job, content, automatic_decision=True)
+    assert len(published) == 1

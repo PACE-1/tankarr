@@ -75,6 +75,9 @@ PDF_SUFFIXES = {".pdf"}
 # Files kept next to books. They are neither books nor worth reporting.
 SIDECAR_SUFFIXES = frozenset({".xml", ".nfo", ".json", ".txt", ".md", ".opf", ".db"})
 MIN_FOLDER_IMAGES = 3
+# The smallest stapled comic is one folded sheet: four pages. An automatic
+# import takes no comic file with fewer, which is a cover or a sample.
+MIN_COMIC_PAGES = 4
 MAX_UPLOAD_FILE_BYTES = 16 * 1024 * 1024 * 1024
 UPLOAD_WRITE_BUFFER_BYTES = 4 * 1024 * 1024
 UPLOAD_DISK_RESERVE_BYTES = 512 * 1024 * 1024
@@ -477,7 +480,13 @@ def _zip_image_count(path: Path) -> int:
 
 
 def _no_pages_reason(path: Path) -> str:
-    if not zipfile.is_zipfile(path) and not is_rar_file(path):
+    # A RAR that is cut short is still a RAR by its first bytes, but no tool
+    # lists it to the end: that is a broken download, not one without images.
+    if is_rar_file(path):
+        broken = not _rar_list(path)
+    else:
+        broken = not zipfile.is_zipfile(path)
+    if broken:
         return "The archive is damaged"
     return "No images found in archive"
 
@@ -2352,6 +2361,32 @@ class LibraryImporter:
         skip_decisions.extend(
             {"path": path, "reason": "already_owned"} for path in already_owned_paths
         )
+
+        if (
+            automatic_decision
+            and items
+            and is_comic(
+                manga,
+                (self.database.get_series_metadata(manga["id"]) or {}).get("data"),
+            )
+        ):
+            whole = [
+                item
+                for item in items
+                if int(item.get("images") or 0) >= MIN_COMIC_PAGES
+            ]
+            if not whole:
+                pages = max(int(item.get("images") or 0) for item in items)
+                raise TorrentImportAmbiguous(
+                    f"The file has only {pages} page(s): a cover or a sample, "
+                    "not a whole comic. Import it by hand if it is complete"
+                )
+            skip_decisions.extend(
+                {"path": str(item["path"]), "reason": "too_few_pages"}
+                for item in items
+                if item not in whole
+            )
+            items = whole
 
         if automatic_decision:
             groups: dict[str, list[dict]] = {}

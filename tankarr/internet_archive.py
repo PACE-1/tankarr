@@ -32,7 +32,11 @@ from tankarr.http import async_client
 from tankarr.language_audit import automatic_english_decision
 from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.providers.base import ProviderHTTP
-from tankarr.torrent_utils import release_match_score, release_number_hints
+from tankarr.torrent_utils import (
+    TRAILING_YEAR_PATTERN,
+    release_match_score,
+    release_number_hints,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,10 +105,13 @@ def search_titles(title: str) -> list[str]:
     """The phrasings to try for one work, most faithful first.
 
     Each is tried only while the previous found nothing, so the common case
-    still costs exactly one request.
+    still costs exactly one request. The year that tells two runs apart in the
+    library ("Title (2015)") is no part of the name an item is filed under;
+    the release rules compare the years of what is found.
     """
 
-    original = " ".join(str(title or "").split())
+    named = " ".join(str(title or "").split())
+    original = TRAILING_YEAR_PATTERN.sub("", named) or named
     if not original:
         return []
     attempts = [original]

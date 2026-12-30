@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from tankarr.release_decision import Wanted, best_release, slow_issues
@@ -68,6 +70,9 @@ ERROR = "error"
 # live, five or six forms per chapter was what made a pass over a backlog
 # run into the request timeout before it reached the second series.
 MAX_CHAPTER_QUERIES = 3
+# Issues 1 to 9 of a comic have one more common form ("Title 05"). The search
+# stops at the first form that offers the issue, so it is seldom the fourth.
+MAX_ISSUE_QUERIES = 4
 # A channel that answered "nobody has it" is not asked again for this long:
 # indexer catalogues change over days, not minutes, and every repeated
 # question is a search the newer slots of other series are waiting on.
@@ -82,6 +87,7 @@ MIN_EXHAUSTIVE_CHANNELS = 2
 
 # How a whole slot reads once the ladder has run.
 RECOVERING = "recovering"
+FAILED = "failed"
 NEEDS_REVIEW = "needs_review"
 EXHAUSTED = "exhausted"
 UNSEARCHED = "unsearched"
@@ -268,7 +274,7 @@ def issue_queries(title: str, issue: str) -> list[str]:
 
     primary, fallbacks = build_slot_search_queries(title, chapter=issue, is_comic=True)
     base = TRAILING_YEAR_PATTERN.sub("", " ".join(str(title or "").split()))
-    return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_CHAPTER_QUERIES]
+    return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_ISSUE_QUERIES]
 
 
 def recently_answered(
@@ -319,6 +325,7 @@ def pick_chapter_release(
     comic: bool = False,
     year: int | None = None,
     issue_count: int | None = None,
+    issue_dates: Mapping[Decimal, str] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """The one indexer result that is unmistakably this chapter of this work.
 
@@ -341,6 +348,7 @@ def pick_chapter_release(
         slow_issues=slow_issues(results, (title,), year, issue_count)
         if comic
         else frozenset(),
+        issue_dates=issue_dates or {},
     )
     chosen, decisions = best_release(results, wanted)
     if chosen is not None:
@@ -416,10 +424,16 @@ def in_no_book_yet(
     )
 
 
-def slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Attach observed checks and retry eligibility, never a promised run time."""
+def slot_verdict(
+    attempts: list[dict[str, Any]], *, failed_grab: str | None = None
+) -> dict[str, Any]:
+    """Attach observed checks and retry eligibility, never a promised run time.
 
-    result = _slot_verdict(attempts)
+    ``failed_grab`` is what the last download of the slot said when it failed,
+    unless another one is under way: the ledger only knows that it was grabbed.
+    """
+
+    result = _slot_verdict(attempts, failed_grab)
     checked: list[datetime] = []
     eligible: list[datetime] = []
     for channel, attempt in zip(result["channels"], attempts, strict=True):
@@ -447,6 +461,7 @@ def slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
         else None
     )
     result["actionable_reason"] = {
+        FAILED: "Open Activity to retry the download, or search for another release.",
         RECOVERING: "A download is already in progress; inspect Activity for its status.",
         NEEDS_REVIEW: "Review the matching or blocked release before changing acquisition rules.",
         EXHAUSTED: "Configured channels returned no usable release; retry after cooldown or map another verified source.",
@@ -455,7 +470,9 @@ def slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
+def _slot_verdict(
+    attempts: list[dict[str, Any]], failed_grab: str | None
+) -> dict[str, Any]:
     """How the whole slot reads, from what the channels answered.
 
     ``unsearched`` is not a failure: it means no channel has run yet, and a
@@ -478,7 +495,16 @@ def _slot_verdict(attempts: list[dict[str, Any]]) -> dict[str, Any]:
         }
         for item in attempts
     ]
-    if any(outcome in SETTLED for outcome in outcomes.values()):
+    settled = {outcome for outcome in outcomes.values() if outcome in SETTLED}
+    if settled == {GRABBED} and failed_grab is not None:
+        return {
+            "verdict": FAILED,
+            "summary": f"the download failed: {failed_grab}"
+            if failed_grab
+            else "the download failed",
+            "channels": channels,
+        }
+    if settled:
         return {
             "verdict": RECOVERING,
             "summary": "a release is on its way",
@@ -550,6 +576,7 @@ __all__ = [
     "CHANNEL_SOURCES",
     "ERROR",
     "EXHAUSTED",
+    "FAILED",
     "GRABBED",
     "MIN_EXHAUSTIVE_CHANNELS",
     "NEEDS_REVIEW",

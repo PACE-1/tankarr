@@ -8,8 +8,8 @@ refused, a score to rank the accepted ones by, and the reason in words.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -309,6 +309,8 @@ class Wanted:
     year: int | None = None
     #: The issues that may have come out later than a monthly's (slow_issues).
     slow_issues: frozenset[Decimal] = frozenset()
+    #: The date the catalogue gives the issues of exactly this run.
+    issue_dates: Mapping[Decimal, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -473,7 +475,9 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     Runs restart: Batman #12 exists for 1942, 2012 and 2016 under one title.
     The year in the release name tells them apart. A year before the run began
     is another run. No year, or one long after a monthly comic would have
-    reached this number (a later run, or a slow one), is a question.
+    reached this number (a later run, or a slow one), is a question, unless the
+    catalogue dates this very issue that late: the date belongs to the run that
+    was chosen, so it can not let the next run in.
     """
 
     number = decimal_number(wanted.chapter)
@@ -507,13 +511,30 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
         per_year = 1 if title.casefold().endswith(" annual") else 12
         if number in wanted.slow_issues:
             per_year = min(per_year, 4)
-        if (dated or began) > began + 1 + int(number) // per_year:
+        latest = max(
+            began + 1 + int(number) // per_year,
+            _listed_until(wanted.issue_dates.get(number)),
+        )
+        if (dated or began) > latest:
             review = "release is dated long after this issue was due"
         else:
             review = _publisher_conflict_reason(name, list(wanted.publishers))
     if review:
         return _review(release, review)
     return _ranked(release, wanted, f"issue {number}")
+
+
+def _listed_until(date: str | None) -> int:
+    """The last year a release of an issue with this catalogue date may name.
+
+    The cover date runs about two months ahead of the day of sale, so an issue
+    from the last quarter is often named after the next year.
+    """
+
+    found = re.match(r"((?:19|20)\d{2})(?:-(\d{2}))?", str(date or ""))
+    if found is None:
+        return 0
+    return int(found[1]) + (int(found[2] or 0) >= 10)
 
 
 def _run_of(title: str, year: int | None) -> tuple[str, int | None]:
@@ -699,6 +720,8 @@ class SeriesWanted:
     year: int | None = None
     #: How many issues a comic has, once it has ended.
     issue_count: int | None = None
+    #: The date the catalogue gives each issue of the run, by number.
+    issue_dates: Mapping[Decimal, str] = field(default_factory=dict, hash=False)
 
 
 def corroborated_titles(
@@ -745,6 +768,7 @@ def decide_slot(
                 comic=series.comic,
                 year=series.year,
                 slow_issues=slow,
+                issue_dates=series.issue_dates,
             ),
         )
         if decision.accepted:

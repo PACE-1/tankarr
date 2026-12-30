@@ -1446,7 +1446,7 @@ export type WantedRecoveryChannel = {
 
 /** What each recovery channel answered for one wanted slot. */
 export type WantedRecovery = {
-  verdict: "recovering" | "needs_review" | "exhausted" | "unsearched";
+  verdict: "recovering" | "failed" | "needs_review" | "exhausted" | "unsearched";
   summary: string;
   channels: WantedRecoveryChannel[];
   checked_at?: string | null;

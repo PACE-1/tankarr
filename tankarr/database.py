@@ -8,6 +8,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -4371,6 +4372,41 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             )
         return cursor.rowcount
 
+    def save_issue_listing(
+        self,
+        manga_id: str,
+        *,
+        source: str,
+        external_id: str,
+        issue_count: int | None,
+        dates: dict[str, str],
+    ) -> None:
+        """Keep when each issue of a comic run came out, owned or not."""
+
+        self.save_metadata_source_record(
+            manga_id,
+            entity_type="issue_listing",
+            entity_key="listing",
+            source=source,
+            external_id=external_id,
+            match_confidence=1.0,
+            match_reason="the issues of the matched run",
+            data={"issue_count": issue_count, "dates": dates},
+            raw={},
+        )
+
+    def issue_dates(self, manga_id: str) -> dict[Decimal, str]:
+        """The catalogue's date of each issue of the run, by number."""
+
+        dates: dict[Decimal, str] = {}
+        for record in self.list_metadata_source_records(
+            manga_id, entity_type="issue_listing"
+        ):
+            for number, date in (record["data"].get("dates") or {}).items():
+                with suppress(InvalidOperation):
+                    dates[Decimal(number)] = str(date)
+        return dates
+
     def forget_catalogue_work(
         self, manga_id: str, *, map_sources: Iterable[str], keep_volumes: Iterable[str]
     ) -> None:
@@ -4388,7 +4424,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             )
             connection.execute(
                 "DELETE FROM metadata_source_record "
-                "WHERE manga_id=? AND entity_type IN ('volume', 'issue')",
+                "WHERE manga_id=? AND entity_type IN ('volume', 'issue', 'issue_listing')",
                 (manga_id,),
             )
             for table in ("published_work", "published_work_check"):
@@ -7453,6 +7489,47 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                 range(first, last + 1)
             )
         return result
+
+    def failed_grabs(self) -> dict[str, dict[str, str]]:
+        """Why the last download of a slot failed, per series and slot.
+
+        Only slots that no other download is bringing in: one that is still
+        running, or waits for its import, speaks for the slot.
+        """
+
+        from tankarr.chapter_mapping import canonical_number
+
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT manga_id, volume_hint, chapter_hint, status, message "
+                "FROM torrent_download WHERE status<>'imported' "
+                "ORDER BY updated_at, id"
+            ).fetchall()
+        failed: dict[str, dict[str, str]] = {}
+        live: set[tuple[str, str]] = set()
+        for row in rows:
+            manga_id = str(row["manga_id"])
+            chapter = canonical_number(row["chapter_hint"])
+            if chapter is not None:
+                slots = [f"chapter:{chapter}"]
+            else:
+                match = re.fullmatch(
+                    r"\s*(\d+)\s*(?:[-~]\s*(\d+))?\s*", str(row["volume_hint"] or "")
+                )
+                if match is None:
+                    continue
+                first, last = int(match[1]), int(match[2] or match[1])
+                if last < first or last - first >= MAX_PACK_BOOKS:
+                    continue
+                slots = [f"volume:{number}" for number in range(first, last + 1)]
+            for slot in slots:
+                if row["status"] == "failed":
+                    failed.setdefault(manga_id, {})[slot] = str(row["message"] or "")
+                else:
+                    live.add((manga_id, slot))
+        for manga_id, slot in live:
+            failed.get(manga_id, {}).pop(slot, None)
+        return failed
 
     def pending_chapters(self, manga_id: str) -> set[str]:
         """Chapters an indexer download is bringing in right now."""
