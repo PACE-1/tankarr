@@ -180,7 +180,7 @@ def test_frequent_writes_do_not_restart_the_copy(backups, monkeypatch):
 
 def test_backup_timeout_does_not_publish_or_prune(backups, monkeypatch):
     original = backups.create()
-    readings = iter([0, 181])
+    readings = iter([0, 1801])
     monkeypatch.setattr(backup_module, "monotonic", lambda: next(readings))
     with pytest.raises(TimeoutError):
         backups.create()

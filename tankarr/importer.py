@@ -26,6 +26,7 @@ from tankarr.archive import (
     publish_without_overwrite,
     sha256,
 )
+from tankarr.book_language import from_import
 from tankarr.chapter_map import canonical_label
 from tankarr.chapter_mapping import effective_edition_book_count
 from tankarr.config import Settings
@@ -2138,33 +2139,26 @@ class LibraryImporter:
                 "ocr": audits,
                 "manual_confirmation": bool(confirm_language),
             }
-            hard_refusal = any(
-                audit["confirmation_decision"].get("verdict") == "refused"
-                and audit["confirmation_decision"].get("basis") != "foreign_script"
+            # The language is only reported here. A person chose these pages, and
+            # covers or a colophon in another language are common.
+            checks = [
+                from_import(
+                    audit,
+                    audit["confirmation_decision"],
+                    expected=language,
+                    confirmed_by_hand=confirm_language,
+                )
                 for audit in audits
+            ]
+            evidence["verdict"] = (
+                "confirmed"
+                if all(check["verdict"] == "confirmed" for check in checks)
+                else "review"
             )
-            metadata_decision = automatic_english_decision(
-                {"verdict": "review"},
-                declared_language=language,
-                expected_language=str(manga["preferred_language"]),
-                names=[normalized_source_name, relative_path],
-            )
-            needs_manual_review = any(
-                audit["confirmation_decision"].get("verdict") != "confirmed"
-                for audit in audits
-            )
-            if (
-                hard_refusal
-                or metadata_decision.get("verdict") == "refused"
-                or (needs_manual_review and not confirm_language)
-            ):
-                evidence["verdict"] = "review"
-                raise LanguageReviewRequired(evidence)
-            evidence["verdict"] = "confirmed"
 
             paths: list[str] = []
             reused = 0
-            for item in prepared:
+            for item, check in zip(prepared, checks, strict=True):
                 result = await self.service.publish_external_import(
                     manga_id,
                     item["chapter"],
@@ -2174,6 +2168,7 @@ class LibraryImporter:
                 )
                 paths.append(str(result["path"]))
                 reused += int(bool(result.get("reused")))
+                self.database.record_language_check(str(result["chapter"]["id"]), check)
 
         return {
             "manga_id": manga_id,
@@ -2182,6 +2177,7 @@ class LibraryImporter:
             "paths": paths,
             "reused": reused,
             "language_evidence": evidence,
+            "language_checks": checks,
             "reader_independent": True,
         }
 
@@ -2569,6 +2565,7 @@ class LibraryImporter:
                 language_evidence["verdict"] = "review"
                 raise LanguageReviewRequired(language_evidence)
             language_evidence["verdict"] = "confirmed"
+            audited = {str(audit["path"]): audit for audit in audits}
 
             paths: list[str] = []
             reused = 0
@@ -2597,6 +2594,16 @@ class LibraryImporter:
                     continue
                 paths.append(str(result["path"]))
                 reused += int(bool(result.get("reused")))
+                audit = audited[item["source_path"]]
+                self.database.record_language_check(
+                    str((result.get("chapter") or item["chapter"])["id"]),
+                    from_import(
+                        audit,
+                        audit.get("automatic_decision") or {**audit, "basis": "ocr"},
+                        expected=language,
+                        confirmed_by_hand=confirm_language,
+                    ),
+                )
                 # Persist each book as it lands: the operator can see which of
                 # a ten-volume pack are already in the library.
                 self._report_torrent_progress(

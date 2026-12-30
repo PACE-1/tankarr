@@ -212,6 +212,24 @@ read-only; otherwise they are moved to a recycle folder on the download
 filesystem. The Docker image includes Tesseract; when running from source,
 install it yourself.
 
+### Manual imports report the language, they never wait for it
+
+`POST /api/manga/{id}/manual-import` imports the pages you mapped whatever the
+OCR says. Covers, a colophon or sound effects in another language are common in
+books that are otherwise in English. Damaged files and books already taken by
+another file are still refused. `confirm_language` is no longer needed; when it
+is `true` the language counts as confirmed by you.
+
+Tankarr keeps one language check per book: the expected and the detected
+language, the share of pages that agree, the pages it looked at, and where the
+answer comes from. Imports take a sample of pages and count the common words of six
+European languages, so a Portuguese book does not pass for an English one. A book that
+came in on its label alone stays in doubt. When every page of a volume is
+read for its [chapter index](configuration.md#reading-every-page), that answer
+replaces the sample. A book in doubt is marked on the series page and listed in
+**Audit files** and in `GET /api/metadata/audit` under `book_language`. This is
+only a report: nothing is removed, replaced or searched again.
+
 ## Chapters or volumes
 
 ### One form per series

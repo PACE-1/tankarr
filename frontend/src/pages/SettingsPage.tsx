@@ -2241,7 +2241,7 @@ function ChapterQueue() {
     <button className="btn btn-small" type="button" onClick={() => void load()}>{t("Chapter index")}</button>
     {error && <p role="alert">{error}</p>}
     {queue && <div>
-      <p role="status">{t("Indexed volumes")} {queue.indexed} / {queue.total} · {t("Pending")} {queue.pending} · {t("No chapters")} {queue.single} · {t("Review required")} {queue.review.length}</p>
+      <p role="status">{t("Indexed volumes")} {queue.indexed + queue.single} / {queue.total} ({t("No chapters")} {queue.single}) · {t("Pending")} {queue.pending} · {t("Review required")} {queue.review.length}</p>
       {queue.review.length > 0 && <>
         <input type="search" aria-label={t("Search series")} placeholder={t("Search series")} value={query} onChange={e => setQuery(e.target.value)} />
         <ul>{matches.slice(0,limit).map(r => <li key={r.id}>

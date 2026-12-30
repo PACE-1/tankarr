@@ -314,6 +314,25 @@ CREATE TABLE IF NOT EXISTS page_quality (
     measured_at TEXT NOT NULL
 );
 
+-- The language of a book's pages. Only reported, never a reason to refuse.
+CREATE TABLE IF NOT EXISTS language_check (
+    chapter_id TEXT PRIMARY KEY REFERENCES chapter_release(id) ON DELETE CASCADE,
+    manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+    expected TEXT NOT NULL,
+    detected TEXT,
+    confidence REAL NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL,
+    source TEXT NOT NULL,
+    sample_pages TEXT NOT NULL DEFAULT '[]',
+    pages_read INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    library_sha256 TEXT NOT NULL DEFAULT '',
+    content_sha256 TEXT NOT NULL DEFAULT '',
+    checked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_language_check_manga
+    ON language_check(manga_id, verdict);
+
 CREATE TABLE IF NOT EXISTS book_page_signatures (
     library_sha256 TEXT PRIMARY KEY,
     pages INTEGER NOT NULL DEFAULT 0,
@@ -1238,7 +1257,7 @@ def clean_release_title(value: object) -> str:
 
 # Increment whenever initialize adds or changes a schema migration. The marker is
 # committed only after initialization succeeds; upgrades are backed up beforehand.
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 # While an upgrade runs, the file holds ``new version * this + old version``.
 # Every version that is not the new one refuses such a file, and a start after
 # an interruption knows that the backup from before the upgrade exists.
@@ -1255,6 +1274,20 @@ class DatabaseTooNew(RuntimeError):
             "Start the newer Tankarr version again, or restore the backup taken "
             "before the upgrade and start this version with it."
         )
+
+
+# Weaker evidence never replaces stronger evidence about the same pages.
+LANGUAGE_CHECK_SOURCES = ("import", "pages", "manual")
+# New metadata changes the file but not its pages, so either hash is enough.
+# CROSS JOIN fixes the order: a library has a few thousand checks and follows
+# hundreds of thousands of releases.
+_LANGUAGE_CHECK_JOIN = """
+    FROM language_check lc CROSS JOIN chapter_release c ON c.id=lc.chapter_id
+    WHERE c.downloaded=1 AND (
+        (lc.content_sha256<>'' AND lc.content_sha256=c.local_import_sha256)
+        OR (lc.library_sha256<>'' AND lc.library_sha256=c.library_sha256)
+    )
+"""
 
 
 class Database:
@@ -2509,11 +2542,13 @@ class Database:
                      FROM publication_pause WHERE manga_id = ?) AS pause_revision,
                     (SELECT COUNT(*) || ':' || COALESCE(MAX(measured_at), '')
                      FROM page_quality WHERE manga_id = ?) AS quality_revision,
+                    (SELECT COUNT(*) || ':' || COALESCE(MAX(checked_at), '')
+                     FROM language_check WHERE manga_id = ?) AS language_revision,
                     (SELECT COUNT(*) || ':' || COALESCE(MAX(a.updated_at), '')
                      FROM manga_author ma JOIN author a ON a.id=ma.author_id
                      WHERE ma.manga_id = ?) AS author_identity_revision
                 """,
-                (manga_id,) * 16,
+                (manga_id,) * 17,
             ).fetchone()
         return tuple(str(value or "") for value in row)
 
@@ -9460,6 +9495,64 @@ class Database:
                 tuple(ids),
             )
             return int(cursor.rowcount or 0)
+
+    def record_language_check(self, chapter_id: str, check: dict[str, Any]) -> None:
+        """Keep the best evidence about the pages this book has now."""
+
+        rank = {name: index for index, name in enumerate(LANGUAGE_CHECK_SOURCES)}
+        with self.connect() as connection:
+            stored = connection.execute(
+                f"SELECT lc.source {_LANGUAGE_CHECK_JOIN} AND lc.chapter_id=?",
+                (str(chapter_id),),
+            ).fetchone()
+            if stored and rank[stored["source"]] > rank[check["source"]]:
+                return
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO language_check (
+                    chapter_id, manga_id, expected, detected, confidence, verdict,
+                    source, sample_pages, pages_read, reason, library_sha256,
+                    content_sha256, checked_at
+                )
+                SELECT id, manga_id, ?, ?, ?, ?, ?, ?, ?, ?,
+                       COALESCE(library_sha256, ''), COALESCE(local_import_sha256, ''), ?
+                FROM chapter_release WHERE id=?
+                """,
+                (
+                    str(check["expected"]),
+                    check["detected"],
+                    float(check["confidence"]),
+                    str(check["verdict"]),
+                    str(check["source"]),
+                    json.dumps(check["sample_pages"]),
+                    int(check["pages_read"]),
+                    str(check["reason"])[:500],
+                    utc_now(),
+                    str(chapter_id),
+                ),
+            )
+
+    def language_checks(self, manga_id: str | None = None) -> list[dict[str, Any]]:
+        """Checks that still describe the pages on disk."""
+
+        one_series = "" if manga_id is None else "AND lc.manga_id=?"
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT lc.chapter_id, lc.manga_id, lc.expected, lc.detected,
+                       lc.confidence, lc.verdict, lc.source, lc.sample_pages,
+                       lc.pages_read, lc.reason, lc.checked_at,
+                       COALESCE(c.release_unit, 'chapter') AS unit,
+                       CASE WHEN c.release_unit='volume' THEN c.volume
+                            ELSE COALESCE(c.chapter, c.volume) END AS number
+                {_LANGUAGE_CHECK_JOIN} {one_series}
+                """,
+                () if manga_id is None else (manga_id,),
+            ).fetchall()
+        return [
+            {**dict(row), "sample_pages": json.loads(row["sample_pages"])}
+            for row in rows
+        ]
 
     def record_indexer_offers(self, manga_id: str, offers: list[dict[str, Any]]) -> int:
         """Remember which books the indexers offer (coverage for the unit choice)."""

@@ -289,7 +289,11 @@ def test_worker_text_is_published_only_when_allowed(tmp_path, confirmed):
         assert bad.status_code == 422
         text = {"pages": volume(100, {**FOUR, **HEADINGS}), "enlarged": {}}
         done = client.post(ROOT + "/proposal", json={**job, **text})
-        assert done.json() == {"review": not confirmed, "suggested": not confirmed}
+        answer = done.json()
+        language = answer.pop("language")
+        assert answer == {"review": not confirmed, "suggested": not confirmed}
+        assert (language["series"], language["number"]) == ("Reader Example", "1")
+        assert (language["expected"], language["verdict"]) == ("en", "unconfirmed")
         entry = indexes(app.state.settings.data_dir)[digest]
         found = ("ocr", "sections") if confirmed else ("review", "suggested")
         assert (entry["source"], entry[found[1]]) == (found[0], OPENINGS)
@@ -318,7 +322,7 @@ def test_unresolved_text_publishes_single_when_reads_run_out(tmp_path):
         done = client.post(
             ROOT + "/proposal", json={**job, "pages": volume(100, {}), "enlarged": {}}
         )
-        assert done.json() == {"review": True, "suggested": False}
+        assert done.json()["review"] is True and done.json()["suggested"] is False
         entry = indexes(app.state.settings.data_dir)[digest]
         assert entry["source"] == "review" and "worker" not in entry
         # The text pass may retry while its reads last; the last one
@@ -330,7 +334,7 @@ def test_unresolved_text_publishes_single_when_reads_run_out(tmp_path):
                 ROOT + "/proposal",
                 json={**job, "pages": volume(100, {}), "enlarged": {}},
             )
-            assert done.json() == {"review": True, "suggested": last}
+            assert done.json()["review"] is True and done.json()["suggested"] is last
         # No pass found any chapter structure: the book leaves review as a
         # single-chapter volume, flagged for the supervisor, and no pass
         # claims it again.

@@ -816,7 +816,8 @@ a contents page agree with the corresponding chapter headings. Unconfirmed
 proposals stay out of navigation until reviewed.
 
 One-shots, prose books and other volumes without chapters can be marked with
-**No chapters** in Edit index. They then count as complete. The series and
+**No chapters** in Edit index. They then count as indexed, and lists show
+“No chapters” beside the volume number. The series and
 metadata audits list the remaining books under `missing_chapter_index` and skip
 the marked ones. To leave a book out of every indexing pass for another reason,
 send `{"revision": "…", "sections": [], "excluded": true}` to
@@ -844,7 +845,8 @@ volumes and the known chapter lists narrow down the expected numbers.
 
 The result is a suggestion to confirm in Chapter index. Turn on **Publish confirmed
 OCR matches** to publish it directly when the hints agree on every opening; partial
-results always stay suggestions. Each file revision is read once.
+results always stay suggestions. Each file revision is read once. The same text
+also tells [which language the volume is in](how-it-works.md#manual-imports-report-the-language-they-never-wait-for-it).
 Pages stay on the machine and the models are part of the package.
 
 The reading runs on one processor core at the lowest priority, one volume at a

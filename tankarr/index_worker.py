@@ -169,10 +169,11 @@ def run_one(client, model=None, pool=None, processes=1):
                 return fetch_page(client, book, index, reader_text.PAGE_LIMIT)
 
             text = read_volume(pool, processes, task["pages"], fetch, beat)
-            client.post(
+            answer = client.post(
                 ROOT + "/proposal", json={**lease, **text}, timeout=180
             ).raise_for_status()
-            return True
+            # Truthy like the other engines; an older server names no language.
+            return {"id": task["id"], "language": answer.json().get("language")}
         for i in range(task["pages"]):
             beat()
             image = thumbnail(fetch_page(client, book, i))

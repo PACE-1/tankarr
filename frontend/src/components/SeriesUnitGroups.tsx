@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { LibraryDate } from "./LibraryDate";
-import { Cover, formatDay, Icon, StatusPill } from "../components";
+import { Cover, detectedLanguageName, formatDay, Icon, StatusPill } from "../components";
 import type { ReaderLink, SeriesBookGroup, SeriesUnitChapter, SeriesUnits, VolumeMonitorState } from "../types";
 import { msg, t, tn } from "../i18n";
 
@@ -109,11 +109,16 @@ function BookRow({ book, chapters, filter, order, ...actions }: GroupActions & {
         : <span className="volume-toggle volume-toggle-empty" />}
       <h3 className="book-row-title">
         {coverUrl ? <Cover url={coverUrl} title={t("Book {volume}", { volume: book.volume })} className="volume-cover" /> : null}
-        {t("Book")} {book.volume}{book.chapter_span && <span className="small"> · {t("Chapters")} {book.chapter_span}</span>}
+        {t("Book")} {book.volume}{book.chapter_span && <span className="small"> · {t("Chapters")} {book.chapter_span}</span>}{book.no_chapters && <span className="small"> · {t("No chapters")}</span>}
       </h3>
       <div className="book-row-mid">
         {degraded ? <StatusPill kind="warn"><span title={degraded.reason}>{t("Degraded pages")}</span></StatusPill>
           : <StatusPill kind={book.ignored ? "muted" : book.announced || (book.catalogue_only && !book.owned) ? "info" : PLAN_KIND[plan]}>{book.ignored ? t("Ignored") : book.announced ? t("Announced") : book.catalogue_only && !book.owned ? t("In catalogue") : t(PLAN_LABEL[plan])}</StatusPill>}
+        {book.language_check && book.language_check.verdict !== "confirmed" ? <StatusPill kind="warn">
+          <span title={t("Pages read: {count}. This is only a report: the book stays in the library and can be read.", { count: book.language_check.pages_read })}>
+            {book.language_check.detected ? t("Looks like {language}", { language: detectedLanguageName(book.language_check.detected) }) : t("Language unclear")}
+          </span>
+        </StatusPill> : null}
         {containsBookmark ? <a className="bookmark-location" href={bookmark.url} target="_blank" rel="noreferrer">
           <Icon name="bookmark" size={14} /> {t("{label} · page {page} · Continue", { label: bookmark.label, page: bookmark.page_index + 1 })}
         </a> : null}
