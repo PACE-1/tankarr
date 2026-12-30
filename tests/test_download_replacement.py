@@ -394,7 +394,9 @@ async def test_replacement_normalization_never_overwrites_a_competing_file(
         destination.write_bytes(b"concurrent external file")
         publish_without_overwrite(source, destination)
 
-    monkeypatch.setattr("tankarr.service.publish_without_overwrite", competing_file)
+    monkeypatch.setattr(
+        "tankarr.service_organizer.publish_without_overwrite", competing_file
+    )
     await service.process_download_job(job["id"])
 
     paused = database.get_job(job["id"])
