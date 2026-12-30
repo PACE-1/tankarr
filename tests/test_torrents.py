@@ -1651,7 +1651,7 @@ async def test_direct_download_failure_masks_credentials(tmp_path: Path):
     assert failed["status"] == "failed"
     assert failed["message"] == (
         "RuntimeError: GET http://nas.local/book?token=[redacted] failed. "
-            "Press Retry, or choose another release if it fails again."
+        "Press Retry, or choose another release if it fails again."
     )
 
 
