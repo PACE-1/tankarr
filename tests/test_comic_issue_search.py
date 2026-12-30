@@ -658,7 +658,7 @@ async def test_the_catalogue_names_the_other_run_of_the_year(monkeypatch):
 
     monkeypatch.setattr(ComicVineMetadataSource, "get_series", get_series)
     monkeypatch.setattr(ComicVineMetadataSource, "search_series", search)
-    rivals = await source.same_year_runs({"external_ids": {"comicvine": "1"}})
+    _run, rivals = await source.run_family({"external_ids": {"comicvine": "1"}})
     assert [item["external_id"] for item in rivals] == ["2"]
     await source.aclose()
 
@@ -712,6 +712,201 @@ def test_a_release_of_only_the_cover_is_not_the_issue(name, taken):
         [offer(name)], title="Infinity", chapter="1", comic=True, year=2013
     )
     assert (chosen is not None) is taken
+
+
+MIB = 1024 * 1024
+
+
+def choice(title, issue, year, releases, **more):
+    """The release an automatic search takes, from (name, size in MiB) pairs."""
+
+    found = [offer(name, size_bytes=int(size * MIB)) for name, size in releases]
+    chosen, _reason = pick_chapter_release(
+        found, title=title, chapter=issue, comic=True, year=year, **more
+    )
+    return chosen and chosen["title"]
+
+
+@pytest.mark.parametrize(
+    ("title", "year", "issue", "whole", "covers"),
+    [
+        (
+            "Howard the Duck (2015)",
+            2015,
+            "1",
+            ("Howard the Duck 001 (2015) (digital) (Minutemen-PhD)", 34.1),
+            [
+                ("Howard the Duck 001 (2015) (Chip Zdarsky Variant) (digital)", 0.35),
+                ("Howard.the.Duck.001.2015.Val.Mayerik.Variant.digital", 2.2),
+                ("Howard the Duck 001 (2015) (Paul Pope Variant) (digital)", 1.3),
+            ],
+        ),
+        (
+            "Spider-Gwen (2015)",
+            2015,
+            "1",
+            ("Spider-Gwen 001 (2015) (Digital) (BlackManta-Empire)", 38),
+            [("Spider-Gwen 001 (2015) (Humberto Ramos Decomixado Variant)", 4.4)],
+        ),
+        (
+            "Batman: Damned (2018)",
+            2018,
+            "3",
+            ("Batman - Damned 03 (Of 03) (2019) (Webrip)", 60.1),
+            [
+                ("Batman - Damned 003 (2019) (VC - Jim Lee & Alex Sinclair)", 1.5),
+                ("Batman - Damned 03 (of 03) (2019) (Jim Lee Variant Cover)", 1.5),
+            ],
+        ),
+        (
+            "Hawkeye (2012)",
+            2012,
+            "2",
+            ("Hawkeye v4 002 (2012) (Team-DCP)", 22),
+            [("Hawkeye Vol 4 No 2 Nov 2012 SCAN Comic eBook-iNTENSiTY", 0.11)],
+        ),
+        (
+            "Absolute Batman (2024)",
+            2024,
+            "1",
+            ("Absolute Batman 001 (2024) (Webrip) (The Last Kryptonian-DCP)", 53.5),
+            [("Absolute Batman 001 (2024) (All In Access Preview Edition)", 15.4)],
+        ),
+    ],
+)
+def test_a_cover_or_a_preview_is_not_the_issue(title, year, issue, whole, covers):
+    assert choice(title, issue, year, covers) is None
+    assert choice(title, issue, year, [*covers, whole]) == whole[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "size"),
+    [
+        # A whole issue with its variant covers, and a small old scan.
+        ("Harbor 001 (2015) (Three Covers) (Team-DCP)", 21.7),
+        ("Harbor 001 (2015) (Skottie Young Variant) (Digital)", 45),
+        ("Harbor 001 (2015) (c2c)", 5),
+        # An indexer that does not tell the size.
+        ("Harbor 001 (2015) (Skottie Young Variant) (Digital)", 0),
+    ],
+)
+def test_a_whole_issue_is_not_taken_for_a_cover(name, size):
+    assert choice("Harbor (2015)", "1", 2015, [(name, size)]) == name
+
+
+def test_another_version_of_the_issue_is_the_last_resort():
+    cut = ("War of the Realms 001 - Director's Cut (2019) (Digital)", 90)
+    plain = ("War of the Realms 001 (2019) (c2c)", 60)
+    small = ("War of the Realms 001 (2019) (Digital)", 4)
+    assert choice("War of the Realms", "1", 2019, [cut, small, plain]) == plain[0]
+    assert choice("War of the Realms", "1", 2019, [cut]) == cut[0]
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "name", "size", "taken"),
+    [
+        ("Absolute Batman (2025)", "2", "Absolute Batman 002 (2025) (Webrip)", 33, False),
+        ("Absolute Batman (2025)", "2", "Absolute.Batman.002.2025.digital", 28, False),
+        ("Absolute Batman (2025)", "2", "Absolute Batman v02 (2025) (Digital)", 300, True),
+        ("Absolute Batman (2025)", "2", "Absolute Batman Vol. 2 - Abomination (2025)", 300, True),
+        ("Absolute Batman (2025)", "2", "Absolute Batman v01 - The Zoo (2025)", 300, False),
+        ("Absolute Batman (2025)", "2", "Absolute Batman v01-02 (2025)", 600, False),
+        # An issue of the second run of a title is not its second book.
+        ("Absolute Batman (2025)", "2", "Absolute Batman v2 001 (2025)", 50, False),
+        ("King In Black (1 issue) (2021)", "1", "King in Black TPB (2021)", 250, True),
+        ("King In Black (1 issue) (2021)", "1", "King in Black (2021) (Digital)", 400, True),
+        ("King In Black (1 issue) (2021)", "1", "King in Black 001 (2021)", 95, False),
+        ("King In Black (1 issue) (2021)", "1", "King in Black (2021) (Digital)", 60, False),
+    ],
+)  # fmt: skip
+def test_a_collected_edition_takes_books_and_no_issues(title, issue, name, size, taken):
+    chosen = choice(
+        title,
+        issue,
+        int(title[-5:-1]),
+        [(name, size)],
+        collected=True,
+        one_shot="1 issue" in title,
+    )
+    assert (chosen == name) is taken
+    # The monthly run beside it takes no book.
+    if " v0" in name or "TPB" in name:
+        assert choice(title, issue, int(title[-5:-1]), [(name, size)]) is None
+
+
+def test_a_collected_edition_is_asked_for_by_book():
+    assert issue_queries("Absolute Batman (2025)", "2", collected=True) == [
+        "Absolute Batman v02",
+        "Absolute Batman Vol 2",
+        "Absolute Batman TPB",
+        "Absolute Batman",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "asked"),
+    [
+        ("The Immortal Hulk (2018)", "2", "Immortal Hulk 002"),
+        ("Ms. Marvel (2014)", "13", "Ms Marvel 013"),
+        ("Dark Nights: Metal (2017)", "1", "Dark Nights Metal 001"),
+        ("War of the Realms (1 issue) (2019)", "1", "War of the Realms 001"),
+        # Without its article this would be any flash; both are asked.
+        ("The Flash (2016)", "12", "The Flash 012"),
+        ("The Flash (2016)", "12", "Flash 012"),
+        ("Civil War II (2016)", "0", "Civil War II 000"),
+    ],
+)
+def test_an_issue_is_asked_for_in_the_words_of_releases(title, issue, asked):
+    assert asked in issue_queries(title, issue)[:2]
+
+
+LAST_RONIN = "TMNT: The Last Ronin (2020)"
+LAST_RONIN_ALIASES = ("Teenage Mutant Ninja Turtles: The Last Ronin",)
+
+
+def test_an_alias_of_the_catalogue_finds_the_releases():
+    name = "Teenage Mutant Ninja Turtles - The Last Ronin 003 (2021) (Digital)"
+    assert choice(LAST_RONIN, "3", 2020, [(name, 60)]) is None
+    assert choice(LAST_RONIN, "3", 2020, [(name, 60)], aliases=LAST_RONIN_ALIASES) == (
+        name
+    )
+    assert issue_queries(LAST_RONIN, "3", LAST_RONIN_ALIASES)[:2] == [
+        "TMNT The Last Ronin 003",
+        "Teenage Mutant Ninja Turtles The Last Ronin 003",
+    ]
+    for other in (
+        "Old Man Logan Vol 03 - The Last Ronin (2017) (digital)",
+        "Teenage Mutant Ninja Turtles - The Last Ronin - The Lost Years 003 (2023)",
+        "Teenage Mutant Ninja Turtles 003 (2021) (Digital)",
+    ):
+        assert (
+            choice(LAST_RONIN, "3", 2020, [(other, 60)], aliases=LAST_RONIN_ALIASES)
+            is None
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "taken"),
+    [
+        ("Batman The Killing Joke (1988) (Digital) (Zone-Empire)", True),
+        ("Batman - The Killing Joke (1988) (DC) (c2c) (ONW)", True),
+        ("Batman-The Killing Joke 1988", True),
+        ("Batman - The Killing Joke 001 (1988) (scan)", True),
+        # Without a year it can be any printing: a question.
+        ("Batman - The Killing Joke (Digital)", False),
+        ("Batman - The Killing Joke - The Deluxe Edition (2008) (digital)", False),
+        ("Batman - The Killing Joke (Deluxe HC Edition) (2008)", False),
+        ("Batman - The Killing Joke Special (1988)", False),
+        ("Batman - The Killing Joke 002 (1988)", False),
+        ("Absolute Batman - The Killing Joke (1988)", False),
+    ],
+)
+def test_a_one_shot_needs_no_number(name, taken):
+    title = "Batman: The Killing Joke (1988)"
+    assert (choice(title, "1", 1988, [(name, 80)], one_shot=True) == name) is taken
+    # A run of several issues still needs one.
+    if " 00" not in name:
+        assert choice(title, "1", 1988, [(name, 80)]) is None
 
 
 def test_a_work_called_covers_only_is_still_found():

@@ -1141,6 +1141,22 @@ class ReleaseMonitor:
                 issues = manga.get("expected_count_override") or issues
         return True, year, int(issues or 0) or None
 
+    def _listed_run(
+        self, manga: dict[str, Any], metadata: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """What the catalogue's listing of a comic run tells the release rules."""
+
+        manga_id = str(manga["id"])
+        count = (metadata or {}).get("chapter_count")
+        if manga.get("expected_count_unit_override") == "chapter":
+            count = manga.get("expected_count_override") or count
+        return {
+            "issue_dates": self.database.issue_dates(manga_id),
+            "rival_dates": self.database.rival_issue_dates(manga_id),
+            "collected": self.database.is_collected_run(manga_id),
+            "one_shot": str(count) == "1",
+        }
+
     def _creators_for(self, manga_id: str) -> list[str]:
         """The work's authors, as the catalogue names them: a release that
         carries the name ("Black Magic by Masamune Shirow") is corroborated
@@ -1172,7 +1188,7 @@ class ReleaseMonitor:
             ).strip()
             if not alias or alias in titles:
                 continue
-            if not re.fullmatch(r"[A-Za-z0-9 .,:'!&\-]+", alias):
+            if not re.fullmatch(r"[A-Za-z0-9 .,:'!&+/\-]+", alias):
                 continue
             if alias.casefold() == titles[0].casefold():
                 continue
@@ -2105,27 +2121,29 @@ class ReleaseMonitor:
         # itself; go straight to the book that holds it.
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
         title = str(manga["title"])
+        titles = tuple(self._hunt_titles(manga))
         comic, year, issue_count = self._comic_run(manga, metadata)
-        issue_dates = self.database.issue_dates(manga_id) if comic else {}
-        rival_dates = self.database.rival_issue_dates(manga_id) if comic else {}
+        run = self._listed_run(manga, metadata) if comic else {}
 
         def pick() -> tuple[dict[str, Any] | None, str]:
             return pick_chapter_release(
                 list(pooled.values()),
                 title=title,
+                aliases=titles[1:] if comic else (),
                 chapter=chapter,
                 publisher=publishers,
                 comic=comic,
                 year=year,
                 issue_count=issue_count,
-                issue_dates=issue_dates,
-                rival_dates=rival_dates,
+                **run,
             )
 
         if volumes_only:
             queries = []
         elif comic:
-            queries = issue_queries(title, chapter)
+            queries = issue_queries(
+                title, chapter, titles[1:], collected=run["collected"]
+            )
         else:
             queries = chapter_queries(title, chapter, publishers)
         for query in queries:
@@ -2158,15 +2176,14 @@ class ReleaseMonitor:
         self._record_judgements(
             list(pooled.values()),
             manga_id=manga_id,
-            titles=(str(manga["title"]),),
+            titles=titles if comic else (title,),
             chapters=frozenset({chapter}),
             publishers=tuple(publishers),
             # A comic issue is judged by its run, as the search judged it.
             comic=comic,
             year=year,
             issue_count=issue_count,
-            issue_dates=issue_dates,
-            rival_dates=rival_dates,
+            **run,
         )
         if chosen is not None:
             try:
@@ -2389,8 +2406,7 @@ class ReleaseMonitor:
         publishers, _single = self._publishers_for(manga_id)
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
         comic, year, issue_count = self._comic_run(manga, metadata)
-        issue_dates = self.database.issue_dates(manga_id) if comic else {}
-        rival_dates = self.database.rival_issue_dates(manga_id) if comic else {}
+        run = self._listed_run(manga, metadata) if comic else {}
         return SeriesWanted(
             manga_id=manga_id,
             titles=tuple(self._hunt_titles(manga)),
@@ -2410,8 +2426,7 @@ class ReleaseMonitor:
             comic=comic,
             year=year,
             issue_count=issue_count,
-            issue_dates=issue_dates,
-            rival_dates=rival_dates,
+            **run,
         )
 
     @property

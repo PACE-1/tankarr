@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -114,11 +115,34 @@ def numbered_from_one(payload: dict[str, Any]) -> bool:
     return first == "1" and last == str(payload.get("count_of_issues"))
 
 
+def name_key(name: str) -> str:
+    """A name without punctuation, accents and a leading "The"."""
+
+    words = title_tokens(name)
+    return " ".join(words[1:] if words[:1] == ["the"] and len(words) > 1 else words)
+
+
 def run_key(record: dict[str, Any]) -> str:
     """What the names of two runs of one title have in common."""
 
-    words = title_tokens(record["run_name"])
-    return " ".join(words[1:] if words[:1] == ["the"] and len(words) > 1 else words)
+    return name_key(record["run_name"])
+
+
+_NAME_AND_YEAR = re.compile(r"(.+?)\s+(?:\(((?:19|20)\d{2})\)|((?:19|20)\d{2}))")
+
+
+def name_and_year(query: str) -> tuple[str, int | None]:
+    """A search for one run: "Batman (2016)" is the Batman of 2016.
+
+    Comic Vine looks for the year among the words of the names, where it never
+    is. A number of the future is part of the name: "Spider-Man 2099".
+    """
+
+    found = _NAME_AND_YEAR.fullmatch(query)
+    year = int(found[2] or found[3]) if found else None
+    if found is None or year is None or year > datetime.now(UTC).year + 1:
+        return query, None
+    return found[1], year
 
 
 # How Comic Vine names the one issue, or every issue, of a collected edition.
@@ -155,6 +179,15 @@ def is_collected(payload: dict[str, Any]) -> bool:
     return bool(_COLLECTS.search(_COLLECTED_IN.split(text)[0]))
 
 
+def _other_names(payload: dict[str, Any], name: str, title: str) -> list[str]:
+    """The bare name and the aliases: "Teenage Mutant Ninja Turtles: The Last
+    Ronin" for what Comic Vine calls "TMNT: The Last Ronin"."""
+
+    aliases = str(payload.get("aliases") or "").splitlines()
+    names = dict.fromkeys(clean_text(item) for item in [name, *aliases])
+    return [item for item in names if item and item != title]
+
+
 def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
     """A Comic Vine "volume", which is what Tankarr calls a comic run."""
 
@@ -172,7 +205,7 @@ def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
         "title": title,
         # Without the year and publisher.
         "run_name": name,
-        "alternate_titles": [name] if name != title else [],
+        "alternate_titles": _other_names(payload, name, title),
         "numbered_from_one": numbered_from_one(payload),
         "collected": is_collected(payload),
         "description": _text(payload),
@@ -272,11 +305,17 @@ class ComicVineMetadataSource(MetadataSource):
             raise RuntimeError("Comic Vine refused the request")
         return payload
 
-    async def search_series(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    async def search_series(
+        self, query: str, limit: int = 10, *, page: int = 1
+    ) -> list[dict[str, Any]]:
         if not self.configured or not clean_text(query):
             return []
         payload = await self._get(
-            "search", resources="volume", query=clean_text(query), limit=limit
+            "search",
+            resources="volume",
+            query=clean_text(query),
+            limit=limit,
+            **({"page": page} if page > 1 else {}),
         )
         return [
             normalize_volume(item)
@@ -284,19 +323,70 @@ class ComicVineMetadataSource(MetadataSource):
             if item.get("id") and item.get("name")
         ]
 
-    async def same_year_runs(self, series: dict[str, Any]) -> list[dict[str, Any]]:
-        """The other English-language runs that share the name and the year.
+    async def find_runs(self, query: str) -> list[dict[str, Any]]:
+        """Every run a person may mean, the likeliest first.
+
+        Two thousand volumes have "Batman" in their name and the monthly of
+        2016 is the thirty-sixth of them, behind its translations.
+        """
+
+        query = " ".join(query.split())
+        name, year = name_and_year(query)
+        found = await self.search_series(name, limit=PAGE_SIZE)
+
+        def names(run: dict[str, Any]) -> set[str]:
+            return {run_key(run), *map(name_key, run["alternate_titles"])}
+
+        def is_asked(run: dict[str, Any]) -> bool:
+            return (
+                name_key(name) in names(run)
+                and run["year"] == year
+                and run["publisher"] in ENGLISH_PUBLISHERS
+            )
+
+        if year is not None and not any(map(is_asked, found)):
+            # Further down, or the year is part of the name ("Blade Runner 2019").
+            found += await self.search_series(query, limit=PAGE_SIZE)
+            if not any(map(is_asked, found)) and len(found) >= PAGE_SIZE:
+                found += await self.search_series(name, limit=PAGE_SIZE, page=2)
+
+        def distance(run: dict[str, Any]) -> int:
+            if run["run_name"].casefold() == query.casefold():
+                return 0
+            if name_key(query) in names(run):
+                return 1
+            if name_key(name) not in names(run):
+                return 4
+            return 2 if run["year"] == year else 3
+
+        return sorted(
+            {run["external_id"]: run for run in found}.values(),
+            key=lambda run: (
+                distance(run),
+                # Comic Vine names no language: the English-language
+                # publishers lead the translations.
+                run["publisher"] not in ENGLISH_PUBLISHERS,
+                # The books that collect a run trail the run itself.
+                run["collected"],
+                run["chapter_count"] == 1,
+            ),
+        )
+
+    async def run_family(
+        self, series: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """This run, and the other English-language runs of its name and year.
 
         Spider-Gwen began twice in 2015. Releases name both alike.
         """
 
         run_id = clean_text((series.get("external_ids") or {}).get("comicvine"))
         if not run_id:
-            return []
+            return None, []
         run = await self.get_series(run_id)
         name = run_key(run)
         found = await self.search_series(run["run_name"], limit=PAGE_SIZE)
-        return [
+        return run, [
             item
             for item in found
             if item["external_id"] != run_id

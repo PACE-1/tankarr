@@ -429,6 +429,7 @@
   "Chapter {chapter}": "Capitolo {chapter}",
   "Chapter {chapter} not adopted: {reason}": "Capitolo {chapter} non adottato: {reason}",
   "Comic": "Comic",
+  "Collected edition": "Edizione in volume",
   "Comma-separated: CURRENT, PLANNING, COMPLETED, DROPPED, PAUSED, REPEATING.": "Separati da virgole: CURRENT, PLANNING, COMPLETED, DROPPED, PAUSED, REPEATING.",
   "Complete volumes only: chapter releases and releases in another language are never queued for this series. A missing volume stays Wanted until a whole volume is offered.": "Solo volumi completi: per questa serie non vengono mai accodati capitoli né release in un'altra lingua. Un volume mancante resta tra i Wanted finché non viene offerto un volume intero.",
   "CPU {percent}% of {cores} cores": "CPU {percent}% di {cores} core",

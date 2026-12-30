@@ -205,3 +205,54 @@ def test_a_description_keeps_headings_lists_and_cells_apart():
     assert normalize_volume(run)["description"] == (
         "Worlds collide.\nCollected Editions\nOne\nTwo\nIssue Date\n1 May"
     )
+
+
+def test_the_run_of_a_common_name_is_found_among_its_namesakes(
+    tmp_path: Path, monkeypatch
+):
+    asked = []
+    book = volume(4, "Batman", 13, "2017")
+    book["first_issue"] = {"issue_number": "1", "name": "Vol. 1: I Am Gotham"}
+    book["last_issue"] = {"issue_number": "13", "name": "Vol. 13"}
+    translation = volume(5, "Batman", 200, "2016")
+    translation["publisher"] = {"name": "Panini"}
+    spider_man = volume(6, "The Amazing Spider-Man", 28, "2014")
+    ronin = volume(7, "TMNT: The Last Ronin", 5, "2020")
+    ronin["aliases"] = "Teenage Mutant Ninja Turtles: The Last Ronin"
+    runs = [
+        volume(1, "Batman Beyond", 50, "2016"),
+        translation,
+        book,
+        volume(2, "Batman", 716, "1940"),
+        volume(3, "Batman", 163, "2016"),
+        volume(8, "Amazing Spider-Man Family", 8, "2014"),
+        spider_man,
+        volume(9, "The Last Ronin Sketches", 1, "2020"),
+        ronin,
+    ]
+
+    async def search(self, query, limit=10, *, page=1):
+        asked.append((query, limit, page))
+        return [normalize_volume(item) for item in runs]
+
+    monkeypatch.setattr(ComicVineMetadataSource, "search_series", search)
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+
+        def order(query):
+            asked.clear()
+            found = client.get("/api/search/comics", params={"q": query}).json()
+            return [run["id"] for run in found["results"]]
+
+        # The year is no word of the name, and the books trail the issues.
+        for query in ("Batman 2016", "Batman (2016)"):
+            assert order(query)[:4] == ["3", "5", "2", "4"]
+            assert asked == [("Batman", 100, 1)]
+        assert order("Batman")[:3] == ["2", "3", "4"]
+        assert order("Amazing Spider-Man 2014")[0] == "6"
+        assert order("Teenage Mutant Ninja Turtles The Last Ronin")[0] == "7"
+        # No run of that year in the first answer: it can be further down, or
+        # the year is part of the name.
+        order("Batman 1999")
+        assert asked == [("Batman", 100, 1), ("Batman 1999", 100, 1)]
+        order("Spider-Man 2099")
+        assert asked == [("Spider-Man 2099", 100, 1)]

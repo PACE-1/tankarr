@@ -13,6 +13,8 @@ export type ComicRun = {
   description: string;
   cover_url: string | null;
   numbered_from_one: boolean;
+  /** Books that collect the issues of another run. */
+  collected?: boolean;
   library_manga_id: string | null;
   /** The library has another run of this name and year. */
   shares_title: boolean;
@@ -111,10 +113,10 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
             <div className="result-body">
               <div className="result-title-row">
                 <h3>{run.title}</h3>
-                <StatusPill kind="muted">{t("Comic")}</StatusPill>
+                <StatusPill kind="muted">{run.collected ? t("Collected edition") : t("Comic")}</StatusPill>
               </div>
               <div className="muted small">
-                {[run.publisher, tn(run.issue_count, "{count} issue", "{count} issues")].filter(Boolean).join(" · ")}
+                {[run.publisher, run.collected ? tn(run.issue_count, "{count} book", "{count} books") : tn(run.issue_count, "{count} issue", "{count} issues")].filter(Boolean).join(" · ")}
               </div>
               <p className="result-description">{run.description || t("No description available.")}</p>
             </div>

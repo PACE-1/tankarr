@@ -46,7 +46,9 @@ MangaBaka does not carry most Western comics. With a
 [Comic Vine](https://comicvine.gamespot.com/api/) key set
 (`TANKARR_COMICVINE_API_KEY`), **Add New** also lists comic runs for an
 administrator, with cover and description. **Add** creates the run, pins its
-Comic Vine identity and searches for the issues at once.
+Comic Vine identity and searches for the issues at once. A year in the search
+("Batman 2016") picks the run that began in it. A **Collected edition** is a line
+of books that reprints the issues of another run.
 
 Comic Vine has no age ratings. Tankarr hides a run as adult when its name,
 description or publisher says so; a run whose record says nothing is shown. When
@@ -489,7 +491,8 @@ missing slot is taken down a ladder of channels, in increasing cost:
 1. **Sources**: the mapped sources and the Suwayomi catalogue, just refreshed.
    If a release exists, it is queued.
 2. **Indexer, chapter**: Prowlarr is asked for that chapter by name. A comic is
-   asked for the way comics are named: `Series 012`. Annuals are a series of
+   asked for the way comics are named: `Series 012`, under the names the
+   catalogue gives the run and without a leading "The". Annuals are a series of
    their own (`Series Annual`), as Metron catalogues them.
 3. **Indexer, book**: Prowlarr is asked for the book that contains it, because
    a chapter nobody released on its own is often inside a volume. A chapter
@@ -532,6 +535,14 @@ yearly one, for annuals) would have reached that number, is a match to confirm.
 A finished comic of at most six issues may be slower: when a search for one of
 its issues finds no copy dated in time, a later one is grabbed.
 A range of issues or a collected edition is never taken for one issue.
+A run of a single issue needs no number in the release name, but it does need
+the year. For a run that collects another one ("Absolute Batman" of 2025, the
+books of the monthly of 2024) only books are taken, such as `Series v02`,
+`Series Vol. 2` or `Series TPB`, and never a single issue.
+A file under 3 MiB is a cover, and so is one named after a variant cover under
+10 MiB; previews are refused as well. Among the copies that fit, a variant,
+a director's cut, a facsimile or a very small file is only taken when there is
+nothing better.
 When the catalogue dates the issue itself, that date decides instead: a
 release named after another year is a match to confirm, also when it is only one
 year later, because the next run can begin within months. An issue sold in the
@@ -547,8 +558,8 @@ cover or a sample. Import it by hand if it is complete. Files already in the
 library are not checked again.
 
 The indexers are asked with care. A chapter costs at most three indexer
-searches per pass (an issue of a comic four), a channel that answered "nobody has it" is not asked again
-for seven days, and a series gets about 40 indexer searches per pass. The same
+searches per pass (an issue of a comic six), a channel that answered "nobody
+has it" is not asked again for seven days, and a series gets about 40 indexer searches per pass. The same
 question is never asked twice in one pass, and books are not asked for by number
 when the indexers have nothing at all under the title. Slots
 never asked come first and, within them, the newest chapters, so a long backlog
