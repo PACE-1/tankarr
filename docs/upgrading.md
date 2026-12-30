@@ -55,6 +55,23 @@ installation with one login works as before. The database is backed up first;
 an older Tankarr cannot open the upgraded one, so restore that backup to go
 back. See [Users and roles](configuration.md#users-and-roles).
 
+### Upgrading with comics or English releases in the library
+
+These rules came with the comic work. They apply to new imports and grabs; files
+already in the library are not checked again.
+
+- **Language in doubt.** A release that does not say it is English, and whose
+  pages show no English to the OCR, is not imported by itself any more. This also
+  meets wordless and hand-lettered books. The download is kept and its slot is not
+  searched until you use **Confirm the language and import** in **History**, or
+  remove the download. See [the OCR language
+  audit](how-it-works.md#language-per-release-and-the-ocr-language-audit).
+- **Short comics.** An automatic import refuses a comic file with fewer than four
+  pages. Import it by hand if it is complete.
+- **Deluxe editions.** For a run of one issue, a release whose name goes on after
+  the title ("The Deluxe Edition") is another book and is not taken. Add the
+  edition as a run of its own, or import it by hand.
+
 ### Update the image
 
 ```sh

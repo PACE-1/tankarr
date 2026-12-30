@@ -2752,5 +2752,6 @@
   "Grab it anyway?": "Scaricarlo comunque?",
   "You ask for every book of this edition.": "Chiedi tutti i libri di questa edizione.",
   "Future issues": "Albi futuri",
-  "Future issues may still be released.": "Potrebbero uscire altri albi in futuro."
+  "Future issues may still be released.": "Potrebbero uscire altri albi in futuro.",
+  "Indexers and archive.org are only searched in English. In {language}, a comic is found only when one of your own sources has it.": "Gli indexer e archive.org vengono cercati solo in inglese. In {language} un fumetto si trova solo se lo ha una delle tue fonti."
 }

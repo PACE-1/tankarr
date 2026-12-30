@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, request } from "../api";
-import { Cover, Icon, navigate, Spinner, StatusPill, useAppActions } from "../components";
+import { Cover, Icon, LANGUAGES, navigate, Spinner, StatusPill, useAppActions } from "../components";
 import { t, tn } from "../i18n";
 import type { DiscoverTitle, Manga, RequestState } from "../types";
 import { TitleAction } from "./DiscoverTitles";
-import { RequestDialog, useRequestOptions } from "./RequestDialog";
+import { ComicLanguageWarning, RequestDialog, useRequestOptions } from "./RequestDialog";
 
 export type ComicRun = {
   id: string;
@@ -17,6 +17,8 @@ export type ComicRun = {
   /** The year that was searched, when the catalogue dates this run one off. */
   asked_year?: number | null;
   publisher: string | null;
+  /** Empty when the publisher does not tell. */
+  original_language?: string | null;
   issue_count: number;
   description: string;
   cover_url: string | null;
@@ -41,6 +43,7 @@ function asTitle(run: ComicRun): DiscoverTitle & Pick<ComicRun, "collected"> {
  * An administrator adds one, a requester asks for it. */
 export function ComicResults({ query, language, showAdult: adultShown }: { query: string; language: string; showAdult: boolean }) {
   const requester = useRequestOptions();
+  const [reading, setReading] = useState(language);
   const [adultAsked, setAdultAsked] = useState(false);
   const [wanted, setWanted] = useState<ComicRun | null>(null);
   // The server leaves adult runs out for a requester who did not ask for them.
@@ -86,8 +89,8 @@ export function ComicResults({ query, language, showAdult: adultShown }: { query
         title: run.title,
         year: run.year ?? undefined,
         work_type: "Comic",
-        original_language: "en",
-        language,
+        original_language: run.original_language ?? null,
+        language: reading,
         expected_unit: "issues",
         expected_book_count: run.issue_count,
         description: run.description,
@@ -138,6 +141,15 @@ export function ComicResults({ query, language, showAdult: adultShown }: { query
   return (
     <section>
       <h2>{t("Comics")}</h2>
+      {!requester && language !== "en" ? (
+        <div className="form-row">
+          <label htmlFor="comic-language">{t("Reading language")}</label>
+          <select id="comic-language" className="input" value={reading} disabled={adding !== null} onChange={(event) => setReading(event.target.value)}>
+            {LANGUAGES.filter(([code]) => code === language || code === "en").map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
+          </select>
+          <ComicLanguageWarning language={reading} />
+        </div>
+      ) : null}
       <div className="result-list">
         {(all ? shown : shown.slice(0, SHOWN)).map((run) => (
           <div key={run.id} className={`result-card ${run.library_manga_id ? "result-card-existing" : ""}`}>

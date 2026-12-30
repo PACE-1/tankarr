@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from tankarr.catalogue import comic_id
 from tankarr.failures import SourceUnreachable
+from tankarr.metadata.comicvine import original_language
 from tankarr.metadata.correlations import normalize_correlation
 from tankarr.monitoring import BACKLOG_MONITOR_MODES
 
@@ -169,7 +170,7 @@ class CatalogueAdds:
                 "title": title,
                 "year": run["year"],
                 "work_type": "Comic",
-                "original_language": "en",
+                "original_language": original_language(run["publisher"]),
                 "expected_unit": "issues",
                 "expected_book_count": run["chapter_count"],
                 "description": run["description"],

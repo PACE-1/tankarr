@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import { api } from "../api";
-import { Icon, LANGUAGES, Modal, Spinner, useAppActions } from "../components";
+import { Icon, languageName, LANGUAGES, Modal, Spinner, useAppActions } from "../components";
 import { RequestQuota } from "./RequestQuota";
 import { isComicTitle, parseVolumes } from "../requestText";
 import type { DiscoverTitle, RequestOptions, RequestScope, TitleRequest } from "../types";
@@ -39,6 +39,15 @@ export function VolumesInput({ id, value, onChange, count }: {
             : t("For example 1-3, 7.")}
       </p>
     </>
+  );
+}
+
+/** Indexers and archive.org only serve comics in English. */
+export function ComicLanguageWarning({ language }: { language: string }) {
+  return language === "en" ? null : (
+    <div className="banner banner-warn">
+      <Icon name="alert" /> {t("Indexers and archive.org are only searched in English. In {language}, a comic is found only when one of your own sources has it.", { language: languageName(language) })}
+    </div>
   );
 }
 
@@ -118,6 +127,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
           </select>
         </div>
       ) : null}
+      {comic ? <ComicLanguageWarning language={language} /> : null}
       <div className="form-row">
         <label htmlFor="request-note">{t("Note for the administrator (optional)")}</label>
         <textarea id="request-note" className="input" rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />

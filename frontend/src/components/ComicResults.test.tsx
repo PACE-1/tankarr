@@ -194,3 +194,40 @@ it("asks for the books of a collected edition, not for issues", async () => {
   expect(screen.getByText("You ask for every book of this edition.")).toBeTruthy();
   expect(screen.queryByText(/every issue/)).toBeNull();
 });
+
+it("says that comics are only served in English and can add the run in English", async () => {
+  runs = [run("1", "First Run", { original_language: "en" })];
+  render(<ComicResults query="first" language="it" showAdult={false} />);
+  expect(await screen.findByText(/only searched in English\. In Italian/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Reading language"), { target: { value: "en" } });
+  expect(screen.queryByText(/only searched in English/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(posted).toBeTruthy());
+  finishAdding();
+  expect(posted).toMatchObject({ language: "en", original_language: "en" });
+});
+
+it("claims no original language for a publisher it does not know", async () => {
+  runs = [run("1", "Erste Reihe", { publisher: "Panini", original_language: null })];
+  render(<ComicResults query="erste" language="en" showAdult={false} />);
+  expect(await screen.findByRole("button", { name: "Add" })).toBeTruthy();
+  expect(screen.queryByLabelText("Reading language")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(posted).toBeTruthy());
+  finishAdding();
+  expect(posted?.original_language).toBeNull();
+});
+
+it("warns a requester who asks for a comic in another language", async () => {
+  runs = [run("1", "First Run", { title_id: "cv:1" })];
+  vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  render(
+    <RequestOptionsContext.Provider value={{ ...options, languages: ["en", "it"], default_language: "it" }}>
+      <ComicResults query="first" language="it" showAdult={false} />
+    </RequestOptionsContext.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Request First Run" }));
+  expect(screen.getByText(/only searched in English/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Reading language"), { target: { value: "en" } });
+  expect(screen.queryByText(/only searched in English/)).toBeNull();
+});

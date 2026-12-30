@@ -29,10 +29,10 @@ from fastapi import HTTPException
 from tankarr.access import Principal
 from tankarr.catalogue import comic_id, parse_comic_id
 from tankarr.metadata.comicvine import (
-    ENGLISH_PUBLISHERS,
     ComicVineLimit,
     ComicVineMetadataSource,
     ComicVineNotFound,
+    is_english_publisher,
     name_and_year,
     name_key,
     names_adult_content,
@@ -309,9 +309,8 @@ class ComicRuns:
         asked_name, asked_year = name_and_year(" ".join(query.split()))
 
         def is_named(record: dict[str, Any]) -> bool:
-            return (
-                run_key(record) == name_key(asked_name)
-                and record["publisher"] in ENGLISH_PUBLISHERS
+            return run_key(record) == name_key(asked_name) and is_english_publisher(
+                record["publisher"]
             )
 
         dated_as_asked = any(
@@ -348,6 +347,7 @@ class ComicRuns:
                     "year": record["year"],
                     "asked_year": asked_year if dated_beside(record) else None,
                     "publisher": record["publisher"],
+                    "original_language": record["original_language"],
                     "issue_count": record["chapter_count"],
                     "numbered_from_one": record["numbered_from_one"],
                     "collected": record["collected"],

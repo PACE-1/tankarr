@@ -31,19 +31,88 @@ PAUSE_SECONDS = 900.0
 # Far above a real description, far below what a manual work accepts.
 MAX_DESCRIPTION = 5_000
 # Comic Vine names no language: these lead, and their runs need no publisher
-# in the name to be told from a translation.
-ENGLISH_PUBLISHERS = frozenset(
+# in the name to be told from a translation. Without the words that one record
+# has and another has not ("Titan", "Titan Comics"); a foreign branch such as
+# "Marvel Italia" keeps its own name.
+_ENGLISH_PUBLISHERS = frozenset(
     {
-        "Marvel",
-        "DC Comics",
-        "Image",
-        "Dark Horse Comics",
-        "IDW Publishing",
-        "Boom! Studios",
-        "Dynamite Entertainment",
-        "Vertigo",
+        "2000 ad",
+        "abstract",
+        "action lab",
+        "aftershock",
+        "ahoy",
+        "albatross funny",
+        "antarctic",
+        "archie",
+        "aspen mlt",
+        "avatar",
+        "awa",
+        "black mask",
+        "bongo",
+        "boom",
+        "cartoon",
+        "charlton",
+        "chaos",
+        "crossgen",
+        "dark horse",
+        "dc",
+        "dc black label",
+        "defiant",
+        "devil s due",
+        "drawn quarterly",
+        "dstlry",
+        "dynamite",
+        "eclipse",
+        "fantagraphics",
+        "fawcett",
+        "gold key",
+        "harvey",
+        "icon",
+        "idw",
+        "image",
+        "kitchen sink",
+        "mad cave",
+        "malibu",
+        "marvel",
+        "milestone",
+        "mirage",
+        "now",
+        "oni",
+        "quality",
+        "rebellion",
+        "red 5",
+        "scout",
+        "skybound",
+        "slave labor graphics",
+        "source point",
+        "titan",
+        "top cow",
+        "top shelf",
+        "udon",
+        "valiant",
+        "vault",
+        "vertigo",
+        "viper",
+        "warren",
+        "wildstorm",
+        "zenescope",
     }
 )
+_COMPANY_WORDS = frozenset(
+    "books comic comics co company corporation entertainment group inc llc ltd "
+    "press productions publications publishing studios".split()
+)
+
+
+def is_english_publisher(publisher: str | None) -> bool:
+    words = re.findall(r"[^\W_]+", (publisher or "").casefold())
+    return " ".join(w for w in words if w not in _COMPANY_WORDS) in _ENGLISH_PUBLISHERS
+
+
+def original_language(publisher: str | None) -> str | None:
+    """English for the publishers known for it; of others nothing is known."""
+
+    return "en" if is_english_publisher(publisher) else None
 
 
 class ComicVineError(RuntimeError):
@@ -160,7 +229,7 @@ def run_title(name: str, year: int | None, publisher: str | None) -> str:
     """Runs share names, and the title names the folder: tell them apart."""
 
     marks = [str(year)] if year else []
-    if publisher and publisher not in ENGLISH_PUBLISHERS:
+    if publisher and not is_english_publisher(publisher):
         marks.append(publisher)
     return f"{name} ({', '.join(marks)})" if name and marks else name
 
@@ -278,7 +347,7 @@ def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
         "work_type": "Comic",
         "content_kind": "comic",
         "catalogue_scope": "work",
-        "original_language": "en",
+        "original_language": original_language(publisher),
         "volume_count": None,
         "chapter_count": issues,
         "latest_release_chapter": issues,
@@ -429,7 +498,7 @@ class ComicVineMetadataSource(MetadataSource):
             return (
                 name_key(name) in names(run)
                 and run["year"] == year
-                and run["publisher"] in ENGLISH_PUBLISHERS
+                and is_english_publisher(run["publisher"])
             )
 
         if year is not None and not any(map(is_asked, found)):
@@ -447,7 +516,7 @@ class ComicVineMetadataSource(MetadataSource):
             return (
                 not known_year
                 and abs(run["year"] - year) == 1
-                and run["publisher"] in ENGLISH_PUBLISHERS
+                and is_english_publisher(run["publisher"])
             )
 
         def distance(run: dict[str, Any]) -> int:
@@ -465,7 +534,7 @@ class ComicVineMetadataSource(MetadataSource):
                 distance(run),
                 # Comic Vine names no language: the English-language
                 # publishers lead the translations.
-                run["publisher"] not in ENGLISH_PUBLISHERS,
+                not is_english_publisher(run["publisher"]),
                 # The books that collect a run trail the run itself.
                 run["collected"],
                 run["chapter_count"] == 1,
@@ -492,7 +561,10 @@ class ComicVineMetadataSource(MetadataSource):
             if item["external_id"] != run_id
             and run_key(item) == name
             and item["year"] == run["year"]
-            and item["publisher"] in ENGLISH_PUBLISHERS | {run["publisher"]}
+            and (
+                item["publisher"] == run["publisher"]
+                or is_english_publisher(item["publisher"])
+            )
             and not item["collected"]
         ]
 
