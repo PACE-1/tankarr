@@ -10,6 +10,7 @@ import shutil
 import stat
 import uuid
 import zipfile
+import zlib
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import contextmanager, nullcontext, suppress
@@ -5442,6 +5443,33 @@ class TankarrService:
             chapter_map=self.database.chapter_map(manga_id),
         )
 
+    def _volumes_with_readable_book(self, manga: dict[str, Any]) -> set[str]:
+        """The volumes whose downloaded book is on disk and opens."""
+
+        root = self._series_root(manga)
+        readable: set[str] = set()
+        for release in self.database.list_chapters(
+            str(manga["id"]), manga["preferred_language"]
+        ):
+            if not (
+                release.get("downloaded")
+                and release.get("library_path")
+                and str(release.get("release_unit") or "chapter") == "volume"
+            ):
+                continue
+            try:
+                path = self._recorded_library_path(str(release["library_path"]), root)
+                if path.stat().st_size == 0:
+                    continue
+                if path.suffix.casefold() in {".cbz", ".zip", ".epub"}:
+                    with zipfile.ZipFile(path) as archive:
+                        if not archive.namelist() or archive.testzip() is not None:
+                            continue
+            except (OSError, UnsafeLibraryPath, zipfile.BadZipFile, zlib.error):
+                continue
+            readable.add(canonical_number(release.get("volume")))
+        return readable
+
     async def delete_duplicate_chapter_files(
         self,
         manga_id: str,
@@ -5630,6 +5658,14 @@ class TankarrService:
         if only is not None:
             chapters = [chapter for chapter in chapters if str(chapter["id"]) in only]
             current = sorted(str(chapter["id"]) for chapter in chapters)
+        # A duplicate is only a duplicate while the other copy can be read.
+        readable = self._volumes_with_readable_book(manga)
+        chapters = [
+            chapter
+            for chapter in chapters
+            if canonical_number(chapter["duplicate_of_volume"]) in readable
+        ]
+        current = sorted(str(chapter["id"]) for chapter in chapters)
         proof = None
         if require_complete_book and chapters:
             if not volume or only is not None or expected_chapter_ids is None:

@@ -146,6 +146,11 @@ def make_reconciling_service(
     return database, service
 
 
+def _readable_book(path: Path) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("001.jpg", b"page")
+
+
 def add_downloaded_chapter(
     database: Database,
     library_dir: Path,
@@ -1932,7 +1937,7 @@ async def test_delete_duplicates_removes_only_chapters_covered_by_owned_volumes(
     assert database.reclassify_provider_releases_as_volumes("manga-1", "mangapill") == 1
     volume_path = library / "Example (Unknown Author)" / "Example - v001 [en].cbz"
     volume_path.parent.mkdir(parents=True, exist_ok=True)
-    volume_path.write_bytes(b"cbz")
+    _readable_book(volume_path)
     database.mark_chapter_downloaded("vol-1", volume_path)
     # Real chapters 1-3: the map puts 1-2 inside volume 1, chapter 3 elsewhere.
     paths = {}
@@ -2151,7 +2156,7 @@ async def test_monitor_removes_chapter_files_duplicated_by_an_owned_book_on_its_
     assert database.reclassify_provider_releases_as_volumes("manga-1", "mangapill") == 1
     volume_path = library / "Example (Unknown Author)" / "Example - v001 [en].cbz"
     volume_path.parent.mkdir(parents=True, exist_ok=True)
-    volume_path.write_bytes(b"cbz")
+    _readable_book(volume_path)
     database.mark_chapter_downloaded("vol-1", volume_path)
     paths = {}
     for number in ("1", "2", "3"):
@@ -2406,7 +2411,7 @@ async def test_a_pack_imported_as_one_volume_does_not_make_chapters_duplicates(
     assert database.reclassify_provider_releases_as_volumes("manga-1", "mangapill") == 1
     volume_path = library / "Example (Unknown Author)" / "Example - v001 [en].cbz"
     volume_path.parent.mkdir(parents=True, exist_ok=True)
-    volume_path.write_bytes(b"cbz")
+    _readable_book(volume_path)
     database.mark_chapter_downloaded("vol-1", volume_path)
     paths = {}
     for number in ("1", "2"):
