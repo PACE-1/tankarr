@@ -72,7 +72,8 @@ def health(database):
 
 
 def clock(monkeypatch, value):
-    monkeypatch.setattr("tankarr.database.utc_now", lambda: value)
+    for module in ("database", "database_schema"):
+        monkeypatch.setattr(f"tankarr.{module}.utc_now", lambda: value)
 
 
 def test_mapping_failure_since_survives_repeated_failures_and_resets_on_success(

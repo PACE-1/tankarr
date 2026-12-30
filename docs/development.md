@@ -232,7 +232,7 @@ Suwayomi server, a Java process that runs the source extensions.
   from both the sources and the indexers.
 - **Responsive server.** Blocking work such as reconciliation, archive handling
   and image decoding runs off the asynchronous request loop.
-- **Schema changes.** Increment `SCHEMA_VERSION` in `tankarr/database.py`.
+- **Schema changes.** Increment `SCHEMA_VERSION` in `tankarr/database_schema.py`.
   Before migrating, Tankarr backs up the existing database, and a failed backup
   stops the upgrade. A version refuses to start with a database whose schema
   version is higher than its own.
@@ -245,7 +245,7 @@ The backend lives in the `tankarr/` package. The most important modules:
 | --- | --- | --- |
 | Entry point and API | `__main__.py`, `app.py`, `auth.py`, `models.py` | The `tankarr` command starts Uvicorn with `create_app()`, which wires the FastAPI routes, middleware, background tasks and the built frontend. `auth.py` provides forms and Basic authentication and the restored-safe-mode guard. |
 | Configuration | `config.py`, `settings_store.py` | `Settings` reads the `TANKARR_*` variables and `.env`; the settings store validates values edited in the interface, keeps overrides in the database and secrets in a private file. |
-| Persistence | `database.py`, `backups.py`, `read_model_cache.py`, `response_snapshots.py`, `library_snapshot.py` | SQLite schema, migrations and queries; backup bundles and offline restore; the caches and snapshots behind Library and Wanted. |
+| Persistence | `database.py` and its parts `database_*.py`, `backups.py`, `read_model_cache.py`, `response_snapshots.py`, `library_snapshot.py` | SQLite schema, migrations and queries; backup bundles and offline restore; the caches and snapshots behind Library and Wanted. |
 | Core operations | `service.py`, `worker.py`, `monitor.py` | `TankarrService` downloads, packages, imports, renames, retires and recovers files for the API and the workers. `DownloadWorker` runs the persistent job queue. `ReleaseMonitor` refreshes monitored works, queues new releases and runs the Wanted pass. |
 | Catalogue and metadata | `catalogue.py`, `metadata/`, `catalogue_consensus.py`, `authors.py`, `numbering_reconciliation.py` | Identity-first series: MangaBaka is the identity index, and MangaUpdates, AniList, Kitsu and MyAnimeList are read through the identifiers it provides. Source numbering and content reconciliation, publication status and author credits. |
 | Numbering and series shape | `chapter_mapping.py`, `chapter_map.py`, `operator_map.py`, `numbering_reconciliation.py`, `source_numbering.py`, `unit_reconciliation.py`, `release_kind.py`, `series_unit.py`, `series_units.py`, `series_form.py`, `series_summary.py`, `completeness.py` | Canonical chapter numbers, chapter-to-volume maps, whether a series is followed as chapters or books, and what is owned, covered or missing. See [Design: mixed series](design-mixed-series.md). |

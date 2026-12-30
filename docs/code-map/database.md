@@ -8,6 +8,15 @@ Matches `fec3f23` (10,845 lines). Line references without a file name are in `ta
 
 It does not belong here: network calls, file moves or hashing, HTTP responses, and login sessions (`tankarr/auth.py` keeps those in a separate database). New selection policy belongs in modules such as `series_unit.py`, `source_ranking.py` and `volume_policy.py`.
 
+### Parts in their own modules
+
+`Database` stays the one class that callers use. It inherits its parts, so every method keeps its name. The parts import shared helpers from `database_common.py`, never from `database.py`. The regions and line numbers below are those of `fec3f23`, before the split.
+
+| Module | Class | Holds |
+| --- | --- | --- |
+| `database_schema.py` | `DatabaseSchema` | `SCHEMA`, `SCHEMA_VERSION`, `initialize` and the start-up migrations and repairs |
+| `database_common.py` | | `utc_now`, `ADOPTED_PROVIDER` and text helpers |
+
 ## 2. Regions
 
 | Lines | Main names | What it does |
@@ -139,7 +148,7 @@ None of these features has a table here today.
 
 | Feature | Hook |
 | --- | --- |
-| Any new table | Add to `SCHEMA`, raise `SCHEMA_VERSION` (`:1014`), put data changes in `initialize` before `:1624`. Put its queries in a new store module that uses `connect()` |
+| Any new table | In `database_schema.py`: add to `SCHEMA`, raise `SCHEMA_VERSION`, put data changes in `initialize` before `install_slot_history`. Put its queries in a new store module that uses `connect()` |
 | Requests | Done: `title_request`, see [Requests](requests.md) |
 | Release tracking per language | `chapter_release.language` exists, but `manga` has one `preferred_language`. Add a series/language table, then change `_preferred_missing_releases` (`:4237`), `wanted_inputs` (`:4012`), the count joins (`:1891`, `:2189`, `:3917`, `:6295`) and `library_snapshot.py:196` |
 | Feed sync | Store feed cursors in a new table and send results through `upsert_chapters` (`:2496`) or the indexer path, so ownership and numbering checks still run |
