@@ -343,7 +343,7 @@ const SECTIONS: SectionDef[] = [
       {
         key: "auth_password",
         label: msg("Password"),
-        hint: msg("At least 8 characters. Leave the masked value unchanged to keep the current password."),
+        hint: msg("At least 8 characters. Leave the field empty to keep the current password."),
         kind: "password",
       },
     ],
@@ -1760,7 +1760,7 @@ export default function SettingsPage() {
       </div>
       <p className="muted small">
         {t("Values set here are stored in the database and override the container environment. Sensitive credentials are stored separately in")} <span className="mono">/config/metadata.env</span>
-        {" "}{t("with restricted permissions and are never returned unmasked. Clear a field to remove its override.")}
+        {" "}{t("with restricted permissions and are never returned unmasked. Clear a field to remove its override; a saved credential has its own Remove button.")}
       </p>
       <div className="settings-layout">
         <label className="mobile-settings-section">{t("Settings section")}
@@ -1822,6 +1822,11 @@ export default function SettingsPage() {
               if (!view) return null;
               const fieldId = `setting-${field.key}`;
               const hintId = field.hint ? `${fieldId}-hint` : undefined;
+              // A saved credential arrives as a mask. The mask stays in the form
+              // values, where it means "unchanged", but never in the field:
+              // text typed after it would be saved together with the dots.
+              const savedMask = view.secret && view.value ? String(view.value) : null;
+              const removingSecret = savedMask !== null && (values[field.key] ?? "") === "";
               return (
                 <div key={field.key} className="form-row">
                   <label id={`${fieldId}-label`} htmlFor={fieldId}>
@@ -1966,15 +1971,30 @@ export default function SettingsPage() {
                       aria-describedby={hintId}
                       className="input"
                       type={field.kind === "password" ? "password" : field.kind}
-                      value={field.displayDivisor && values[field.key] !== "" && values[field.key] !== undefined ? Number(values[field.key]) / field.displayDivisor : values[field.key] ?? ""}
-                      autoComplete={field.kind === "password" && field.key.startsWith("translation_") ? "new-password" : "off"}
+                      placeholder={savedMask === null ? undefined : removingSecret ? t("Removed when you save") : t("Saved")}
+                      value={savedMask !== null && values[field.key] === savedMask ? "" : field.displayDivisor && values[field.key] !== "" && values[field.key] !== undefined ? Number(values[field.key]) / field.displayDivisor : values[field.key] ?? ""}
+                      // "off" is ignored for passwords: a browser would fill the empty
+                      // field with the saved Tankarr login.
+                      autoComplete={field.kind === "password" ? "new-password" : "off"}
                       data-lpignore={field.key.startsWith("translation_") ? "true" : undefined}
                       data-1p-ignore={field.key.startsWith("translation_") ? "true" : undefined}
                       onChange={(event) =>
-                        setValues((current) => ({ ...current, [field.key]: field.displayDivisor && event.target.value !== "" ? String(Number(event.target.value) * field.displayDivisor) : event.target.value }))
+                        setValues((current) => ({ ...current, [field.key]: savedMask !== null && event.target.value === "" ? savedMask : field.displayDivisor && event.target.value !== "" ? String(Number(event.target.value) * field.displayDivisor) : event.target.value }))
                       }
                     />
                   )}
+                  {savedMask !== null ? (
+                    <div className="setting-field-actions">
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        aria-describedby={`${fieldId}-label`}
+                        onClick={() => setValues((current) => ({ ...current, [field.key]: removingSecret ? savedMask : "" }))}
+                      >
+                        {removingSecret ? t("Keep saved value") : t("Remove saved value")}
+                      </button>
+                    </div>
+                  ) : null}
                   {field.hint ? <p id={hintId} className="muted small">{t(field.hint)}</p> : null}
                   {field.helpUrl || field.testSource ? (
                     <div className="setting-field-actions">

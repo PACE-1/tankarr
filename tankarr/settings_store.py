@@ -220,6 +220,17 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
 }
 
 
+def _refuse_masked_secret(name: str, text: str) -> None:
+    """Refuse a secret typed around the mask of the saved one.
+
+    Only for submitted values: a stored one must still load at startup."""
+
+    if EDITABLE_SETTINGS[name].secret and SECRET_PLACEHOLDER in text:
+        raise ValueError(
+            f"{name} contains the mask of the saved value; enter the whole new value"
+        )
+
+
 def coerce_setting(name: str, raw: str) -> Any:
     spec = EDITABLE_SETTINGS[name]
     value = raw.strip()
@@ -509,6 +520,7 @@ def _update_settings_locked(
         text = str(raw)
         if spec.secret and text == SECRET_PLACEHOLDER:
             continue  # An untouched masked field means "keep the current value".
+        _refuse_masked_secret(name, text)
         coerced[name] = coerce_setting(name, text)
 
     action = coerced.get(
@@ -787,6 +799,7 @@ def preview_settings(
         text = "" if raw is None else str(raw)
         if spec.secret and text == SECRET_PLACEHOLDER:
             continue
+        _refuse_masked_secret(name, text)
         values[name] = coerce_setting(name, text)
     try:
         return Settings.model_validate(values)

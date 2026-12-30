@@ -61,6 +61,18 @@ def test_settings_roundtrip_masking_and_validation(tmp_path: Path):
     update_settings(settings, database, {"qbittorrent_password": SECRET_PLACEHOLDER})
     assert settings.qbittorrent_password == "hunter2"
 
+    # Text typed around the mask is not a password: nothing is stored.
+    for typed in (f"{SECRET_PLACEHOLDER}new", f"new{SECRET_PLACEHOLDER}"):
+        with pytest.raises(ValueError, match="contains the mask"):
+            update_settings(settings, database, {"qbittorrent_password": typed})
+        with pytest.raises(ValueError, match="contains the mask"):
+            preview_settings(
+                settings,
+                {"qbittorrent_password": typed},
+                allowed={"qbittorrent_password"},
+            )
+    assert settings.qbittorrent_password == "hunter2"
+
     # Clearing an optional field removes the value.
     update_settings(settings, database, {"qbittorrent_url": ""})
     assert settings.qbittorrent_url is None

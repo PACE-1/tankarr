@@ -59,6 +59,8 @@ export default function ImportPage() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const folderInput = useRef<HTMLInputElement | null>(null);
   const activeUpload = useRef<string | null>(null);
+  const submittedGroups = useRef<ImportGroup[]>([]);
+  const failedGroups = useRef<Set<string>>(new Set());
   const [scan, setScan] = useState<ImportScan | null>(null);
   const [library, setLibrary] = useState<Manga[]>([]);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
@@ -106,6 +108,8 @@ export default function ImportPage() {
 
   const loadScan = useCallback((result: ImportScan) => {
     const groups = result.groups.map((group) => ({ ...group, upload_id: result.upload_id }));
+    submittedGroups.current = [];
+    failedGroups.current = new Set();
     setScan({ ...result, groups });
     setSelected(new Set(groups.map((group) => group.key)));
     setTitles(Object.fromEntries(groups.map((group) => [group.key, group.title])));
@@ -229,6 +233,25 @@ export default function ImportPage() {
               : t("Import finished: {files} files across {series} series.", { files: status.imported ?? 0, series: status.series ?? 0 }),
           );
           await refreshJobs();
+          const errors = status.errors ?? [];
+          const succeeded = new Set<string>();
+          for (const group of submittedGroups.current) {
+            // A file error names its path, a group error only the title.
+            const failed = errors.some((error) => error.path
+              ? group.items.some((item) => item.path === error.path)
+              : error.group === group.title);
+            if (failed) failedGroups.current.add(group.key);
+            else {
+              failedGroups.current.delete(group.key);
+              succeeded.add(group.key);
+            }
+          }
+          if (errors.length || failedGroups.current.size) {
+            // The files are needed to correct and retry what failed. The groups
+            // that came in are not sent a second time.
+            setSelected((current) => new Set([...current].filter((key) => !succeeded.has(key))));
+            return;
+          }
           const completedUpload = activeUpload.current;
           activeUpload.current = null;
           void discardUpload(completedUpload);
@@ -317,6 +340,7 @@ export default function ImportPage() {
     });
     try {
       const status = await api.importStart(groups, language);
+      submittedGroups.current = groups;
       setState(status);
     } catch (caught) {
       notify("error", String(caught));

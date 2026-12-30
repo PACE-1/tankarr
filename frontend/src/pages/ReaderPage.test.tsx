@@ -331,3 +331,35 @@ it("seeks with the slider without capturing the pointer, which stops Safari's th
   expect(await screen.findByText("7 / 10")).toBeTruthy();
   expect(screen.getByAltText("Page 7 of 10")).toBeTruthy();
 });
+
+it("counts a short last webtoon image as the last page once the scroll reaches the bottom", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  vi.spyOn(api, "readerBook").mockResolvedValue({
+    release_id: "book-1", manga_id: "series-1", series_title: "Example", book_title: "Chapter 1",
+    display_mode: "webtoon", display_mode_source: "automatic", reading_direction: "ltr", page_count: 2, page_index: 0,
+    bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: "book-2",
+  });
+  render(<ReaderPage id="book-1" initialPage={null} />);
+  const first = await screen.findByAltText("Page 1 of 2");
+  const last = screen.getByAltText("Page 2 of 2");
+  const canvas = first.parentElement!;
+  // An 800 px view over a 2000 px page and a 100 px one.
+  let top = 0;
+  Object.defineProperties(canvas, {
+    clientHeight: { value: 800 }, scrollHeight: { value: 2100 }, scrollTop: { get: () => top },
+  });
+  const rect = (start: number, height: number) => () => ({ top: start - top, bottom: start + height - top }) as DOMRect;
+  canvas.getBoundingClientRect = () => ({ top: 0, bottom: 800 }) as DOMRect;
+  first.getBoundingClientRect = rect(0, 2000);
+  last.getBoundingClientRect = rect(2000, 100);
+  const scrollTo = async (value: number) => {
+    top = value;
+    fireEvent.wheel(canvas);
+    fireEvent.scroll(canvas);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  };
+  await scrollTo(1200);
+  expect(screen.queryByRole("button", { name: "Next book ↓" })).toBeNull();
+  await scrollTo(1299.5);
+  expect(screen.getByRole("button", { name: "Next book ↓" })).toBeTruthy();
+});

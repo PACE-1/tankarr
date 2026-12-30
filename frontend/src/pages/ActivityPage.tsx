@@ -306,10 +306,14 @@ export default function ActivityPage() {
     setPage((current) => Math.min(current, lastPage));
   }, [filteredSections.length]);
   const visibleSections = filteredSections.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const selectableKeys = [
-    ...active.filter((job) => job.status !== "importing").map((job) => `job:${job.id}`),
-    ...activeTorrents.filter((job) => job.status !== "importing").map((job) => `torrent:${job.id}`),
-  ];
+  // Only what the filters let through, on every page of it: a hidden download
+  // must never be part of a bulk removal.
+  const selectableKeys = filteredSections.flatMap((entry) => [
+    ...(rowsBySeries[entry.manga_id] ?? [])
+      .filter((job) => !TERMINAL.has(job.status) && job.status !== "importing")
+      .map((job) => `job:${job.id}`),
+    ...entry.torrents.filter((job) => job.status !== "importing").map((job) => `torrent:${job.id}`),
+  ]);
   const selectedKeys = selectableKeys.filter((key) => selected.has(key));
   const allSelected = selectableKeys.length > 0 && selectedKeys.length === selectableKeys.length;
 

@@ -185,10 +185,11 @@ export function SuwayomiManager({
       return parts.join(" · ");
     });
 
-  const toggleExtension = async (item: SuwayomiExtension) => {
+  const setExtension = async (item: SuwayomiExtension, installed: boolean) => {
+    if (!installed && !window.confirm(t("Remove the extension {name}? Its sources stop being searched.", { name: item.name }))) return;
     setPending((current) => new Set(current).add(item.pkg_name));
     try {
-      const result = await api.suwayomiSetExtension(item.pkg_name, !item.installed);
+      const result = await api.suwayomiSetExtension(item.pkg_name, installed);
       setExtensions((current) =>
         (current ?? []).map((entry) =>
           entry.pkg_name === item.pkg_name
@@ -504,20 +505,26 @@ export function SuwayomiManager({
                       {item.obsolete ? <StatusPill kind="danger">{t("Obsolete")}</StatusPill> : null}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className={`btn btn-small${item.installed ? "" : " btn-primary"}`}
-                    disabled={pending.has(item.pkg_name) || (!item.installed && item.obsolete)}
-                    onClick={() => void toggleExtension(item)}
-                  >
-                    {pending.has(item.pkg_name)
-                      ? "…"
-                      : item.installed
-                        ? item.has_update
-                          ? t("Update")
-                          : t("Remove")
-                        : t("Install")}
-                  </button>
+                  {!item.installed || item.has_update ? (
+                    <button
+                      type="button"
+                      className="btn btn-small btn-primary"
+                      disabled={pending.has(item.pkg_name) || (!item.installed && item.obsolete)}
+                      onClick={() => void setExtension(item, true)}
+                    >
+                      {pending.has(item.pkg_name) ? "…" : item.installed ? t("Update") : t("Install")}
+                    </button>
+                  ) : null}
+                  {item.installed ? (
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      disabled={pending.has(item.pkg_name)}
+                      onClick={() => void setExtension(item, false)}
+                    >
+                      {pending.has(item.pkg_name) && !item.has_update ? "…" : t("Remove")}
+                    </button>
+                  ) : null}
                 </div>
               ))}
               {visibleExtensions.length === 0 ? <p className="muted small">{t("No extension matches.")}</p> : null}
