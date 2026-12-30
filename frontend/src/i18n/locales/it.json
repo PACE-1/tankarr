@@ -2743,6 +2743,9 @@
   "Remove the extension {name}? Its sources stop being searched.": "Rimuovere l'estensione {name}? Le sue fonti non verranno più cercate.",
   "Removed when you save": "Rimosso al salvataggio",
   "“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work. Replace the file already in the library for {chapter} with it anyway? The current file is kept until the replacement is verified and imported.": "“{title}” da {source} è rifiutata dalle regole automatiche: {reason}. Può essere un'opera diversa. Sostituire comunque il file già in libreria per {chapter}? Il file attuale viene conservato finché la sostituzione non è verificata e importata.",
+  "“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work, and its files would be added to this series. Grab it anyway?": "“{title}” da {source} è rifiutata dalle regole automatiche: {reason}. Può essere un'opera diversa e i suoi file verrebbero aggiunti a questa serie. Scaricarla comunque?",
+  "{chapter} from {source} is rejected by the automatic rules: {reason}.": "{chapter} da {source} è rifiutato dalle regole automatiche: {reason}.",
+  "Grab it anyway?": "Scaricarlo comunque?",
   "Future issues": "Albi futuri",
   "Future issues may still be released.": "Potrebbero uscire altri albi in futuro."
 }

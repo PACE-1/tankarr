@@ -64,13 +64,14 @@ it("replaces an owned file only after a confirmation, and says which slot", asyn
 
   confirm.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Replace file" }));
-  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "one", { chapter: "2", volume: null }]]]));
+  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "one", { chapter: "2", volume: null }, true]]]));
 });
 
 it("grabs a pack without touching the owned file", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   open();
   fireEvent.click(await screen.findByRole("button", { name: "Grab" }));
-  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "pack", undefined]]]));
+  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "pack", undefined, true]]]));
 });
 
 it("does not offer what the import would refuse", async () => {
@@ -124,4 +125,57 @@ it("puts the right release before a spin-off with the same number, and names bot
   expect(confirm.mock.lastCall?.[0]).toContain("“Harbor - Choosing Sides 002 (2021)”");
   expect(confirm.mock.lastCall?.[0]).toContain("does not name one issue of this work");
   expect(grabs()).toEqual([]);
+});
+
+it.each([
+  ["another number", "3", true],
+  ["the searched number, which is still missing", "2", false],
+])("asks before it grabs a rejected release with %s (#342)", async (_case, chapter, owned) => {
+  answer.owned = owned;
+  const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  torrent.results = [{
+    ...release("spin", "Venom - Space Knight 003", chapter),
+    decision: { accepted: false, reasons: ["does not name one issue of this work"] },
+  }];
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  open("issue");
+  fireEvent.click(await screen.findByRole("button", { name: "Grab" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm.mock.lastCall?.[0]).toContain("“Venom - Space Knight 003”");
+  expect(confirm.mock.lastCall?.[0]).toContain("does not name one issue of this work");
+  expect(grabs()).toEqual([]);
+
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Grab" }));
+  await waitFor(() => expect(grabs()[0]?.[1]).toHaveLength(5));
+  expect((grabs()[0][1] as unknown[])[4]).toBe(true);
+});
+
+it.each([false, true])("asks before it takes a refused source release (owned: %s)", async (owned) => {
+  const direct = (id: string, more: object) => ({
+    id, manga_id: "m", chapter: "2", volume: null, provider: "mangadex", source_name: "Fixture Source",
+    downloaded: false, version: 1, pages: 20, ...more,
+  });
+  answer.direct_releases = [
+    direct("bad", { selection: { selected: false, rejected: true, reasons: ["Broken archive"] } }),
+    ...(owned ? [direct("own", { downloaded: true })] : []),
+  ];
+  (answer.torrent as { results: unknown[] }).results = [];
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: owned ? "Replace file" : "Grab" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm.mock.lastCall?.[0]).toContain("Fixture Source");
+  expect(confirm.mock.lastCall?.[0]).toContain("Broken archive");
+});
+
+it("grabs an accepted release at once", async () => {
+  answer.owned = false;
+  const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  torrent.results = [{ ...release("one", "Harbor 002 (2021)", "2"), decision: { accepted: true, reasons: ["matches"] } }];
+  const confirm = vi.spyOn(window, "confirm");
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Grab" }));
+  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "one", { chapter: "2", volume: null }, false]]]));
+  expect(confirm).not.toHaveBeenCalled();
 });

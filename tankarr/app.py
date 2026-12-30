@@ -4595,7 +4595,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.to_thread(
             explain_results, results, series, torrents.settings, **slot
         )
+        torrents.remember_decisions(manga_id, results)
         return series
+
+    async def refuse_unconfirmed(
+        manga_id: str, request: TorrentGrabRequest, *, discovered: bool = False
+    ) -> None:
+        """A release that the automatic rules reject needs a person's yes.
+
+        Its number can be right and its series wrong: the import would file it
+        under that number.
+        """
+
+        found = torrents.found_release(
+            manga_id, request.provider, request.release_id, discovered=discovered
+        )
+        if request.confirm_rejected or found is None:
+            return
+        judged = dict(found)
+        if "decision" not in judged:
+            await explain_search(
+                manga_id, [judged], chapter=request.chapter, volume=request.volume
+            )
+        if not judged["decision"]["accepted"]:
+            raise ValueError(
+                f"“{judged['title']}” is rejected by the automatic rules: "
+                f"{' · '.join(judged['decision']['reasons'])}. It can be a different "
+                "work. Set confirm_rejected to grab it anyway"
+            )
 
     @app.post("/api/manga/{manga_id}/chapters/search")
     async def search_chapter_releases(manga_id: str, request: ChapterSearchRequest):
@@ -5087,6 +5114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/manga/{manga_id}/torrents", status_code=202)
     async def grab_torrent_release(manga_id: str, request: TorrentGrabRequest):
         try:
+            await refuse_unconfirmed(manga_id, request)
             download = await torrents.grab_by_hand(
                 manga_id,
                 request.provider,
@@ -5113,6 +5141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         manga_id: str, request: TorrentGrabRequest
     ):
         try:
+            await refuse_unconfirmed(manga_id, request, discovered=True)
             download = await torrents.grab_discovered(
                 manga_id, request.provider, request.release_id
             )

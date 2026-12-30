@@ -12,6 +12,7 @@ def test_decisions_follow_actual_selector_and_surface_cooldown(tmp_path):
     explained = explain_releases(database, "manga-1", releases)
     assert explained[0]["selection"]["selected"]
     assert explained[0]["selection"]["reasons"]
+    assert not explained[0]["selection"]["rejected"]
     key = source_gate_key("mangadex", "https://example.test/1")
     database.record_source_circuit(key, error="TimeoutError")
     database.record_source_circuit(key, error="TimeoutError")
@@ -20,3 +21,7 @@ def test_decisions_follow_actual_selector_and_surface_cooldown(tmp_path):
     database.block_release("chapter-1", reason="Broken archive")
     explained = explain_releases(database, "manga-1", releases)
     assert not explained[0]["selection"]["selected"]
+    assert explained[0]["selection"]["rejected"]
+    assert any(
+        "Broken archive" in item for item in explained[0]["selection"]["reasons"]
+    )

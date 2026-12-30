@@ -550,3 +550,51 @@ def test_a_release_whose_client_failed_every_time_stops_waiting(tmp_path: Path):
         chain.wait("an empty list", lambda: not waiting(chain))
         (job,) = chain.database.list_torrent_downloads(manga_id=chain.manga_id)
         assert "no longer waiting" in job["message"]
+
+
+@pytest.mark.parametrize("path", ["torrents", "torrents/discovered"])
+def test_a_release_of_another_series_is_not_grabbed_without_a_yes(
+    tmp_path: Path, path: str
+):
+    """Venom: Space Knight 011 was filed as issue 11 of Civil War II (#342)."""
+
+    chain = delayed(tmp_path)
+    chain.settings |= {"feed_sync_enabled": False}
+    other = "Harbor Lantern - Choosing Sides 003 (2020) (Digital)"
+    chain.network.release(other, seeders=5)
+    with chain.running():
+        added = chain.client.post(
+            "/api/manga/manual",
+            json={
+                "title": "Harbor Lantern",
+                "authors": ["Someone"],
+                "original_language": "en",
+                "year": 2020,
+                "expected_book_count": 4,
+                "expected_unit": "issues",
+                "status": "ended",
+                "work_type": "comic",
+                "monitor_mode": "all",
+            },
+        )
+        manga_id = added.json()["id"]
+        torrents = chain.client.app.state.torrents
+        if path == "torrents":
+            found = chain.client.post(
+                f"/api/manga/{manga_id}/chapters/search", json={"chapter": "3"}
+            ).json()["torrent"]["results"]
+        else:
+            found = chain.client.portal.call(torrents.discover, "Harbor Lantern", "en")
+            found = found["results"]
+        (release,) = found
+        pick = {"provider": release["provider"], "release_id": release["id"]}
+        url = f"/api/manga/{manga_id}/{path}"
+
+        refused = chain.client.post(url, json=pick)
+
+        assert refused.status_code == 409, refused.text
+        assert other in refused.json()["detail"]
+        assert "does not name one issue of this work" in refused.json()["detail"]
+        assert chain.network.grabs == []
+        grabbed = chain.client.post(url, json={**pick, "confirm_rejected": True})
+        assert grabbed.status_code == 202, grabbed.text

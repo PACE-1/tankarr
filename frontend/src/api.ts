@@ -636,21 +636,24 @@ export const api = {
     releaseId: string,
     /** What was searched: a file the library has of it is replaced. */
     slot: { chapter: string | null; volume: string | null } = { chapter: null, volume: null },
+    /** The automatic rules reject it and the person took it anyway. */
+    confirmRejected = false,
   ) =>
     request<TorrentDownload>(`/api/manga/${encodeURIComponent(mangaId)}/torrents`, {
       method: "POST",
-      body: JSON.stringify({ provider, release_id: releaseId, chapter: slot.chapter, volume: slot.volume }),
+      body: JSON.stringify({ provider, release_id: releaseId, chapter: slot.chapter, volume: slot.volume, confirm_rejected: confirmRejected }),
     }),
   grabDiscoveredTorrent: (
     mangaId: string,
     provider: "prowlarr" | "internetarchive",
     releaseId: string,
+    confirmRejected = false,
   ) =>
     request<TorrentDownload>(
       `/api/manga/${encodeURIComponent(mangaId)}/torrents/discovered`,
       {
         method: "POST",
-        body: JSON.stringify({ provider, release_id: releaseId }),
+        body: JSON.stringify({ provider, release_id: releaseId, confirm_rejected: confirmRejected }),
       },
     ),
   dismissAlert: (key: string, signature: string) =>

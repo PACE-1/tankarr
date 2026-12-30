@@ -19,6 +19,7 @@ import {
 import { locale, t } from "../i18n";
 import { tu, type SlotUnit } from "../slotUnit";
 import { grabNotice } from "../grabNotice";
+import { confirmRejected, isRejected as rejected, refusedSource } from "../rejectedGrab";
 import { DiscardedResults } from "./DiscardedResults";
 import { ReleaseVerdict } from "./ReleaseVerdict";
 import { SlotHistory } from "./SlotHistory";
@@ -61,8 +62,6 @@ function torrentMatch(
   if (target.volume && rangeContains(release.volume, target.volume)) return "volume";
   return null;
 }
-
-const rejected = (release: TorrentRelease) => release.decision?.accepted === false;
 
 export function ChapterReleaseSearchModal({
   manga,
@@ -129,17 +128,14 @@ export function ChapterReleaseSearchModal({
   const slotDownloaded = directReleases.some((release) => release.downloaded);
 
   const queueDirect = async (release: Chapter, replace = false) => {
-    if (
-      replace &&
-      !window.confirm(
-        t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
+    const refused = refusedSource(release, chapterLabel(release.volume, release.chapter, unit));
+    const question = replace
+      ? t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
           chapter: chapterLabel(release.volume, release.chapter, unit),
           source: release.source_name || release.provider,
-        }),
-      )
-    ) {
-      return;
-    }
+        })
+      : refused ? t("Grab it anyway?") : "";
+    if (question && !window.confirm([refused, question].filter(Boolean).join(" "))) return;
     setBusy(true);
     try {
       await api.download(release.id, replace);
@@ -175,12 +171,12 @@ export function ChapterReleaseSearchModal({
         ? t("“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work. Replace the file already in the library for {chapter} with it anyway? The current file is kept until the replacement is verified and imported.", { ...named, reason: release.decision?.reasons.join(" · ") })
         : t("Replace the file already in the library for {chapter} with “{title}” from {source}? The current file is kept until the replacement is verified and imported.", named);
       if (!window.confirm(question)) return;
-    }
+    } else if (!confirmRejected({ ...release, source: release.provider_label })) return;
     setBusy(true);
     try {
       const job = await api.grabTorrent(manga.id, release.provider, release.id, filling
         ? { chapter: target.chapter, volume: target.chapter ? null : target.volume }
-        : undefined);
+        : undefined, rejected(release));
       setQueuedIds((current) =>
         new Set(current).add(`${release.provider}:${release.id}`),
       );

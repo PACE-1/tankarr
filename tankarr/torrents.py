@@ -1142,6 +1142,25 @@ class TorrentManager:
             str(match["id"]),
         )
 
+    def found_release(
+        self, manga_id: str, provider: str, release_id: str, *, discovered: bool = False
+    ) -> dict[str, Any] | None:
+        """What a search found under this id, while a grab can still use it."""
+
+        key = DISCOVERY_SERIES_ID if discovered else manga_id
+        cached = self._release_cache.get(
+            (key, str(provider or "").casefold(), release_id)
+        )
+        return cached[1] if cached else None
+
+    def remember_decisions(self, manga_id: str, results: list[dict[str, Any]]) -> None:
+        """Keep what the person is shown of each result for their grab of it."""
+
+        for shown in results:
+            found = self.found_release(manga_id, shown["provider"], shown["id"])
+            if found is not None:
+                found["decision"] = shown["decision"]
+
     async def grab_by_hand(
         self,
         manga_id: str,

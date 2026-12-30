@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, allTorrents, api } from "../api";
 import { DiscardedResults } from "../components/DiscardedResults";
 import { ReleaseVerdict } from "../components/ReleaseVerdict";
+import { confirmRejected, isRejected } from "../rejectedGrab";
 import { LibraryDate } from "../components/LibraryDate";
 import { Description } from "../components/Description";
 import { LoadError } from "../components/LoadError";
@@ -1737,9 +1738,10 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
   }, [open, manga.preferred_language, manga.title, search]);
 
   const grab = async (release: TorrentRelease) => {
+    if (!confirmRejected({ ...release, source: release.provider_label })) return;
     setBusy(true);
     try {
-      const job = await api.grabTorrent(manga.id, release.provider, release.id);
+      const job = await api.grabTorrent(manga.id, release.provider, release.id, undefined, isRejected(release));
       notify("success", grabNotice(release.title, job));
       await loadDownloads();
     } catch (caught) {

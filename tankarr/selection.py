@@ -7,16 +7,24 @@ from tankarr.database import Database
 from tankarr.source_circuit import source_gate_key
 from tankarr.source_ranking import group_phase, source_class
 
+#: Reasons that say the slot is taken care of, and nothing about the release.
+_TAKEN = frozenset(
+    {"This release is already owned", "An acquisition job already owns this slot"}
+)
+
 
 def explain_releases(
     database: Database, manga_id: str, releases: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     rejections: dict[str, list[str]] = {}
-    selected = {
-        str(row["id"])
-        for row in database.preferred_missing_releases(manga_id, explain=rejections)
-        if not row.get("blocked")
-    }
+    selected = set()
+    for row in database.preferred_missing_releases(manga_id, explain=rejections):
+        if row.get("blocked"):
+            rejections.setdefault(str(row["id"]), []).append(
+                str(row.get("block_reason") or "Blocked after an earlier failure")
+            )
+        else:
+            selected.add(str(row["id"]))
     phase = group_phase(releases)
     now = datetime.now(UTC).timestamp()
     result = []
@@ -32,6 +40,7 @@ def explain_releases(
         reasons = list(rejections.get(key, []))
         if retry_at > now:
             reasons.append("Source temporarily unavailable; automatic retry scheduled")
+        rejected = any(reason not in _TAKEN for reason in rejections.get(key, []))
         chosen = key in selected
         if not chosen and not reasons:
             reasons.append(
@@ -47,6 +56,8 @@ def explain_releases(
                 **release,
                 "selection": {
                     "selected": chosen,
+                    # Refused by a rule, not merely behind a better one.
+                    "rejected": rejected and not chosen,
                     "reasons": (
                         [
                             f"Preferred eligible release for this slot ({phase}; {detail})"
