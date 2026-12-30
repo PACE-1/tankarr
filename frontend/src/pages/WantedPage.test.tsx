@@ -152,3 +152,13 @@ it("shows one heading per series, whatever the order, and searches the whole ser
   fireEvent.click(screen.getByRole("button", { name: "Search all missing items of English series" }));
   await waitFor(() => expect(search).toHaveBeenCalledWith("english"));
 });
+
+it("shows a failed download as failed, with its reason", async () => {
+  const failed = { verdict: "failed", summary: "the download failed: The archive is damaged", channels: [{ channel: "indexer_chapter", outcome: "grabbed", detail: "Series 004", at: "" }] } as unknown as WantedEntry["recovery"];
+  wanted({
+    ...english,
+    chapters: [{ id: "expected-4", volume: null, chapter: "4", title: "", provider: "expected", source_name: null, publish_at: null, recovery: failed }],
+  });
+  const pill = await screen.findByText("Download failed");
+  expect(pill.title).toContain("The archive is damaged");
+});

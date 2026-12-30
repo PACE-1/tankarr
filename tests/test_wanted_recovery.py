@@ -373,3 +373,41 @@ def test_the_wanted_fingerprint_notices_a_recovery_answer(tmp_path):
     )
 
     assert database.wanted_revision() != before
+
+
+def test_a_failed_download_is_not_on_its_way():
+    grabbed = [attempt(CHANNEL_INDEXER_CHAPTER, GRABBED, "Series 004 (2018)")]
+    verdict = slot_verdict(grabbed, failed_grab="Import refused: damaged")
+    assert verdict["verdict"] == "failed"
+    assert verdict["summary"] == "the download failed: Import refused: damaged"
+    assert "Activity" in verdict["actionable_reason"]
+    # A later answer of another channel is what counts then.
+    queued = [*grabbed, attempt(CHANNEL_SOURCES, QUEUED)]
+    assert slot_verdict(queued, failed_grab="x")["verdict"] == RECOVERING
+
+
+def test_only_a_slot_without_a_running_download_counts_as_failed(tmp_path):
+    from tankarr.database import Database
+    from tests.test_torrents import release, seed
+
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    seed(database)
+
+    def grab(digit, status, **hints):
+        job = database.create_torrent_download(
+            "kamui", {**release(info_hash=digit * 40), "id": digit}
+        )
+        database.update_torrent_download(
+            job["id"], status=status, message=f"{status} {digit}", **hints
+        )
+
+    grab("a", "failed", volume_hint="", chapter_hint="4")
+    grab("b", "failed", volume_hint="1-2")
+    grab("c", "downloading", volume_hint="2")
+    grab("d", "imported", volume_hint="3")
+    assert database.failed_grabs() == {
+        "kamui": {"chapter:4": "failed a", "volume:1": "failed b"}
+    }
+    grab("e", "queued", volume_hint="", chapter_hint="04")
+    assert database.failed_grabs() == {"kamui": {"volume:1": "failed b"}}

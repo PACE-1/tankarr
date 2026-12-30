@@ -85,6 +85,7 @@ class WantedList:
         now = cache_now()
         inputs = self.database.wanted_inputs()
         all_attempts = inputs["wanted_attempts"]
+        failed_grabs = self.database.failed_grabs()
         active_by_manga: dict[str, dict[str, list[dict[str, Any]]]] = {}
         # Partition once. Walking every active job inside each series made a
         # warm rebuild O(series * jobs), despite reusing the static card cache.
@@ -165,7 +166,10 @@ class WantedList:
             )
             if cached is not None and cached[0] == revision and cached[2] > now:
                 entry = self._wanted_entry_with_active_jobs(
-                    cached[1], active_by_slot, attempts_by_slot
+                    cached[1],
+                    active_by_slot,
+                    attempts_by_slot,
+                    failed_grabs.get(manga_id),
                 )
                 if entry is not None:
                     wanted.append(entry)
@@ -410,7 +414,10 @@ class WantedList:
                     source_keys,
                 )
             entry = self._wanted_entry_with_active_jobs(
-                static_entry, active_by_slot, attempts_by_slot
+                static_entry,
+                active_by_slot,
+                attempts_by_slot,
+                failed_grabs.get(manga_id),
             )
             if entry is not None:
                 wanted.append(entry)
@@ -424,6 +431,7 @@ class WantedList:
         entry: dict[str, Any] | None,
         active_by_slot: dict[str, list[dict[str, Any]]],
         attempts_by_slot: dict[str, list[dict[str, Any]]] | None = None,
+        failed_by_slot: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """Attach the live facts a cached Wanted entry cannot hold.
 
@@ -454,7 +462,10 @@ class WantedList:
                 chapter["queue_job_id"] = int(active["job_id"])
                 chapter["queue_status"] = str(active["status"])
             chapter["slot_key"] = slot_key
-            chapter["recovery"] = slot_verdict(attempts_by_slot.get(slot_key, []))
+            chapter["recovery"] = slot_verdict(
+                attempts_by_slot.get(slot_key, []),
+                failed_grab=(failed_by_slot or {}).get(slot_key),
+            )
             chapters.append(chapter)
         result = {**entry, "chapters": chapters}
         if entry.get("no_sources"):

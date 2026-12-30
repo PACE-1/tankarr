@@ -2106,6 +2106,7 @@ class ReleaseMonitor:
         volumes_only = bool(getattr(self.database, "enforce_complete_volumes", False))
         title = str(manga["title"])
         comic, year, issue_count = self._comic_run(manga, metadata)
+        issue_dates = self.database.issue_dates(manga_id) if comic else {}
 
         def pick() -> tuple[dict[str, Any] | None, str]:
             return pick_chapter_release(
@@ -2116,6 +2117,7 @@ class ReleaseMonitor:
                 comic=comic,
                 year=year,
                 issue_count=issue_count,
+                issue_dates=issue_dates,
             )
 
         if volumes_only:
@@ -2161,6 +2163,7 @@ class ReleaseMonitor:
             comic=comic,
             year=year,
             issue_count=issue_count,
+            issue_dates=issue_dates,
         )
         if chosen is not None:
             try:
@@ -2383,6 +2386,7 @@ class ReleaseMonitor:
         publishers, _single = self._publishers_for(manga_id)
         metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
         comic, year, issue_count = self._comic_run(manga, metadata)
+        issue_dates = self.database.issue_dates(manga_id) if comic else {}
         return SeriesWanted(
             manga_id=manga_id,
             titles=tuple(self._hunt_titles(manga)),
@@ -2402,6 +2406,7 @@ class ReleaseMonitor:
             comic=comic,
             year=year,
             issue_count=issue_count,
+            issue_dates=issue_dates,
         )
 
     @property

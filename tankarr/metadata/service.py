@@ -12,6 +12,7 @@ import uuid
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -2766,6 +2767,34 @@ class MetadataService:
             raw=dict(record.get("raw") or {}),
         )
 
+    def _issue_listing_outdated(
+        self, manga_id: str, run_id: str, canonical: dict[str, Any]
+    ) -> bool:
+        """Whether the stored issue dates are of another run, or miss issues."""
+
+        if not run_id:
+            return False
+        count = self._positive_integer(canonical.get("chapter_count"))
+        return not any(
+            item["external_id"] == run_id and item["data"].get("issue_count") == count
+            for item in self.database.list_metadata_source_records(
+                manga_id, entity_type="issue_listing"
+            )
+        )
+
+    @staticmethod
+    def _issue_dates(listing: list[dict[str, Any]]) -> dict[str, str]:
+        """The date of each issue; a number listed twice has no certain one."""
+
+        numbers = Counter(str(item.get("issue_number") or "") for item in listing)
+        return {
+            number: str(item["release_date"])
+            for item in listing
+            if (number := str(item.get("issue_number") or ""))
+            and numbers[number] == 1
+            and item.get("release_date")
+        }
+
     async def _enrich_volumes(
         self, manga: dict[str, Any], canonical: dict[str, Any], *, force: bool
     ) -> list[dict[str, Any]]:
@@ -2943,14 +2972,31 @@ class MetadataService:
         # One listing of the run answers for every issue, and one failure too.
         issue_listing: list[dict[str, Any]] = []
         issue_listing_error: Exception | None = None
-        if comicvine is not None and any(
-            force or publication["key"] not in cached_comicvine
-            for publication in ordered_publications
+        run_id = str(run_ids.get(comic_source_name) or "")
+        if comicvine is not None and (
+            any(
+                force or publication["key"] not in cached_comicvine
+                for publication in ordered_publications
+            )
+            # Issues nobody owns yet need their dates too: the release search
+            # tells a slow run from a later one by them.
+            or self._issue_listing_outdated(manga["id"], run_id, canonical)
         ):
             try:
                 issue_listing = await comicvine.list_volumes(canonical)
             except Exception as exc:  # noqa: BLE001 - cached data stays usable
                 issue_listing_error = exc
+            else:
+                if run_id and issue_listing:
+                    self.database.save_issue_listing(
+                        manga["id"],
+                        source=comic_source_name,
+                        external_id=run_id,
+                        issue_count=self._positive_integer(
+                            canonical.get("chapter_count")
+                        ),
+                        dates=self._issue_dates(issue_listing),
+                    )
 
         output: list[dict[str, Any]] = []
         for publication in ordered_publications:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import zipfile
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -3317,3 +3318,53 @@ def test_komga_book_payload_uses_reading_position_for_number_sort():
     assert plain["numberSort"] == 231.0
     assert positioned["numberSort"] == 21.0
     assert positioned["number"] == "231"
+
+
+@pytest.mark.asyncio
+async def test_the_dates_of_unowned_comic_issues_are_kept(tmp_path: Path):
+    settings = _library_settings(tmp_path)
+    database = Database(settings.database_path)
+    database.initialize()
+    seed(database)
+
+    def issue(number: str, date: str | None) -> dict[str, Any]:
+        return {"source": "comicvine", "issue_number": number, "release_date": date}
+
+    source = ComicVineFakeMetadataSource(
+        [],
+        {
+            "run": [
+                issue("1", "2012-08-01"),
+                issue("22", "2015-07-15"),
+                issue("23", None),
+                # Listed twice: which one is meant is not known.
+                issue("5", "2012-12-05"),
+                issue("5", "2013-12-05"),
+            ]
+        },
+    )
+    metadata = MetadataService(settings, database, None, {}, [source])  # type: ignore[arg-type]
+    run = {
+        **fake_record(chapter_count=22),
+        "content_kind": "comic",
+        "external_ids": {"comicvine": "7"},
+    }
+    manga = database.get_manga("manga-1")
+    try:
+        await metadata._enrich_volumes(manga, run, force=False)
+        assert database.issue_dates("manga-1") == {
+            Decimal(1): "2012-08-01",
+            Decimal(22): "2015-07-15",
+        }
+        # Nobody owns an issue: no book of the run is listed for that.
+        assert database.list_volume_metadata("manga-1") == []
+        await metadata._enrich_volumes(manga, run, force=False)
+        assert source.listings == 1
+        # A new issue came out.
+        await metadata._enrich_volumes(manga, {**run, "chapter_count": 23}, force=False)
+        assert source.listings == 2
+    finally:
+        await metadata.stop()
+    # Matched to another run, the old dates are no evidence any more.
+    database.forget_catalogue_work("manga-1", map_sources=(), keep_volumes=())
+    assert database.issue_dates("manga-1") == {}

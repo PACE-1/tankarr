@@ -19,6 +19,7 @@ from tankarr.config import Settings
 from tankarr.database import Database
 from tankarr.importer import (
     LibraryImporter,
+    TorrentImportAmbiguous,
     _rar_image_count,
     infer_numbered_name,
     natural_key,
@@ -1984,3 +1985,16 @@ def test_a_failed_import_into_an_existing_series_keeps_it(tmp_path: Path):
 
     assert len(state["errors"]) == 1
     assert "Example Saga" in titles
+
+
+def test_a_rar_cut_short_is_damaged_not_without_images(tmp_path, monkeypatch):
+    book = tmp_path / "Saga 001.cbr"
+    book.write_bytes(b"Rar!\x1a\x07\x00 the rest never arrived")
+    importer = LibraryImporter.__new__(LibraryImporter)
+    monkeypatch.setattr("tankarr.importer._rar_list", lambda _path: [])
+    with pytest.raises(TorrentImportAmbiguous, match="The archive is damaged"):
+        importer.scan_torrent_content(book)
+
+    monkeypatch.setattr("tankarr.importer._rar_list", lambda _path: ["readme.txt"])
+    with pytest.raises(TorrentImportAmbiguous, match="No images found in archive"):
+        importer.scan_torrent_content(book)

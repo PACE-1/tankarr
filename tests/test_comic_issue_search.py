@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from tankarr.release_decision import (
     decide_for_series,
     explain_results,
 )
-from tankarr.release_kind import title_matches_release
+from tankarr.release_kind import classify_release, title_matches_release
 from tankarr.torrent_utils import (
     build_slot_search_queries,
     release_match_score,
@@ -41,13 +42,13 @@ def test_build_slot_search_queries_formats_comic_issues_annuals_and_tpbs():
         "Marvel Zombies (2005)", chapter="3", is_comic=True
     )
     assert primary == "Marvel Zombies 003"
-    assert fallbacks == ["Marvel Zombies #3"]
+    assert fallbacks == ["Marvel Zombies 03", "Marvel Zombies #3"]
 
     primary_ann, fallbacks_ann = build_slot_search_queries(
         "Batman (2016)", chapter="Annual 1", is_comic=True
     )
     assert primary_ann == "Batman Annual 001"
-    assert fallbacks_ann == ["Batman Annual #1"]
+    assert fallbacks_ann == ["Batman Annual 01", "Batman Annual #1"]
 
     primary_vol, fallbacks_vol = build_slot_search_queries(
         "Batman (2016)", volume="1", is_comic=True
@@ -112,6 +113,7 @@ def test_issue_queries_use_comic_wording():
     ]
     assert issue_queries("Batman Annual (2016)", "1") == [
         "Batman Annual 001",
+        "Batman Annual 01",
         "Batman Annual #1",
         "Batman Annual",
     ]
@@ -382,3 +384,139 @@ async def test_a_manga_chapter_still_needs_prowlarr(monitor):  # noqa: F811
     assert monitor.torrents.queries == []
     attempts = monitor.database.wanted_attempts("m")["chapter:82"]
     assert any(item["detail"] == "Prowlarr is not configured" for item in attempts)
+
+
+def test_an_issue_below_ten_is_also_asked_for_with_two_digits():
+    # "Infinity 05 (of 6) (2013)" is no result of "Infinity 005" on an indexer.
+    assert issue_queries("Infinity (2013)", "5") == [
+        "Infinity 005",
+        "Infinity 05",
+        "Infinity #5",
+        "Infinity",
+    ]
+    assert issue_queries("Doomsday Clock (2017)", "12") == [
+        "Doomsday Clock 012",
+        "Doomsday Clock #12",
+        "Doomsday Clock",
+    ]
+
+
+def issue_choice(title, year, issue, name, dates):
+    release = offer(name)
+    chosen, _reason = pick_chapter_release(
+        [release],
+        title=title,
+        chapter=issue,
+        comic=True,
+        year=year,
+        issue_dates={Decimal(number): date for number, date in dates.items()},
+    )
+    series = SeriesWanted(
+        manga_id="m",
+        titles=(title,),
+        chapters=frozenset({issue}),
+        comic=True,
+        year=year,
+        issue_dates={Decimal(number): date for number, date in dates.items()},
+    )
+    assert decide_for_series(release, series)[0].accepted == (chosen is not None)
+    return chosen is not None, release.get("_review") or ""
+
+
+@pytest.mark.parametrize(
+    ("title", "year", "issue", "name", "dates"),
+    [
+        (
+            "Doomsday Clock (2017)",
+            2017,
+            "9",
+            "Doomsday Clock 09 (of 12) (2019) (Webrip)",
+            {"9": "2019-03-06"},
+        ),
+        # Sold in December, dated the next year on the cover.
+        (
+            "Doomsday Clock (2017)",
+            2017,
+            "8",
+            "Doomsday Clock 08 (of 12) (2019)",
+            {"8": "2018-12-05"},
+        ),
+        (
+            "Hawkeye (2012)",
+            2012,
+            "22",
+            "Hawkeye 022 (2015) (Digital)",
+            {"22": "2015-07-15"},
+        ),
+        # A catalogue that knows only the year.
+        ("Hawkeye (2012)", 2012, "21", "Hawkeye 021 (2015)", {"21": "2015"}),
+    ],
+)
+def test_a_slow_run_is_taken_at_the_date_the_catalogue_gives(
+    title, year, issue, name, dates
+):
+    assert issue_choice(title, year, issue, name, dates) == (True, "")
+    # Without the date it stays a question.
+    taken, review = issue_choice(title, year, issue, name, {})
+    assert not taken and "long after" in review
+
+
+@pytest.mark.parametrize(
+    ("name", "dates"),
+    [
+        # The next run of the title: later than this run's own issue.
+        ("Harbor 005 (2023)", {"5": "2021-06-02"}),
+        ("Harbor 005 (2023)", {"5": "2021-12-29"}),
+        # The date of another issue says nothing about this one.
+        ("Harbor 005 (2023)", {"6": "2023-01-04"}),
+        ("Harbor 005 (2023)", {"5": "unknown"}),
+        # Before the run began, whatever the catalogue says.
+        ("Harbor 005 (2014)", {"5": "2021-06-02"}),
+    ],
+)
+def test_a_catalogue_date_never_lets_another_run_in(name, dates):
+    assert issue_choice("Harbor", 2020, "5", name, dates)[0] is False
+
+
+@pytest.mark.parametrize(
+    ("name", "taken"),
+    [
+        ("Infinity 001 (2013) (Mark Brooks Deadpool Variant) (Cover ONLY)", False),
+        ("Infinity.001.2013.Covers.Only", False),
+        ("Infinity 001 (2013) (2 covers) (Digital)", True),
+        ("Infinity 001 (2013) (Variant Cover) (Digital)", True),
+    ],
+)
+def test_a_release_of_only_the_cover_is_not_the_issue(name, taken):
+    chosen, _reason = pick_chapter_release(
+        [offer(name)], title="Infinity", chapter="1", comic=True, year=2013
+    )
+    assert (chosen is not None) is taken
+
+
+def test_a_work_called_covers_only_is_still_found():
+    assert (
+        classify_release(title="Covers Only v01", work_title="Covers Only").kind
+        == "volume"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_wanted_search_reads_the_stored_issue_dates(monitor):  # noqa: F811
+    database = monitor.database
+    database.update_manga("m", {"category_override": "comic"})
+    manga = {**database.get_manga("m"), "title": "Harbor (2012)", "year": 2012}
+    monitor.torrents = Indexers(lambda query: [offer("Harbor 021 (2015)")])
+    database.update_torrent_download = lambda _id, chapter_hint: None
+    row = {"id": "x", "chapter": "21"}
+    assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 0}
+
+    database.save_issue_listing(
+        "m",
+        source="comicvine",
+        external_id="7",
+        issue_count=22,
+        dates={"21": "2015-02-04", "Annual 1": "2013-07-01"},
+    )
+    assert database.issue_dates("m") == {Decimal(21): "2015-02-04"}
+    assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 1}
