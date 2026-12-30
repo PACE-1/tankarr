@@ -28,7 +28,7 @@ export function WantedExplanation({ mangaId, title, item, recovery, blockReason,
       .catch((caught: unknown) => { if (!controller.signal.aborted) setError(String(caught)); });
     return () => controller.abort();
   }, [mangaId, attempt]);
-  return <Modal title={t("Why still wanted?")} onClose={onClose} wide footer={<>
+  return <Modal keepsInput={false} title={t("Why still wanted?")} onClose={onClose} wide footer={<>
     <button type="button" className="btn" onClick={onClose}>{t("Close")}</button>
     {onInteractive ? <button type="button" className="btn" disabled={busy} onClick={onInteractive}>{t("Inspect search results")}</button> : null}
     <button type="button" className="btn btn-primary" disabled={busy} onClick={onSearch}>{t("Search now")}</button>

@@ -47,7 +47,7 @@ while another series is followed in Italian.
 server that runs Mihon/Tachiyomi-compatible source extensions. Tankarr can run
 it for you inside its own container ("managed" mode):
 
-1. Open **Settings → Sources**, turn **Enabled** on and leave **Mode** on
+1. Open **Settings → Sources**, turn **Use Suwayomi** on and leave **Mode** on
    `managed`.
 2. Enter the index URL of a Mihon/Tachiyomi-compatible **Extension
    repository**. Tankarr ships no repository and recommends none: it installs

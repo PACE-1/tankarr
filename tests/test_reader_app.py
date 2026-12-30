@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from io import BytesIO
@@ -11,13 +12,14 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from test_native_reader import image_bytes, seed_reader, wait_for_library
 
-from tankarr.access import OWNER_ID
+from tankarr.access import OWNER_ID, Access
 from tankarr.reader_app import (
     catalogue_links,
     library_item,
     library_items,
     publication_status,
 )
+from tankarr.route_policies import ROUTE_POLICIES
 
 LOGIN = ("reader", "fixture-password")
 
@@ -76,14 +78,174 @@ def test_a_proxy_that_signs_users_in_does_not_vouch_for_the_app(reader):
     assert proxied.get("/v1/library", auth=LOGIN).status_code == 200
 
 
-def test_an_added_account_without_admin_rights_cannot_use_the_app(reader):
-    # The app's library is not filtered by content limit, so requesters are
-    # refused until it is.
+REQUESTER = ("requester", "fixture-password")
+APP_PATHS = (
+    "/v1/series/series-1",
+    "/v1/series/series-1/cover",
+    "/v1/series/series-1/catalogues",
+    "/v1/books/book-1",
+    "/v1/books/book-1/pages/0",
+)
+
+
+def rate(database, rating: str) -> None:
+    database.save_metadata_source_record(
+        manga_id="series-1",
+        entity_type="work",
+        entity_key="",
+        source="mangabaka",
+        external_id="42",
+        match_confidence=1.0,
+        match_reason="",
+        data={"title": "Reader Example", "content_rating": rating},
+        raw={},
+    )
+
+
+def listed(client, login) -> list[str]:
+    answer = client.get("/v1/library", auth=login)
+    assert answer.status_code == 200
+    return [item["id"] for item in answer.json()["items"]]
+
+
+def test_an_added_account_reads_and_keeps_its_own_bookmark(reader):
+    client, database, app = reader
+    user = app.state.users.create_local(*REQUESTER)
+    assert client.get("/v1/status", auth=REQUESTER).status_code == 200
+    assert listed(client, REQUESTER) == ["series-1"]
+    books = client.get("/v1/series/series-1", auth=REQUESTER).json()["books"]
+    assert [book["label"] for book in books] == ["Volume 1", "Volume 2"]
+    page = client.get("/v1/books/book-1/pages/0", auth=REQUESTER)
+    assert page.content == image_bytes((800, 1200), "red")
+
+    place = "/v1/series/series-1/bookmark"
+    own = {"book_id": "book-2", "page_index": 1}
+    assert client.put(place, json=own, auth=REQUESTER).status_code == 200
+    # Neither account sees or removes the other's reading position.
+    assert client.get("/v1/bookmarks").json() == {"items": []}
+    assert client.get("/v1/books/book-2").json()["bookmarked"] is False
+    assert client.delete(place).status_code == 200
+    assert database.reader_bookmark("series-1", user_id=OWNER_ID) is None
+    kept = database.reader_bookmark("series-1", user_id=user.id)
+    assert (kept["chapter_id"], kept["page_index"]) == ("book-2", 1)
+
+
+def test_an_added_account_gets_nothing_operational(reader):
+    client, database, app = reader
+    app.state.users.create_local(*REQUESTER)
+    database.update_manga("series-1", {"monitor_mode": "on_completion"})
+    with database.connect() as connection:
+        connection.execute("UPDATE chapter_release SET title='Release by Uploader'")
+        connection.execute(
+            "UPDATE manga SET source_url='https://mangabaka.org/42' WHERE id='series-1'"
+        )
+    fresh = {"Cache-Control": "no-cache"}
+    [admin] = client.get("/v1/library", headers=fresh).json()["items"]
+    assert admin["awaiting_completion"] is True
+    assert admin["catalogue_links"]
+    [shown] = client.get("/v1/library", auth=REQUESTER).json()["items"]
+    assert shown["awaiting_completion"] is False
+    assert shown["catalogue_links"] == []
+    assert "missing_indexing_volumes" not in shown
+    # The contract with the app: the same fields, whoever asks.
+    assert shown.keys() == admin.keys() - {"missing_indexing_volumes"}
+    links = client.get("/v1/series/series-1/catalogues", auth=REQUESTER)
+    assert (links.status_code, links.json()) == (200, {"items": []})
+    assert "Uploader" in client.get("/v1/series/series-1").text
+    root = str(app.state.settings.library_dir)
+    for path in ("/v1/library", "/v1/bookmarks", *APP_PATHS):
+        answer = client.get(path, auth=REQUESTER)
+        assert b"Uploader" not in answer.content, path
+        assert root.encode() not in answer.content, path
+
+
+def test_a_content_limit_holds_in_every_address_of_the_app(reader):
+    client, database, app = reader
+    source = BytesIO()
+    Image.new("RGB", (60, 90), "green").save(source, format="JPEG")
+    client.post(
+        "/api/manga/series-1/artwork-upload",
+        content=source.getvalue(),
+        headers={"Content-Type": "image/jpeg"},
+    )
+    user = app.state.users.create_local(*REQUESTER, content_limit="suggestive")
+    place = "/v1/series/series-1/bookmark"
+    bookmark = {"book_id": "book-1", "page_index": 1}
+
+    def refused() -> None:
+        assert listed(client, REQUESTER) == []
+        hidden = [client.get(path, auth=REQUESTER) for path in APP_PATHS]
+        hidden.append(client.put(place, json=bookmark, auth=REQUESTER))
+        # Not to be told from a series that does not exist.
+        hidden.append(client.get("/v1/series/missing", auth=REQUESTER))
+        assert {(each.status_code, each.text) for each in hidden} == {
+            (404, '{"detail":"Not found"}')
+        }
+        assert client.get("/v1/bookmarks", auth=REQUESTER).json() == {"items": []}
+
+    # Nobody rated it, so nobody can say that it is within the limit.
+    refused()
+    assert database.reader_bookmark("series-1", user_id=user.id) is None
+
+    rate(database, "suggestive")
+    assert listed(client, REQUESTER) == ["series-1"]
+    for path in APP_PATHS:
+        assert client.get(path, auth=REQUESTER).status_code == 200, path
+    assert client.put(place, json=bookmark, auth=REQUESTER).status_code == 200
+
+    # The rating changes while the library snapshot stays the same.
+    rate(database, "erotica")
+    refused()
+    assert listed(client, LOGIN) == ["series-1"]
+    # The app repeats a removal until it succeeds. The answer tells nothing.
+    for series in ("series-1", "missing"):
+        gone = client.delete(f"/v1/series/{series}/bookmark", auth=REQUESTER)
+        assert gone.json() == {"removed": True, "series_id": series}
+    assert database.reader_bookmark("series-1", user_id=user.id) is None
+
+
+def test_the_login_of_the_app_opens_no_administrator_route(reader):
     client, _database, app = reader
-    app.state.users.create_local("requester", "fixture-password")
-    login = ("requester", "fixture-password")
-    assert client.get("/v1/library", auth=login).status_code == 403
-    assert client.get("/v1/books/book-1", auth=login).status_code == 403
+    app.state.users.create_local(*REQUESTER)
+    refused = 0
+    for key, policy in ROUTE_POLICIES.items():
+        if policy.access not in {Access.ADMIN, Access.OWNER}:
+            continue
+        method, path = key.split(" ")
+        address = re.sub(r"\{[^}]+\}", "1", path)
+        answer = client.request(method, address, auth=REQUESTER)
+        assert answer.status_code == 403, key
+        refused += 1
+    assert refused > 100
+
+
+def test_a_limited_key_does_not_open_the_app(reader):
+    client, _database, app = reader
+    app.state.users.create_local(*REQUESTER)
+    created = client.post(
+        "/api/auth/keys",
+        json={"name": "Comic app", "scopes": ["reading"]},
+        auth=REQUESTER,
+    )
+    assert created.status_code == 201, created.text
+    client.auth = None
+    key = {"X-Api-Key": created.json()["key"]}
+    assert client.get("/opds", headers=key).status_code == 200
+    for path in ("/v1/status", "/v1/library", "/v1/bookmarks", *APP_PATHS):
+        assert client.get(path, headers=key).status_code == 403, path
+
+
+def test_a_refused_login_is_not_let_in_by_its_local_address(reader):
+    # It would see the library of the first administrator, without a limit.
+    client, _database, app = reader
+    app.state.settings.auth_required_for_local = False
+    app.state.users.create_local(*REQUESTER, content_limit="safe")
+    client.auth = None
+    home = TestClient(app, client=("172.18.0.9", 40000))
+    assert home.get("/api/manga").status_code == 200
+    assert home.get("/v1/library", auth=("requester", "wrong")).status_code == 401
+    assert listed(home, REQUESTER) == []
+    assert listed(home, LOGIN) == ["series-1"]
 
 
 def test_status_is_what_the_app_checks_before_it_connects(reader):

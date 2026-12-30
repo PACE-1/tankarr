@@ -31,7 +31,10 @@ it("a catalogue that was saved as off is shown as off and can be switched on", a
   const toggle = await open(false);
   expect(toggle.checked).toBe(false);
   expect(toggle.disabled).toBe(false);
+  expect(screen.queryByText(/^(Enabled|Disabled)$/)).toBeNull();
   fireEvent.click(toggle);
+  // The same label on and off.
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /MangaBaka/ }).checked).toBe(true);
   fireEvent.click(await screen.findByRole("button", { name: /^Save/ }));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ metadata_enabled: "true" }));
 });

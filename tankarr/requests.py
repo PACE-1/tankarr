@@ -542,7 +542,7 @@ class Requests:
         covered = False
         progress = "none"
         if manga_id is not None and await asyncio.to_thread(
-            self._language_of, manga_id
+            self.language_of, manga_id
         ) not in {None, wish.language}:
             # The library has the title in another language: none of it is
             # what this user asked for, and only an administrator can say
@@ -576,7 +576,7 @@ class Requests:
         await self.approve_automatic(request_id)
         return request_id
 
-    def _language_of(self, manga_id: str) -> str | None:
+    def language_of(self, manga_id: str) -> str | None:
         try:
             return str(
                 self.database.get_manga(manga_id, include_logical_counts=False)[
@@ -644,7 +644,7 @@ class Requests:
 
         manga_id = await self._owner(external_id)
         if manga_id is not None:
-            current = await asyncio.to_thread(self._language_of, manga_id)
+            current = await asyncio.to_thread(self.language_of, manga_id)
             if current not in {None, language}:
                 raise RequestError(
                     f"The library keeps this title in {language_label(current)}; "
@@ -787,7 +787,7 @@ class Requests:
         return self._library.series
 
     async def _progress(self, row: Mapping[str, Any]) -> str:
-        if await asyncio.to_thread(self._language_of, row["manga_id"]) not in {
+        if await asyncio.to_thread(self.language_of, row["manga_id"]) not in {
             None,
             row["language"],
         }:
