@@ -1067,7 +1067,7 @@ export const api = {
     }),
   importStatus: () => request<ImportState>("/api/import/status"),
   libraryRoots: () => request<{ roots: LibraryRoot[] }>("/api/library/roots"),
-  addLibraryRoot: (root: Pick<LibraryRoot, "path" | "label" | "categories" | "reader_library">) =>
+  addLibraryRoot: (root: Pick<LibraryRoot, "path" | "label" | "categories" | "reader_library"> & { share_readonly?: boolean }) =>
     request<LibraryRoot>("/api/library/roots", { method: "POST", body: JSON.stringify(root) }),
   updateLibraryRoot: (id: string, changes: Partial<Pick<LibraryRoot, "label" | "categories" | "reader_library">>) =>
     request<LibraryRoot>(`/api/library/roots/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(changes) }),

@@ -2484,6 +2484,8 @@
   "Stump and Grimmory: the path of this folder as the reader sees it. Komga: the ID of its library. Kavita and the built-in reader need nothing here.": "Stump e Grimmory: il percorso di questa cartella come lo vede il lettore. Komga: l'ID della sua libreria. Kavita e il lettore integrato non richiedono nulla qui.",
   "Save folder": "Salva cartella",
   "Add library folder": "Aggiungi cartella della libreria",
+  "Save new series next to a read-only library": "Salva le nuove serie accanto a una libreria in sola lettura",
+  "Only needed when this folder is also a read-only library. Tankarr never changes, renames or deletes the books that are already there.": "Serve solo se questa cartella è anche una libreria in sola lettura. Tankarr non modifica, rinomina o elimina mai i libri già presenti.",
   "Automatic, by kind of series": "Automatica, in base al tipo di serie",
   "{name} (not available)": "{name} (non disponibile)",
   "Folder: {name}": "Cartella: {name}",

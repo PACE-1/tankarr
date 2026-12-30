@@ -33,6 +33,22 @@ it("adds a folder with the kinds of series that go there", async () => {
   await waitFor(() => expect(add).toHaveBeenCalledWith({ path: "/path/to/novels", label: "", categories: ["novel"], reader_library: "" }));
 });
 
+it("shares a folder with a read-only library only when asked, and edits it later", async () => {
+  vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main, comics] });
+  const add = vi.spyOn(api, "addLibraryRoot").mockResolvedValue(comics);
+  const update = vi.spyOn(api, "updateLibraryRoot").mockResolvedValue(comics);
+  show(<LibraryFolders />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add library folder" }));
+  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/path/to/manga" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Save new series next to a read-only library" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save folder" }));
+  await waitFor(() => expect(add).toHaveBeenCalledWith(expect.objectContaining({ path: "/path/to/manga", share_readonly: true })));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Comics" }));
+  expect(screen.queryByRole("checkbox", { name: /read-only library/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save folder" }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith("abc", { label: "Comics", categories: ["comic"], reader_library: "" }));
+});
+
 it("shows a folder that is away and does not offer to remove one with series", async () => {
   vi.spyOn(api, "libraryRoots").mockResolvedValue({ roots: [main, { ...comics, available: false, reason: "No marker", free_bytes: null }] });
   show(<LibraryFolders />);

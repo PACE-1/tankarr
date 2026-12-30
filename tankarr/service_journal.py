@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -22,17 +23,41 @@ from tankarr.failures import (
 )
 from tankarr.service_common import FileQuarantine
 
+logger = logging.getLogger("tankarr.service")
+
 
 class DeletionJournal:
     """The deletion journal methods of ``TankarrService``."""
 
     def _stage_library_files(
-        self, paths: list[Path], *, disposition: str = "delete"
+        self,
+        paths: list[Path],
+        *,
+        disposition: str = "delete",
+        untracked: bool = False,
     ) -> FileQuarantine:
-        """Move a complete batch aside, rolling it back if any move fails."""
+        """Move a complete batch aside, rolling it back if any move fails.
+
+        Files of a read-only library never move. Artwork and ``untracked`` books
+        are left out of the batch; a claimed book refuses the whole batch.
+        """
 
         if disposition not in {"delete", "retain"}:
             raise ValueError("Invalid deletion disposition")
+        protection = self.readonly_guard.protection()
+        if protection.active:
+            books = [path for path in paths if path.suffix.casefold() == ".cbz"]
+            if not untracked:
+                protection.refuse_adopted(books)
+            paths = [
+                path
+                for path in paths
+                if (
+                    not untracked or protection.untracked_allowed(path)
+                    if path in books
+                    else not protection.owned(path)
+                )
+            ]
         if not paths:
             return FileQuarantine(None, None, None, [], 0, set())
         root = self._root_holding(paths[0])
@@ -50,6 +75,7 @@ class DeletionJournal:
             missing=len(validated) - len(existing),
             source_parents=parents,
             disposition=disposition,
+            checked=True,
         )
         if not os.access(root, os.W_OK | os.X_OK):
             raise PermissionError(f"Library root is not writable: {root}")
@@ -114,6 +140,7 @@ class DeletionJournal:
             "missing": quarantine.missing,
             "disposition": quarantine.disposition,
             "retired_at": quarantine.retired_at,
+            "checked": quarantine.checked,
             "files": [
                 {
                     "original": str(original.relative_to(root)),
@@ -367,10 +394,16 @@ class DeletionJournal:
                 "cleanup_warning": None,
             }
 
+        protection = self.readonly_guard.protection()
         for _, staged in quarantine.moved:
             if staged.is_symlink() or (staged.exists() and not staged.is_file()):
                 cleanup_errors.append(
                     f"Refusing unexpected quarantine entry type: {staged}"
+                )
+                continue
+            if protection.adopted(staged):
+                cleanup_errors.append(
+                    f"Refusing to delete a file of a read-only library: {staged}"
                 )
                 continue
             try:
@@ -783,6 +816,7 @@ class DeletionJournal:
                 {original.parent for original, _ in moved},
                 disposition,
                 retired_at,
+                payload.get("checked") is True,
             ),
             state,
         )
@@ -805,6 +839,7 @@ class DeletionJournal:
         self, current: datetime, retention: timedelta, result: dict[str, Any]
     ) -> None:
         self.assert_mutations_allowed()
+        protection = self.readonly_guard.protection()
         for directory in (
             item
             for root in self._library_roots()
@@ -839,6 +874,19 @@ class DeletionJournal:
                 }
                 if any(entry not in permitted for entry in directory.iterdir()):
                     raise UnsafeLibraryPath("Unexpected file in recycle bin entry")
+                if any(
+                    protection.adopted(staged)
+                    or (not quarantine.checked and protection.owned(staged))
+                    for _, staged in quarantine.moved
+                ):
+                    # An older version put files of a read-only library here.
+                    # Only the operator can say what should happen to them.
+                    logger.warning(
+                        "Recycle bin entry %s holds files of a read-only library "
+                        "and is kept",
+                        directory,
+                    )
+                    continue
                 cleanup = self._commit_file_quarantine(quarantine, purge_retained=True)
                 result["files_deleted"] += cleanup["files_deleted"]
                 result["errors"].extend(cleanup["cleanup_errors"])
@@ -870,9 +918,9 @@ class DeletionJournal:
                     break
                 current = current.parent
 
-    @staticmethod
-    def _remove_empty_directories(parents: set[Path], root: Path) -> int:
+    def _remove_empty_directories(self, parents: set[Path], root: Path) -> int:
         removed = 0
+        protection = self.readonly_guard.protection()
         for initial in sorted(parents, key=lambda path: len(path.parts), reverse=True):
             current = initial
             while current != root:
@@ -882,6 +930,8 @@ class DeletionJournal:
                     raise UnsafeLibraryPath(
                         f"Refusing directory cleanup outside library root: {current}"
                     ) from exc
+                if protection.is_root(current):
+                    break
                 try:
                     current.rmdir()
                 except FileNotFoundError:

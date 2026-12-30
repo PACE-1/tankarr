@@ -739,9 +739,11 @@ installation without additional folders works as if this did not exist.
   dialog can choose another folder. Changing the kind of a series later does
   not move it.
 - **What can be a folder.** An existing, writable folder that is not inside the
-  main library, the data folder, a download folder, a read-only library or
-  another library folder, and does not contain one. In Docker, mount it into
-  the container first. Its path cannot be changed afterwards.
+  main library, the data folder, a download folder or another library folder,
+  and does not contain one. In Docker, mount it into the container first. Its
+  path cannot be changed afterwards. A folder that is also a
+  [read-only library](#a-library-folder-on-the-same-storage) needs **Save new
+  series next to a read-only library**.
 - **A folder that is away.** Tankarr writes a `.tankarr-library-id` marker into
   each folder. When the marker is missing, because the disk is not mounted, the
   folder counts as *not available*, never as empty: its series keep their
@@ -760,8 +762,9 @@ installation without additional folders works as if this did not exist.
   change folder together, and the originals are deleted last. After a crash or
   a restart the move goes on or is undone. A download of the series that is
   running is waited for, and a book that changed during the copy is copied
-  again. A full disk, a file that is already there or a symbolic link stops the
-  move with nothing changed; a folder that is away only delays it. A poster in
+  again. A cover that is already there with the same bytes is accepted. A full
+  disk, any other file that is already there or a symbolic link stops the move
+  with nothing changed; a folder that is away only delays it. A poster in
   the new folder whose book is gone goes to that folder's recycle bin. An original
   that cannot be proven identical to its copy stays on disk. Files that Tankarr
   does not know, such as your notes, stay in the old folder. A reader sees the
@@ -984,7 +987,7 @@ volumes:
 Tankarr only reads that folder. It never copies, moves, renames, repackages or
 edits a file in it, writes no identity marker or `ComicInfo.xml`, and changes
 no permission or modification time. A read-only library cannot overlap the
-managed library, the data folder or a download folder. The page warns when the
+main library, the data folder or a download folder. The page warns when the
 folder is writable by Tankarr's user; mounting it read-only is the hard
 guarantee.
 
@@ -1037,6 +1040,34 @@ guarantee.
   is shown as changed by the next scan; adopt its series again to follow it to
   the new path, with its bookmarks. **Forget this library** removes the folder and its adopted
   books from Tankarr; the files stay where they are.
+
+### A library folder on the same storage
+
+New series can be saved next to an existing collection: mount the collection
+read-only for the read-only library, and the same host folder writable for an
+additional [library folder](#library-folders). Turn on **Save new series next to
+a read-only library** when you add that folder.
+
+The same files then have two paths. Tankarr compares the storage, not the path,
+and applies these rules in every folder:
+
+- An adopted book is never retired, renamed, rewritten, overwritten or deleted,
+  even if a record of a series names it by mistake.
+- Inside a read-only library, no file is listed under **Untracked library
+  files**, recycled by automatic cleanup or claimed by an import, whether it is
+  adopted or not. Empty folders stay too.
+- Artwork there is only replaced, moved or removed when Tankarr wrote it. A
+  cover that was there before stays, and stays behind when a series is moved
+  away or deleted.
+- Books that Tankarr downloads into the folder are managed as usual.
+- While a read-only library is not mounted, Tankarr leaves every untracked file
+  in every folder alone, because it cannot tell whose it is.
+- Files of a read-only library that an earlier version put in the recycle bin
+  are not purged. Take them out by hand.
+
+The read-only library cannot be forgotten while a library folder relies on it.
+A hard link to an adopted book counts as that book. Files in a library folder
+that lie in no read-only library are not covered: they are untracked files.
 
 Read-only libraries adopt CBZ, ZIP, CBR/RAR, PDF and folders of images. The
 built-in reader opens adopted CBZ/ZIP books and folders of pages straight from

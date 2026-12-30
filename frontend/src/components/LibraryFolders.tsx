@@ -8,7 +8,7 @@ import { LoadError } from "./LoadError";
 
 const ROUTED = SERIES_CATEGORIES.filter((category) => category !== "unknown");
 
-type Draft = { id: string | null; path: string; label: string; categories: SeriesCategory[]; reader: string };
+type Draft = { id: string | null; path: string; label: string; categories: SeriesCategory[]; reader: string; shareReadonly: boolean };
 
 export function folderLabel(root: LibraryRoot): string {
   return root.main ? t("Main library") : root.label;
@@ -51,7 +51,9 @@ export default function LibraryFolders() {
   const save = (current: Draft) => {
     const options = { label: current.label.trim(), categories: current.categories, reader_library: current.reader.trim() };
     void run(
-      () => (current.id === null ? api.addLibraryRoot({ path: current.path.trim(), ...options }) : api.updateLibraryRoot(current.id, options)),
+      () => (current.id === null
+        ? api.addLibraryRoot({ path: current.path.trim(), ...options, ...(current.shareReadonly ? { share_readonly: true } : {}) })
+        : api.updateLibraryRoot(current.id, options)),
       current.id === null ? t("Library folder added.") : t("Library folder saved."),
     );
   };
@@ -89,7 +91,7 @@ export default function LibraryFolders() {
             {root.main ? null : (
               <div className="library-folder-actions">
                 <button type="button" className="btn btn-small" disabled={busy} aria-label={t("Edit {title}", { title: root.label })}
-                  onClick={() => setDraft({ id: root.id, path: root.path, label: root.label, categories: root.categories, reader: root.reader_library })}>
+                  onClick={() => setDraft({ id: root.id, path: root.path, label: root.label, categories: root.categories, reader: root.reader_library, shareReadonly: false })}>
                   <Icon name="edit" /> {t("Edit")}
                 </button>
                 <button type="button" className="btn btn-small" disabled={busy || root.series > 0} aria-label={t("Remove {name}", { name: root.label })}
@@ -114,6 +116,16 @@ export default function LibraryFolders() {
               onChange={(event) => setDraft({ ...draft, path: event.target.value })} />
             <p className="muted small">{t("An existing folder, as Tankarr sees it. In Docker, mount it into the container first. It must not be inside another library, download or data folder.")}</p>
           </div>
+          {draft.id === null ? (
+            <div className="form-row">
+              <label className="checkbox-row">
+                <input type="checkbox" checked={draft.shareReadonly} disabled={busy} aria-describedby="library-folder-share-help"
+                  onChange={(event) => setDraft({ ...draft, shareReadonly: event.target.checked })} />
+                {t("Save new series next to a read-only library")}
+              </label>
+              <p id="library-folder-share-help" className="muted small">{t("Only needed when this folder is also a read-only library. Tankarr never changes, renames or deletes the books that are already there.")}</p>
+            </div>
+          ) : null}
           <div className="form-row">
             <label htmlFor="library-folder-label">{t("Name")}</label>
             <input id="library-folder-label" className="input" maxLength={120} value={draft.label} disabled={busy}
@@ -153,7 +165,7 @@ export default function LibraryFolders() {
           </div>
         </form>
       ) : (
-        <button type="button" className="btn" onClick={() => setDraft({ id: null, path: "", label: "", categories: [], reader: "" })}>
+        <button type="button" className="btn" onClick={() => setDraft({ id: null, path: "", label: "", categories: [], reader: "", shareReadonly: false })}>
           <Icon name="add" /> {t("Add library folder")}
         </button>
       )}

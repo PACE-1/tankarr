@@ -95,6 +95,7 @@ class LibraryOrganizer:
         self, root: Path, empty: list[str], review: list[str]
     ) -> None:
         archives = {".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub"}
+        protection = self.readonly_guard.protection()
         with os.scandir(root) as folders:
             for folder in folders:
                 if folder.name.startswith(".") or not folder.is_dir(
@@ -106,7 +107,8 @@ class LibraryOrganizer:
                     with os.scandir(folder) as items:
                         first = next(items, None)
                         if first is None:
-                            empty.append(name)
+                            if protection.untracked_allowed(root / folder.name):
+                                empty.append(name)
                         elif not any(
                             Path(item.name).suffix.casefold() in archives
                             and item.is_file(follow_symlinks=False)
@@ -149,12 +151,15 @@ class LibraryOrganizer:
                 raise ValueError("Select a visible folder directly under the library")
         return self._remove_empty_library_folders(root, selected)
 
-    @staticmethod
     def _remove_empty_library_folders(
-        root: Path, selected: list[str]
+        self, root: Path, selected: list[str]
     ) -> dict[str, Any]:
         removed, skipped = [], []
+        protection = self.readonly_guard.protection()
         for name in selected:
+            if not protection.untracked_allowed(root / name):
+                skipped.append(name)
+                continue
             try:
                 # An absolute name is a folder of an additional library folder.
                 (root / name).rmdir()
@@ -240,6 +245,16 @@ class LibraryOrganizer:
     def _untracked_cbz_files(
         self, root: Path, claims: set[str]
     ) -> dict[Path, tuple[int, int, int, int]]:
+        protection = self.readonly_guard.protection()
+        if protection.unavailable:
+            # Any of these files could be one of its books.
+            logger.info(
+                "Untracked files in %s are left alone while these read-only "
+                "libraries are not available: %s",
+                root,
+                ", ".join(protection.unavailable),
+            )
+            return {}
         others = [f"{item.path}{os.sep}" for item in self.roots.additional()]
         prefix = f"{root}{os.sep}"
         if prefix in others:
@@ -254,6 +269,9 @@ class LibraryOrganizer:
                 continue
         files = {}
         for parent, folders, names in os.walk(root):
+            if protection.shares(Path(parent)):
+                folders.clear()
+                continue
             folders[:] = [name for name in folders if not name.startswith(".")]
             for name in names:
                 if name.startswith(".") or Path(name).suffix.casefold() != ".cbz":
@@ -262,7 +280,7 @@ class LibraryOrganizer:
                 if path in tracked:
                     continue
                 identity = self._archive_identity(path)
-                if identity is not None:
+                if identity is not None and not protection.adopted(path):
                     files[path] = identity
         return files
 
@@ -278,7 +296,9 @@ class LibraryOrganizer:
             for path, identity in targets.items()
             if self._archive_identity(path) == identity
         }
-        quarantine = self._stage_library_files(list(current), disposition=disposition)
+        quarantine = self._stage_library_files(
+            list(current), disposition=disposition, untracked=True
+        )
         try:
             if any(
                 self._archive_identity(staged) != current[original]
@@ -781,6 +801,12 @@ class LibraryOrganizer:
                     continue
                 desired_owners.setdefault(destination, []).append(chapter["id"])
                 candidates.append((manga, chapter, source, destination))
+        protection = self.readonly_guard.protection()
+        if protection.active:
+            # A record that names a book of a read-only library moves nothing.
+            candidates = [
+                item for item in candidates if not protection.adopted(item[2])
+            ]
         snapshot_candidates = list(candidates)
 
         def root_of(owner: dict[str, Any]) -> Path:
@@ -1591,6 +1617,7 @@ class LibraryOrganizer:
         return ordered, pending
 
     def _commit_library_relocation(self, plan: LibraryRelocation) -> bool:
+        self.readonly_guard.protection().refuse_adopted((plan.source, plan.destination))
         if plan.source != plan.destination:
             candidate = plan.destination if plan.adopt_existing else plan.source
             if sha256(candidate) != plan.digest:

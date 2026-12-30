@@ -16,6 +16,9 @@ Safety comes from the data model, not from care in every caller:
   here: directory listings, ``stat`` and archive indexes for the preview.
 * A root must not overlap the managed library, the data folder or a download
   folder, the places where Tankarr does write and delete.
+* A library folder may share its storage with a root when the operator asked
+  for that. The same files then have a second, writable path;
+  ``readonly_guard`` recognises them there by their storage.
 
 A root that is not mounted leaves every record in place; its books are shown
 as unavailable and still count as owned, so a missing mount never turns into a
@@ -61,7 +64,8 @@ from tankarr.importer import (
     looks_like_page_run,
     natural_key,
 )
-from tankarr.library_roots import LibraryRoots
+from tankarr.library_roots import LibraryRoots, same_storage
+from tankarr.readonly_guard import Protection, ReadOnlyGuard
 from tankarr.service import LocalImportConflict
 
 # EPUBs require conversion to CBZ and are excluded from read-only libraries.
@@ -230,8 +234,22 @@ class ReadOnlyLibraries:
         resolved = path.resolve()
         if resolved == Path(resolved.anchor):
             raise ReadOnlyLibraryError("The root of the file system cannot be adopted")
+        folders = {
+            root.path
+            for root in LibraryRoots(self.settings, self.database).additional()
+        }
         for name, forbidden in self._forbidden_roots():
-            if _within(resolved, forbidden) or _within(forbidden, resolved):
+            if (
+                _within(resolved, forbidden)
+                or _within(forbidden, resolved)
+                # The same storage under another path. Beside a library folder
+                # that is allowed: readonly_guard protects the books there.
+                or forbidden not in folders
+                and (
+                    same_storage(resolved, forbidden)
+                    or same_storage(forbidden, resolved)
+                )
+            ):
                 raise ReadOnlyLibraryError(
                     f"A read-only library cannot overlap {name} ({forbidden}), "
                     "where Tankarr writes and deletes files"
@@ -254,6 +272,7 @@ class ReadOnlyLibraries:
                 "VALUES (:id, :path, :label, :created_at)",
                 root,
             )
+        ReadOnlyGuard(self.database).remember_root(root["id"], resolved)
         return next(item for item in self.list_roots() if item["id"] == root["id"])
 
     def remove_root(self, root_id: str) -> dict[str, Any]:
@@ -261,6 +280,22 @@ class ReadOnlyLibraries:
 
         self.service.assert_mutations_allowed(db_only=True)
         self.get_root(root_id)
+        folder = Protection(self.database).sole_guard(
+            root_id,
+            [
+                self.settings.library_dir,
+                *(
+                    root.path
+                    for root in LibraryRoots(self.settings, self.database).additional()
+                ),
+            ],
+        )
+        if folder is not None:
+            raise ReadOnlyLibraryError(
+                f"The library folder {folder} shares its files with this read-only "
+                "library. Without it, Tankarr would take them for untracked files "
+                "and could recycle them. Remove that library folder first"
+            )
         with self.database.connect() as connection:
             forgotten = connection.execute(
                 "DELETE FROM chapter_release WHERE provider=? AND id IN "

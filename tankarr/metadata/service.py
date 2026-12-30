@@ -83,6 +83,7 @@ from tankarr.published_works import (
     works_due,
 )
 from tankarr.reading_direction import infer_reading_direction
+from tankarr.readonly_guard import Protection, ReadOnlyGuard
 from tankarr.readonly_libraries import (
     AdoptedBookUnavailable,
     adopted_book_location_with_root,
@@ -4458,12 +4459,16 @@ class MetadataService:
 
     def _replace_volume_sidecar(self, archive: Path, source: Path | None) -> None:
         destination = archive.with_suffix(".jpg")
+        guard = ReadOnlyGuard(self.database)
+        protection = guard.protection()
+        if source is not None and protection.owned(destination):
+            return
         if destination.is_symlink() or (
             destination.exists() and not destination.is_file()
         ):
             raise ValueError(f"Unsafe volume sidecar: {destination.name}")
         if source is None:
-            self._delete_volume_sidecars(archive)
+            self._delete_volume_sidecars(archive, protection)
             return
         content = source.read_bytes()
         digest = hashlib.sha256(content).hexdigest()
@@ -4471,7 +4476,7 @@ class MetadataService:
             destination.is_file()
             and hashlib.sha256(destination.read_bytes()).hexdigest() == digest
         ):
-            self._delete_alternate_volume_sidecars(destination)
+            self._delete_alternate_volume_sidecars(destination, protection)
             return
         partial = destination.with_name(
             f".{destination.name}.artwork-{uuid.uuid4().hex}.partial"
@@ -4479,25 +4484,33 @@ class MetadataService:
         try:
             partial.write_bytes(content)
             os.replace(partial, destination)
+            guard.record([destination])
         finally:
             partial.unlink(missing_ok=True)
-        self._delete_alternate_volume_sidecars(destination)
+        self._delete_alternate_volume_sidecars(destination, protection)
 
     @staticmethod
-    def _delete_volume_sidecars(archive: Path) -> None:
+    def _delete_volume_sidecars(archive: Path, protection: Protection) -> None:
         for suffix in VOLUME_SIDECAR_SUFFIXES:
             candidate = archive.with_suffix(suffix)
-            if candidate.is_file() and not candidate.is_symlink():
+            if (
+                candidate.is_file()
+                and not candidate.is_symlink()
+                and not protection.owned(candidate)
+            ):
                 candidate.unlink()
 
     @staticmethod
-    def _delete_alternate_volume_sidecars(destination: Path) -> None:
+    def _delete_alternate_volume_sidecars(
+        destination: Path, protection: Protection
+    ) -> None:
         for suffix in VOLUME_SIDECAR_SUFFIXES:
             alternate = destination.with_suffix(suffix)
             if (
                 alternate != destination
                 and alternate.is_file()
                 and not alternate.is_symlink()
+                and not protection.owned(alternate)
             ):
                 alternate.unlink()
 

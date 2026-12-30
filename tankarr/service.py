@@ -84,6 +84,7 @@ from tankarr.providers.base import (
     ProviderUnavailableError,
 )
 from tankarr.reader_scan import metadata_index_hook
+from tankarr.readonly_guard import ReadOnlyGuard
 from tankarr.series_category import series_category
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import normalize_series_unit, resolve_series_unit
@@ -258,6 +259,7 @@ class TankarrService(
         self._wanted_series_cache_lock = Lock()
         self._orphan_summary: tuple[float, dict[str, Any]] | None = None
         self.roots = LibraryRoots(settings, database)
+        self.readonly_guard = ReadOnlyGuard(database)
         # Additional folders that were gone when deletions were recovered.
         # Their series stay closed until that recovery has run for them.
         self._roots_awaiting_recovery: set[str] = set()
@@ -1162,6 +1164,7 @@ class TankarrService(
 
         destination_preexisted = destination.exists()
         if destination_preexisted:
+            self.readonly_guard.protection().refuse_owned(destination)
             if existing is None:
                 self._adopt_matching_metadata_less_external_import(
                     destination,
@@ -1177,6 +1180,7 @@ class TankarrService(
             )
         else:
             install_atomically(staged_cbz, destination, expected_sha256=archive_sha256)
+            self.readonly_guard.record([destination])
             published_info = staged_info
             state = destination.lstat()
         try:
@@ -1308,6 +1312,7 @@ class TankarrService(
         self._assert_library_paths_not_shared(
             manga_id, {chapter_id}, [destination, *paths]
         )
+        self.readonly_guard.protection().refuse_adopted(paths)
         self.database.assert_chapter_file_deletion_ready(manga_id, chapter_id)
         replacement = self._confined_library_path(
             destination.with_name(f"tankarr-replacement-{uuid.uuid4().hex}.cbz"), root
@@ -1563,6 +1568,7 @@ class TankarrService(
 
         destination_preexisted = destination.exists()
         if destination_preexisted:
+            self.readonly_guard.protection().refuse_owned(destination)
             published_info = self._validate_matching_local_import(
                 destination,
                 content_sha256,
@@ -1570,6 +1576,7 @@ class TankarrService(
             )
         else:
             install_atomically(staged_cbz, destination, expected_sha256=archive_sha256)
+            self.readonly_guard.record([destination])
             published_info = staged_info
 
         try:
@@ -2017,6 +2024,7 @@ class TankarrService(
         root: Path,
     ) -> list[tuple[Path, Path]]:
         candidates: dict[Path, Path] = {}
+        protection = self.readonly_guard.protection()
         for source, destination in file_pairs:
             for suffix in sorted(MANAGED_ARTWORK_SUFFIXES):
                 source_sidecar = self._confined_artwork_sidecar(
@@ -2037,7 +2045,10 @@ class TankarrService(
                 if source_cover.exists() and source_cover != destination_cover:
                     candidates[source_cover] = destination_cover
 
-        pairs = sorted(candidates.items(), key=lambda item: str(item[0]))
+        pairs = sorted(
+            (pair for pair in candidates.items() if not protection.owned(pair[0])),
+            key=lambda item: str(item[0]),
+        )
         targets: dict[Path, Path] = {}
         for source, destination in pairs:
             if destination in targets:
@@ -3784,6 +3795,8 @@ class TankarrService(
         _, paths = self._build_manga_deletion_preview(
             scope["manga"], scope["chapters"], job_paths=scope["job_paths"]
         )
+        protection = self.readonly_guard.protection(scope.get("adopted", ()))
+        paths = [path for path in paths if not protection.adopted(path)]
         for path in paths:
             if path.exists() and path.stat().st_mtime_ns > scope["requested_at_ns"]:
                 raise UnsafeLibraryPath("Library file changed after series removal")
@@ -3831,7 +3844,7 @@ class TankarrService(
                 candidate = directory / f"cover{suffix}"
                 if candidate.exists():
                     paths.append(self._confined_artwork_sidecar(candidate, root))
-        paths = sorted(set(paths), key=str)
+        paths = self._without_readonly_files(sorted(set(paths), key=str))
         self._assert_library_paths_not_shared(
             manga_id,
             {str(chapter["id"]) for chapter in chapters},
@@ -3848,7 +3861,9 @@ class TankarrService(
                 for chapter in chapters
                 if str(chapter.get("language") or "unknown") == language
             ]
-            language_paths = self._library_paths_for_chapters(manga, selected)
+            language_paths = self._without_readonly_files(
+                self._library_paths_for_chapters(manga, selected)
+            )
             language_states = [
                 self._deletion_path_state(path, root) for path in language_paths
             ]
@@ -3924,6 +3939,20 @@ class TankarrService(
             "languages": languages,
         }
         return preview, paths
+
+    def _without_readonly_files(self, paths: list[Path]) -> list[Path]:
+        """What a deletion may take: files of a read-only library stay."""
+
+        protection = self.readonly_guard.protection()
+        return [
+            path
+            for path in paths
+            if not (
+                protection.adopted(path)
+                if path.suffix.casefold() == ".cbz"
+                else protection.owned(path)
+            )
+        ]
 
     @staticmethod
     def _deletion_logical_chapter_key(
@@ -5105,6 +5134,7 @@ class TankarrService(
             for item in self.database.list_volume_metadata(manga_id)
         }
         series_directories: set[Path] = set()
+        protection = self.readonly_guard.protection()
         checked = 0
         updated = 0
         series_covers_written = 0
@@ -5127,6 +5157,7 @@ class TankarrService(
             series_directories.add(path.parent)
             checked += 1
             try:
+                protection.refuse_adopted([path])
                 snapshot = read_comic_info(path)
                 enriched_chapter = dict(chapter)
                 volume_record = volumes.get(
@@ -5150,9 +5181,13 @@ class TankarrService(
                 volume_artwork = self._metadata_artwork_path(volume_record)
                 if volume_artwork is not None:
                     destination = path.with_suffix(".jpg")
+                    if protection.owned(destination):
+                        covers_unchanged += 1
+                        continue
                     self._keep_replaced_cover(volume_artwork, destination)
                     if self._replace_artwork_sidecar(volume_artwork, destination):
                         book_covers_written += 1
+                        self.readonly_guard.record([destination])
                     else:
                         covers_unchanged += 1
                     self._remove_alternate_sidecars(destination)
@@ -5168,9 +5203,13 @@ class TankarrService(
             if series_artwork is not None:
                 for directory in sorted(series_directories, key=str):
                     destination = directory / "cover.jpg"
+                    if protection.owned(destination):
+                        covers_unchanged += 1
+                        continue
                     self._keep_replaced_cover(series_artwork, destination)
                     if self._replace_artwork_sidecar(series_artwork, destination):
                         series_covers_written += 1
+                        self.readonly_guard.record([destination])
                     else:
                         covers_unchanged += 1
                     self._remove_alternate_sidecars(destination)
