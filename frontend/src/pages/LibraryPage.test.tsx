@@ -51,6 +51,8 @@ const renderPage = () =>
 
 it("filters the library by language and combines with the text filter", () => {
   renderPage();
+  expect(screen.getByRole("textbox", { name: "Filter library" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Sort library" })).toBeTruthy();
   const language = screen.getByRole("combobox", { name: "Filter library by language" });
   expect(titles()).toEqual(["Alpha story", "Beta story", "Gamma story"]);
   expect(screen.getByRole("option", { name: "English (2)" })).toBeTruthy();

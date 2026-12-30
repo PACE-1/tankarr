@@ -336,6 +336,7 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
           <input
             className="input"
             placeholder={t("Filter library…")}
+            aria-label={t("Filter library")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
@@ -418,6 +419,7 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
             <select
               className="input"
               value={sort}
+              aria-label={t("Sort library")}
               onChange={(event) => {
                 const key = event.currentTarget.value as SortKey;
                 setLibrarySort((current) => ({
