@@ -46,7 +46,7 @@ class DeletionJournal:
             raise ValueError("Invalid deletion disposition")
         protection = self.readonly_guard.protection()
         if protection.active:
-            books = [path for path in paths if path.suffix.casefold() == ".cbz"]
+            books = {path for path in paths if path.suffix.casefold() == ".cbz"}
             if not untracked:
                 protection.refuse_adopted(books)
             paths = [
