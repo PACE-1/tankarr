@@ -20,6 +20,7 @@ _METADATA_FIELDS = frozenset(
     {
         "alternate_titles",
         "authors",
+        "collected",
         "content_kind",
         "cover_url",
         "description",

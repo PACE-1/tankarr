@@ -721,7 +721,9 @@ class DownloadJobs:
                     result_path=destination,
                     language_evidence=evidence,
                 )
-            await self.notifier.chapter_imported(manga, chapter)
+            await self.notifier.chapter_imported(
+                {**manga, "metadata": canonical}, chapter
+            )
         except RecoveryBlocked:
             async with self._mutation_lock:
                 self.database.update_job(
@@ -929,7 +931,10 @@ class DownloadJobs:
                 language_evidence=evidence,
             )
         manga = self.database.get_manga(str(job["manga_id"]))
-        await self.notifier.chapter_imported(manga, chapter)
+        record = self.database.get_series_metadata(str(manga["id"])) or {}
+        await self.notifier.chapter_imported(
+            {**manga, "metadata": record.get("data") or {}}, chapter
+        )
 
     def _published_import_matches_persisted_hash(
         self, job_id: int, destination: Path

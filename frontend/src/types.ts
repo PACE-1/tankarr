@@ -168,6 +168,8 @@ export type CanonicalMetadata = {
   work_type: string | null;
   /** Of a comic run: which issues it has, as the catalogue lists them. */
   issue_numbers?: string[];
+  /** Of a comic run: its "issues" are books that collect another run. */
+  collected?: boolean;
   boundary_map?: BoundaryMapReport | null;
   content_kind?: "manga" | "webtoon" | "comic" | "book" | "unknown";
   classification?: {
@@ -624,6 +626,8 @@ export type MangaSummary = {
     effective_series_unit?: string | null;
     chapter_count?: number | null;
     downloaded_count?: number | null;
+    category?: string | null;
+    collected?: boolean;
   } | null;
   description: string;
   cover_url: string | null;
@@ -893,6 +897,8 @@ export type Job = {
   manga_id: string;
   /** Numbered by issue, not by chapter. */
   manga_is_comic?: boolean;
+  /** The "issues" are books that collect another run. */
+  manga_is_collected?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   manga_source_name: string | null;
@@ -1040,6 +1046,8 @@ export type TorrentDownload = {
   manga_id: string;
   /** Numbered by issue, not by chapter. */
   manga_is_comic?: boolean;
+  /** The "issues" are books that collect another run. */
+  manga_is_collected?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   manga_source_name: string | null;
@@ -1488,6 +1496,7 @@ export type WantedEntry = {
     provider: string;
     source_name: string | null;
     is_comic?: boolean;
+    is_collected?: boolean;
     cover_url: string | null;
     preferred_language: string;
     monitor_mode: MonitorMode;
@@ -2045,6 +2054,8 @@ export type MatchReview = {
   manga_id: string;
   /** Numbered by issue, not by chapter. */
   manga_is_comic?: boolean;
+  /** The "issues" are books that collect another run. */
+  manga_is_collected?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   kind: "source" | "release";

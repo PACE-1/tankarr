@@ -1,6 +1,7 @@
 import type { BoundaryMapReport, LibraryCountSummary, Manga, SeriesUnits } from "./types";
 import { msg, t, tn } from "./i18n";
 import { seriesCounts } from "./seriesCounts";
+import { seriesSlotUnit, tu, type SlotUnit } from "./slotUnit";
 
 export { seriesCounts };
 
@@ -20,6 +21,7 @@ export type SeriesStatusBadge = {
 };
 
 export function publicationStatus(manga: Manga): SeriesStatusBadge {
+  const slot = seriesSlotUnit(manga);
   const manual = manga.status_override;
   const value = (
     manga.publication?.status || manual || manga.metadata?.status || manga.status || ""
@@ -47,7 +49,7 @@ export function publicationStatus(manga: Manga): SeriesStatusBadge {
       // complete and stay complete.
       label: t("Ended"),
       kind: "success",
-      title: `${manualTitle}${t("No new chapters are expected from this work.")}`,
+      title: `${manualTitle}${tu(slot, "No new chapters are expected from this work.")}`,
     };
   }
   const paused =
@@ -69,7 +71,7 @@ export function publicationStatus(manga: Manga): SeriesStatusBadge {
       key: "hiatus",
       label: t("Hiatus"),
       kind: "warn",
-      title: `${manualTitle}${t("Publication is paused according to {reporters}. Monitoring continues and the work is rechecked on every refresh; no new chapters are expected until it resumes.", { reporters: reporters || t("the catalogue") })}`,
+      title: `${manualTitle}${tu(slot, "Publication is paused according to {reporters}. Monitoring continues and the work is rechecked on every refresh; no new chapters are expected until it resumes.", { reporters: reporters || t("the catalogue") })}`,
     };
   }
   if (["ongoing", "continuing", "publishing", "releasing"].includes(value)) {
@@ -77,14 +79,14 @@ export function publicationStatus(manga: Manga): SeriesStatusBadge {
       key: "continuing",
       label: t("Continuing"),
       kind: "info",
-      title: `${manualTitle}${t("Future chapters may still be released.")}`,
+      title: `${manualTitle}${tu(slot, "Future chapters may still be released.")}`,
     };
   }
   return {
     key: "unknown",
     label: t("Status unknown"),
     kind: "muted",
-    title: t("Tankarr cannot yet determine whether future chapters are expected."),
+    title: tu(slot, "Tankarr cannot yet determine whether future chapters are expected."),
   };
 }
 
@@ -98,7 +100,14 @@ export function countNoun(unit: LibraryCountSummary["unit"], count: number) {
   return t(labels[unit][count === 1 ? 0 : 1]);
 }
 
+/** What the counts of a series are said to be: a comic counts issues or books. */
+export function countUnit(manga: Manga): LibraryCountSummary["unit"] | SlotUnit {
+  const { unit } = seriesCounts(manga);
+  return unit === "chapter" ? seriesSlotUnit(manga) : unit;
+}
+
 export function libraryStatus(manga: Manga): SeriesStatusBadge {
+  const slot = seriesSlotUnit(manga);
   const indexingVolumes = manga.library_status?.missing_indexing_volumes ?? [];
   const indexingTitle = indexingVolumes.length
     ? t("Books without a chapter index: {volumes}.", {
@@ -109,7 +118,8 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
   const total = summary.total_count;
   const downloaded = summary.downloaded_count;
   const missing = summary.missing_count;
-  const noun = countNoun(summary.unit, total);
+  const unit = countUnit(manga);
+  const noun = countNoun(unit, total);
   const source = summary.source ? " " + t("according to {source}", { source: summary.source }) : "";
   const counted = { downloaded, total, noun, source };
   const count = summary.reference_kind === "available"
@@ -135,7 +145,7 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
       key: "missing",
       label: t("Missing"),
       kind: "warn",
-      title: t("No {noun} are currently available from the configured sources.", { noun: countNoun(summary.unit, 0) }),
+      title: t("No {noun} are currently available from the configured sources.", { noun: countNoun(unit, 0) }),
     };
   }
   if (missing > 0 && indexingVolumes.length > 0) {
@@ -191,9 +201,9 @@ export function libraryStatus(manga: Manga): SeriesStatusBadge {
   if (summary.reference_unknown) {
     return {
       key: "unknown",
-      label: t("Indexed chapters present"),
+      label: tu(slot, "Indexed chapters present"),
       kind: "info",
-      title: t("All {total} currently indexed {noun} are imported. The complete chapter count and numbering have not been verified.", { total, noun }),
+      title: tu(slot, "All {total} currently indexed {noun} are imported. The complete chapter count and numbering have not been verified.", { total, noun }),
     };
   }
   return {
@@ -238,6 +248,7 @@ export function expectedCountSource(manga: Manga): string | null {
 
 /** Why Tankarr does not search this series by itself, or null when it does. */
 export function automaticSearchNotice(manga: Manga): string | null {
+  const slot = seriesSlotUnit(manga);
   if (manga.status_override === "ended") {
     return t("Automatic searches and refreshes are off: the publication status was set to Ended by hand. To turn them on again, choose Automatic under Edit.");
   }
@@ -245,10 +256,10 @@ export function automaticSearchNotice(manga: Manga): string | null {
     return t("Automatic searches are off: the library status was set to Up to date by hand, so nothing counts as missing. To turn them on again, choose Automatic under Edit.");
   }
   if (manga.monitor_mode === "none") {
-    return t("Automatic searches are off for this series: its monitoring is Manual. Only books and chapters you monitor yourself are searched.");
+    return tu(slot, "Automatic searches are off for this series: its monitoring is Manual. Only books and chapters you monitor yourself are searched.");
   }
   if (manga.monitor_mode === "on_completion") {
-    return t("Automatic searches start when the work is completed: until then only books and chapters you monitor yourself are searched.");
+    return tu(slot, "Automatic searches start when the work is completed: until then only books and chapters you monitor yourself are searched.");
   }
   return null;
 }

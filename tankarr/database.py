@@ -114,10 +114,17 @@ def _is_comic(metadata: str) -> str:
     )
 
 
+def _is_collected(metadata: str) -> str:
+    """The "issues" of the run are books, as ``is_collected_run`` says."""
+
+    return f"COALESCE(json_extract({metadata}.data_json, '$.collected'), 0)"
+
+
 JOB_SELECT = f"""
 SELECT
     job.*,
     {_is_comic("series_artwork")} AS manga_is_comic,
+    {_is_collected("series_artwork")} AS manga_is_collected,
     COALESCE(
         NULLIF(trim(manga.title_override), ''),
         NULLIF(trim(manga.metadata_title), ''),
@@ -154,6 +161,7 @@ TORRENT_SELECT = f"""
 SELECT
     torrent.*,
     {_is_comic("series_artwork")} AS manga_is_comic,
+    {_is_collected("series_artwork")} AS manga_is_collected,
     COALESCE(
         NULLIF(trim(manga.title_override), ''),
         NULLIF(trim(manga.metadata_title), ''),
@@ -4445,18 +4453,29 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     def _listed_issue_numbers(
         connection: sqlite3.Connection, manga_id: str, data: dict[str, Any]
     ) -> dict[str, Any]:
-        """The metadata of a series with the issue numbers of its own run."""
+        """The metadata of a series with what the listing of its own run says.
 
-        result = {key: value for key, value in data.items() if key != "issue_numbers"}
+        That is the numbers of its issues, and whether they are books.
+        """
+
+        result = {
+            key: value
+            for key, value in data.items()
+            if key not in {"issue_numbers", "collected"}
+        }
         pinned = data.get("external_ids") or {}
         for row in connection.execute(
             "SELECT source, external_id, data_json FROM metadata_source_record "
             "WHERE manga_id=? AND entity_type='issue_listing'",
             (manga_id,),
         ):
-            numbers = json.loads(row["data_json"]).get("numbers")
-            if numbers and str(pinned.get(row["source"])) == row["external_id"]:
-                result["issue_numbers"] = numbers
+            if str(pinned.get(row["source"])) != row["external_id"]:
+                continue
+            listing = json.loads(row["data_json"])
+            if listing.get("numbers"):
+                result["issue_numbers"] = listing["numbers"]
+            if listing.get("collected"):
+                result["collected"] = True
         return result
 
     def issue_dates(self, manga_id: str) -> dict[Decimal, str]:
@@ -7110,7 +7129,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         with self.connect() as connection:
             rows = connection.execute(
                 f"""
-                SELECT r.*, {_is_comic("artwork")} AS manga_is_comic, COALESCE(NULLIF(trim(manga.title_override), ''), NULLIF(trim(manga.metadata_title), ''), manga.title) AS manga_title,
+                SELECT r.*, {_is_comic("artwork")} AS manga_is_comic, {_is_collected("artwork")} AS manga_is_collected, COALESCE(NULLIF(trim(manga.title_override), ''), NULLIF(trim(manga.metadata_title), ''), manga.title) AS manga_title,
                        manga.cover_url AS manga_cover_url
                 FROM match_review r JOIN manga ON manga.id = r.manga_id
                 LEFT JOIN series_metadata AS artwork ON artwork.manga_id = manga.id
@@ -7122,6 +7141,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         for row in rows:
             item = dict(row)
             item["manga_is_comic"] = bool(item["manga_is_comic"])
+            item["manga_is_collected"] = bool(item["manga_is_collected"])
             try:
                 item["payload"] = json.loads(item.pop("payload_json") or "{}")
             except json.JSONDecodeError:
@@ -9430,8 +9450,9 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     @staticmethod
     def _decode_torrent_download(row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
-        if "manga_is_comic" in result:
-            result["manga_is_comic"] = bool(result["manga_is_comic"])
+        for key in ("manga_is_comic", "manga_is_collected"):
+            if key in result:
+                result[key] = bool(result[key])
         result["trusted"] = bool(result["trusted"])
         result["remake"] = bool(result["remake"])
         result["progress"] = float(result.get("progress") or 0)
@@ -9560,8 +9581,9 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
     @staticmethod
     def _decode_job(row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
-        if "manga_is_comic" in result:
-            result["manga_is_comic"] = bool(result["manga_is_comic"])
+        for key in ("manga_is_comic", "manga_is_collected"):
+            if key in result:
+                result[key] = bool(result[key])
         source_retry = float(result.pop("source_retry_at", None) or 0)
         source_failure = result.pop("source_failure_code", None)
         if result.get("status") == "queued" and source_retry > float(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -187,3 +188,46 @@ def test_queue_and_history_say_which_series_are_comics(tmp_path: Path):
             "VALUES ('ten', '{\"content_kind\": \"comic\"}', '2026-01-01')"
         )
     assert comics() == {"ten": True, "two": True}
+
+
+def test_the_books_of_a_collected_run_are_told_from_issues(tmp_path: Path):
+    client, database = _client(tmp_path)
+    _jobs(database, "ten", 1)
+    _torrent(database, "two", "a", "imported")
+    database.add_match_review(
+        "two",
+        kind="release",
+        provider="prowlarr",
+        candidate_id="c",
+        title="Series 2 v02 (2026)",
+        source_name=None,
+        source_url=None,
+        confidence=0.6,
+        reason="which run?",
+        payload={"chapter": "2"},
+    )
+
+    def books() -> set[tuple[str, bool]]:
+        records = database.list_history()["records"]
+        rows = [record[record["kind"]] for record in records]
+        rows.extend(database.list_match_reviews())
+        rows.extend(client.get("/api/torrents").json())
+        return {(row["manga_id"], row["manga_is_collected"]) for row in rows}
+
+    metadata = {"content_kind": "comic", "external_ids": {"comicvine": "7"}}
+    for manga_id in ("ten", "two"):
+        with database.connect() as connection:
+            connection.execute(
+                "INSERT INTO series_metadata (manga_id, data_json, last_enriched_at) "
+                "VALUES (?, ?, '2026-01-01')",
+                (manga_id, json.dumps(metadata)),
+            )
+    assert books() == {("ten", False), ("two", False)}
+    listing = {"source": "comicvine", "external_id": "7", "issue_count": 2}
+    facts = {"numbers": ["1", "2"], "collected": True}
+    database.save_issue_listing("two", **listing, dates={}, facts=facts)
+    assert books() == {("ten", False), ("two", True)}
+    # A run that turns out to be single issues after all.
+    facts["collected"] = False
+    database.save_issue_listing("two", **listing, dates={}, facts=facts)
+    assert books() == {("ten", False), ("two", False)}

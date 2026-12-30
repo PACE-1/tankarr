@@ -3,6 +3,7 @@ import { api } from "../api";
 import { LANGUAGES, Spinner, languageName, useApp } from "../components";
 import type { Manga } from "../types";
 import { t } from "../i18n";
+import { seriesSlotUnit, tu } from "../slotUnit";
 import { publicationStatus, seriesCounts } from "../seriesStatus";
 
 type TranslationJob = Awaited<ReturnType<typeof api.translations>>["jobs"][number];
@@ -57,7 +58,7 @@ export default function TranslationPanel({ manga }: { manga: Manga }) {
   if (!error && (!data || (!data.enabled && currentJobs.length === 0))) return null;
   return <section className="panel" aria-label={t("Translation fallback")}>
     <div className="panel-header"><h2>{t("Translation fallback")}</h2>{busy ? <Spinner /> : null}</div>
-    <p className="muted small">{t("Missing books and chapters can be translated into {language}. Machine translations retain their source and model in the archive metadata.", { language: languageName(manga.preferred_language) })}</p>
+    <p className="muted small">{tu(seriesSlotUnit(manga), "Missing books and chapters can be translated into {language}. Machine translations retain their source and model in the archive metadata.", { language: languageName(manga.preferred_language) })}</p>
     {error ? <p role="alert">{error}</p> : null}
     {data && !data.enabled ? <p role="status">{t("Translation is paused. Configure and enable it in Settings → Translation.")}</p> : null}
     <div className="button-row">

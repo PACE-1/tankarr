@@ -18,10 +18,11 @@ import {
   useApp,
   useAppActions,
 } from "../components";
-import { libraryStatus, publicationStatus, seriesCounts } from "../seriesStatus";
+import { countNoun, libraryStatus, publicationStatus, seriesCounts } from "../seriesStatus";
 import type { Manga } from "../types";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
+import { seriesSlotUnit } from "../slotUnit";
 import { readLibraryPlace, saveLibraryPlace } from "../libraryPlace";
 import { languageOptions, readLanguageFilter, saveLanguageFilter } from "../libraryLanguage";
 import {
@@ -483,7 +484,7 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
             // second completion target while the story is still publishing.
             // Other works retain both extents, with books first for scanning.
             const books = (count: number) => tn(count, "book", "books");
-            const chapters = (count: number) => tn(count, "chapter", "chapters");
+            const chapters = (count: number) => countNoun(seriesSlotUnit(manga), count);
             const extent = counts.reference_unknown ? "?" : counts.total_count;
             const tracked = `${counts.downloaded_count} / ${extent}`;
             const other =

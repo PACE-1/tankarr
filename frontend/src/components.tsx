@@ -2,6 +2,7 @@ import { ReactNode, createContext, useContext, useEffect, useId, useRef, useStat
 import { URL_BASE, serverUrl } from "./serverUrl";
 import type { Health, Manga, MonitorMode } from "./types";
 import { locale, msg, t, tn } from "./i18n";
+import { tu, type SlotUnit } from "./slotUnit";
 
 /* ---------------------------------- icons --------------------------------- */
 
@@ -484,15 +485,13 @@ export function humanize(value: string | null | undefined) {
   return value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-export function chapterLabel(volume: string | null, chapter: string | null, comic = false) {
+export function chapterLabel(volume: string | null, chapter: string | null, unit: SlotUnit = "chapter") {
   // One canonical label everywhere, whatever the source called it:
-  // "Chapter N" for chapters, "Issue #N" for comics, "Volume N" for whole books.
-  if (chapter && comic) {
-    return /^annual\s+/i.test(chapter)
-      ? t("Annual #{number}", { number: chapter.replace(/^annual\s+#?/i, "") })
-      : t("Issue #{number}", { number: chapter });
+  // "Chapter N" for chapters, "Issue #N" for comics, "Book N" for those that collect others, "Volume N" for whole books.
+  if (chapter && unit === "issue" && /^annual\s+/i.test(chapter)) {
+    return t("Annual #{number}", { number: chapter.replace(/^annual\s+#?/i, "") });
   }
-  if (chapter) return t("Chapter {number}", { number: chapter });
+  if (chapter) return tu(unit, "Chapter {number}", { number: chapter });
   if (volume) return t("Volume {number}", { number: volume });
   return t("Book");
 }

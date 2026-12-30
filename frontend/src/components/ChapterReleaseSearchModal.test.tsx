@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "../api";
 import { ChapterReleaseSearchModal } from "./ChapterReleaseSearchModal";
+import type { SlotUnit } from "../slotUnit";
 
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
 vi.mock("../components", async (load) => ({
@@ -44,9 +45,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const open = (is_comic = false) => render(
+const open = (unit: SlotUnit = "chapter") => render(
   <ChapterReleaseSearchModal
-    manga={{ id: "m", title: "Harbor", preferred_language: "en", is_comic }}
+    manga={{ id: "m", title: "Harbor", preferred_language: "en", unit }}
     target={{ key: "2", chapter: "2", volume: null }}
     onClose={() => {}}
     onQueued={async () => {}}
@@ -84,7 +85,7 @@ it("speaks of issues for a comic, and of seeds only for a torrent", async () => 
   const torrent = answer.torrent as { results: Record<string, unknown>[] };
   torrent.results[0].decision = { accepted: true, reasons: ["matches issue 2"] };
   torrent.results[1] = { ...torrent.results[1], protocol: "torrent", seeders: 3 };
-  open(true);
+  open("issue");
   expect((await screen.findAllByText("Issue match")).length).toBeGreaterThan(0);
   expect(screen.getByText("Exact issue")).toBeTruthy();
   expect(screen.getByText("60 MiB · Usenet")).toBeTruthy();
@@ -105,7 +106,7 @@ it("puts the right release before a spin-off with the same number, and names bot
   };
   torrent.results = [spinOff, right];
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  open(true);
+  open("issue");
   const buttons = await screen.findAllByRole("button", { name: "Replace file" });
   const rows = buttons.map((button) => button.closest("article")!);
   expect(rows.map((row) => row.textContent)).toEqual([

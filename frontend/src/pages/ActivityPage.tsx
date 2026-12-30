@@ -23,11 +23,12 @@ import {
 } from "../components";
 import type { TorrentDownload, Job, QueueSeriesSummary } from "../types";
 import { locale, t, tn } from "../i18n";
+import { jobSlotUnit } from "../slotUnit";
 
 /** What an indexer download was taken for, as far as its name or slot says. */
 function hintLabel(job: TorrentDownload): string {
   if (job.volume_hint) return chapterLabel(job.volume_hint, null);
-  return job.chapter_hint ? chapterLabel(null, job.chapter_hint, job.manga_is_comic) : t("Release");
+  return job.chapter_hint ? chapterLabel(null, job.chapter_hint, jobSlotUnit(job)) : t("Release");
 }
 
 const TERMINAL = new Set(["completed", "failed"]);
@@ -534,7 +535,7 @@ export default function ActivityPage() {
             entry.torrents[0];
           const headline = entry.current
             ? {
-                label: chapterLabel(entry.current.chapter_volume, entry.current.chapter_number, entry.current.manga_is_comic),
+                label: chapterLabel(entry.current.chapter_volume, entry.current.chapter_number, jobSlotUnit(entry.current)),
                 pill: jobStatusPill(entry.current.status),
                 progress: entry.current.progress,
                 message:
@@ -736,7 +737,7 @@ export default function ActivityPage() {
                             </td>
                             <td className="queue-item-identity" data-label={t("Item")}>
                               <span className="queue-item-heading">
-                                {chapterLabel(job.chapter_volume, job.chapter_number, job.manga_is_comic)}
+                                {chapterLabel(job.chapter_volume, job.chapter_number, jobSlotUnit(job))}
                               </span>
                               {job.chapter_title ? (
                                 <span className="muted small queue-item-detail">{job.chapter_title}</span>

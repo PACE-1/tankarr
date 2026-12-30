@@ -133,7 +133,11 @@ from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
 from tankarr.metadata.comicvine import (
+    ENGLISH_PUBLISHERS,
+    name_and_year,
+    name_key,
     names_adult_content,
+    run_key,
     run_title,
 )
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
@@ -1626,6 +1630,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         {
             "alternate_titles",
             "authors",
+            "collected",
             "content_kind",
             "cover_url",
             "creator_links",
@@ -3286,6 +3291,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=502, detail="Comic Vine search failed"
             ) from exc
         owned = await run_api_blocking(comic_runs_in_library)
+        asked_name, asked_year = name_and_year(" ".join(q.split()))
+
+        def is_named(record: dict[str, Any]) -> bool:
+            return (
+                run_key(record) == name_key(asked_name)
+                and record["publisher"] in ENGLISH_PUBLISHERS
+            )
+
+        dated_as_asked = any(
+            record["year"] == asked_year and is_named(record) for record in records
+        )
+
+        def dated_beside(record: dict[str, Any]) -> bool:
+            """The run that was asked for, under the year before or after."""
+
+            return (
+                asked_year is not None
+                and not dated_as_asked
+                and record["year"] is not None
+                and abs(record["year"] - asked_year) == 1
+                and is_named(record)
+            )
+
         pinned = {series for key, series in owned.items() if key != series}
 
         def place(record: dict[str, Any]) -> tuple[str, str | None]:
@@ -3332,6 +3360,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "id": record["external_id"],
                     "title": title,
                     "year": record["year"],
+                    "asked_year": asked_year if dated_beside(record) else None,
                     "publisher": record["publisher"],
                     "issue_count": record["chapter_count"],
                     "numbered_from_one": record["numbered_from_one"],
@@ -3405,8 +3434,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "effective_series_unit",
                         "chapter_count",
                         "downloaded_count",
+                        "category",
                     )
                 }
+                work["library"]["collected"] = bool(
+                    (item.get("metadata") or {}).get("collected")
+                )
         next_refresh_at = str(page.get("next_refresh_at") or "")
         if page["last_refreshed_at"] is None and (
             not next_refresh_at or next_refresh_at <= datetime.now(UTC).isoformat()

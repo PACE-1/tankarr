@@ -170,3 +170,26 @@ it("calls the missing items of a comic issues", async () => {
   expect(screen.queryByText("Chapter 1")).toBeNull();
   expect(screen.queryByText("Issue 1")).toBeNull();
 });
+
+it("counts issues, collected books and chapters apart", async () => {
+  const item = (id: string) => ({ id, volume: null, chapter: "2", title: "", provider: "expected", source_name: null, publish_at: null });
+  vi.spyOn(api, "wantedSnapshot").mockReturnValue(undefined);
+  vi.spyOn(api, "monitorStatus").mockRejectedValue(new Error("Unavailable"));
+  vi.spyOn(api, "wanted").mockResolvedValue([
+    { ...english, chapters: [item("a")] },
+    { ...english, manga: { ...english.manga, id: "comic", title: "Comic", is_comic: true }, chapters: [item("b")] },
+    { ...english, manga: { ...english.manga, id: "books", title: "Books", is_comic: true, is_collected: true }, chapters: [item("c")] },
+  ]);
+  render(
+    <AppActionsContext.Provider value={{ notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}>
+      <WantedPage />
+    </AppActionsContext.Provider>,
+  );
+  const type = await screen.findByRole("combobox", { name: "Filter wanted items by type" });
+  expect([...type.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
+    "Item: All", "Item: Chapters (1)", "Item: Issues (1)", "Item: Books (1)",
+  ]);
+  fireEvent.change(type, { target: { value: "book" } });
+  expect(screen.getByText("Book 2")).toBeTruthy();
+  expect(screen.queryByText("Issue #2")).toBeNull();
+});
