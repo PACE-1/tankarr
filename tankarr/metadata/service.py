@@ -85,6 +85,7 @@ from tankarr.readonly_libraries import (
     AdoptedBookUnavailable,
     adopted_book_location_with_root,
 )
+from tankarr.redaction import redact_secrets
 from tankarr.release_slots import (
     list_slots,
     newly_released,
@@ -1942,6 +1943,10 @@ class MetadataService:
             raise ValueError("Canonical metadata title exceeds 200 characters")
         target = candidate if verified and candidate else None
         before = self.database.get_manga(manga_id)
+        # A comic added from Add New keeps its own name: the year in it is what
+        # keeps two runs of one title out of one folder.
+        if title_source == "comicvine" and before.get("manual_metadata"):
+            target = None
         if self.canonical_title_publisher is not None:
             result = await self.canonical_title_publisher(manga_id, target)
         else:
@@ -2774,20 +2779,17 @@ class MetadataService:
             ),
         )
         is_comic = canonical.get("content_kind") == "comic"
-        comicvine = (
-            next(
-                (
-                    source
-                    for source in self.sources
-                    if source.name in {"metron", "comicvine"}
-                    and source.configured
-                    and source.supports_volumes
-                ),
-                None,
-            )
-            if is_comic
-            else None
-        )
+        comic_sources = [
+            source
+            for source in self.sources
+            if source.name in {"metron", "comicvine"}
+            and source.configured
+            and source.supports_volumes
+        ]
+        # The one that knows this run: a source without its ID lists nothing.
+        run_ids = canonical.get("external_ids") or {}
+        comic_sources.sort(key=lambda source: not run_ids.get(source.name))
+        comicvine = comic_sources[0] if is_comic and comic_sources else None
         bulk_volume_sources = [
             source
             for source in self.sources
@@ -2886,7 +2888,7 @@ class MetadataService:
             except Exception as exc:  # noqa: BLE001 - retain other volume sources
                 bulk_source_status[source.name] = {
                     "state": "cached" if cached_map else "error",
-                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                    "error": redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
                 }
                 for key, item in cached_map.items():
                     data = item.get("data")
@@ -2953,7 +2955,7 @@ class MetadataService:
                 pass
             elif issue_listing_error is not None:
                 source_state = "cached" if cached else "error"
-                source_error = (
+                source_error = redact_secrets(
                     f"{type(issue_listing_error).__name__}: {issue_listing_error}"
                 )[:500]
             else:

@@ -92,6 +92,7 @@ from tankarr.database import (
     AdoptedFileProtected,
     Database,
     ReleaseSourceOwned,
+    local_series_identity,
 )
 from tankarr.discovery import register_discovery_routes
 from tankarr.failures import LibraryRootUnavailable, SourceUnreachable
@@ -129,6 +130,7 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
+from tankarr.metadata.comicvine import ENGLISH_PUBLISHERS
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -3227,6 +3229,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "releases": [],
             "release_matches": {},
         }
+
+    def comic_runs_in_library() -> dict[str, str]:
+        """Comic Vine id (or the series id itself) to library series."""
+
+        owned: dict[str, str] = {}
+        for item in database.list_manga():
+            manga_id = str(item["id"])
+            owned[manga_id] = manga_id
+            for pin in database.list_manual_metadata_correlations(manga_id):
+                if pin.get("source") == "comicvine" and pin.get("external_id"):
+                    owned[str(pin["external_id"])] = manga_id
+        return owned
+
+    @app.get("/api/search/comics")
+    async def search_comics(q: str = Query(min_length=2, max_length=200)):
+        # Comic runs MangaBaka does not carry. A chosen run is added as a
+        # manual work and then pinned to its Comic Vine identity.
+        source = next(
+            (item for item in metadata.sources if item.name == "comicvine"), None
+        )
+        if source is None or not source.configured:
+            return {"results": []}
+        try:
+            records = await source.search_series(q.strip(), limit=25)
+        except Exception as exc:  # noqa: BLE001 - the address holds the API key
+            raise HTTPException(
+                status_code=502, detail="Comic Vine search failed"
+            ) from exc
+        owned = await run_api_blocking(comic_runs_in_library)
+        results = []
+        for record in records:
+            if not record["chapter_count"]:
+                continue
+            title = record["title"]
+            manga_id = f"local-{local_series_identity(title, [])[:32]}"
+            results.append(
+                {
+                    "id": record["external_id"],
+                    "title": title,
+                    "year": record["year"],
+                    "publisher": record["publisher"],
+                    "issue_count": record["chapter_count"],
+                    "numbered_from_one": record["numbered_from_one"],
+                    "description": record["description"],
+                    "cover_url": (record["cover"] or {}).get("url"),
+                    "library_manga_id": owned.get(record["external_id"])
+                    or (manga_id if manga_id in owned.values() else None),
+                }
+            )
+        # The run named exactly as asked leads; one-issue books trail.
+        wanted = q.strip().casefold()
+        results.sort(
+            key=lambda run: (
+                run["title"].rsplit(" (", 1)[0].casefold() != wanted,
+                # Comic Vine names no language: the English-language
+                # publishers lead the translations.
+                run["publisher"] not in ENGLISH_PUBLISHERS,
+                run["issue_count"] == 1,
+            )
+        )
+        return {"results": results}
 
     @app.get("/api/authors")
     async def list_authors():

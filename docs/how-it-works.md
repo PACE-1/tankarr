@@ -28,7 +28,8 @@ the [configuration reference](configuration.md).
 
 **Add New** searches one catalogue, [MangaBaka](https://mangabaka.org), by
 title, or accepts a pasted MangaBaka series URL. It never searches a download
-site. A work already in your library is marked **In library**. The series is
+site. A work already in your library is marked **In library**. Works rated erotica or
+pornographic are hidden; an administrator can tick **Show adult content**. The series is
 created from its catalogue identity, and download sources are mapped to it
 afterwards, in the background.
 
@@ -41,7 +42,13 @@ folder of the data directory. Stale records are refreshed weekly by default;
 **System → Enrich Metadata** refreshes them immediately. Creator names link to
 author pages built from the same catalogue.
 
-MangaBaka does not carry most Western comics. **Add New → Add a comic by hand**
+MangaBaka does not carry most Western comics. With a
+[Comic Vine](https://comicvine.gamespot.com/api/) key set
+(`TANKARR_COMICVINE_API_KEY`), **Add New** also lists comic runs for an
+administrator, with cover and description. **Add** creates the run, pins its
+Comic Vine identity and searches for the issues at once.
+
+For a run it does not list, **Add New → Add a comic by hand**
 creates the series from its title, creators, first year and number of issues,
 and every issue up to that number becomes Wanted. Raise the expected count on
 the series page when more issues come out. With a [Metron](https://metron.cloud)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from tankarr.config import Settings
 from tankarr.metadata.anilist import AniListMetadataSource
 from tankarr.metadata.base import MetadataSource
+from tankarr.metadata.comicvine import ComicVineMetadataSource
 from tankarr.metadata.kitsu import KitsuMetadataSource
 from tankarr.metadata.mangabaka import MangaBakaMetadataSource
 from tankarr.metadata.mangadex import MangaDexMetadataSource
@@ -39,7 +40,10 @@ def build_metadata_sources(settings: Settings) -> list[MetadataSource]:
         # Exact identifier only. A follower that could also search by title
         # would reintroduce the ambiguity MangaBaka exists to remove.
         source.automatic_matching = False
-    comic_sources: list[MetadataSource] = [MetronMetadataSource(settings)]
+    comic_sources: list[MetadataSource] = [
+        MetronMetadataSource(settings),
+        ComicVineMetadataSource(settings),
+    ]
     volume_catalogues: list[MetadataSource] = [
         MangaDexMetadataSource(settings),
         OpenLibraryMetadataSource(settings),

@@ -471,6 +471,7 @@ class Settings(BaseSettings):
     mangaupdates_api_url: str = "https://api.mangaupdates.com/v1"
     anilist_api_url: str = "https://graphql.anilist.co"
     myanimelist_api_url: str = "https://api.myanimelist.net/v2"
+    comicvine_api_key: str | None = Field(default=None, repr=False)
     metron_api_url: str = "https://metron.cloud/api"
     metron_username: str | None = None
     metron_password: str | None = Field(default=None, repr=False)

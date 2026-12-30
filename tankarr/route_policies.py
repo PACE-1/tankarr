@@ -289,6 +289,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/reviews/{review_id}/reject": ADMIN,
     # /api/search
     "GET /api/search": REQUESTER,
+    "GET /api/search/comics": ADMIN,
     # /api/settings
     "GET /api/settings": ADMIN,
     "PUT /api/settings": ADMIN,

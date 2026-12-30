@@ -2592,5 +2592,13 @@
   "Library: No chapter index": "Libreria: senza indice dei capitoli",
   "No more suggestions for now.": "Per ora nessun altro suggerimento.",
   "source": "fonte",
-  "release": "uscita"
+  "release": "uscita",
+  "{count} issues": {
+    "one": "{count} albo",
+    "other": "{count} albi"
+  },
+  "Show all": "Mostra tutto",
+  "Comic data: Comic Vine.": "Dati sui fumetti: Comic Vine.",
+  "Show adult content": "Mostra contenuti per adulti",
+  "The issues of this run are not numbered from 1. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1. Nessun download finché non scegli."
 }
