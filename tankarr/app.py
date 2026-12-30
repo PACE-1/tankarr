@@ -80,6 +80,7 @@ from tankarr.catalogue import (
     CATALOGUE_PROVIDER,
     CATALOGUE_SOURCE,
     catalogue_card,
+    catalogue_id,
     mark_title_state,
     parse_catalogue_id,
 )
@@ -3614,7 +3615,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
-        return requester_reader_link(link)
+        owners = await run_api_blocking(database.catalogue_identity_owners)
+        title_id = next(
+            (
+                catalogue_id(title)
+                for title, owner in owners.items()
+                if owner == manga_id
+            ),
+            None,
+        )
+        return requester_reader_link(link, title_id)
 
     async def get_manga_reader_link(manga_id: str, *, user_id: int = OWNER_ID):
         """Resolve the optional reader shortcut for one series."""
