@@ -4641,7 +4641,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if series is None:
             series = await asyncio.to_thread(monitor.series_wanted, manga_id)
-        explain_results(results, series, torrents.settings, **slot)
+        # Judging is plain computing: off the event loop, so pages still answer.
+        await asyncio.to_thread(
+            explain_results, results, series, torrents.settings, **slot
+        )
         return series
 
     @app.post("/api/manga/{manga_id}/chapters/search")

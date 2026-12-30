@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -14,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
+
+logger = logging.getLogger(__name__)
 
 MAX_PAGE_PIXELS = 40_000_000
 
@@ -38,6 +42,32 @@ def check_page_geometry(path: Path) -> None:
 
 class ImportLimitError(ValueError):
     pass
+
+
+class UnreadableFileError(ImportLimitError):
+    """The tool that opens an archive or a PDF gave up on the file."""
+
+
+# Said to a person: the tool's own words name a temporary folder, not a remedy.
+DAMAGED_FILE = (
+    "The file is damaged or incomplete and cannot be opened. Choose another release"
+)
+_OUT_OF_MEMORY = re.compile(r"memory|bad_alloc", re.IGNORECASE)
+
+
+def _decoder_failure(command: str, returncode: int, detail: str) -> ImportLimitError:
+    logger.warning(
+        "%s could not open a file (exit status %d): %s",
+        command,
+        returncode,
+        detail.strip()[:300],
+    )
+    # A signal ends a tool that crosses its hard limits; memory it can report.
+    if returncode < 0 or _OUT_OF_MEMORY.search(detail):
+        return ImportLimitError(
+            "The file needs more memory, time or space to open than an import may use"
+        )
+    return UnreadableFileError(DAMAGED_FILE)
 
 
 @dataclass(frozen=True)
@@ -133,9 +163,7 @@ def run_decoder(
                 "utf-8", "replace"
             )
             if process.returncode:
-                raise ImportLimitError(
-                    f"Archive decoder failed or exceeded resource limits: {detail[:300]}"
-                )
+                raise _decoder_failure(command[0], process.returncode, detail)
             return subprocess.CompletedProcess(
                 command, process.returncode, stdout=detail, stderr=""
             )

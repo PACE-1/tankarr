@@ -3,10 +3,12 @@
 import copy
 import itertools
 import random
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from tankarr import release_decision
 from tankarr.release_decision import (
     SeriesWanted,
     Wanted,
@@ -338,3 +340,55 @@ def test_a_year_or_a_word_of_the_title_does_not_refuse_the_book(title, name):
 def test_page_counts_and_joined_issues_are_not_one_issue(issue, name, taken):
     wanted = Wanted(title="Batman", chapter=issue, comic=True, year=2016)
     assert decide(_usenet(name), wanted).accepted is taken
+
+
+_LONG_RUN = SeriesWanted(
+    manga_id="long",
+    titles=("Batman (2016)", "Batman"),
+    chapters=frozenset([*map(str, range(1, 1101)), "12.5", "Alpha"]),
+    comic=True,
+    year=2016,
+)
+_LONG_RUN_RELEASES = [
+    "Batman 012 (2016) (Digital) (Zone-Empire)",
+    "Batman 012.5 (2017) (Digital)",
+    "Batman 012",
+    "Batman 1200 (2030) (Digital)",
+    "Batman 012 (1942)",
+    "Batman v03 (2017) (Digital)",
+    "Batman 001-020 (2016)",
+    "Batman - The Killing Joke (2008)",
+    "Superman 012 (2016)",
+]
+
+
+@pytest.mark.parametrize("collected", [False, True])
+@pytest.mark.parametrize("one_shot", [False, True])
+def test_a_long_run_is_judged_by_the_issues_a_name_can_mean(
+    monkeypatch, collected, one_shot
+):
+    series = replace(_LONG_RUN, collected=collected, one_shot=one_shot)
+    releases = [
+        {"title": title, "size_bytes": 60_000_000, "protocol": "usenet"}
+        for title in _LONG_RUN_RELEASES
+    ]
+    asked = []
+    real = release_decision.decide_slot
+
+    def counted(*args, **kwargs):
+        asked.append(kwargs.get("chapter"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(release_decision, "decide_slot", counted)
+    quick = [decide_for_series(dict(item), series) for item in releases]
+    # Every missing issue for every result held the whole application up.
+    assert len(asked) <= 8 * len(releases)
+    monkeypatch.setattr(
+        release_decision,
+        "_chapters_to_judge",
+        lambda _release, wanted: list(wanted.chapters),
+    )
+    assert quick == [decide_for_series(dict(item), series) for item in releases]
+    if not collected:
+        assert quick[0][2] == "12"
+        assert quick[1][2] == "12.5"

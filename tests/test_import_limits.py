@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -7,6 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from tankarr.config import Settings
+from tankarr.error_text import failure_text
+from tankarr.failures import (
+    RELEASE,
+    failure_scope,
+    stored_failure_blames_no_release,
+)
 from tankarr.import_limits import (
     ImportLimitError,
     ImportLimits,
@@ -136,3 +143,40 @@ def test_oversized_comic_info_is_rejected_before_xml_expansion(tmp_path, monkeyp
     )
     with pytest.raises(ValueError, match="metadata limit"):
         read_comic_info(source)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX hard process budgets")
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        (
+            "print('bsdtar: Error opening archive: /srv/data/tmp/x.cbr'); exit(1)",
+            "damaged or incomplete",
+        ),
+        ("print('Cannot allocate memory'); exit(1)", "needs more memory"),
+        ("import os; os.kill(os.getpid(), 9)", "needs more memory"),
+    ],
+)
+def test_a_file_that_cannot_be_opened_says_so_in_plain_words(tmp_path, code, said):
+    with pytest.raises(ImportLimitError) as raised:
+        run_decoder(
+            [sys.executable, "-c", code],
+            tmp_path / "output",
+            ImportLimits(reserve_bytes=0),
+            timeout=20,
+        )
+    shown = failure_text(raised.value)
+    assert shown.startswith("The file ") and said in shown
+    assert not re.search(r"Error|decoder|/srv|bsdtar", shown)
+    # The release is to blame, not this host: another one is looked for.
+    assert failure_scope(raised.value) == RELEASE
+    assert not stored_failure_blames_no_release(shown)
+
+
+def test_a_broken_zip_is_told_the_same_way(tmp_path):
+    source = tmp_path / "issue.cbz"
+    source.write_bytes(b"PK\x03\x04 cut off")
+    settings = Settings(_env_file=None, data_dir=tmp_path, import_disk_reserve_bytes=0)
+    with pytest.raises(zipfile.BadZipFile) as raised:
+        importer(settings)._extract_pages(source, tmp_path / "pages")
+    assert failure_text(raised.value).startswith("The file is damaged")

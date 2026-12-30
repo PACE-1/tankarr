@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1173,6 +1174,16 @@ def test_interactive_search_asks_with_the_year_of_the_issue(tmp_path):
     app.state.database.update_manga("local-batman", {"category_override": "comic"})
     issue = "Batman 001 (2016) (2 covers) (Digital) (Zone-Empire)"
     asked = []
+    judged_on_the_loop = []
+
+    def explain(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            judged_on_the_loop.append(False)
+        else:
+            judged_on_the_loop.append(True)
+        return explain_results(*args, **kwargs)
 
     async def search(_self, query, _language="en", limit=50):
         asked.append(query)
@@ -1193,6 +1204,7 @@ def test_interactive_search_asks_with_the_year_of_the_issue(tmp_path):
 
     with (
         patch.object(ProwlarrClient, "search", search),
+        patch("tankarr.release_decision.explain_results", explain),
         TestClient(app) as client,
     ):
         found = client.post(
@@ -1206,3 +1218,5 @@ def test_interactive_search_asks_with_the_year_of_the_issue(tmp_path):
     ]
     assert taken == [issue]
     assert asked == ["Batman 001", "Batman 001 2016"]
+    # Every page waits for the event loop: judging happens beside it.
+    assert judged_on_the_loop and not any(judged_on_the_loop)

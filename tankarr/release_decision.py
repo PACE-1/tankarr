@@ -1171,6 +1171,35 @@ def decide_slot(
 _OTHER_NUMBER = re.compile(r"(?:issue|book) [\d.E+]+, not ")
 
 
+# Every number a name can give, "012" and "12.5" and the "12" in it.
+_NUMBERS_IN_NAME = re.compile(r"(?<!\d)(?=(\d+)(\.\d{1,2}(?!\d))?)")
+
+
+def _chapters_to_judge(release: dict[str, Any], series: SeriesWanted) -> list[str]:
+    """The missing issues whose answer can differ from that of all the others.
+
+    A release is refused for every issue it does not number in the same words.
+    One of those stands for the rest: a series can miss a thousand issues, and
+    judging each of them for each result of a search took half a minute.
+    """
+
+    numbers = {Decimal(1)} if series.one_shot else set()
+    for whole, part in _NUMBERS_IN_NAME.findall(
+        identity_text(str(release.get("title") or ""))
+    ):
+        numbers.update((Decimal(whole), Decimal(whole + part)))
+    chosen: list[str] = []
+    stands_for: set[bool] = set()
+    for chapter in series.chapters:
+        number = decimal_number(chapter)
+        if number not in numbers:
+            if (number is None) in stands_for:
+                continue
+            stands_for.add(number is None)
+        chosen.append(chapter)
+    return chosen
+
+
 def decide_for_series(
     release: dict[str, Any],
     series: SeriesWanted,
@@ -1192,7 +1221,7 @@ def decide_for_series(
     if series.comic:
         # An issue names no unit, so its kind cannot be read from the name.
         refusals: list[Decision] = []
-        for chapter in series.chapters:
+        for chapter in _chapters_to_judge(release, series):
             decision = decide_slot(release, series, chapter=chapter, clues=clues)
             if decision.accepted:
                 return decision, (), chapter
