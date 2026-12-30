@@ -40,7 +40,7 @@ PROWLARR = "http://prowlarr.test:9696"
 QBITTORRENT = "http://qbittorrent.test:8080"
 REMOTE_DOWNLOADS = "/downloads/tankarr"
 TITLE = "Harbor Lantern"
-PAGES = 3
+PAGES = 4
 STEP_TIMEOUT = 45.0
 
 
