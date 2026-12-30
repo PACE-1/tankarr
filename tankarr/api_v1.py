@@ -107,6 +107,7 @@ def register_api_v1_routes(
     app: FastAPI,
     *,
     search: Callable[[Principal, str], Awaitable[dict[str, Any]]],
+    comics: Callable[..., Awaitable[dict[str, Any]]],
     requests: OwnRequests,
 ) -> None:
     @app.exception_handler(RequestValidationError)
@@ -150,6 +151,44 @@ def register_api_v1_routes(
                 }
             )
             for card in found
+        ]
+        return TitlePage(items=titles, page=1, page_size=len(titles), total=len(titles))
+
+    @app.get(
+        f"{PREFIX}/search/comics",
+        tags=["v1"],
+        responses={**ERRORS, 502: {"model": ApiError}},
+    )
+    async def search_comics(
+        user: CurrentUser,
+        q: str = Query(min_length=2, max_length=200),
+        adult: bool = False,
+    ) -> TitlePage:
+        """Find comic runs by title, the likeliest first. Empty without a Comic
+        Vine key, and for a user with a content limit: comics have no age
+        rating. ``chapter_count`` is the number of issues. ``adult`` adds the
+        runs whose text marks them as adult; a request for one needs it too.
+        The number of searches an hour is limited (429)."""
+
+        found = (await comics(user, q, adult=adult))["results"]
+        titles = [
+            Title.model_validate(
+                {
+                    **card,
+                    "id": card["title_id"],
+                    "native_title": None,
+                    "authors": [],
+                    "status": None,
+                    "original_language": "en",
+                    "volume_count": None,
+                    "chapter_count": card["issue_count"],
+                    "in_library": card["library_manga_id"] is not None,
+                    "series_id": card["library_manga_id"],
+                    "state": card.get("title_state"),
+                }
+            )
+            for card in found
+            if adult or not card["content_rating"]
         ]
         return TitlePage(items=titles, page=1, page_size=len(titles), total=len(titles))
 

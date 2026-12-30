@@ -88,3 +88,41 @@ test("requests on a phone: an administrator approves and declines", async ({ pag
   await expect(page.getByText("No open requests")).toBeVisible();
   expect(answers).toEqual(["approve 1", "decline 2"]);
 });
+
+for (const [device, width, height] of [["phone", 360, 740], ["desktop", 1280, 800]] as const) {
+  test(`requests on a ${device}: a requester finds and asks for a comic`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.route("**/api/auth/status", route => route.fulfill({
+      json: { configured: true, method: "forms", authenticated: true, username: "reader", role: "requester" },
+    }));
+    await page.route(/\/api\/search\?/, route => route.fulfill({ json: { results: [], errors: [], releases: [], release_matches: {} } }));
+    const run = {
+      id: "1", title_id: "cv:1", external_id: "cv:1", title: "A Long Comic Title That Must Not Widen the Page (2015)", year: 2015,
+      asked_year: null, publisher: "Example Press", issue_count: 9, numbered_from_one: true, collected: false,
+      description: "Worlds collide. ".repeat(40), cover_url: null, library_manga_id: null, shares_title: false,
+      content_rating: null, title_state: null,
+    };
+    await page.route(/\/api\/search\/comics\?/, route => route.fulfill({ json: { results: [run], hidden_adult: 1 } }));
+    await page.route("**/api/requests/options", route => route.fulfill({ json: {
+      languages: ["en"], default_language: "en", discovery_enabled: false, comics: true, quota: { limit: 5, unit: "titles", days: 30, left: 2 },
+    } }));
+    let sent: unknown = null;
+    await page.route(/\/api\/requests$/, async route => {
+      sent = route.request().postDataJSON();
+      await route.fulfill({ status: 201, json: asked({ title_id: "cv:1", title: run.title, work_type: "Comic", scope: "all", volumes: [] }) });
+    });
+    await page.goto("/#/add?q=long");
+    await expect(page.getByText("Example Press · 9 issues")).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Show adult comics" })).toBeVisible();
+    await fits(page);
+    await page.screenshot({ path: test.info().outputPath(`comic-search-${device}.png`) });
+    await page.getByRole("button", { name: /^Request A Long/ }).click();
+    const send = page.getByRole("dialog").getByRole("button", { name: "Send request" });
+    await expect(send).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath(`comic-request-${device}.png`) });
+    await send.click();
+    await expect(page.getByText("Requested", { exact: true })).toBeVisible();
+    expect(sent).toMatchObject({ title_id: "cv:1", scope: "all" });
+    await fits(page);
+  });
+}

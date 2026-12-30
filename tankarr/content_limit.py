@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from tankarr.access import Principal
+from tankarr.catalogue import parse_comic_id
 
 if TYPE_CHECKING:
     from tankarr.database import Database
@@ -35,10 +36,28 @@ def rating_allowed(limit: str | None, ratings: Iterable[object]) -> bool:
     )
 
 
+def title_allowed(limit: str | None, title_id: object, rating: object) -> bool:
+    """Whether somebody with ``limit`` may ask for this title.
+
+    Comic Vine has no age ratings. What the text of a run gives away marks it as
+    adult, but never rates it: with a limit there are no comics.
+    """
+
+    if parse_comic_id(title_id) is not None:
+        return limit is None
+    return rating_allowed(limit, [rating])
+
+
 def _ratings(database: Database, manga_id: str | None = None) -> dict[str, list[str]]:
     query = """
         SELECT manga_id, source, json_extract(data_json, '$.content_rating') AS rating
         FROM metadata_source_record WHERE entity_type IN ('work', 'series')
+        -- A run of Comic Vine is unrated, whatever a namesake elsewhere is.
+        AND manga_id NOT IN (
+            SELECT id FROM manga JOIN metadata_manual_correlation AS pin
+            ON pin.manga_id=manga.id AND pin.source='comicvine'
+            WHERE manga.provider='local' AND manga.category_override='comic'
+        )
     """
     with database.connect() as connection:
         rows = connection.execute(

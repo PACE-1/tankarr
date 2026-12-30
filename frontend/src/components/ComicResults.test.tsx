@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, request } from "../api";
 import { ComicResults, type ComicRun } from "./ComicResults";
+import { RequestOptionsContext } from "./RequestDialog";
+import type { TitleRequest } from "../types";
 
 const { navigate, notify } = vi.hoisted(() => ({ navigate: vi.fn(), notify: vi.fn() }));
 vi.mock("../components", async (load) => ({
@@ -134,4 +136,52 @@ it.each([
   expect(changed).toBe(mode);
   expect(paths.includes("/api/manga/added/search")).toBe(mode === "all");
   expect(notify.mock.calls.some(([kind]) => kind === "error")).toBe(mode === null);
+});
+
+const options = { languages: ["en"], default_language: "en", discovery_enabled: false, comics: true, quota: null };
+const asRequester = (query = "first") => (
+  <RequestOptionsContext.Provider value={options}>
+    <ComicResults query={query} language="en" showAdult={false} />
+  </RequestOptionsContext.Provider>
+);
+
+it("lets a requester ask for a run, and never adds it", async () => {
+  runs = [
+    run("1", "First Run", { title_id: "cv:1", cover_url: "https://comics.example/1.jpg", description: "Worlds collide." }),
+    run("2", "Second Run", { title_id: "cv:2", title_state: "pending" }),
+  ];
+  const create = vi.spyOn(api, "createRequest").mockResolvedValue({ state: "pending" } as TitleRequest);
+  vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  render(asRequester());
+  expect(await screen.findByText("Worlds collide.")).toBeTruthy();
+  expect(document.querySelector("img")?.getAttribute("src")).toBe("https://comics.example/1.jpg");
+  expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  // One is requested already.
+  expect(screen.queryByRole("button", { name: "Request Second Run" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Request First Run" }));
+  // A comic is asked for as a whole.
+  expect(screen.queryByRole("button", { name: /Single volumes/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+  await waitFor(() => expect(screen.getAllByText("Requested")).toHaveLength(2));
+  expect(create).toHaveBeenCalledWith({ title_id: "cv:1", scope: "all", volumes: [], language: "en", note: "" });
+  expect(paths.every((path) => path.startsWith("/api/search/comics?q=first"))).toBe(true);
+});
+
+it("asks the server for adult runs only when the requester wants them", async () => {
+  vi.mocked(request).mockImplementation(async (path: string) => {
+    paths.push(path);
+    return path.includes("adult=true")
+      ? { results: [run("6", "Night Run", { title_id: "cv:6", content_rating: "erotica" })], hidden_adult: 0 }
+      : { results: [], hidden_adult: 1 };
+  });
+  const create = vi.spyOn(api, "createRequest").mockResolvedValue({ state: "pending" } as TitleRequest);
+  vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  render(asRequester());
+  expect(await screen.findByText("1 adult comic is hidden.")).toBeTruthy();
+  expect(screen.queryByText("Night Run")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show adult comics" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Request Night Run" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+  await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ title_id: "cv:6", adult: true })));
+  expect(paths).toEqual(["/api/search/comics?q=first", "/api/search/comics?q=first&adult=true"]);
 });

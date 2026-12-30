@@ -1861,6 +1861,7 @@
   "Works are added from the MangaBaka catalogue; chapters come from the Suwayomi sources and Prowlarr indexers. Choose a source preference profile; automatic selection follows it for every matching chapter. Optional source lists let you refine the order.": "Le opere si aggiungono dal catalogo MangaBaka; i capitoli arrivano dalle fonti Suwayomi e dagli indexer Prowlarr. Scegli un profilo di preferenza delle fonti; la selezione automatica lo segue per ogni capitolo corrispondente. Le liste facoltative di fonti permettono di affinare l'ordine.",
   "work catalogue": "catalogo dell'opera",
   "Yes": "Sì",
+  "You ask for every issue of this run.": "Chiedi tutti gli albi di questa serie.",
   "You are looking at a demo of Tankarr: nothing is downloaded and changes are not saved.": "Stai guardando una demo di Tankarr: non viene scaricato nulla e le modifiche non vengono salvate.",
   "You can also type any custom title here. A manual choice always wins across metadata and provider refreshes. Tankarr renames every managed folder and CBZ, updates embedded ComicInfo metadata, and never overwrites an existing destination.": "Puoi anche scrivere qui un titolo personalizzato. Una scelta manuale vince sempre sugli aggiornamenti di metadati e provider. Tankarr rinomina ogni cartella e CBZ gestiti, aggiorna i metadati ComicInfo incorporati e non sovrascrive mai una destinazione esistente.",
   "You have unsaved settings. Leave and discard these changes?": "Hai impostazioni non salvate. Uscire e scartare queste modifiche?",
@@ -2732,7 +2733,9 @@
     "one": "{count} fumetto per adulti è nascosto.",
     "other": "{count} fumetti per adulti sono nascosti."
   },
+  "The library has another run with this name and year. Release names do not tell them apart, so nothing is downloaded unless you choose it here.": "La libreria ha un'altra serie con questo nome e anno. I nomi delle release non le distinguono, quindi non viene scaricato nulla se non lo scegli qui.",
   "The library has another run with this name and year. Nothing is downloaded until you choose.": "La libreria ha un'altra serie con questo nome e anno. Nessun download finché non scegli.",
+  "Show adult comics": "Mostra fumetti per adulti",
   "Show adult content": "Mostra contenuti per adulti",
   "The issues of this run are not numbered from 1, and Comic Vine did not list them. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1 e Comic Vine non li elenca. Nessun download finché non scegli.",
   "Keep saved value": "Mantieni il valore salvato",

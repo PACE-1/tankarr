@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from tankarr.catalogue import comic_id
 from tankarr.failures import SourceUnreachable
+from tankarr.metadata.correlations import normalize_correlation
 from tankarr.monitoring import BACKLOG_MONITOR_MODES
 
 if TYPE_CHECKING:
@@ -121,6 +123,63 @@ class CatalogueAdds:
         manga_id = str(manga["id"])
         self.refresh_authors(self.authors.register_catalogue_series(manga_id, record))
         self.start([manga_id])
+        return manga
+
+    async def add_comic(
+        self,
+        run: Mapping[str, Any],
+        title: str,
+        language: str,
+        monitor_mode: str,
+        *,
+        library_root: str | None = None,
+        quality_profile_id: int | None = None,
+        settle: Callable[[str], None],
+    ) -> dict[str, Any]:
+        """Add a requested Comic Vine run, as Add New does by hand.
+
+        The run is pinned in the same transaction: it is known as this series
+        even while Comic Vine is down. Its set-up reads the list of issues.
+        """
+
+        run_id = str(run["external_id"])
+        wanted = monitor_mode in BACKLOG_MONITOR_MODES
+        # With other numbering the list of issues comes first; the set-up
+        # turns the monitoring on when Comic Vine has one.
+        start = monitor_mode if run["numbered_from_one"] or not wanted else "none"
+
+        def together(manga_id: str) -> None:
+            self.database.replace_manual_metadata_correlations(
+                manga_id, {"comicvine": normalize_correlation("comicvine", run_id)}
+            )
+            if quality_profile_id is not None:
+                self.database.update_manga(
+                    manga_id, {"quality_profile_id": quality_profile_id}
+                )
+            self.note_setup(
+                manga_id,
+                catalogue_id=comic_id(run_id),
+                monitor_new=wanted,
+                search=wanted,
+            )
+            settle(manga_id)
+
+        manga = await self.service.add_manual_series(
+            {
+                "title": title,
+                "year": run["year"],
+                "work_type": "Comic",
+                "original_language": "en",
+                "expected_unit": "issues",
+                "expected_book_count": run["chapter_count"],
+                "description": run["description"],
+            },
+            language,
+            start,
+            library_root=library_root,
+            together=together,
+        )
+        self.start([str(manga["id"])])
         return manga
 
     def follow(self, manga_id: str, volumes: Iterable[int]) -> None:

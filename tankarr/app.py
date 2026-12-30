@@ -84,9 +84,11 @@ from tankarr.catalogue import (
     catalogue_id,
     mark_title_state,
     parse_catalogue_id,
+    parse_comic_id,
 )
 from tankarr.catalogue_add import CatalogueAdds
 from tankarr.chapter_mapping import build_chapter_index, canonical_number
+from tankarr.comic_runs import ComicRuns
 from tankarr.config import Settings, get_settings
 from tankarr.content_limit import parameters_visible, visible_titles
 from tankarr.database import (
@@ -94,7 +96,6 @@ from tankarr.database import (
     AdoptedFileProtected,
     Database,
     ReleaseSourceOwned,
-    local_series_identity,
 )
 from tankarr.discovery import register_discovery_routes
 from tankarr.error_text import failure_text
@@ -132,14 +133,6 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
-from tankarr.metadata.comicvine import (
-    ENGLISH_PUBLISHERS,
-    name_and_year,
-    name_key,
-    names_adult_content,
-    run_key,
-    run_title,
-)
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -555,8 +548,6 @@ def _recounted_comic(
     }
 
 
-#: How many comic runs Add New offers for one search.
-MAX_COMIC_RUNS = 60
 #: How many releases of each protocol Interactive Search keeps: the most a
 #: search gives, so that a page of variant covers does not hide the issue.
 SLOT_SEARCH_LIMIT = 75
@@ -865,10 +856,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         anything else is done: without its record there is nothing to search.
         """
 
+        comic = parse_comic_id(catalogue_id)
         if catalogue_id is not None:
             try:
                 await metadata.update_manual_correlations(
-                    manga_id, {CATALOGUE_SOURCE: catalogue_id}
+                    manga_id,
+                    {"comicvine": comic} if comic else {CATALOGUE_SOURCE: catalogue_id},
                 )
             except SourceUnreachable:
                 raise
@@ -882,6 +875,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logging.getLogger(__name__).warning(
                     "Catalogue identity pin failed for %s", manga_id, exc_info=True
                 )
+        if comic and queue_backlog:
+            manga = await run_api_blocking(database.get_manga, manga_id)
+            if manga["monitor_mode"] == "none":
+                # Not numbered from 1: the list says which issues there are.
+                known = await run_api_blocking(database.get_series_metadata, manga_id)
+                if not ((known or {}).get("data") or {}).get("issue_numbers"):
+                    logging.getLogger(__name__).warning(
+                        "Comic Vine did not list the issues of %s; nothing is "
+                        "monitored until an administrator chooses",
+                        manga["title"],
+                    )
+                    return
+                await run_api_blocking(database.configure_monitor_mode, manga_id, "all")
         try:
             await ensure_official_extensions(manga_id)
         except Exception:  # noqa: BLE001 - discovery still runs
@@ -3121,12 +3127,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         set_up=set_up_series,
         tasks=discovery_tasks,
     )
+    comics = ComicRuns(
+        database,
+        lambda: next(
+            (item for item in metadata.sources if item.name == "comicvine"), None
+        ),
+    )
     requests = Requests(
         database,
         request_store,
         adds,
         catalogue_record=catalogue_record,
         library_payload=cached_library_payload,
+        comics=comics,
     )
     app.state.requests = requests
     reading_lists = ReadingLists(settings, database, users, requests)
@@ -3263,118 +3276,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "release_matches": {},
         }
 
-    def comic_runs_in_library() -> dict[str, str]:
-        """Comic Vine id (or the series id itself) to library series."""
-
-        owned: dict[str, str] = {}
-        for item in database.list_manga():
-            manga_id = str(item["id"])
-            owned[manga_id] = manga_id
-            for pin in database.list_manual_metadata_correlations(manga_id):
-                if pin.get("source") == "comicvine" and pin.get("external_id"):
-                    owned[str(pin["external_id"])] = manga_id
-        return owned
+    async def find_comics(
+        user: CurrentUser, q: str, *, adult: bool = False
+    ) -> dict[str, Any]:
+        found = await comics.cards(q, user, adult=adult)
+        return {**found, "results": await requests.mark(user, found["results"])}
 
     @app.get("/api/search/comics")
-    async def search_comics(q: str = Query(min_length=2, max_length=200)):
-        # Comic runs MangaBaka does not carry. A chosen run is added as a
-        # manual work and then pinned to its Comic Vine identity.
-        source = next(
-            (item for item in metadata.sources if item.name == "comicvine"), None
-        )
-        if source is None or not source.configured:
-            return {"results": []}
-        try:
-            records = await source.find_runs(q)
-        except Exception as exc:  # noqa: BLE001 - the address holds the API key
-            raise HTTPException(
-                status_code=502, detail="Comic Vine search failed"
-            ) from exc
-        owned = await run_api_blocking(comic_runs_in_library)
-        asked_name, asked_year = name_and_year(" ".join(q.split()))
+    async def search_comics(
+        user: CurrentUser,
+        q: str = Query(min_length=2, max_length=200),
+        adult: bool = False,
+    ):
+        """Comic runs MangaBaka does not carry. An administrator adds a chosen
+        run as a manual work and pins it; everybody else requests it."""
 
-        def is_named(record: dict[str, Any]) -> bool:
-            return (
-                run_key(record) == name_key(asked_name)
-                and record["publisher"] in ENGLISH_PUBLISHERS
-            )
-
-        dated_as_asked = any(
-            record["year"] == asked_year and is_named(record) for record in records
-        )
-
-        def dated_beside(record: dict[str, Any]) -> bool:
-            """The run that was asked for, under the year before or after."""
-
-            return (
-                asked_year is not None
-                and not dated_as_asked
-                and record["year"] is not None
-                and abs(record["year"] - asked_year) == 1
-                and is_named(record)
-            )
-
-        pinned = {series for key, series in owned.items() if key != series}
-
-        def place(record: dict[str, Any]) -> tuple[str, str | None]:
-            """The title the run is added under, and its library series."""
-
-            name = record["run_name"]
-            count = record["chapter_count"]
-            marks = [
-                f"{count} issue" if count == 1 else f"{count} issues",
-                f"Comic Vine {record['external_id']}",
-            ]
-            titles = [record["title"]] + [
-                run_title(f"{name} ({mark})", record["year"], record["publisher"])
-                for mark in marks
-            ]
-            if record["external_id"] in owned:
-                return titles[0], owned[record["external_id"]]
-            for title in titles:
-                manga_id = f"local-{local_series_identity(title, [])[:32]}"
-                if manga_id not in owned:
-                    return title, None
-                # Pinned to another run, it is a book of the same name and
-                # year. Without a pin, the title is all there is to go by.
-                if manga_id not in pinned:
-                    return title, manga_id
-            return titles[-1], manga_id
-
-        # Translations of a work often say nothing where the original does.
-        adult_names = {
-            record["run_name"].casefold()
-            for record in records
-            if names_adult_content(
-                record["run_name"], record["publisher"], record["description"]
-            )
-        }
-        results = []
-        for record in records:
-            if not record["chapter_count"]:
-                continue
-            title, library_id = place(record)
-            name = record["run_name"].casefold()
-            results.append(
-                {
-                    "id": record["external_id"],
-                    "title": title,
-                    "year": record["year"],
-                    "asked_year": asked_year if dated_beside(record) else None,
-                    "publisher": record["publisher"],
-                    "issue_count": record["chapter_count"],
-                    "numbered_from_one": record["numbered_from_one"],
-                    "collected": record["collected"],
-                    "description": record["description"],
-                    "cover_url": (record["cover"] or {}).get("url"),
-                    "library_manga_id": library_id,
-                    # The library has another run of this name and year.
-                    "shares_title": library_id is None and title != record["title"],
-                    "content_rating": "erotica" if name in adult_names else None,
-                }
-            )
-        # The likeliest come first; nobody reads two hundred.
-        return {"results": results[:MAX_COMIC_RUNS]}
+        return await find_comics(user, q, adult=adult)
 
     @app.get("/api/authors")
     async def list_authors():
@@ -3703,7 +3620,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Manga not found") from exc
-        owners = await run_api_blocking(database.catalogue_identity_owners)
+        owners = await run_api_blocking(requests.owners)
         title_id = next(
             (
                 catalogue_id(title)
@@ -7547,7 +7464,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     own_requests = register_request_routes(
         app, settings, requests, users, enabled_search_language
     )
-    register_api_v1_routes(app, search=search, requests=own_requests)
+    register_api_v1_routes(
+        app, search=search, comics=find_comics, requests=own_requests
+    )
     register_personal_notification_routes(app, settings, outbox)
     register_recommendation_routes(app, settings, recommendations)
     register_reading_list_routes(app, reading_lists)

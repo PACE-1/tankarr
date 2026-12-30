@@ -1187,6 +1187,7 @@ export type KomgaRefreshStatus = {
 /** A catalogue title offered by discovery; `al:` ids are not matched yet. */
 export type DiscoverTitle = Omit<MangaSummary, "external_id"> & {
   external_id: string | null;
+  content_rating?: string | null;
   next_volume?: { number: string; language: string; release_date: string };
   relation?: string;
   /** The series the user reads that led to this title. */
@@ -1209,6 +1210,8 @@ export type RequestOptions = {
   languages: string[];
   default_language: string;
   discovery_enabled: boolean;
+  /** Whether this user can find and request comics. */
+  comics?: boolean;
   /** The user's limit; null without one. */
   quota: RequestQuota | null;
 };
@@ -1254,9 +1257,11 @@ export type NewTitleRequest = {
   volumes: number[];
   language: string;
   note: string;
+  /** For a comic that is marked as adult: found and requested on purpose. */
+  adult?: boolean;
 };
 
-export type TitleRequest = Omit<NewTitleRequest, "note"> & {
+export type TitleRequest = Omit<NewTitleRequest, "note" | "adult"> & {
   id: number;
   title: string;
   cover_url: string | null;
@@ -1287,6 +1292,10 @@ export type RequestGroup = {
   work_type: string | null;
   year: number | null;
   volume_count: number | null;
+  /** Of a comic: its publisher and its issues, and whether the library has another run of its name and year. */
+  publisher?: string | null;
+  chapter_count?: number | null;
+  namesake?: boolean;
   library_manga_id: string | null;
   /** The series that holds this title now, in whatever language. */
   library?: { manga_id: string; language: string } | null;

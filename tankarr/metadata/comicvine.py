@@ -36,6 +36,18 @@ ENGLISH_PUBLISHERS = frozenset(
 )
 
 
+class ComicVineError(RuntimeError):
+    """``status_code``: what the failure amounts to, as an HTTP status."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class ComicVineNotFound(ComicVineError):
+    """There is no such run."""
+
+
 def _number(value: object) -> int | None:
     try:
         number = int(value)  # type: ignore[arg-type]
@@ -297,12 +309,19 @@ class ComicVineMetadataSource(MetadataSource):
         except httpx.HTTPError as exc:
             # The error text holds the address, and the address holds the key.
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            raise RuntimeError(
-                f"Comic Vine request failed ({status or type(exc).__name__})"
+            raise (ComicVineNotFound if status == 404 else ComicVineError)(
+                f"Comic Vine request failed ({status or type(exc).__name__})",
+                # 420 is its own way to say too many requests.
+                429 if status == 420 else status or 503,
             ) from None
         payload = response.json()
+        code = payload.get("status_code") if isinstance(payload, dict) else None
+        if code == 101:
+            raise ComicVineNotFound("Comic Vine has no such run", 404)
         if not isinstance(payload, dict) or payload.get("error") != "OK":
-            raise RuntimeError("Comic Vine refused the request")
+            raise ComicVineError(
+                "Comic Vine refused the request", 429 if code == 107 else None
+            )
         return payload
 
     async def search_series(

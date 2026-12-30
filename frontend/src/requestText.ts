@@ -16,6 +16,11 @@ export function parseVolumes(text: string): number[] | null {
   return found.size > 500 ? null : [...found].sort((left, right) => left - right);
 }
 
+/** A run of Comic Vine, requested and followed as a whole. */
+export function isComicTitle(titleId: string): boolean {
+  return titleId.startsWith("cv:");
+}
+
 /** [1, 2, 3, 7] to "1-3, 7". */
 export function formatVolumes(volumes: number[]): string {
   const ranges: [number, number][] = [];
