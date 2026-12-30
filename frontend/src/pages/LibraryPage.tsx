@@ -1,6 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { useLibrary } from "../useLibrary";
+import { FilterPanel } from "../components/FilterPanel";
 import { LibraryDate } from "../components/LibraryDate";
 import { LoadError } from "../components/LoadError";
 import {
@@ -21,6 +22,7 @@ import { libraryStatus, publicationStatus, seriesCounts } from "../seriesStatus"
 import type { Manga } from "../types";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
+import { readLibraryPlace, saveLibraryPlace } from "../libraryPlace";
 import { languageOptions, readLanguageFilter, saveLanguageFilter } from "../libraryLanguage";
 import {
   categoryLabel,
@@ -124,16 +126,19 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
   const { data: library, loading, error, refresh } = useLibrary();
   const [librarySort, setLibrarySort] = useState<LibrarySortState>(readLibrarySort);
   const [statusFilters, setStatusFilters] = useState<LibraryFilterState>(readLibraryFilters);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(() => readLibraryPlace().filter);
   const [languageFilter, setLanguageFilter] = useState(readLanguageFilter);
   const [categoryFilter, setCategoryFilter] = useState<SeriesCategory | "">(readCategoryFilter);
   const deferredFilter = useDeferredValue(filter);
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => readLibraryPlace().page);
+  const root = useRef<HTMLDivElement>(null);
+  const top = useRef(readLibraryPlace().top);
   const sort = librarySort.key;
   const sortDirection = librarySort.direction;
-  const hasStatusFilter =
-    statusFilters.publication !== "all" || statusFilters.availability !== "all";
+  const activeFilters = [
+    statusFilters.publication !== "all", statusFilters.availability !== "all", languageFilter, categoryFilter,
+  ].filter(Boolean).length;
   const indexedLibrary = useMemo(() => (library ?? []).map((manga) => ({
     manga,
     author: primaryAuthor(manga),
@@ -258,21 +263,44 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
     ).map((item) => item.manga);
   }, [sortedLibrary, deferredFilter, statusFilters, languageFilter, categoryFilter]);
 
+  // A changed filter or order starts at page 1; coming back does not.
+  const criteria = JSON.stringify([deferredFilter, sort, sortDirection, statusFilters, languageFilter, categoryFilter]);
+  const appliedCriteria = useRef(criteria);
   useEffect(() => {
+    if (appliedCriteria.current === criteria) return;
+    appliedCriteria.current = criteria;
     setPage(1);
-  }, [deferredFilter, sort, sortDirection, statusFilters, languageFilter, categoryFilter]);
+  }, [criteria]);
 
   useEffect(() => {
+    if (library === null) return;
     const lastPage = Math.max(1, Math.ceil(items.length / LIBRARY_PAGE_SIZE));
     setPage((current) => Math.min(current, lastPage));
-  }, [items.length]);
+  }, [library, items.length]);
+
+  useEffect(() => {
+    saveLibraryPlace({ filter, page, top: top.current });
+  }, [filter, page]);
+
+  const loaded = library !== null;
+  useLayoutEffect(() => {
+    const content = root.current?.closest<HTMLElement>(".content");
+    if (!content || !loaded) return;
+    content.scrollTop = top.current;
+    const remember = () => {
+      top.current = content.scrollTop;
+      saveLibraryPlace({ ...readLibraryPlace(), top: top.current });
+    };
+    content.addEventListener("scroll", remember, { passive: true });
+    return () => content.removeEventListener("scroll", remember);
+  }, [loaded]);
 
   const visibleItems = items.slice(
     (page - 1) * LIBRARY_PAGE_SIZE,
     page * LIBRARY_PAGE_SIZE,
   );
 
-  const refreshAll = async () => {
+  const checkReleases = async () => {
     setBusy(true);
     try {
       const result = await api.runMonitor();
@@ -286,137 +314,142 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
   };
 
   return (
-    <div className="page">
+    <div className="page" ref={root}>
       <div className="toolbar">
-        <div className="toolbar-group">
-          <button type="button" className="btn" aria-label={t("Refresh library")} onClick={() => void load()}>
-            <Icon name="refresh" /> {t("Refresh view")}
-          </button>
-          {manage ? (
-            <>
-              <button type="button" className="btn" onClick={() => void refreshAll()} disabled={busy}>
-                <Icon name="refresh" /> {t("Refresh All")}
-              </button>
-              <a className="btn btn-primary" href="#/add">
-                <Icon name="add" /> {t("Add New")}
-              </a>
-            </>
-          ) : null}
-        </div>
-        <div className="toolbar-group">
+        {manage ? (
+          <div className="toolbar-group">
+            <button
+              type="button"
+              className="btn"
+              title={t("Asks every source for new chapters and queues the monitored ones")}
+              onClick={() => void checkReleases()}
+              disabled={busy}
+            >
+              <Icon name="refresh" /> {t("Check for new releases")}
+            </button>
+            <a className="btn btn-primary" href="#/add">
+              <Icon name="add" /> {t("Add New")}
+            </a>
+          </div>
+        ) : null}
+        <div className="toolbar-group filtered-controls">
           <input
             className="input"
             placeholder={t("Filter library…")}
+            aria-label={t("Filter library")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
-          <select
-            className="input"
-            value={statusFilters.publication}
-            aria-label={t("Filter by publication status")}
-            onChange={(event) =>
-              setStatusFilters((current) => ({
-                ...current,
-                publication: event.target.value as PublicationFilter,
-              }))
-            }
-          >
-            <option value="all">{t("Publication: All")}</option>
-            {availableStatusFilters.publication.has("continuing") ? (
-              <option value="continuing">{t("Publication: Continuing")}</option>
-            ) : null}
-            {availableStatusFilters.publication.has("hiatus") ? (
-              <option value="hiatus">{t("Publication: Hiatus")}</option>
-            ) : null}
-            {availableStatusFilters.publication.has("ended") ? (
-              <option value="ended">{t("Publication: Ended")}</option>
-            ) : null}
-            {availableStatusFilters.publication.has("unknown") ? (
-              <option value="unknown">{t("Publication: Unknown")}</option>
-            ) : null}
-          </select>
-          <select
-            className="input"
-            value={statusFilters.availability}
-            aria-label={t("Filter by library status")}
-            onChange={(event) =>
-              setStatusFilters((current) => ({
-                ...current,
-                availability: event.target.value as AvailabilityFilter,
-              }))
-            }
-          >
-            <option value="all">{t("Library: All")}</option>
-            {availableStatusFilters.availability.has("up_to_date") ? (
-              <option value="up_to_date">{t("Library: Up to date")}</option>
-            ) : null}
-            {availableStatusFilters.availability.has("missing") ? (
-              <option value="missing">{t("Library: Missing")}</option>
-            ) : null}
-            {availableStatusFilters.availability.has("missing_indexing") ? (
-              <option value="missing_indexing">{t("Library: No chapter index")}</option>
-            ) : null}
-          </select>
-          {languages.length > 1 ? (
+          <FilterPanel active={activeFilters}>
             <select
               className="input"
-              value={languageFilter}
-              aria-label={t("Filter library by language")}
-              onChange={(event) => setLanguageFilter(event.target.value)}
+              value={statusFilters.publication}
+              aria-label={t("Filter by publication status")}
+              onChange={(event) =>
+                setStatusFilters((current) => ({
+                  ...current,
+                  publication: event.target.value as PublicationFilter,
+                }))
+              }
             >
-              <option value="">{t("Language: All")}</option>
-              {languages.map(({ code, count }) => (
-                <option key={code} value={code}>
-                  {languageName(code)} ({count})
+              <option value="all">{t("Publication: All")}</option>
+              {availableStatusFilters.publication.has("continuing") ? (
+                <option value="continuing">{t("Publication: Continuing")}</option>
+              ) : null}
+              {availableStatusFilters.publication.has("hiatus") ? (
+                <option value="hiatus">{t("Publication: Hiatus")}</option>
+              ) : null}
+              {availableStatusFilters.publication.has("ended") ? (
+                <option value="ended">{t("Publication: Ended")}</option>
+              ) : null}
+              {availableStatusFilters.publication.has("unknown") ? (
+                <option value="unknown">{t("Publication: Unknown")}</option>
+              ) : null}
+            </select>
+            <select
+              className="input"
+              value={statusFilters.availability}
+              aria-label={t("Filter by library status")}
+              onChange={(event) =>
+                setStatusFilters((current) => ({
+                  ...current,
+                  availability: event.target.value as AvailabilityFilter,
+                }))
+              }
+            >
+              <option value="all">{t("Library: All")}</option>
+              {availableStatusFilters.availability.has("up_to_date") ? (
+                <option value="up_to_date">{t("Library: Up to date")}</option>
+              ) : null}
+              {availableStatusFilters.availability.has("missing") ? (
+                <option value="missing">{t("Library: Missing")}</option>
+              ) : null}
+              {availableStatusFilters.availability.has("missing_indexing") ? (
+                <option value="missing_indexing">{t("Library: No chapter index")}</option>
+              ) : null}
+            </select>
+            {languages.length > 1 ? (
+              <select
+                className="input"
+                value={languageFilter}
+                aria-label={t("Filter library by language")}
+                onChange={(event) => setLanguageFilter(event.target.value)}
+              >
+                <option value="">{t("Language: All")}</option>
+                {languages.map(({ code, count }) => (
+                  <option key={code} value={code}>
+                    {languageName(code)} ({count})
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            <select
+              className="input"
+              value={categoryFilter}
+              aria-label={t("Filter library by category")}
+              onChange={(event) => setCategoryFilter(event.target.value as SeriesCategory | "")}
+            >
+              <option value="">{t("All categories")}</option>
+              {categories.map(({ category, count }) => (
+                <option key={category} value={category}>
+                  {categoryLabel(category)} ({count})
                 </option>
               ))}
             </select>
-          ) : null}
-          <select
-            className="input"
-            value={categoryFilter}
-            aria-label={t("Filter library by category")}
-            onChange={(event) => setCategoryFilter(event.target.value as SeriesCategory | "")}
-          >
-            <option value="">{t("All categories")}</option>
-            {categories.map(({ category, count }) => (
-              <option key={category} value={category}>
-                {categoryLabel(category)} ({count})
-              </option>
-            ))}
-          </select>
-          <select
-            className="input"
-            value={sort}
-            onChange={(event) => {
-              const key = event.currentTarget.value as SortKey;
-              setLibrarySort((current) => ({
-                key,
-                direction: key === "updated" ? "desc" : current.direction,
-              }));
-            }}
-          >
-            <option value="title">{t("Sort: Title")}</option>
-            <option value="author">{t("Sort: Author")}</option>
-            <option value="year">{t("Sort: Year")}</option>
-            <option value="added">{t("Sort: Date Added")}</option>
-            <option value="updated">{t("Sort: Last updated")}</option>
-          </select>
-          <button
-            type="button"
-            className="btn sort-direction"
-            onClick={() =>
-              setLibrarySort((current) => ({
-                ...current,
-                direction: current.direction === "asc" ? "desc" : "asc",
-              }))
-            }
-            aria-label={sortDirection === "asc" ? t("Sort descending") : t("Sort ascending")}
-            title={sortDirection === "asc" ? t("Currently ascending; click to reverse") : t("Currently descending; click to reverse")}
-          >
-            <Icon name={sortDirection === "asc" ? "sortAscending" : "sortDescending"} />
-            <span>{sortDirection === "asc" ? t("Ascending") : t("Descending")}</span>
-          </button>
+            <select
+              className="input"
+              value={sort}
+              aria-label={t("Sort library")}
+              onChange={(event) => {
+                const key = event.currentTarget.value as SortKey;
+                setLibrarySort((current) => ({
+                  key,
+                  direction: key === "updated" ? "desc" : current.direction,
+                }));
+              }}
+            >
+              <option value="title">{t("Sort: Title")}</option>
+              <option value="author">{t("Sort: Author")}</option>
+              <option value="year">{t("Sort: Year")}</option>
+              <option value="added">{t("Sort: Date Added")}</option>
+              <option value="updated">{t("Sort: Last updated")}</option>
+            </select>
+            <button
+              type="button"
+              className="btn sort-direction"
+              onClick={() =>
+                setLibrarySort((current) => ({
+                  ...current,
+                  direction: current.direction === "asc" ? "desc" : "asc",
+                }))
+              }
+              aria-label={sortDirection === "asc" ? t("Sort descending") : t("Sort ascending")}
+              title={sortDirection === "asc" ? t("Currently ascending; click to reverse") : t("Currently descending; click to reverse")}
+            >
+              <Icon name={sortDirection === "asc" ? "sortAscending" : "sortDescending"} />
+              <span>{sortDirection === "asc" ? t("Ascending") : t("Descending")}</span>
+            </button>
+          </FilterPanel>
         </div>
       </div>
 
@@ -430,11 +463,11 @@ export default function LibraryPage({ manage = true }: { manage?: boolean }) {
         <EmptyState
           icon="library"
           title={
-            filter || hasStatusFilter || languageFilter || categoryFilter
+            filter || activeFilters
               ? t("No series match the filter")
               : t("Your library is empty")
           }
-          hint={filter || hasStatusFilter || languageFilter || categoryFilter || !manage ? undefined : <EmptyLibraryHint />}
+          hint={filter || activeFilters || !manage ? undefined : <EmptyLibraryHint />}
         />
       ) : (
         <>

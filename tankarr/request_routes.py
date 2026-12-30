@@ -264,6 +264,15 @@ def register_request_routes(
                 return settings.auth_username or ""
             return row["username"]
 
+        def library(external_id: str) -> dict[str, str] | None:
+            """The series that holds this title, in whatever language. A request
+            in another language than the series does not name it itself."""
+
+            manga_id = owners.get(external_id)
+            language = manga_id and requests.language_of(manga_id)
+            return {"manga_id": manga_id, "language": language} if language else None
+
+        owners = requests.database.catalogue_identity_owners()
         groups: dict[str, dict[str, Any]] = {}
         for row in store.open():
             group = groups.setdefault(
@@ -273,6 +282,7 @@ def register_request_routes(
                     "external_id": row["external_id"],
                     **row["work"],
                     "library_manga_id": row["manga_id"],
+                    "library": library(row["external_id"]),
                     "requests": [],
                 },
             )
