@@ -2,7 +2,7 @@ import { ReactNode, createContext, useContext, useEffect, useId, useRef, useStat
 import { URL_BASE, serverUrl } from "./serverUrl";
 import type { Health, Manga, MonitorMode } from "./types";
 import { locale, msg, t, tn } from "./i18n";
-import { tu, type SlotUnit } from "./slotUnit";
+import type { SlotUnit } from "./slotUnit";
 
 /* ---------------------------------- icons --------------------------------- */
 
@@ -491,7 +491,10 @@ export function chapterLabel(volume: string | null, chapter: string | null, unit
   if (chapter && unit === "issue" && /^annual\s+/i.test(chapter)) {
     return t("Annual #{number}", { number: chapter.replace(/^annual\s+#?/i, "") });
   }
-  if (chapter) return tu(unit, "Chapter {number}", { number: chapter });
+  // Said here, not with tu(): its table of texts does not belong in the startup chunk.
+  if (chapter && unit === "issue") return t("Issue #{number}", { number: chapter });
+  if (chapter && unit === "book") return t("Book {number}", { number: chapter });
+  if (chapter) return t("Chapter {number}", { number: chapter });
   if (volume) return t("Volume {number}", { number: volume });
   return t("Book");
 }
