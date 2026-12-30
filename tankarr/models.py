@@ -222,6 +222,10 @@ class CancelJobsRequest(BaseModel):
 class TorrentGrabRequest(BaseModel):
     provider: Literal["prowlarr", "internetarchive"] = "prowlarr"
     release_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$")
+    # The chapter or book that was searched. A file the library has of it is
+    # replaced by the release; without them no owned file is touched.
+    chapter: str | None = Field(default=None, min_length=1, max_length=32)
+    volume: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 class TorrentAdoptRequest(BaseModel):

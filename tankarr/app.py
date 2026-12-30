@@ -4810,16 +4810,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             "error": f"{type(exc).__name__}: {exc}"[:500],
                         }
                     )
+            from tankarr.release_upgrade import slot_owner
             from tankarr.selection import explain_releases
 
             direct_releases = explain_releases(database, manga_id, direct_releases)
             await explain_search(
                 manga_id, torrent_result["results"], series=series, **slot
             )
+            owned, replaceable = slot_owner(
+                await asyncio.to_thread(database.list_all_chapters, manga_id), **slot
+            )
             return {
                 "manga_id": manga_id,
                 "chapter": request.chapter,
                 "volume": request.volume,
+                "owned": owned,
+                "replaceable": replaceable is not None,
                 "direct_releases": direct_releases,
                 "direct_sources": [origin_status, *direct["sources"]],
                 "torrent": torrent_result,
@@ -5106,8 +5112,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/manga/{manga_id}/torrents", status_code=202)
     async def grab_torrent_release(manga_id: str, request: TorrentGrabRequest):
         try:
-            download = await torrents.grab(
-                manga_id, request.provider, request.release_id
+            download = await torrents.grab_by_hand(
+                manga_id,
+                request.provider,
+                request.release_id,
+                chapter=request.chapter,
+                volume=request.volume,
             )
             return _public_torrent_download(download, settings)
         except KeyError as exc:

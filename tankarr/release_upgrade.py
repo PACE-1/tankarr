@@ -16,6 +16,7 @@ from tankarr.chapter_mapping import canonical_number
 from tankarr.quality_profile import indexer_kind
 from tankarr.release_decision import Decision, RunClues, SeriesWanted, decide_for_series
 from tankarr.release_kind import classify_release
+from tankarr.torrent_sources import TORRENT_IMPORT_PROVIDERS
 from tankarr.torrent_utils import REVISION_PATTERN
 
 _BRACKETED = re.compile(r"[\[(]v[2-9][\])]", re.I)
@@ -63,6 +64,43 @@ def held_files(chapters: Iterable[dict[str, Any]]) -> list[Held]:
             )
         )
     return held
+
+
+def slot_owner(
+    chapters: Iterable[dict[str, Any]], *, chapter: str | None, volume: str | None
+) -> tuple[bool, Held | None]:
+    """Whether the library has this chapter or book, and the file to replace.
+
+    A person asked for the replacement, so where the owned release came from
+    does not have to be known, as ``held_files`` asks. ``None`` beside True is
+    a file that no import can replace: one from a source, or added by hand.
+    An assembled book gives way to any import and does not count as owned.
+    """
+
+    wanted = canonical_number(chapter if chapter is not None else volume)
+    owned: Held | None = None
+    for row in chapters:
+        if not row.get("downloaded") or row.get("provider") == "assembled":
+            continue
+        number = canonical_number(row.get("chapter"))
+        is_book = row.get("release_unit") == "volume" or number is None
+        if is_book:
+            number = canonical_number(row.get("volume"))
+        if number is None or number != wanted or is_book != (chapter is None):
+            continue
+        digest = str(row.get("local_import_sha256") or "")
+        if row.get("provider") not in TORRENT_IMPORT_PROVIDERS or not digest:
+            return True, None
+        acquired = row.get("acquired") or {}
+        owned = Held(
+            chapter_id=str(row["id"]),
+            content_sha256=digest,
+            kind=str(acquired.get("kind") or ""),
+            title=str(acquired.get("title") or ""),
+            volume=int(number) if is_book and number.isdigit() else None,
+            chapter=None if is_book else number,
+        )
+    return owned is not None, owned
 
 
 def release_revision(title: str) -> int:

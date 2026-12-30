@@ -36,7 +36,7 @@ from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.redaction import redact_secrets
 from tankarr.release_kind import classify_release
-from tankarr.release_upgrade import Held
+from tankarr.release_upgrade import Held, slot_owner
 from tankarr.sabnzbd import SABnzbdError, SABnzbdNoJobId
 from tankarr.search_memo import current_memo
 from tankarr.series_unit import is_volume_release, normalize_series_unit
@@ -87,6 +87,11 @@ DISCOVERY_SERIES_ID = "__add_new__"
 
 
 logger = logging.getLogger(__name__)
+
+NOT_REPLACEABLE = (
+    "The file in the library did not come from an indexer release, so a download "
+    "cannot replace it. Delete the file first, then search again"
+)
 
 
 class ForeignTorrentError(QBitTorrentError):
@@ -1130,6 +1135,45 @@ class TorrentManager:
             str(match["id"]),
         )
 
+    async def grab_by_hand(
+        self,
+        manga_id: str,
+        provider: str,
+        release_id: str,
+        *,
+        chapter: str | None = None,
+        volume: str | None = None,
+    ) -> dict[str, Any]:
+        """Grab what a person picked, for the chapter or book they searched.
+
+        When the library has that one already, the release is there to replace
+        it. A release that the import would refuse is refused here, before the
+        download instead of after it.
+        """
+
+        asked = chapter is not None or volume is not None
+        if not asked:
+            release = self._release_cache.get(
+                (manga_id, str(provider or "").casefold(), release_id), (0, {})
+            )[1]
+            chapter, volume = release.get("chapter"), release.get("volume")
+        replaces: Held | None = None
+        if chapter is not None or volume is not None:
+            owned, held = slot_owner(
+                await asyncio.to_thread(self.database.list_all_chapters, manga_id),
+                chapter=chapter,
+                volume=volume,
+            )
+            if owned and not asked:
+                raise ValueError(
+                    "The library already has what this release contains. To replace "
+                    "that file, open Interactive Search on the chapter or book itself"
+                )
+            if owned and held is None:
+                raise ValueError(NOT_REPLACEABLE)
+            replaces = held
+        return await self.grab(manga_id, provider, release_id, replaces=replaces)
+
     async def grab(
         self,
         manga_id: str,
@@ -2079,10 +2123,14 @@ class TorrentManager:
                 evidence=exc.evidence,
             )
         except TorrentImportAmbiguous as exc:
+            reasons = {item.get("reason") for item in exc.skip_decisions}
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: no unambiguous numbered books remain after automatic selection."
+                "Import refused: the library already has everything in this release. "
+                "To replace a file, open Interactive Search on its chapter or book."
+                if reasons == {"already_owned"}
+                else "Import refused: no unambiguous numbered books remain after automatic selection."
                 if exc.skip_decisions
                 else f"Import refused: {exc}",
                 evidence={

@@ -1310,6 +1310,7 @@
   },
   "Removing…": "Rimozione…",
   "Replace file": "Sostituisci il file",
+  "The file in the library did not come from an indexer release, so a download cannot replace it. Delete the file first.": "Il file in libreria non proviene da una release di un indexer, quindi un download non può sostituirlo. Elimina prima il file.",
   "Replace the bundle path with the downloaded backup.": "Sostituisci il percorso del pacchetto con il backup scaricato.",
   "Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.": "Sostituire il file già in libreria per {chapter} con questa release da {source}? Il file attuale viene conservato finché la sostituzione non è verificata e importata.",
   "Require a login on the local network": "Richiedi il login sulla rete locale",

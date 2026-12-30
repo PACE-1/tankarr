@@ -634,10 +634,12 @@ export const api = {
     mangaId: string,
     provider: "prowlarr" | "internetarchive",
     releaseId: string,
+    /** What was searched: a file the library has of it is replaced. */
+    slot: { chapter: string | null; volume: string | null } = { chapter: null, volume: null },
   ) =>
     request<TorrentDownload>(`/api/manga/${encodeURIComponent(mangaId)}/torrents`, {
       method: "POST",
-      body: JSON.stringify({ provider, release_id: releaseId }),
+      body: JSON.stringify({ provider, release_id: releaseId, chapter: slot.chapter, volume: slot.volume }),
     }),
   grabDiscoveredTorrent: (
     mangaId: string,

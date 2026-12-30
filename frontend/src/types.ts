@@ -992,6 +992,9 @@ export type ChapterReleaseSearchResponse = {
   manga_id: string;
   chapter: string | null;
   volume: string | null;
+  /** The library has this chapter or book, and a release can replace the file. */
+  owned?: boolean;
+  replaceable?: boolean;
   direct_releases: Chapter[];
   direct_sources: DirectSourceSearchStatus[];
   torrent: TorrentSearchResponse;

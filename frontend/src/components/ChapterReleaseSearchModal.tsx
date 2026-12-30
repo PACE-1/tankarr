@@ -147,10 +147,32 @@ export function ChapterReleaseSearchModal({
     }
   };
 
+  // A release of something else, a pack for instance, leaves the owned file alone.
+  const fills = (release: TorrentRelease) =>
+    Boolean(release.decision?.accepted) ||
+    (target.chapter
+      ? comparableNumber(release.chapter) === comparableNumber(target.chapter)
+      : !release.chapter && comparableNumber(release.volume) === comparableNumber(target.volume));
+
   const grabTorrent = async (release: TorrentRelease) => {
+    const filling = fills(release);
+    if (
+      filling &&
+      result?.owned &&
+      !window.confirm(
+        t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
+          chapter: chapterLabel(target.volume, target.chapter),
+          source: release.provider_label,
+        }),
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
-      const job = await api.grabTorrent(manga.id, release.provider, release.id);
+      const job = await api.grabTorrent(manga.id, release.provider, release.id, filling
+        ? { chapter: target.chapter, volume: target.chapter ? null : target.volume }
+        : undefined);
       setQueuedIds((current) =>
         new Set(current).add(`${release.provider}:${release.id}`),
       );
@@ -271,6 +293,8 @@ export function ChapterReleaseSearchModal({
                 {torrentReleases.map((release) => {
                   const match = torrentMatch(release, target);
                   const key = `${release.provider}:${release.id}`;
+                  const replaces = Boolean(result.owned) && fills(release);
+                  const fixed = replaces && !result.replaceable;
                   return (
                     <article className="manual-release-row" key={key}>
                       <div className="manual-release-identity manual-release-identity-stacked">
@@ -292,12 +316,13 @@ export function ChapterReleaseSearchModal({
                       <div className="manual-release-actions">
                             <button
                               type="button"
-                              className="btn btn-primary btn-small"
-                              disabled={busy || Boolean(release.download) || queuedIds.has(key)}
+                              className={`btn btn-small ${replaces ? "" : "btn-primary"}`}
+                              disabled={busy || fixed || Boolean(release.download) || queuedIds.has(key)}
+                              title={fixed ? t("The file in the library did not come from an indexer release, so a download cannot replace it. Delete the file first.") : undefined}
                               onClick={() => void grabTorrent(release)}
                             >
-                              <Icon name="download" size={13} />
-                              {release.download || queuedIds.has(key) ? t("Queued") : t("Grab")}
+                              <Icon name={replaces ? "refresh" : "download"} size={13} />
+                              {release.download || queuedIds.has(key) ? t("Queued") : replaces ? t("Replace file") : t("Grab")}
                             </button>
                       </div>
                     </article>
