@@ -242,6 +242,10 @@ The variables are listed under
   whole series, and the manual search on **Wanted** show indexer results next
   to the releases of your Suwayomi sources. Each result is labelled as a
   chapter match, a volume match or a series result and has a **Grab** button.
+  For a chapter or book the library already has, the button says
+  **Replace file**: the old file stays until the new one is ready and then goes
+  to the recycle bin. Only a file that came from an indexer release can be
+  replaced this way; delete any other file first.
 - The scheduled Wanted pass asks the indexers by itself for missing chapters,
   for the books that contain them, and for the missing volumes of series
   followed as books. It grabs a result on its own only when the match is

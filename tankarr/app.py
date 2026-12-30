@@ -97,6 +97,7 @@ from tankarr.database import (
     local_series_identity,
 )
 from tankarr.discovery import register_discovery_routes
+from tankarr.error_text import failure_text
 from tankarr.failures import LibraryRootUnavailable, SourceUnreachable
 from tankarr.grimmory import GrimmoryLibraryClient
 from tankarr.http import async_client
@@ -1053,7 +1054,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result["extensions_updated"] = "deferred"
             result["challenged_sources"] = challenged_sources()
         except Exception as exc:  # noqa: BLE001 - maintenance is best effort
-            result["error"] = f"{type(exc).__name__}: {exc}"[:300]
+            result["error"] = failure_text(exc)[:300]
         suwayomi_maintenance["last_run_at"] = datetime.now(UTC).isoformat(
             timespec="seconds"
         )
@@ -1134,7 +1135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except Exception as exc:  # noqa: BLE001 - the server is restarted either way
             logger.warning("Suwayomi catalogue compact failed: %s", exc)
-            return {"error": f"{type(exc).__name__}: {exc}"[:300], "bytes": size}
+            return {"error": failure_text(exc)[:300], "bytes": size}
 
     async def maintain_suwayomi_catalogue() -> dict[str, Any]:
         """Delete Suwayomi rows Tankarr does not need, in small offline batches."""
@@ -1205,7 +1206,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                     except Exception as exc:  # noqa: BLE001 - leave the server running
                         logger.warning("Suwayomi catalogue cleanup failed: %s", exc)
-                        result = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                        result = {"error": failure_text(exc)[:300]}
         suwayomi_maintenance["catalogue"] = {
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
             "result": result,
@@ -2428,9 +2429,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     try:
                         alignment["metadata_sync"] = await metadata.sync_all_to_komga()
                     except Exception as exc:  # noqa: BLE001 - retry next run
-                        alignment["metadata_sync_error"] = (
-                            f"{type(exc).__name__}: {exc}"[:1000]
-                        )
+                        alignment["metadata_sync_error"] = failure_text(exc)[:1000]
                     service.last_komga_library_alignment = alignment
 
     async def author_maintenance_loop() -> None:
@@ -2506,7 +2505,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     recovery = {
                         "library_available": False,
                         "warnings": [
-                            f"Startup deletion recovery failed: {type(exc).__name__}: {exc}"
+                            f"Startup deletion recovery failed: {failure_text(exc)}"
                         ],
                         "recovery_blocked": True,
                         "initializing": True,
@@ -4343,7 +4342,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
-                detail=f"Unable to rename manga: {type(exc).__name__}: {exc}",
+                detail=f"Unable to rename manga: {failure_text(exc)}",
             ) from exc
 
     @app.post("/api/manga/{manga_id}/search")
@@ -4807,19 +4806,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     torrent_result["errors"].append(
                         {
                             "provider": "torrent",
-                            "error": f"{type(exc).__name__}: {exc}"[:500],
+                            "error": failure_text(exc)[:500],
                         }
                     )
+            from tankarr.release_upgrade import slot_owner
             from tankarr.selection import explain_releases
 
             direct_releases = explain_releases(database, manga_id, direct_releases)
             await explain_search(
                 manga_id, torrent_result["results"], series=series, **slot
             )
+            owned, replaceable = slot_owner(
+                await asyncio.to_thread(database.list_all_chapters, manga_id), **slot
+            )
             return {
                 "manga_id": manga_id,
                 "chapter": request.chapter,
                 "volume": request.volume,
+                "owned": owned,
+                "replaceable": replaceable is not None,
                 "direct_releases": direct_releases,
                 "direct_sources": [origin_status, *direct["sources"]],
                 "torrent": torrent_result,
@@ -5106,8 +5111,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/manga/{manga_id}/torrents", status_code=202)
     async def grab_torrent_release(manga_id: str, request: TorrentGrabRequest):
         try:
-            download = await torrents.grab(
-                manga_id, request.provider, request.release_id
+            download = await torrents.grab_by_hand(
+                manga_id,
+                request.provider,
+                request.release_id,
+                chapter=request.chapter,
+                volume=request.volume,
             )
             return _public_torrent_download(download, settings)
         except KeyError as exc:
@@ -6175,7 +6184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "search_mode": item.search_mode,
                     "ok": False,
                     "latency_ms": None,
-                    "error": f"{type(exc).__name__}: {exc}"[:200],
+                    "error": failure_text(exc)[:200],
                 }
 
         return await asyncio.gather(*(probe(item) for item in providers.values()))
@@ -6515,7 +6524,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "detail": f"Komga reachable · {len(libraries)} librar{'y' if len(libraries) == 1 else 'ies'}; Tankarr will keep it aligned automatically",
                     }
         except httpx.HTTPError as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            return {"ok": False, "error": failure_text(exc)[:300]}
         return {"ok": False, "error": f"Unknown reader {kind}"}
 
     @app.post("/api/settings/discover/reader")
@@ -6848,7 +6857,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {
                 "ok": False,
                 "provider": provider_name,
-                "error": f"{type(exc).__name__}: {exc}"[:300],
+                "error": failure_text(exc)[:300],
             }
         finally:
             for item in probe_registry.values():

@@ -32,6 +32,7 @@ import httpx
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings, normalize_anilist_statuses
+from tankarr.error_text import failure_text
 from tankarr.http import async_client
 from tankarr.redaction import redact_secrets
 
@@ -452,7 +453,7 @@ class AniListImportList:
                     )
                     continue
                 except Exception as exc:  # noqa: BLE001 - recorded, retried next run
-                    reason = redact_secrets(f"{type(exc).__name__}: {exc}")[:300]
+                    reason = redact_secrets(failure_text(exc))[:300]
                     logger.warning(
                         "AniList import of %s failed: %s", external_id, reason
                     )

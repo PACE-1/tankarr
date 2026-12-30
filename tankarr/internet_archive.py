@@ -28,6 +28,7 @@ import httpx
 
 from tankarr import USER_AGENT
 from tankarr.config import Settings
+from tankarr.error_text import failure_text
 from tankarr.http import async_client
 from tankarr.language_audit import automatic_english_decision
 from tankarr.languages import SUPPORTED_LANGUAGES
@@ -497,7 +498,7 @@ class InternetArchiveClient:
             return {
                 "ok": False,
                 "enabled": self.enabled,
-                "error": f"{type(exc).__name__}: {exc}"[:300],
+                "error": failure_text(exc)[:300],
                 "latency_ms": round((time.monotonic() - started) * 1000),
                 "user_agent": USER_AGENT,
             }

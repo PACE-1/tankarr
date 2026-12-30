@@ -28,6 +28,7 @@ from tankarr.catalogue import catalogue_card, mark_title_state, parse_catalogue_
 from tankarr.config import CATALOGUE_RATINGS, Settings
 from tankarr.content_limit import rating_allowed, visible_titles
 from tankarr.database import Database
+from tankarr.error_text import failure_text
 from tankarr.published_works import rows_from_work
 from tankarr.redaction import redact_secrets
 
@@ -132,7 +133,7 @@ class Remembered:
             logger.info(
                 "Discovery: %s failed: %s",
                 key,
-                redact_secrets(f"{type(exc).__name__}: {exc}")[:300],
+                redact_secrets(failure_text(exc))[:300],
             )
             known = self._answers.get(key)
             self.put(key, known[0] if known else None, RETRY_AFTER, answered=False)

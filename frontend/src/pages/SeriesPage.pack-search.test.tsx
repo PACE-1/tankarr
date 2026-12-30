@@ -46,7 +46,7 @@ it.each(["response", "error"])("closes a pending search immediately and ignores 
   expect(screen.getAllByRole("heading", { name: "Series Pack Search" })).toHaveLength(1);
   expect(screen.getByText("Searching the configured indexers for series and volume packs…")).toBeTruthy();
   await act(async () => { current.resolve(empty); });
-  expect(screen.getByText("No matching torrent release was found by the configured indexers.")).toBeTruthy();
+  expect(screen.getByText("No matching release was found by the configured indexers.")).toBeTruthy();
 });
 
 it("closes and aborts the old panel when navigating to another series", async () => {
@@ -70,7 +70,7 @@ it("restarts an aborted automatic search during StrictMode effect replay", async
   const pending = deferred<TorrentSearchResponse>();
   const search = vi.spyOn(api, "searchTorrents").mockReturnValueOnce(pending.promise).mockResolvedValue(empty);
   render(<StrictMode><AppContext.Provider value={context}><SeriesPackSearchPanel manga={manga("one")} open onClose={vi.fn()} /></AppContext.Provider></StrictMode>);
-  await screen.findByText("No matching torrent release was found by the configured indexers.");
+  await screen.findByText("No matching release was found by the configured indexers.");
   expect(search).toHaveBeenCalledTimes(2);
   expect(search.mock.calls[0][2]!.aborted).toBe(true);
   await act(async () => { pending.resolve(empty); });

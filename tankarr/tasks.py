@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from tankarr.error_text import failure_text
 from tankarr.redaction import redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -146,9 +147,7 @@ class TaskRegistry:
                 result = await task.run()
             except Exception as exc:  # noqa: BLE001 - the outcome is the report
                 ok = False
-                record["last_error"] = redact_secrets(f"{type(exc).__name__}: {exc}")[
-                    :300
-                ]
+                record["last_error"] = redact_secrets(failure_text(exc))[:300]
                 logger.warning(
                     "Task %s failed when run by hand: %s", task.name, type(exc).__name__
                 )

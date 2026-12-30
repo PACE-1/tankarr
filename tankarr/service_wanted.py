@@ -12,6 +12,7 @@ from tankarr.artwork_urls import series_artwork_url
 from tankarr.chapter_mapping import build_chapter_index, canonical_number
 from tankarr.monitoring import BACKLOG_MONITOR_MODES
 from tankarr.read_model_cache import cache_now, next_publication
+from tankarr.series_category import is_comic
 from tankarr.series_summary import publication_summary
 from tankarr.source_ranking import (
     beyond_chapter_limit,
@@ -384,6 +385,7 @@ class WantedList:
                         "title": manga["title"],
                         "provider": manga.get("provider", "catalogue"),
                         "source_name": manga.get("source_name"),
+                        "is_comic": is_comic(manga, metadata),
                         "cover_url": manga.get("cover_url")
                         or (
                             series_artwork_url(

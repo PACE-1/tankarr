@@ -39,6 +39,7 @@ from tankarr.chapter_map import (
 from tankarr.completeness import assess_chapter_completeness
 from tankarr.config import Settings
 from tankarr.database import ADOPTED_PROVIDER, Database, utc_now
+from tankarr.error_text import failure_text
 from tankarr.failures import LibraryUnavailable, SourceUnreachable
 from tankarr.komga import KomgaClient
 from tankarr.library_roots import LibraryRoots, reader_key
@@ -1018,7 +1019,7 @@ class MetadataService:
             except Exception as exc:  # noqa: BLE001 - the next cycle tries again
                 self.current_manga_id = None
                 self.last_cycle_at = utc_now()
-                stopped = redact_secrets(f"{type(exc).__name__}: {exc}")[:1000]
+                stopped = redact_secrets(failure_text(exc))[:1000]
                 self.last_cycle_error = stopped
                 logger.error("The metadata cycle stopped: %s", stopped)
             try:
@@ -1176,7 +1177,7 @@ class MetadataService:
                             }
                         )
                 except Exception as exc:  # noqa: BLE001 - one title must not stop a cycle
-                    message = f"{type(exc).__name__}: {exc}"[:1000]
+                    message = failure_text(exc)[:1000]
                     errors.append({"manga_id": manga["id"], "error": message})
                 finally:
                     _release_process_memory()
@@ -1934,7 +1935,7 @@ class MetadataService:
                 errors.append(
                     {
                         "manga_id": str(manga["id"]),
-                        "error": f"{type(exc).__name__}: {exc}"[:500],
+                        "error": failure_text(exc)[:500],
                     }
                 )
         return {"checked": checked, "updated": updated, "errors": errors}
@@ -2959,7 +2960,7 @@ class MetadataService:
             except Exception as exc:  # noqa: BLE001 - retain other volume sources
                 bulk_source_status[source.name] = {
                     "state": "cached" if cached_map else "error",
-                    "error": redact_secrets(f"{type(exc).__name__}: {exc}")[:500],
+                    "error": redact_secrets(failure_text(exc))[:500],
                 }
                 for key, item in cached_map.items():
                     data = item.get("data")
@@ -5238,7 +5239,7 @@ class MetadataService:
                     )
                     errors.append({"manga_id": manga_id, "error": str(detail)})
             except Exception as exc:  # noqa: BLE001 - retry the failed title later
-                error = f"{type(exc).__name__}: {exc}"[:1000]
+                error = failure_text(exc)[:1000]
                 self.database.record_series_sync_error(manga_id, error)
                 errors.append({"manga_id": manga_id, "error": error})
 

@@ -91,3 +91,12 @@ it("selects and removes only the downloads the filter shows", async () => {
   await waitFor(() => expect(discard).toHaveBeenCalled());
   expect(discard.mock.calls.map(([id]) => id)).toEqual([7]);
 });
+
+it("calls a comic download an issue", async () => {
+  vi.mocked(api.torrents).mockResolvedValue([{ ...release, status: "downloading", chapter_hint: "1", manga_is_comic: true }]);
+  activity();
+  await screen.findByRole("link", { name: "Example series" });
+  fireEvent.click(screen.getByTitle("Show items"));
+  expect(screen.getAllByText("Issue #1").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Chapter 1")).toBeNull();
+});

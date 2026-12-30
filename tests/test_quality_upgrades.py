@@ -11,7 +11,7 @@ import pytest
 from tankarr.archive import sha256
 from tankarr.quality_profile import QualityProfile
 from tankarr.release_decision import SeriesWanted
-from tankarr.release_upgrade import Held, decide_upgrade
+from tankarr.release_upgrade import Held, decide_upgrade, slot_owner
 from tankarr.source_ranking import SourceRanking
 from tankarr.source_upgrade import preferred_source_upgrades
 from tests.test_end_to_end_chain import (
@@ -183,3 +183,86 @@ def test_the_owned_book_goes_only_when_the_better_one_is_ready(
             asked = len(chain.network.queries)
             chain.wait("later reads", lambda: len(chain.network.queries) > asked + 2)
             assert chain.network.grabs == [PLAIN, BETTER]
+
+
+@pytest.mark.parametrize(
+    ("content", "replaced"),
+    [(other_book, True), (not_a_book, False)],
+    ids=["good", "bad"],
+)
+def test_an_owned_book_is_replaced_from_interactive_search(
+    tmp_path: Path, content: Callable[[Path, str], None], replaced: bool
+):
+    chain = Chain(tmp_path, catalogue_work(final_volume=1))
+    chain.network.release(PLAIN, seeders=5)
+    with chain.running():
+        chain.add()
+        chain.wait_for_status(PLAIN, "imported")
+        before = chain.read_only_book()
+        chain.network.release(BETTER, seeders=5, content=content)
+
+        path = f"/api/manga/{chain.manga_id}"
+        found = chain.client.post(f"{path}/chapters/search", json={"volume": "1"})
+        assert (found.json()["owned"], found.json()["replaceable"]) == (True, True)
+        (release,) = [
+            item
+            for item in found.json()["torrent"]["results"]
+            if item["title"] == BETTER
+        ]
+        pick = {"provider": release["provider"], "release_id": release["id"]}
+
+        # Not as a replacement: said before the download, not after it.
+        refused = chain.client.post(f"{path}/torrents", json=pick)
+        assert refused.status_code == 409
+        assert "already has" in refused.json()["detail"]
+        assert chain.network.grabs == [PLAIN]
+
+        grabbed = chain.client.post(f"{path}/torrents", json={**pick, "volume": "1"})
+        assert grabbed.status_code == 202, grabbed.text
+        chain.wait_for_status(BETTER, "imported" if replaced else "failed")
+        owned = chain.database.get_chapter(before["id"])
+        assert owned["acquired"]["title"] == (BETTER if replaced else PLAIN)
+        assert Path(owned["library_path"]).exists()
+        # The old file is in the recycle bin, or still in its place.
+        assert before["library_sha256"] in {
+            sha256(item) for item in tmp_path.rglob("*") if item.is_file()
+        }
+
+
+def library_row(**values) -> dict:
+    return {
+        "id": "row",
+        "downloaded": True,
+        "provider": "prowlarr",
+        "local_import_sha256": "a" * 64,
+        "volume": None,
+        "chapter": None,
+        **values,
+    }
+
+
+@pytest.mark.parametrize(
+    ("row", "slot", "expected"),
+    [
+        ({"chapter": "3"}, ("3", None), (True, True)),
+        ({"chapter": "003"}, ("3", None), (True, True)),
+        ({"volume": "2"}, (None, "2"), (True, True)),
+        # Book 3 and chapter 3 are two things, and so is the book of a chapter.
+        ({"volume": "3"}, ("3", None), (False, False)),
+        ({"chapter": "3", "volume": "1"}, (None, "1"), (False, False)),
+        ({"chapter": "4"}, ("3", None), (False, False)),
+        ({"chapter": "3", "downloaded": False}, ("3", None), (False, False)),
+        # Any import takes the place of an assembled book by itself.
+        ({"volume": "2", "provider": "assembled"}, (None, "2"), (False, False)),
+        # From a source, or put there by hand: no import can replace it.
+        (
+            {"chapter": "3", "provider": "suwayomi", "local_import_sha256": None},
+            ("3", None),
+            (True, False),
+        ),
+        ({"volume": "2", "provider": "manual"}, (None, "2"), (True, False)),
+    ],
+)
+def test_which_owned_file_a_picked_release_replaces(row, slot, expected):
+    owned, held_file = slot_owner([library_row(**row)], chapter=slot[0], volume=slot[1])
+    assert (owned, held_file is not None) == expected

@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tankarr.database import Database, utc_now
+from tankarr.error_text import failure_text
 from tankarr.pending_releases import SlotFilled, grab_or_wait
 from tankarr.prowlarr import FEED_PAGE_SIZE, ProwlarrClient
 from tankarr.redaction import redact_secrets
@@ -135,7 +136,7 @@ class FeedSync:
             except Exception as exc:  # noqa: BLE001 - one outage is not a dead feed
                 logger.warning(
                     "Feed sync failed: %s",
-                    redact_secrets(f"{type(exc).__name__}: {exc}")[:300],
+                    redact_secrets(failure_text(exc))[:300],
                 )
 
     def _seconds_until_due(self) -> float:
@@ -177,7 +178,7 @@ class FeedSync:
                     interval,
                     min(interval * 2 ** min(failures, 10), MAX_BACKOFF_SECONDS),
                 )
-                message = redact_secrets(f"{type(exc).__name__}: {exc}")[:300]
+                message = redact_secrets(failure_text(exc))[:300]
                 self._state.update(error=message, failures=failures)
                 raise
             finally:
@@ -471,7 +472,7 @@ class FeedSync:
                 logger.info(
                     "Upgrade to %s not grabbed: %s",
                     release["title"],
-                    redact_secrets(f"{type(exc).__name__}: {exc}")[:200],
+                    redact_secrets(failure_text(exc))[:200],
                 )
                 continue
             grabbed.append(str(release["title"])[:200])

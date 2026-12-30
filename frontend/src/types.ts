@@ -889,6 +889,8 @@ export type Job = {
   failure_scope?: string;
   id: number;
   manga_id: string;
+  /** Numbered by issue, not by chapter. */
+  manga_is_comic?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   manga_source_name: string | null;
@@ -922,6 +924,7 @@ export type TorrentRelease = {
   category_id: string;
   category_ids: Array<string | number>;
   category: string;
+  protocol?: "torrent" | "usenet" | "http";
   size: string;
   size_bytes: number;
   seeders: number;
@@ -992,6 +995,9 @@ export type ChapterReleaseSearchResponse = {
   manga_id: string;
   chapter: string | null;
   volume: string | null;
+  /** The library has this chapter or book, and a release can replace the file. */
+  owned?: boolean;
+  replaceable?: boolean;
   direct_releases: Chapter[];
   direct_sources: DirectSourceSearchStatus[];
   torrent: TorrentSearchResponse;
@@ -1030,6 +1036,8 @@ export type ForeignTorrent = {
 export type TorrentDownload = {
   id: number;
   manga_id: string;
+  /** Numbered by issue, not by chapter. */
+  manga_is_comic?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   manga_source_name: string | null;
@@ -1477,6 +1485,7 @@ export type WantedEntry = {
     title: string;
     provider: string;
     source_name: string | null;
+    is_comic?: boolean;
     cover_url: string | null;
     preferred_language: string;
     monitor_mode: MonitorMode;
@@ -2032,6 +2041,8 @@ export type QueueSeriesSummary = {
 export type MatchReview = {
   id: number;
   manga_id: string;
+  /** Numbered by issue, not by chapter. */
+  manga_is_comic?: boolean;
   manga_title: string | null;
   manga_cover_url: string | null;
   kind: "source" | "release";

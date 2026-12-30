@@ -28,6 +28,7 @@ from tankarr.archive import (
     validate_cbz,
 )
 from tankarr.chapter_mapping import canonical_number
+from tankarr.error_text import failure_text
 from tankarr.failures import (
     LOCAL,
     RELEASE,
@@ -150,7 +151,7 @@ class DownloadJobs:
                 self.LOCAL_PAUSE_LIMIT,
                 self.LOCAL_PAUSE_SECONDS * 2 ** min(fault["failures"] - 1, 10),
             )
-        fault["detail"] = redact_secrets(f"{type(exc).__name__}: {exc}")[:300]
+        fault["detail"] = redact_secrets(failure_text(exc))[:300]
         if disk_full(exc):
             with suppress(OSError):
                 fullest = min(
@@ -499,7 +500,7 @@ class DownloadJobs:
                         job_id,
                         status="failed",
                         failure_scope=REVIEW,
-                        message=f"Unable to verify replacement path: {type(exc).__name__}: {exc}",
+                        message=f"Unable to verify replacement path: {failure_text(exc)}",
                     )
                     return
                 if planned_path is None:
@@ -519,7 +520,7 @@ class DownloadJobs:
                         job_id,
                         status="failed",
                         failure_scope=REVIEW,
-                        message=f"Unable to plan the library path: {type(exc).__name__}: {exc}"[
+                        message=f"Unable to plan the library path: {failure_text(exc)}"[
                             :300
                         ],
                     )
@@ -731,7 +732,7 @@ class DownloadJobs:
                 )
         except Exception as raised:  # noqa: BLE001 - persist every worker failure
             exc = self.blame_full_folder(raised, str(manga["id"]))
-            failure_detail = redact_secrets(f"{type(exc).__name__}: {exc}")
+            failure_detail = redact_secrets(failure_text(exc))
             scope = failure_scope(exc)
             if scope != LOCAL and isinstance(
                 exc, (ProviderUnavailableError, ProviderRequestError, httpx.HTTPError)

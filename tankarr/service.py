@@ -53,6 +53,7 @@ from tankarr.database import (
     local_release_identity,
     local_series_identity,
 )
+from tankarr.error_text import failure_text
 from tankarr.failures import (
     OUTAGE_BLOCK,
     OUTAGE_BLOCK_CODES,
@@ -1684,7 +1685,7 @@ class TankarrService(
                     pass
             return {
                 "cover_url": current.get("cover_url"),
-                "cover_error": f"{type(exc).__name__}: {exc}",
+                "cover_error": failure_text(exc),
             }
 
     @staticmethod
@@ -1870,7 +1871,7 @@ class TankarrService(
             else:
                 self.last_library_organization = previous_organization
             raise SeriesRenameError(
-                f"Unable to relocate series artwork: {type(exc).__name__}: {exc}"
+                f"Unable to relocate series artwork: {failure_text(exc)}"
             ) from exc
 
         old_parents = {source.parent for source, _ in sidecar_pairs}
@@ -1900,7 +1901,7 @@ class TankarrService(
                     "reader_independent": True,
                     "checked": 0,
                     "updated": 0,
-                    "errors": [{"error": f"{type(exc).__name__}: {exc}"[:500]}],
+                    "errors": [{"error": failure_text(exc)[:500]}],
                 }
         warnings = cleanup_warnings + [
             str(item.get("error") or "Metadata publication failed")
@@ -2085,7 +2086,7 @@ class TankarrService(
                     exc.add_note(PRIMARY_SOURCE_FAILURE_NOTE)
                     with suppress(KeyError):  # the series was removed meanwhile
                         self.database.record_primary_source_result(
-                            manga_id, error=f"{type(exc).__name__}: {exc}"
+                            manga_id, error=failure_text(exc)
                         )
                     raise
             async with self._mutation_lock:
@@ -3751,7 +3752,7 @@ class TankarrService(
             except Exception as exc:  # noqa: BLE001 - durable retry for offline storage
                 self.database.retry_series_deletion(
                     request["id"],
-                    f"{type(exc).__name__}: {exc}",
+                    failure_text(exc),
                     datetime.now(UTC).timestamp()
                     + min(3600, 30 * 2 ** min(request["attempts"], 7)),
                 )
@@ -5147,7 +5148,7 @@ class TankarrService(
                 errors.append(
                     {
                         "chapter_id": str(chapter["id"]),
-                        "error": f"{type(exc).__name__}: {exc}"[:500],
+                        "error": failure_text(exc)[:500],
                     }
                 )
         try:
@@ -5165,7 +5166,7 @@ class TankarrService(
             errors.append(
                 {
                     "chapter_id": "series-cover",
-                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                    "error": failure_text(exc)[:500],
                 }
             )
         covers_written = series_covers_written + book_covers_written

@@ -21,7 +21,7 @@ import {
 import type { HistoryPayload, HistoryQuery, Job, TorrentDownload } from "../types";
 import { t, tn } from "../i18n";
 
-type HistoryRow = Pick<Job, "id" | "manga_id" | "manga_title" | "manga_cover_url" | "chapter_volume" | "chapter_number" | "chapter_title" | "chapter_provider" | "chapter_source_name" | "status" | "message" | "result_path" | "updated_at"> & {
+type HistoryRow = Pick<Job, "id" | "manga_id" | "manga_title" | "manga_is_comic" | "manga_cover_url" | "chapter_volume" | "chapter_number" | "chapter_title" | "chapter_provider" | "chapter_source_name" | "status" | "message" | "result_path" | "updated_at"> & {
   key: string;
   torrent?: TorrentDownload;
 };
@@ -29,7 +29,7 @@ type HistoryRow = Pick<Job, "id" | "manga_id" | "manga_title" | "manga_cover_url
 function torrentHistoryRow(torrent: TorrentDownload): HistoryRow {
   return {
     key: `torrent:${torrent.id}`, id: torrent.id, torrent,
-    manga_id: torrent.manga_id, manga_title: torrent.manga_title, manga_cover_url: torrent.manga_cover_url,
+    manga_id: torrent.manga_id, manga_title: torrent.manga_title, manga_is_comic: torrent.manga_is_comic, manga_cover_url: torrent.manga_cover_url,
     chapter_volume: torrent.volume_hint, chapter_number: torrent.chapter_hint, chapter_title: torrent.title,
     chapter_provider: torrent.source, chapter_source_name: torrent.indexer,
     status: torrent.status === "imported" ? "completed" : "failed", message: torrent.message,
@@ -225,7 +225,7 @@ export default function HistoryPage() {
                       {job.manga_title ?? job.manga_id}
                     </a>
                   </td>
-                  <td className="history-item" data-label={t("Item")}>{chapterLabel(job.chapter_volume, job.chapter_number)}{job.torrent ? <div className="muted small">{job.torrent.title}</div> : null}</td>
+                  <td className="history-item" data-label={t("Item")}>{chapterLabel(job.chapter_volume, job.chapter_number, job.manga_is_comic)}{job.torrent ? <div className="muted small">{job.torrent.title}</div> : null}</td>
                   <td className="col-provider" data-label={t("Source")}>
                     <StatusPill kind="provider">
                       {providerChainLabel(job.chapter_provider ?? "unknown", job.chapter_source_name)}

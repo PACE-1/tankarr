@@ -164,3 +164,26 @@ def test_every_order_and_filter_counts_the_same_rows(tmp_path: Path):
     assert (failed["total"], len(failed["records"])) == (1, 1)
     stamps = [row[row["kind"]]["updated_at"] for row in by_date["records"]]
     assert stamps == sorted(stamps, reverse=True)
+
+
+def test_queue_and_history_say_which_series_are_comics(tmp_path: Path):
+    client, database = _client(tmp_path)
+    _jobs(database, "ten", 1)
+    _torrent(database, "two", "a", "imported")
+
+    def comics() -> dict[str, bool]:
+        records = database.list_history()["records"]
+        rows = [record[record["kind"]] for record in records]
+        return {row["manga_id"]: row["manga_is_comic"] for row in rows}
+
+    assert comics() == {"ten": False, "two": False}
+    database.update_manga("two", {"category_override": "comic"})
+    assert comics() == {"ten": False, "two": True}
+    assert client.get("/api/torrents").json()[0]["manga_is_comic"] is True
+    # The catalogue can say so as well.
+    with database.connect() as connection:
+        connection.execute(
+            "INSERT INTO series_metadata (manga_id, data_json, last_enriched_at) "
+            "VALUES ('ten', '{\"content_kind\": \"comic\"}', '2026-01-01')"
+        )
+    assert comics() == {"ten": True, "two": True}

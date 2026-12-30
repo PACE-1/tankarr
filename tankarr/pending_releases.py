@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, utc_now
+from tankarr.error_text import failure_text
 from tankarr.failures import LOCAL, SERVICE
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
@@ -543,7 +544,7 @@ def _log_failure(release: dict[str, Any], exc: Exception) -> None:
     logger.warning(
         "Waiting release %s not grabbed: %s",
         release["title"],
-        redact_secrets(f"{type(exc).__name__}: {exc}")[:200],
+        redact_secrets(failure_text(exc))[:200],
     )
 
 

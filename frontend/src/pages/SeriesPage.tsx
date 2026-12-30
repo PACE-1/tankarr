@@ -28,6 +28,8 @@ import {
   Pagination,
   Spinner,
   StatusPill,
+  availabilityLabel,
+  chapterLabel,
   authorPath,
   artworkThumbnailUrl,
   formatBytes,
@@ -93,6 +95,11 @@ type FileDeletionTarget =
 
 const ACTIVE_JOB_STATUSES = new Set(["queued", "running", "downloading", "packaging", "importing"]);
 const PENDING_ARTWORK_UPLOAD = "__pending-artwork-upload__";
+
+/** Numbered by issue, not by chapter. */
+function isComicSeries(manga: Manga): boolean {
+  return manga.category === "comic" || manga.metadata?.content_kind === "comic";
+}
 
 function sameVolumeKey(left: string, right: string): boolean {
   if (left === right) return true;
@@ -992,7 +999,7 @@ export default function SeriesPage({ id }: { id: string }) {
         key={`series-units:${manga.id}`}
         data={units}
         ongoing={publication.key === "continuing" || publication.key === "hiatus"}
-        isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
+        isComic={isComicSeries(manga)}
         busy={busy}
         monitoringLocked={manga.library_status_override === "up_to_date"}
         readerLabel={readerLink?.label ?? "reader"}
@@ -1020,7 +1027,7 @@ export default function SeriesPage({ id }: { id: string }) {
           return <ChapterRows
             key={chapter.key}
             chapter={chapter}
-            isComic={manga.category === "comic" || manga.metadata?.content_kind === "comic"}
+            isComic={isComicSeries(manga)}
             best={best}
             downloaded={downloaded}
             readerBook={chapter.open_release_id ? readerBooks.get(chapter.open_release_id) : undefined}
@@ -1042,7 +1049,7 @@ export default function SeriesPage({ id }: { id: string }) {
 
       {chapterSearch ? (
         <ChapterReleaseSearchModal
-          manga={manga}
+          manga={{ ...manga, is_comic: isComicSeries(manga) }}
           target={chapterSearch}
           onClose={() => setChapterSearch(null)}
           onQueued={async () => {
@@ -1670,6 +1677,7 @@ const PACK_STATUSES = ["adding", "queued", "downloading", "checking", "importing
 const PACK_PAGE_SIZE = 10;
 
 export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; open: boolean; onClose: () => void }) {
+  const isComic = isComicSeries(manga);
   const { notify } = useApp();
   const [query, setQuery] = useState(manga.title);
   const [results, setResults] = useState<TorrentRelease[] | null>(null);
@@ -1750,7 +1758,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
       const updated = await api.importTorrent(download.id, { confirmLanguage });
       notify(
         updated.status === "failed" ? "error" : "success",
-        updated.status === "failed" ? updated.message : t("Torrent release imported into the Comics library."),
+        updated.status === "failed" ? updated.message : t("Release imported into the library."),
       );
       await loadDownloads();
     } catch (caught) {
@@ -1821,7 +1829,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
         </div>
       ) : (
         <div className="nyaa-header">
-          <h2>{t("Torrent downloads")}</h2>
+          <h2>{t("Indexer downloads")}</h2>
         </div>
       )}
 
@@ -1839,7 +1847,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                   </StatusPill>
                   <div className="torrent-title" title={download.title}>{download.title}</div>
                   <div className="muted small">
-                    {download.volume_hint ? t("Volume {number}", { number: download.volume_hint }) : download.chapter_hint ? t("Chapter {number}", { number: download.chapter_hint }) : t("Number pending archive inspection")}
+                    {download.volume_hint ? t("Volume {number}", { number: download.volume_hint }) : download.chapter_hint ? chapterLabel(null, download.chapter_hint, isComic) : t("Number pending archive inspection")}
                     {" · "}{formatBytes(download.size_bytes)}{" · "}{download.message}
                   </div>
                   <div className="torrent-progress">
@@ -1933,7 +1941,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                       <th>{t("Release")}</th>
                       <th>{t("Parsed coverage")}</th>
                       <th>{t("Size")}</th>
-                      <th>{t("Seeds")}</th>
+                      <th>{t("Availability")}</th>
                       <th>{t("Match")}</th>
                       <th className="col-actions" aria-label={t("Actions")} />
                     </tr>
@@ -1959,9 +1967,9 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                             ) : null}
                             <ReleaseVerdict decision={release.decision} />
                           </td>
-                          <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? t("Chapter {number}", { number: release.chapter }) : t("Inspect archive")}</td>
+                          <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? chapterLabel(null, release.chapter, isComic) : t("Inspect archive")}</td>
                           <td>{release.size}</td>
-                          <td>{release.seeders}</td>
+                          <td>{availabilityLabel(release)}</td>
                           <td>{release.match_score}%</td>
                           <td className="col-actions">
                             {current && pill ? (
@@ -1980,7 +1988,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                 </table>
               </div>
             ) : (
-              <div className="muted small">{t("No matching torrent release was found by the configured indexers.")}</div>
+              <div className="muted small">{t("No matching release was found by the configured indexers.")}</div>
             )
           ) : null}
           {results !== null ? <DiscardedResults discarded={discarded} /> : null}
@@ -2031,15 +2039,7 @@ function ChapterRows({
   void onToggleExpand;
   const shown = downloaded ?? best;
   const monitored = chapter.monitored;
-  const unitName = chapter.chapter
-    ? isComic
-      ? /^annual\s+/i.test(chapter.chapter)
-        ? t("Annual #{number}", { number: chapter.chapter.replace(/^annual\s+#?/i, "") })
-        : t("Issue #{number}", { number: chapter.chapter })
-      : t("Chapter {number}", { number: chapter.chapter })
-    : chapter.volume
-      ? t("Volume {number}", { number: chapter.volume })
-      : t("Book");
+  const unitName = chapterLabel(chapter.volume, chapter.chapter, isComic);
   const status = chapter.downloaded && chapter.duplicate_of_volume ? (
     <StatusPill kind="warn">
       <span title={t("This chapter file is also inside volume {volume}, which you own. Kept until you delete it.", { volume: chapter.duplicate_of_volume })}>

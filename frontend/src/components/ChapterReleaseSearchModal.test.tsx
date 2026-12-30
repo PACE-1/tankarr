@@ -1,0 +1,92 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { request } from "../api";
+import { ChapterReleaseSearchModal } from "./ChapterReleaseSearchModal";
+
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+vi.mock("../components", async (load) => ({
+  ...(await load<typeof import("../components")>()),
+  useApp: () => ({ notify }),
+}));
+vi.mock("../api", async (load) => {
+  const actual = await load<typeof import("../api")>();
+  const mocked = vi.fn();
+  return {
+    ...actual,
+    request: mocked,
+    api: {
+      ...actual.api,
+      searchChapterReleases: () => mocked("search"),
+      grabTorrent: (...args: unknown[]) => mocked("grab", args),
+      slotHistory: async () => ({ events: [] }),
+    },
+  };
+});
+
+const release = (id: string, title: string, chapter: string | null, volume: string | null = null) => ({
+  id, title, chapter, volume, provider: "prowlarr", provider_label: "Prowlarr", source_url: null,
+  size: "60 MiB", seeders: 0, protocol: "usenet", match_score: 100, download: null,
+  decision: { accepted: false, reasons: ["owned"] },
+});
+
+let answer: Record<string, unknown>;
+beforeEach(() => {
+  answer = {
+    manga_id: "m", chapter: "2", volume: null, owned: true, replaceable: true,
+    direct_releases: [], direct_sources: [],
+    torrent: {
+      provider: "aggregate", query: "Harbor 002", errors: [], providers: {}, discarded: {},
+      results: [release("one", "Harbor 002 (2021)", "2"), release("pack", "Harbor 001-006 (2021)", "1-6")],
+    },
+  };
+  vi.mocked(request).mockImplementation(async (path: string) =>
+    path === "search" ? answer : { id: 1, status: "queued", title: "Harbor", message: "" });
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const open = (is_comic = false) => render(
+  <ChapterReleaseSearchModal
+    manga={{ id: "m", title: "Harbor", preferred_language: "en", is_comic }}
+    target={{ key: "2", chapter: "2", volume: null }}
+    onClose={() => {}}
+    onQueued={async () => {}}
+  />,
+);
+const grabs = () => vi.mocked(request).mock.calls.filter(([path]) => path === "grab");
+
+it("replaces an owned file only after a confirmation, and says which slot", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Replace file" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(grabs()).toEqual([]);
+
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Replace file" }));
+  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "one", { chapter: "2", volume: null }]]]));
+});
+
+it("grabs a pack without touching the owned file", async () => {
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Grab" }));
+  await waitFor(() => expect(grabs()).toEqual([["grab", ["m", "prowlarr", "pack", undefined]]]));
+});
+
+it("does not offer what the import would refuse", async () => {
+  answer.replaceable = false;
+  open();
+  const button = await screen.findByRole("button", { name: "Replace file" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  expect(button.title).toContain("Delete the file first");
+});
+
+it("speaks of issues for a comic, and of seeds only for a torrent", async () => {
+  const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  torrent.results[1] = { ...torrent.results[1], protocol: "torrent", seeders: 3 };
+  open(true);
+  expect((await screen.findAllByText("Issue match")).length).toBeGreaterThan(0);
+  expect(screen.getByText("Exact issue")).toBeTruthy();
+  expect(screen.getByText("60 MiB · Usenet")).toBeTruthy();
+  expect(screen.getByText("60 MiB · 3 seeds")).toBeTruthy();
+  expect(screen.queryByText(/0 seeds/)).toBeNull();
+});
