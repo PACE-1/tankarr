@@ -2824,11 +2824,16 @@ class TankarrService:
 
         manga_id = str(manga["id"])
         degraded: list[dict[str, Any]] = []
+        root = self._series_root(manga)
         wholes_on_disk = {
             canonical_number(release.get("chapter"))
             for release in releases
             if release.get("downloaded")
             and page_quality.is_measurable(release.get("chapter"))
+            # Parts go only for a whole that opens and was not judged short.
+            and self._book_opens(release.get("library_path"), root)
+            and str((known.get(str(release["id"])) or {}).get("verdict"))
+            != page_quality.DEGRADED
         }
         for whole, parts in groups.items():
             records = [known.get(str(part["id"])) for part in parts]
@@ -2867,7 +2872,11 @@ class TankarrService:
                     continue
                 if len(condemned) == len(parts):
                     try:
-                        await self.delete_chapter_files(manga_id, condemned)
+                        await self.delete_chapter_files(
+                            manga_id,
+                            condemned,
+                            recycle=self.settings.retire_recycle,
+                        )
                     except Exception as exc:  # noqa: BLE001 - next pass retries
                         logger.info(
                             "Could not retire the parts of chapter %s of %s: %s",
@@ -5443,6 +5452,22 @@ class TankarrService:
             chapter_map=self.database.chapter_map(manga_id),
         )
 
+    def _book_opens(self, recorded: object, root: Path) -> bool:
+        """Whether a recorded library file is on disk and, if an archive, intact."""
+
+        if not recorded:
+            return False
+        try:
+            path = self._recorded_library_path(str(recorded), root)
+            if path.stat().st_size == 0:
+                return False
+            if path.suffix.casefold() in {".cbz", ".zip", ".epub"}:
+                with zipfile.ZipFile(path) as archive:
+                    return bool(archive.namelist()) and archive.testzip() is None
+        except (OSError, UnsafeLibraryPath, zipfile.BadZipFile, zlib.error):
+            return False
+        return True
+
     def _volumes_with_readable_book(self, manga: dict[str, Any]) -> set[str]:
         """The volumes whose downloaded book is on disk and opens."""
 
@@ -5457,15 +5482,7 @@ class TankarrService:
                 and str(release.get("release_unit") or "chapter") == "volume"
             ):
                 continue
-            try:
-                path = self._recorded_library_path(str(release["library_path"]), root)
-                if path.stat().st_size == 0:
-                    continue
-                if path.suffix.casefold() in {".cbz", ".zip", ".epub"}:
-                    with zipfile.ZipFile(path) as archive:
-                        if not archive.namelist() or archive.testzip() is not None:
-                            continue
-            except (OSError, UnsafeLibraryPath, zipfile.BadZipFile, zlib.error):
+            if not self._book_opens(release["library_path"], root):
                 continue
             readable.add(canonical_number(release.get("volume")))
         return readable
@@ -6080,16 +6097,26 @@ class TankarrService:
         finally:
             partial.unlink(missing_ok=True)
 
-    @staticmethod
-    def _remove_alternate_sidecars(destination: Path) -> None:
-        for suffix in (*READER_ARTWORK_SUFFIXES, ".tbn"):
-            alternate = destination.with_suffix(suffix)
-            if (
-                alternate != destination
-                and alternate.is_file()
-                and not alternate.is_symlink()
-            ):
-                alternate.unlink()
+    def _keep_replaced_cover(self, source: Path, destination: Path) -> None:
+        """Recycle a different cover about to be overwritten: it may be the user's."""
+
+        if (
+            destination.is_file()
+            and not destination.is_symlink()
+            and sha256(destination) != sha256(source)
+        ):
+            self.recycle_leftover_artwork([destination])
+
+    def _remove_alternate_sidecars(self, destination: Path) -> None:
+        alternates = [
+            alternate
+            for suffix in (*READER_ARTWORK_SUFFIXES, ".tbn")
+            if (alternate := destination.with_suffix(suffix)) != destination
+            and alternate.is_file()
+            and not alternate.is_symlink()
+        ]
+        if alternates:
+            self.recycle_leftover_artwork(alternates)
         fsync_directory(destination.parent)
 
     def _publish_metadata_to_library_locked(self, manga_id: str) -> dict[str, Any]:
@@ -6147,6 +6174,7 @@ class TankarrService:
                 volume_artwork = self._metadata_artwork_path(volume_record)
                 if volume_artwork is not None:
                     destination = path.with_suffix(".jpg")
+                    self._keep_replaced_cover(volume_artwork, destination)
                     if self._replace_artwork_sidecar(volume_artwork, destination):
                         book_covers_written += 1
                     else:
@@ -6164,6 +6192,7 @@ class TankarrService:
             if series_artwork is not None:
                 for directory in sorted(series_directories, key=str):
                     destination = directory / "cover.jpg"
+                    self._keep_replaced_cover(series_artwork, destination)
                     if self._replace_artwork_sidecar(series_artwork, destination):
                         series_covers_written += 1
                     else:
@@ -6770,6 +6799,20 @@ class TankarrService:
             if (volume := str(chapter.get("volume") or "").strip())
         }
 
+    def _one_book_is_unnamed(self, claims: list[tuple[dict[str, Any], Path]]) -> bool:
+        """An untagged file beside a tagged one, where numbering restarts."""
+
+        named = [str(chapter.get("volume") or "").strip() for chapter, _ in claims]
+        if all(named) or not any(named):
+            return False
+        books: dict[str, set[str]] = defaultdict(set)
+        for release in self.database.list_all_chapters(str(claims[0][0]["manga_id"])):
+            number = str(release.get("chapter") or "")
+            volume = str(release.get("volume") or "").strip()
+            if number and volume:
+                books[number].add(volume)
+        return any(len(volumes) > 1 for volumes in books.values())
+
     def _interchangeable_chapter_claims(
         self, claims: list[tuple[dict[str, Any], Path]]
     ) -> list[list[tuple[dict[str, Any], Path]]]:
@@ -6780,7 +6823,10 @@ class TankarrService:
         files are copies of each other only when their pages are identical.
         """
 
-        if len(claims) < 2 or len(self._claimed_volumes(claims)) < 2:
+        if len(claims) < 2 or (
+            len(self._claimed_volumes(claims)) < 2
+            and not self._one_book_is_unnamed(claims)
+        ):
             return [claims]
         groups: dict[str, list[tuple[dict[str, Any], Path]]] = defaultdict(list)
         for chapter, source in claims:
@@ -8092,7 +8138,10 @@ class TankarrService:
         # The same number in two books may be two different chapters.
         if (
             not volume_claims
-            and len(self._claimed_volumes(claims)) > 1
+            and (
+                len(self._claimed_volumes(claims)) > 1
+                or self._one_book_is_unnamed(claims)
+            )
             and not self._same_verified_content(claims)
         ):
             return None

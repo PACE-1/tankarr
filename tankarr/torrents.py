@@ -335,11 +335,17 @@ class TorrentManager:
     async def _remove_from_client(
         self, job: dict[str, Any], note: str
     ) -> dict[str, Any]:
+        evidence = job.get("language_evidence") or {}
+        delete_files = not (evidence.get("import_decisions") or {}).get("skipped")
         if str(job.get("protocol") or "torrent") == "usenet":
             if self.sabnzbd is not None and job.get("client_id"):
-                await self.sabnzbd.delete(str(job["client_id"]), delete_files=True)
+                await self.sabnzbd.delete(
+                    str(job["client_id"]), delete_files=delete_files
+                )
         else:
-            await self.qbittorrent.delete_torrent(job["info_hash"], delete_files=True)
+            await self.qbittorrent.delete_torrent(
+                job["info_hash"], delete_files=delete_files
+            )
         return self.database.update_torrent_download(
             job["id"],
             qbit_state="removed",
@@ -2137,7 +2143,10 @@ class TorrentManager:
             message=import_message,
         )
         usenet = str(job.get("protocol") or "torrent") == "usenet"
-        if self._is_direct(job):
+        if extra_decisions:
+            # The payload is the only copy of what was not imported.
+            pass
+        elif self._is_direct(job):
             # The staging copy has done its job; the library holds the book.
             self._discard_direct_files(job)
             updated = self.database.update_torrent_download(
