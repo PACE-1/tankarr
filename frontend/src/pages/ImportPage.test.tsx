@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { AppContext } from "../components";
@@ -87,4 +87,51 @@ it("keeps an explicit volume a volume in a series followed in chapters", async (
   await waitFor(() => expect(api.importStart).toHaveBeenCalled());
   const [entry] = vi.mocked(api.importStart).mock.calls[0][0];
   expect([entry.unit, entry.items[0].volume]).toEqual(["volumes", "2"]);
+});
+
+it("keeps the upload until every failed group has been imported", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const titled = (key: string) => ({ ...group(key, "1", null), title: key });
+    vi.spyOn(api, "importCreateUpload").mockResolvedValue({ upload_id: "upload" });
+    vi.spyOn(api, "importUploadFile").mockResolvedValue({ path: "a.cbz", size: 4 });
+    vi.spyOn(api, "importScanUpload").mockResolvedValue({
+      root: "Selected files", groups: ["good", "bad", "worse"].map(titled), rar_supported: false, upload_id: "upload", skipped: [],
+    });
+    const discard = vi.spyOn(api, "importDeleteUpload").mockResolvedValue(undefined as never);
+    vi.mocked(api.importStart).mockResolvedValue({ running: true });
+    const finish = async (errors: { group: string; path?: string; error: string }[]) => {
+      vi.mocked(api.importStatus).mockResolvedValue({ running: false, finished: true, errors });
+      await screen.findByText("Importing…");
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      await screen.findByText("Import finished");
+    };
+    const { container } = render(<AppContext.Provider value={{ health: null, notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}><ImportPage /></AppContext.Provider>);
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"][accept]')!, { target: { files: [new File(["x"], "a.cbz")] } });
+    for (const target of await screen.findAllByRole("combobox", { name: "Target series" })) {
+      fireEvent.change(target, { target: { value: "__new_local_series__" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Import 3 selected" }));
+    await waitFor(() => expect(api.importStart).toHaveBeenCalledTimes(1));
+    await finish([{ group: "bad", path: "bad.cbz", error: "Broken" }, { group: "worse", error: "Refused" }]);
+    expect(discard).not.toHaveBeenCalled();
+
+    // Only the failures stay selected. Retry one of them: the other still needs the files.
+    expect(screen.getByRole("button", { name: "Import 2 selected" })).toBeTruthy();
+    const worse = () => screen.getAllByRole("checkbox")[2];
+    fireEvent.click(worse());
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 selected" }));
+    await waitFor(() => expect(api.importStart).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.importStart).mock.calls[1][0].map((entry) => entry.key)).toEqual(["bad"]);
+    await finish([]);
+    expect(discard).not.toHaveBeenCalled();
+
+    fireEvent.click(worse());
+    fireEvent.click(screen.getByRole("button", { name: "Import 1 selected" }));
+    await waitFor(() => expect(api.importStart).toHaveBeenCalledTimes(3));
+    await finish([]);
+    expect(discard).toHaveBeenCalledExactlyOnceWith("upload");
+  } finally {
+    vi.useRealTimers();
+  }
 });

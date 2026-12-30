@@ -317,7 +317,7 @@
   "Assemble covered books · {title}": "Assembla i libri coperti · {title}",
   "Assembling…": "Assemblaggio…",
   "Assign a source archive to the matching book or chapter in this series. Check edition numbering before submitting. Only the translated result enters the library.": "Assegna un archivio di origine al libro o capitolo corrispondente di questa serie. Controlla la numerazione dell'edizione prima di inviare. Solo il risultato tradotto entra nella libreria.",
-  "At least 8 characters. Leave the masked value unchanged to keep the current password.": "Almeno 8 caratteri. Lascia il valore mascherato inalterato per mantenere la password attuale.",
+  "At least 8 characters. Leave the field empty to keep the current password.": "Almeno 8 caratteri. Lascia il campo vuoto per mantenere la password attuale.",
   "Atomic library import in progress": "Importazione atomica nella libreria in corso",
   "Audit files": "Verifica file",
   "Audit files · {title}": "Verifica file · {title}",
@@ -1842,7 +1842,7 @@
   "wanted items": "ricercati",
   "whole books": "libri interi",
   "whole series": "intera serie",
-  "with restricted permissions and are never returned unmasked. Clear a field to remove its override.": "con permessi ristretti e non vengono mai restituite in chiaro. Svuota un campo per rimuovere la sua sostituzione.",
+  "with restricted permissions and are never returned unmasked. Clear a field to remove its override; a saved credential has its own Remove button.": "con permessi ristretti e non vengono mai restituite in chiaro. Svuota un campo per rimuovere la sua sostituzione; una credenziale salvata ha il proprio pulsante di rimozione.",
   "works": "opere",
   "you": "te",
   "{active} active across {series} series · target {depth} / {maximum}": "{active} attive su {series} serie · obiettivo {depth} / {maximum}",
@@ -2600,5 +2600,9 @@
   "Show all": "Mostra tutto",
   "Comic data: Comic Vine.": "Dati sui fumetti: Comic Vine.",
   "Show adult content": "Mostra contenuti per adulti",
-  "The issues of this run are not numbered from 1. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1. Nessun download finché non scegli."
+  "The issues of this run are not numbered from 1. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1. Nessun download finché non scegli.",
+  "Keep saved value": "Mantieni il valore salvato",
+  "Remove saved value": "Rimuovi il valore salvato",
+  "Remove the extension {name}? Its sources stop being searched.": "Rimuovere l'estensione {name}? Le sue fonti non verranno più cercate.",
+  "Removed when you save": "Rimosso al salvataggio"
 }

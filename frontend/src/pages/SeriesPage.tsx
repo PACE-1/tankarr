@@ -1073,9 +1073,9 @@ export default function SeriesPage({ id }: { id: string }) {
             setShowEdit(true);
           }}
           onSaved={async () => {
+            await load(true);
             setShowMetadataSources(false);
             setShowEdit(true);
-            await load(true);
           }}
         />
       ) : null}
@@ -1133,9 +1133,9 @@ export default function SeriesPage({ id }: { id: string }) {
             setShowEdit(true);
           }}
           onSaved={async () => {
+            await load(true);
             setShowArtworkChooser(false);
             setShowEdit(true);
-            await load(true);
           }}
         />
       ) : null}
@@ -2192,7 +2192,7 @@ function ChapterRows({
 }
 
 export function EditModal({
-  manga,
+  manga: latest,
   onClose,
   onSaved,
   onOpenCover,
@@ -2205,7 +2205,15 @@ export function EditModal({
   onOpenMetadata: () => void;
 }) {
   const { notify } = useApp();
+  // The series as it was when the dialog opened. The page keeps polling, and
+  // a field is sent only when it differs from what the user was shown.
+  const [manga] = useState(latest);
   const [title, setTitle] = useState(manga.title);
+  const [titleTouched, setTitleTouched] = useState(false);
+  const editTitle = (value: string) => {
+    setTitleTouched(true);
+    setTitle(value);
+  };
   const [language, setLanguage] = useState(manga.preferred_language);
   const [mode, setMode] = useState<MonitorMode>(manga.monitor_mode);
   const [readerMode, setReaderMode] = useState<"automatic" | "manga" | "webtoon">(
@@ -2333,8 +2341,9 @@ export function EditModal({
       const messages: string[] = [];
       let warning = false;
       if (
-        normalizedTitle !== manga.title ||
-        (manga.title_overridden && normalizedTitle === automaticTitle)
+        titleTouched &&
+        (normalizedTitle !== manga.title ||
+          (manga.title_overridden && normalizedTitle === automaticTitle))
       ) {
         const renamed = await api.renameManga(manga.id, normalizedTitle);
         messages.push(
@@ -2432,7 +2441,7 @@ export function EditModal({
               return;
             }
             setCustomTitleMode(false);
-            setTitle(event.target.value);
+            editTitle(event.target.value);
           }}
         >
           <option value="__custom__">{t("Custom title")}</option>
@@ -2544,7 +2553,7 @@ export function EditModal({
           disabled={saving}
           onChange={(event) => {
             setCustomTitleMode(true);
-            setTitle(event.target.value);
+            editTitle(event.target.value);
           }}
         />
         <p className="muted small">
@@ -2557,7 +2566,7 @@ export function EditModal({
               type="button"
               className="btn btn-ghost btn-small"
               disabled={saving}
-              onClick={() => setTitle(automaticTitle)}
+              onClick={() => editTitle(automaticTitle)}
             >
               {t("Use automatic title")}
             </button>
@@ -2570,7 +2579,7 @@ export function EditModal({
               type="button"
               className="btn btn-ghost btn-small"
               disabled={saving}
-              onClick={() => setTitle(manga.source_title)}
+              onClick={() => editTitle(manga.source_title)}
             >
               {t("Use provider title")}
             </button>

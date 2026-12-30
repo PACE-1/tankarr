@@ -166,7 +166,10 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
       if (pendingScrollPage.current !== null) return;
       const line = root.getBoundingClientRect().top + Math.min(root.clientHeight * 0.25, 160);
       const images = Array.from(root.querySelectorAll<HTMLElement>("[data-reader-page]"));
-      const visible = images.find((node) => node.getBoundingClientRect().bottom > line) ?? images.at(-1);
+      // A last image shorter than the space below the line never reaches it.
+      // The two pixels absorb fractional scroll positions.
+      const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+      const visible = (atBottom ? undefined : images.find((node) => node.getBoundingClientRect().bottom > line)) ?? images.at(-1);
       if (visible) setPage(Number(visible.dataset.readerPage));
     };
     const onScroll = () => {

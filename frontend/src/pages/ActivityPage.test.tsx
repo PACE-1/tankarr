@@ -71,3 +71,23 @@ it("asks only for open releases, on every page, so an old one stays listed", asy
   expect(torrents.mock.calls[0][1]).toEqual(["adding", "queued", "downloading", "checking", "completed", "importing"]);
   expect(torrents.mock.calls[1][4]).toBe(501);
 });
+
+it("selects and removes only the downloads the filter shows", async () => {
+  vi.mocked(api.torrents).mockResolvedValue([release, { ...release, id: 8, manga_id: "series-two", manga_title: "Hidden series", title: "Other release" }]);
+  const discard = vi.spyOn(api, "discardTorrent").mockResolvedValue({ id: 7, discarded: true, torrent_files_deleted: true });
+  discard.mockClear();
+  activity();
+  await screen.findByRole("link", { name: "Hidden series" });
+  // Selected before the filter is set: hiding a download also deselects it.
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  expect(screen.getByRole("button", { name: "Remove selected (2)" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Filter activity by series or pattern"), { target: { value: "Example" } });
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Hidden series" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove selected (1)" }));
+  const buttons = await screen.findAllByRole("button", { name: /^Remove/ });
+  fireEvent.click(buttons.at(-1)!);
+  await waitFor(() => expect(discard).toHaveBeenCalled());
+  expect(discard.mock.calls.map(([id]) => id)).toEqual([7]);
+});

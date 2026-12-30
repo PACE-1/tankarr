@@ -65,3 +65,25 @@ it("checks the book total before it renames the series", async () => {
   await waitFor(() => expect(notify).toHaveBeenCalledWith("error", "Books in this edition must be a whole number between 1 and 100000."));
   expect(rename).not.toHaveBeenCalled();
 });
+
+it("never writes back values that changed on the server while the dialog was open", async () => {
+  const item = {
+    id: "stale", title: "Old title", metadata_title: "Old title", title_overridden: true, authors: [],
+    preferred_language: "en", monitor_mode: "all", available_languages: ["en"], downloaded_count: 1, chapter_count: 2,
+    library_count: { unit: "chapter", downloaded_count: 1, total_count: 2 },
+  } as unknown as Manga;
+  const fresh = { ...item, title: "New title", metadata_title: "New title", title_overridden: false, monitor_mode: "none" } as unknown as Manga;
+  const rename = vi.spyOn(api, "renameManga").mockResolvedValue({} as never);
+  const update = vi.spyOn(api, "updateManga").mockResolvedValue(fresh);
+  rename.mockClear();
+  update.mockClear();
+  const saved = vi.fn().mockResolvedValue(undefined);
+  const dialog = (manga: Manga) => <AppContext.Provider value={{ health: null, notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}><EditModal manga={manga} onClose={vi.fn()} onSaved={saved} onOpenCover={vi.fn()} onOpenMetadata={vi.fn()} /></AppContext.Provider>;
+  const view = render(dialog(item));
+  view.rerender(dialog(fresh));
+  fireEvent.change(screen.getByLabelText("Reading mode"), { target: { value: "webtoon" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(rename).not.toHaveBeenCalled();
+  expect(update).toHaveBeenCalledExactlyOnceWith("stale", { reader_mode: "webtoon" });
+});

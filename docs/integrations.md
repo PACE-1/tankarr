@@ -10,10 +10,11 @@ optional and is configured in **Settings**, one tab per area. Each panel has a
 test button that checks the values in the form before you save them, and saved
 values apply without a restart. Values saved in Settings are stored in
 Tankarr's database and take precedence over the container environment.
-Passwords and API keys are shown masked in Settings and are kept apart from the
-other settings, in `metadata.env` in the data directory (`/config` in the
-Docker image), readable only by its owner. Rarely needed fields appear after
-turning on **Show advanced**.
+Saved passwords and API keys are never shown in Settings: the field is empty and
+marked **Saved**. Type a new value to replace one, or use **Remove saved value**.
+They are kept apart from the other settings, in `metadata.env` in the data
+directory (`/config` in the Docker image), readable only by its owner. Rarely
+needed fields appear after turning on **Show advanced**.
 
 Every setting also has a `TANKARR_*` environment variable. The
 [configuration reference](configuration.md) lists them all with their defaults.
