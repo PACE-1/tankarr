@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -48,9 +49,51 @@ def _cover(payload: dict[str, Any]) -> dict[str, str] | None:
     return {"url": url} if url and "blank.png" not in url else None
 
 
+_CELL_END = re.compile(r"</(?:td|th)\s*>", re.IGNORECASE)
+_BLOCK_EDGE = re.compile(
+    r"</?(?:p|div|h[1-6]|ul|ol|li|table|caption|thead|tbody|tr|blockquote|figure"
+    r"|figcaption)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def _plain(value: object) -> str:
+    """Text without tags, keeping apart what the page shows apart."""
+
+    markup = _BLOCK_EDGE.sub("\n", _CELL_END.sub(" ", str(value or "")))
+    lines = (" ".join(line.split()) for line in clean_text(markup).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def _text(payload: dict[str, Any]) -> str:
-    text = clean_text(payload.get("deck")) or clean_text(payload.get("description"))
+    text = _plain(payload.get("deck")) or _plain(payload.get("description"))
     return text[:MAX_DESCRIPTION]
+
+
+# Publishers of erotic comics only. Comic Vine rates nothing by age.
+ADULT_PUBLISHERS = frozenset(
+    {
+        "amerotica",
+        "carnal comics",
+        "class comics",
+        "eros comix",
+        "eurotica",
+        "fakku",
+    }
+)
+_ADULT_WORDS = re.compile(
+    r"\b(?:erotic(?:a|ally)?|porn(?:o|ographic|ography)?|hentai|xxx|x-rated|nsfw"
+    r"|bdsm|adults[ -]only|sexually explicit)\b",
+    re.IGNORECASE,
+)
+
+
+def names_adult_content(name: str, publisher: str | None, description: str) -> bool:
+    """Whether the record itself says so. A silent record proves nothing."""
+
+    return (publisher or "").casefold() in ADULT_PUBLISHERS or bool(
+        _ADULT_WORDS.search(f"{name}\n{description}")
+    )
 
 
 def run_title(name: str, year: int | None, publisher: str | None) -> str:

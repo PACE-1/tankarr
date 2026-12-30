@@ -151,3 +151,25 @@ test.describe("mobile reader seek bar", () => {
     });
   }
 });
+
+for (const direction of ["ltr", "rtl"] as const) {
+  for (const width of [390, 1280]) {
+    test(`reader ${direction} at ${width}: Next is on the side the pages turn to`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.route("**/api/reader/books/side-book", route => route.fulfill({ json: {
+        release_id: "side-book", manga_id: "browser-000", series_title: "Example", book_title: "Issue 1",
+        display_mode: "manga", display_mode_source: "metadata", reading_direction: direction, page_count: 5, page_index: 0,
+        bookmarked: false, bookmark_page_index: null, previous_release_id: null, next_release_id: null,
+      } }));
+      await page.route("**/api/reader/books/side-book/pages/*", route => route.fulfill({
+        contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"/>',
+      }));
+      await page.goto("/#/reader/side-book");
+      const footer = page.locator(".reader-footer");
+      const next = await footer.locator("> .btn").last().boundingBox();
+      const previous = await footer.locator("> .btn").first().boundingBox();
+      if (direction === "ltr") expect(next!.x).toBeGreaterThan(previous!.x);
+      else expect(next!.x).toBeLessThan(previous!.x);
+    });
+  }
+}

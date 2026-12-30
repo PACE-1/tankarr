@@ -2633,6 +2633,12 @@
   },
   "Show all": "Mostra tutto",
   "Comic data: Comic Vine.": "Dati sui fumetti: Comic Vine.",
+  "Comic Vine has no age ratings: only comics whose description or publisher says so are hidden as adult.": "Comic Vine non indica l'età consigliata: sono nascosti come per adulti solo i fumetti la cui descrizione o il cui editore lo dice.",
+  "{count} adult comics are hidden.": {
+    "one": "{count} fumetto per adulti è nascosto.",
+    "other": "{count} fumetti per adulti sono nascosti."
+  },
+  "The library has another run with this name and year. Nothing is downloaded until you choose.": "La libreria ha un'altra serie con questo nome e anno. Nessun download finché non scegli.",
   "Show adult content": "Mostra contenuti per adulti",
   "The issues of this run are not numbered from 1. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1. Nessun download finché non scegli.",
   "Keep saved value": "Mantieni il valore salvato",

@@ -356,7 +356,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
     </>
   );
   return (
-    <section className={`native-reader ${displayMode}`} aria-label={`${book.series_title}, ${book.book_title}`}>
+    <section className={`native-reader ${displayMode} ${displayMode === "manga" ? readingDirection : ""}`} aria-label={`${book.series_title}, ${book.book_title}`}>
       <BackgroundPagePreload key={`${id}-${book.page_version ?? ""}`} id={id} version={book.page_version} pageCount={book.page_count} page={page} ready={preloadReady} />
       <header className="reader-toolbar">
         <a href={`#/series/${encodeURIComponent(book.manga_id)}`} className="reader-back" title={t("Back to series")}>

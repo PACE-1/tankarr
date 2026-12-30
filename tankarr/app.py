@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import platform
+import re
 import shutil
 import sqlite3
 import threading
@@ -131,7 +132,11 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
-from tankarr.metadata.comicvine import ENGLISH_PUBLISHERS
+from tankarr.metadata.comicvine import (
+    ENGLISH_PUBLISHERS,
+    names_adult_content,
+    run_title,
+)
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -3277,12 +3282,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=502, detail="Comic Vine search failed"
             ) from exc
         owned = await run_api_blocking(comic_runs_in_library)
+        pinned = {series for key, series in owned.items() if key != series}
+
+        def place(record: dict[str, Any]) -> tuple[str, str | None]:
+            """The title the run is added under, and its library series."""
+
+            name = run_name(record)
+            count = record["chapter_count"]
+            marks = [
+                f"{count} issue" if count == 1 else f"{count} issues",
+                f"Comic Vine {record['external_id']}",
+            ]
+            titles = [record["title"]] + [
+                run_title(f"{name} ({mark})", record["year"], record["publisher"])
+                for mark in marks
+            ]
+            if record["external_id"] in owned:
+                return titles[0], owned[record["external_id"]]
+            for title in titles:
+                manga_id = f"local-{local_series_identity(title, [])[:32]}"
+                if manga_id not in owned:
+                    return title, None
+                # Pinned to another run, it is a book of the same name and
+                # year. Without a pin, the title is all there is to go by.
+                if manga_id not in pinned:
+                    return title, manga_id
+            return titles[-1], manga_id
+
+        def run_name(record: dict[str, Any]) -> str:
+            return (record["alternate_titles"] or [record["title"]])[0]
+
+        # Translations of a work often say nothing where the original does.
+        adult_names = {
+            run_name(record).casefold()
+            for record in records
+            if names_adult_content(
+                run_name(record), record["publisher"], record["description"]
+            )
+        }
+        names = {}
         results = []
         for record in records:
             if not record["chapter_count"]:
                 continue
-            title = record["title"]
-            manga_id = f"local-{local_series_identity(title, [])[:32]}"
+            title, library_id = place(record)
+            name = names[record["external_id"]] = run_name(record).casefold()
             results.append(
                 {
                     "id": record["external_id"],
@@ -3293,15 +3337,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "numbered_from_one": record["numbered_from_one"],
                     "description": record["description"],
                     "cover_url": (record["cover"] or {}).get("url"),
-                    "library_manga_id": owned.get(record["external_id"])
-                    or (manga_id if manga_id in owned.values() else None),
+                    "library_manga_id": library_id,
+                    # The library has another run of this name and year.
+                    "shares_title": library_id is None and title != record["title"],
+                    "content_rating": "erotica" if name in adult_names else None,
                 }
             )
         # The run named exactly as asked leads; one-issue books trail.
-        wanted = q.strip().casefold()
+        wanted = " ".join(q.split()).casefold()
+        with_year = re.fullmatch(r"(.+?) \(?((?:19|20)\d{2})\)?", wanted)
+        asked_name, asked_year = with_year.groups() if with_year else (wanted, None)
+
+        def distance(run: dict[str, Any]) -> int:
+            name = names[run["id"]]
+            if name == wanted:
+                return 0
+            if name != asked_name:
+                return 2
+            return 0 if str(run["year"]) == asked_year else 1
+
         results.sort(
             key=lambda run: (
-                run["title"].rsplit(" (", 1)[0].casefold() != wanted,
+                distance(run),
                 # Comic Vine names no language: the English-language
                 # publishers lead the translations.
                 run["publisher"] not in ENGLISH_PUBLISHERS,

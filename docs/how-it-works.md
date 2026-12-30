@@ -48,6 +48,12 @@ MangaBaka does not carry most Western comics. With a
 administrator, with cover and description. **Add** creates the run, pins its
 Comic Vine identity and searches for the issues at once.
 
+Comic Vine has no age ratings. Tankarr hides a run as adult when its name,
+description or publisher says so; a run whose record says nothing is shown. When
+the library already has another run of the same name and year, the new one gets a
+title of its own and starts with nothing monitored, because release names do not
+tell the two apart.
+
 For a run it does not list, **Add New → Add a comic by hand**
 creates the series from its title, creators, first year and number of issues,
 and every issue up to that number becomes Wanted. Raise the expected count on
@@ -517,9 +523,15 @@ yearly one, for annuals) would have reached that number, is a match to confirm.
 A finished comic of at most six issues may be slower: when a search for one of
 its issues finds no copy dated in time, a later one is grabbed.
 A range of issues or a collected edition is never taken for one issue.
+When the catalogue dates the issue itself, a release up to that year fits as
+well, so a series that came out slowly is not held back.
+
+An automatic import refuses a comic file with fewer than four pages: it is a
+cover or a sample. Import it by hand if it is complete. Files already in the
+library are not checked again.
 
 The indexers are asked with care. A chapter costs at most three indexer
-searches per pass, a channel that answered "nobody has it" is not asked again
+searches per pass (an issue of a comic four), a channel that answered "nobody has it" is not asked again
 for seven days, and a series gets about 40 indexer searches per pass. The same
 question is never asked twice in one pass, and books are not asked for by number
 when the indexers have nothing at all under the title. Slots
