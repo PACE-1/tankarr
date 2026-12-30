@@ -12,6 +12,7 @@ import { SeriesFolder } from "../components/SeriesFolder";
 import SeriesUnitGroups from "../components/SeriesUnitGroups";
 import VolumeCoverDialog from "../components/VolumeCoverDialog";
 import SeriesAuditDialog from "../components/SeriesAuditDialog";
+import ActionMenu from "../components/ActionMenu";
 import TranslationPanel from "../components/TranslationPanel";
 import SeriesSourcePicker from "../components/SeriesSourcePicker";
 import {
@@ -41,7 +42,7 @@ import {
   titlePath,
   useApp,
 } from "../components";
-import { countNoun, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
+import { automaticSearchNotice, countNoun, expectedCountSource, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
 import { workYears } from "../workYears";
 import { categoryLabel, seriesCategory } from "../seriesCategory";
 import type {
@@ -423,6 +424,8 @@ export default function SeriesPage({ id }: { id: string }) {
   const publication = publicationStatus(manga);
   const availability = libraryStatus(manga);
   const counts = seriesCounts(manga);
+  const totalSource = expectedCountSource(manga);
+  const searchNotice = automaticSearchNotice(manga);
   const officialPlatforms = manga.official_platforms ?? [];
   const providerCorrelations = (enriched?.provider_correlations ?? []).filter(
     (correlation) => correlation.url && /^https?:\/\//i.test(correlation.url),
@@ -674,6 +677,7 @@ export default function SeriesPage({ id }: { id: string }) {
                 }
               >
                 {counts.downloaded_count} / {counts.reference_unknown ? "?" : counts.total_count} {countNoun(counts.unit, 2)}
+                {totalSource ? ` · ${totalSource}` : ""}
               </StatusPill>
               {!(counts.unit === "chapter" && (publication.key === "continuing" || publication.key === "hiatus")) ? <StatusPill
                 kind="muted"
@@ -831,33 +835,26 @@ export default function SeriesPage({ id }: { id: string }) {
         </div>
       </div>
 
-      <div className="toolbar">
+      <div className="toolbar series-toolbar">
         <div className="toolbar-group">
-          {manga.provider !== "local" ? (
-            <>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                aria-busy={metadataRefreshing}
-                title={t("Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). New chapters of a monitored series are queued for download.")}
-                onClick={() =>
-                  void run(
-                    async () => {
-                      try {
-                        return await api.refreshManga(manga.id);
-                      } finally {
-                        // The catalogue does not depend on the download sources.
-                        await refreshMetadata(manga.id);
-                      }
-                    },
-                    (result) => t("Refreshed: {found} new releases, {queued} queued.", { found: result.new, queued: result.queued }),
-                  )
-                }
+          {readerLink?.available && readerLink.url ? (
+            <div className="series-reader-action">
+              <a
+                className={`btn ${readerLink.bookmark ? "btn-primary" : "btn-ghost"}`}
+                href={readerLink.bookmark?.url ?? readerLink.url}
+                target="_blank"
+                rel="noreferrer"
               >
-                <Icon name="refresh" /> {metadataRefreshing ? t("Refreshing…") : t("Refresh")}
-              </button>
-            </>
+                <Icon name={readerLink.bookmark ? "bookmark" : "library"} />
+                {readerLink.bookmark ? t("Continue reading")
+                  : readerLink.reader === "tankarr" ? t("Read") : t("Read in {reader}", { reader: readerLink.label ?? t("reader") })}
+              </a>
+              {readerLink.reader === "tankarr" ? <small className="muted">
+                {readerLink.bookmark
+                  ? t("{label} · page {page}", { label: readerLink.bookmark.label, page: readerLink.bookmark.page_index + 1 })
+                  : t("No bookmark saved · use Save bookmark in the reader")}
+              </small> : null}
+            </div>
           ) : null}
           {/* A series added by hand has no source to refresh, but the
               indexers and Internet Archive can still be searched for it. */}
@@ -871,59 +868,73 @@ export default function SeriesPage({ id }: { id: string }) {
             {searchMissingRunning ? <Spinner /> : <Icon name="search" />}
             {searchMissingRunning ? t("Searching Missing…") : t("Search Missing")}
           </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            aria-expanded={seriesPackSearchOpen}
-            title={t("Search the release sources manually for whole-series and multi-volume packs")}
-            onClick={() => setSeriesPackSearchId((value) => value === id ? null : id)}
-          >
-            <Icon name="search" /> {t("Series Pack Search")}
-          </button>
           <button type="button" className="btn" disabled={busy} onClick={() => setShowEdit(true)}>
             <Icon name="edit" /> {t("Edit")}
           </button>
-          {health?.discovery_enabled && enriched?.external_ids?.mangabaka ? (
-            <a className="btn" href={titlePath(`mb:${enriched.external_ids.mangabaka}`)}>
-              <Icon name="discover" /> {t("Similar titles")}
-            </a>
-          ) : null}
-          <button type="button" className="btn" disabled={busy} onClick={() => setShowAudit(true)}>{t("Audit files")}</button>
-          <button type="button" className="btn" disabled={busy} onClick={() => setShowChapterMap(true)}>
-            <Icon name="library" /> {t("Set book boundaries")}
-          </button>
-          {booksFromChapters && !manga.complete_volumes_only ? (
-            <button type="button" className="btn" disabled={busy} onClick={() => setShowChapterRecovery(true)}>
-              {t("Download chapters anyway")}
+          <ActionMenu>
+            {manga.provider !== "local" ? (
+            <button
+              type="button"
+              className="row-menu-item"
+              disabled={busy}
+              aria-busy={metadataRefreshing}
+              title={t("Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). New chapters of a monitored series are queued for download.")}
+              onClick={() =>
+                void run(
+                  async () => {
+                    try {
+                      return await api.refreshManga(manga.id);
+                    } finally {
+                      // The catalogue does not depend on the download sources.
+                      await refreshMetadata(manga.id);
+                    }
+                  },
+                  (result) => t("Refreshed: {found} new releases, {queued} queued.", { found: result.new, queued: result.queued }),
+                )
+              }
+            >
+              <Icon name="refresh" /> {metadataRefreshing ? t("Refreshing…") : t("Refresh")}
             </button>
-          ) : null}
-        </div>
-        <div className="toolbar-group">
-          {readerLink?.available && readerLink.url ? (
-            <div className="series-reader-action">
-              <a
-                className={`btn ${readerLink.bookmark ? "btn-primary" : "btn-ghost"}`}
-                href={readerLink.bookmark?.url ?? readerLink.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Icon name={readerLink.bookmark ? "bookmark" : "library"} />
-                {readerLink.bookmark ? t("Continue from bookmark")
-                  : readerLink.reader === "tankarr" ? t("Read") : t("Read in {reader}", { reader: readerLink.label ?? t("reader") })}
+            ) : null}
+            {health?.discovery_enabled && enriched?.external_ids?.mangabaka ? (
+              <a className="row-menu-item" href={titlePath(`mb:${enriched.external_ids.mangabaka}`)}>
+                <Icon name="discover" /> {t("Similar titles")}
               </a>
-              {readerLink.reader === "tankarr" ? <small className="muted">
-                {readerLink.bookmark
-                  ? t("{label} · page {page}", { label: readerLink.bookmark.label, page: readerLink.bookmark.page_index + 1 })
-                  : t("No bookmark saved · use Save bookmark in the reader")}
-              </small> : null}
-            </div>
-          ) : null}
-          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => setShowDelete(true)}>
-            <Icon name="trash" /> {t("Delete")}
-          </button>
+            ) : null}
+            <button
+              type="button"
+              className="row-menu-item"
+              disabled={busy}
+              aria-expanded={seriesPackSearchOpen}
+              title={t("Search the release sources manually for whole-series and multi-volume packs")}
+              onClick={() => setSeriesPackSearchId((value) => value === id ? null : id)}
+            >
+              <Icon name="search" /> {t("Series Pack Search")}
+            </button>
+            <button type="button" className="row-menu-item" disabled={busy} onClick={() => setShowAudit(true)}>
+              <Icon name="check" /> {t("Audit files")}
+            </button>
+            <button type="button" className="row-menu-item" disabled={busy} onClick={() => setShowChapterMap(true)}>
+              <Icon name="library" /> {t("Set book boundaries")}
+            </button>
+            {booksFromChapters && !manga.complete_volumes_only ? (
+              <button type="button" className="row-menu-item" disabled={busy} onClick={() => setShowChapterRecovery(true)}>
+                <Icon name="download" /> {t("Download chapters anyway")}
+              </button>
+            ) : null}
+            <button type="button" className="row-menu-item row-menu-danger" disabled={busy} onClick={() => setShowDelete(true)}>
+              <Icon name="trash" /> {t("Delete")}
+            </button>
+          </ActionMenu>
         </div>
       </div>
+
+      {searchNotice ? (
+        <div className="banner banner-info" data-testid="automatic-search-notice">
+          <Icon name="info" />
+          {searchNotice}
+        </div>
+      ) : null}
 
       {seriesPackSearchOpen && manga.id === id ? (
         <SeriesPackSearchPanel

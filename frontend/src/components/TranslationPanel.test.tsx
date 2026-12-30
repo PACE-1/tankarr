@@ -11,9 +11,10 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 test("global pause keeps the queue visible and disables new work", async () => {
-  vi.mocked(api.translations).mockResolvedValue({ enabled: false, jobs: [] });
+  vi.mocked(api.translations).mockResolvedValue({ enabled: false, jobs: [{ id: "job", slot_key: "volume:2", source: { language: "ja" }, target_language: "en", status: "queued", message: "Waiting" }] });
   render(<TranslationPanel manga={manga} />);
   await screen.findByRole("status");
+  expect(screen.getByText("Waiting")).toBeTruthy();
   expect((screen.getByText("Search missing translations") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByText("Translate a source CBZ") as HTMLButtonElement).disabled).toBe(true);
 });
@@ -76,4 +77,12 @@ test("keeps active jobs and failures for missing books in the main table", async
   expect((await screen.findByText("Processing pages")).closest("details")).toBeNull();
   expect(screen.getByText("Missing result").closest("details")).toBeNull();
   expect(screen.getByText("A release is already in the library").closest("details")?.open).toBe(false);
+});
+
+test("takes no space while translation is off and nothing waits", async () => {
+  vi.mocked(api.translations).mockResolvedValue({ enabled: false, jobs: [] });
+  const { container } = render(<TranslationPanel manga={manga} />);
+  await waitFor(() => expect(api.translations).toHaveBeenCalled());
+  await Promise.resolve();
+  expect(container.innerHTML).toBe("");
 });

@@ -5074,6 +5074,49 @@ select.input option {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.row-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.row-menu-danger {
+  color: #ff8080;
+}
+
+.series-toolbar {
+  position: relative;
+}
+
+.series-toolbar .toolbar-group {
+  align-items: flex-start;
+}
+
+.action-menu > summary.btn {
+  display: inline-flex;
+}
+
+.action-menu .row-menu-panel {
+  right: auto;
+  left: 0;
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  .action-menu .row-menu-item {
+    min-height: 44px;
+  }
+}
+
+/* As wide as the toolbar: the button may be at either edge of a phone. */
+@media (max-width: 640px) {
+  .action-menu {
+    position: static;
+  }
+
+  .action-menu .row-menu-panel {
+    right: 0;
+  }
+}
+
 .row-menu-item .volume-monitor-select {
   margin-left: auto;
 }
