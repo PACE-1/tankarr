@@ -538,10 +538,34 @@ def test_a_provider_name_never_passes_for_an_account_with_a_password(
     database.initialize()
     store = UserStore(database)
     local = store.create_local(**READER)
-    for name in (READER["username"], READER["username"].upper()):
+    # The third one has a Cyrillic "а" in it.
+    for number, name in enumerate(("reader", "READER", "re\u0430der"), 1):
         user = store.oidc_user(f"issuer\n{name}", name, role=None)
         assert user.id != local.id
-        assert user.username == f"{name} (OpenID Connect)"
+        shown = f"{name} (OpenID Connect)"
+        assert user.username == (shown if number == 1 else f"{shown} ({number})")
     assert store.oidc_user("issuer\nother", "someone", role=None).username == (
         "someone"
     )
+
+
+def test_two_provider_accounts_are_never_shown_under_one_name(tmp_path: Path):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    store = UserStore(database)
+
+    def sign_in(subject: str, name: str) -> str:
+        return store.oidc_user(f"issuer\n{subject}", name, role=None).username
+
+    assert sign_in("a", "Sam Poe") == "Sam Poe"
+    assert sign_in("b", " sam  poe ") == "sam poe (2)"
+    # A Cyrillic "о" and "е", and somebody whose name has the number already.
+    assert sign_in("c", "Sam P\u043e\u0435") == "Sam P\u043e\u0435 (3)"
+    assert sign_in("d", "Sam Poe (2)") == "Sam Poe (2) (2)"
+    # Nobody's name changes with another sign-in, whoever comes first.
+    assert sign_in("c", "Sam P\u043e\u0435") == "Sam P\u043e\u0435 (3)"
+    assert sign_in("b", "sam poe") == "sam poe (2)"
+    assert sign_in("a", "Sam Poe") == "Sam Poe"
+    # A new name at the provider still arrives.
+    assert sign_in("b", "Alex") == "Alex"
+    assert sign_in("e", "\u0418\u0432\u0430\u043d") == "\u0418\u0432\u0430\u043d"

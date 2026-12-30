@@ -328,3 +328,12 @@ def test_a_provider_name_never_passes_for_the_first_administrator(tmp_path):
     user = account_for(claims, settings, users)
     assert user.username == "Fixture-User (OpenID Connect)"
     assert user.role == "requester"
+    # A Cyrillic "е", and the shown name itself, are not the same person either.
+    for number, name in (
+        (2, "fixtur\u0435-user"),
+        (3, "Fixture-User (OpenID Connect)"),
+    ):
+        claims = {"sub": f"other-{number}", "iss": ISSUER, "preferred_username": name}
+        user = account_for(claims, settings, users)
+        shown = name.removesuffix(" (OpenID Connect)")
+        assert user.username == f"{shown} (OpenID Connect) ({number})"

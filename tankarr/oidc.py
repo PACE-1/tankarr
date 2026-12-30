@@ -29,7 +29,7 @@ from tankarr.auth import (
     too_many_attempts,
 )
 from tankarr.config import Settings
-from tankarr.users import User, UserStore, same_name
+from tankarr.users import User, UserStore, looks_like
 
 logger = logging.getLogger(__name__)
 FLOW_SECONDS = 600
@@ -208,7 +208,7 @@ def account_for(claims: dict[str, Any], settings: Settings, users: UserStore) ->
         subject,
     )
     name = name.strip()[:180]
-    if same_name(name, settings.auth_username):
+    if looks_like(name, settings.auth_username):
         # Never shown under the first administrator's name.
         name = f"{name} (OpenID Connect)"
     user = users.oidc_user(_identity(claims, settings), name, role=role)
