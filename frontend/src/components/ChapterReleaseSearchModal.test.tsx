@@ -82,6 +82,7 @@ it("does not offer what the import would refuse", async () => {
 
 it("speaks of issues for a comic, and of seeds only for a torrent", async () => {
   const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  torrent.results[0].decision = { accepted: true, reasons: ["matches issue 2"] };
   torrent.results[1] = { ...torrent.results[1], protocol: "torrent", seeders: 3 };
   open(true);
   expect((await screen.findAllByText("Issue match")).length).toBeGreaterThan(0);
@@ -89,4 +90,37 @@ it("speaks of issues for a comic, and of seeds only for a torrent", async () => 
   expect(screen.getByText("60 MiB · Usenet")).toBeTruthy();
   expect(screen.getByText("60 MiB · 3 seeds")).toBeTruthy();
   expect(screen.queryByText(/0 seeds/)).toBeNull();
+});
+
+it("puts the right release before a spin-off with the same number, and names both the release and the reason", async () => {
+  const torrent = answer.torrent as { results: Record<string, unknown>[] };
+  const spinOff = {
+    ...release("spin", "Harbor - Choosing Sides 002 (2021)", "2"),
+    decision: { accepted: false, reasons: ["does not name one issue of this work"] },
+  };
+  const right = {
+    ...release("right", "Harbor 002 (2021) (Digital)", "2"),
+    match_score: 90,
+    decision: { accepted: true, reasons: ["matches issue 2"] },
+  };
+  torrent.results = [spinOff, right];
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  open(true);
+  const buttons = await screen.findAllByRole("button", { name: "Replace file" });
+  const rows = buttons.map((button) => button.closest("article")!);
+  expect(rows.map((row) => row.textContent)).toEqual([
+    expect.stringContaining("Harbor 002 (2021) (Digital)"),
+    expect.stringContaining("Choosing Sides"),
+  ]);
+  expect(rows[0].querySelector(".pill-success")?.textContent).toBe("Issue match");
+  expect(rows[1].querySelector(".pill-success")).toBeNull();
+  expect(rows[1].textContent).not.toContain("100%");
+
+  fireEvent.click(buttons[0]);
+  expect(confirm.mock.lastCall?.[0]).toContain("“Harbor 002 (2021) (Digital)”");
+  expect(confirm.mock.lastCall?.[0]).not.toContain("rejected");
+  fireEvent.click(buttons[1]);
+  expect(confirm.mock.lastCall?.[0]).toContain("“Harbor - Choosing Sides 002 (2021)”");
+  expect(confirm.mock.lastCall?.[0]).toContain("does not name one issue of this work");
+  expect(grabs()).toEqual([]);
 });
