@@ -16,6 +16,8 @@ It does not belong here: network calls, file moves or hashing, HTTP responses, a
 | --- | --- | --- |
 | `database_schema.py` | `DatabaseSchema` | `SCHEMA`, `SCHEMA_VERSION`, `initialize` and the start-up migrations and repairs |
 | `database_connection.py` | `DatabaseConnections` | The connection pool, `connect`, `read_snapshot` and `write_snapshot` |
+| `database_authors.py` | `AuthorStore` | Authors, aliases, works, merges, series-to-author links |
+| `database_import_lists.py` | `ImportListStore` | The ledger of import list entries |
 | `database_common.py` | | `utc_now`, `ADOPTED_PROVIDER` and text helpers |
 
 ## 2. Regions
@@ -158,14 +160,14 @@ None of these features has a table here today.
 
 If Library or Wanted shows the new data, add its table to the revision lists in `library_snapshot.py:18-37`.
 
-## 8. Safe first extraction
+## 8. Moving another part
 
-Move the import list ledger: `import_list_items`, `record_import_list_item` and `requeue_import_list_items` (`:8941-9034`).
+One area per pull request, without changing any statement:
 
-- **Needs:** only `connect()` and `utc_now`. One query joins `manga`.
-- **Callers:** only `tankarr/import_lists.py` (`:192`, `:198`, `:351`, `:360`).
-- **Tests:** `tests/test_import_lists.py`.
-- **How:** move them to a small store that receives the `Database`. Keep thin delegating methods for one release, and leave the table in `SCHEMA`.
+- Move whole methods into a class in a new `database_<area>.py` and add the class to the bases of `Database`. Callers do not change.
+- A module-level helper that both sides use goes to `database_common.py`.
+- The table stays in `SCHEMA`.
+- A test that replaces a module-level name, such as `tankarr.database.utc_now`, must name the module where the method now lives.
 
 ## 9. SQL tables
 
