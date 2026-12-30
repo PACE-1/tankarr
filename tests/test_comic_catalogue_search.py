@@ -249,6 +249,8 @@ def test_the_run_of_a_common_name_is_found_among_its_namesakes(
         assert order("Batman")[:3] == ["2", "3", "4"]
         assert order("Amazing Spider-Man 2014")[0] == "6"
         assert order("Teenage Mutant Ninja Turtles The Last Ronin")[0] == "7"
+        # The first issue can be on sale the year before its cover date.
+        assert order("Batman 2015")[0] == "3"
         # No run of that year in the first answer: it can be further down, or
         # the year is part of the name.
         order("Batman 1999")

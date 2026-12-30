@@ -350,6 +350,18 @@ class ComicVineMetadataSource(MetadataSource):
             if not any(map(is_asked, found)) and len(found) >= PAGE_SIZE:
                 found += await self.search_series(name, limit=PAGE_SIZE, page=2)
 
+        known_year = any(map(is_asked, found))
+
+        def is_year(run: dict[str, Any]) -> bool:
+            if run["year"] is None or year is None or run["year"] == year:
+                return run["year"] == year
+            # "Avengers 2012" went on sale in December and is dated 2013.
+            return (
+                not known_year
+                and abs(run["year"] - year) == 1
+                and run["publisher"] in ENGLISH_PUBLISHERS
+            )
+
         def distance(run: dict[str, Any]) -> int:
             if run["run_name"].casefold() == query.casefold():
                 return 0
@@ -357,7 +369,7 @@ class ComicVineMetadataSource(MetadataSource):
                 return 1
             if name_key(name) not in names(run):
                 return 4
-            return 2 if run["year"] == year else 3
+            return 2 if is_year(run) else 3
 
         return sorted(
             {run["external_id"]: run for run in found}.values(),
