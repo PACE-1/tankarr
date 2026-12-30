@@ -937,7 +937,7 @@ def load_series_units(
     *,
     sync: bool = False,
 ) -> dict[str, Any]:
-    """Seven bulk SELECTs, plus the application's fixed unit-context lookups.
+    """Eight bulk SELECTs, plus the application's fixed unit-context lookups.
 
     The grouped payload is then read as one form, books or chapters, with a
     completion plan per book (``series_form``)."""
@@ -967,6 +967,9 @@ def load_series_units(
         )
         # What the pages said about each chapter file and the books.
         content = database.content_alignment(manga_id)
+        languages = {
+            check["chapter_id"]: check for check in database.language_checks(manga_id)
+        }
         frontier = _completed_chapter_limit(database, manga, releases)
     from tankarr.series_form import sync_books
 
@@ -986,7 +989,7 @@ def load_series_units(
             book["missing_chapter_count"] = 0
             for slot in book.get("chapters") or []:
                 slot["missing"] = False
-    from tankarr.reader_index import alternate_ids, indexes, navigation
+    from tankarr.reader_index import alternate_ids, chapter_summary, indexes
 
     entries_by_digest = indexes(database.path.parent)
     hidden = alternate_ids(releases, entries_by_digest)
@@ -1000,7 +1003,18 @@ def load_series_units(
     for book in units["books"]:
         release = by_id.get(book.get("open_release_id"))
         if release:
-            book.update(navigation(release, entries_by_digest))
+            book.update(chapter_summary(release, entries_by_digest))
+            if check := languages.get(release["id"]):
+                book["language_check"] = {
+                    key: check[key]
+                    for key in (
+                        "expected",
+                        "detected",
+                        "verdict",
+                        "source",
+                        "pages_read",
+                    )
+                }
     if sync:
         try:
             units["sync"] = sync_books(database, manga_id, units)

@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from fastapi import HTTPException
 
 from tankarr import reader_text
+from tankarr.book_language import from_page_text
 from tankarr.reader_index import indexes, navigation
 from tankarr.reader_layout import Evidence, analyse
 from tankarr.reader_scan import inventory, persist
@@ -208,7 +209,20 @@ def save(settings, database, row, pages, enlarged):
         proposal,
         expected_review=item,
     )
-    return outcome if saved else None
+    if not saved:
+        return None
+    manga = database.get_manga(row["manga_id"])
+    database.record_language_check(
+        row["id"],
+        from_page_text(
+            pages,
+            expected=str(
+                manga.get("preferred_language") or row.get("language") or "en"
+            ),
+            original=str(manga.get("original_language") or ""),
+        ),
+    )
+    return outcome
 
 
 class ReaderText:

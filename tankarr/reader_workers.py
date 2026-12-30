@@ -193,4 +193,24 @@ class ReviewQueue:
         if outcome is None:
             raise HTTPException(409, "Review changed")
         del self.leases[row["library_sha256"]]
-        return {"review": outcome != "certain", "suggested": outcome == "estimated"}
+        language = next(
+            (
+                {
+                    "manga_id": check["manga_id"],
+                    "series": row["series"],
+                    "number": check["number"],
+                    **{
+                        key: check[key]
+                        for key in ("expected", "detected", "confidence", "verdict")
+                    },
+                }
+                for check in self.database.language_checks(row["manga_id"])
+                if check["chapter_id"] == row["id"]
+            ),
+            None,
+        )
+        return {
+            "review": outcome != "certain",
+            "suggested": outcome == "estimated",
+            "language": language,
+        }

@@ -470,6 +470,7 @@ export type Chapter = LibraryArrival & {
     /** Set on a fragment of a split chapter: the chapter it belongs to. */
     whole_chapter?: string;
   } | null;
+  language_check?: LanguageCheck | null;
 };
 
 export type ChapterSlot = {
@@ -1683,6 +1684,8 @@ export type ChapterNavigation = {
   index_revision?: string;
   index_suggestions?: [string,number][];
   chapter_span?: string;
+  /** Checked: this book is not divided into chapters. */
+  no_chapters?: boolean;
   chapter_markers?: { number: string; page_index: number }[];
 };
 /** How one user reads one series; null follows the setting of the series. */
@@ -2088,6 +2091,11 @@ export type TorrentContents = {
   skipped: { path?: string; reason?: string }[];
 };
 
+/** The language of a book's pages. Only a report: the book stays readable. */
+export type LanguageCheck = {
+  expected: string; detected: string | null; verdict: "confirmed" | "different" | "unconfirmed";
+  source: "import" | "pages" | "manual"; pages_read: number;
+};
 export type SeriesUnitFile = LibraryArrival & { id: string; title: string; provider: string; source_name: string | null; language: string; pages: number | null; library_path: string | null; page_quality?: Chapter["page_quality"] };
 export type SeriesUnitChapter = ChapterSlot & { files: SeriesUnitFile[]; open_release_id: string | null; pages: number | null; missing: boolean; catalogue_only?: boolean; content_verdict?: "inside" | "outside" | "ambiguous" };
 export type SeriesBookGroup = ChapterNavigation & {
@@ -2102,6 +2110,7 @@ export type SeriesBookGroup = ChapterNavigation & {
   covered_by_chapters: boolean; can_assemble: boolean; collapsed: boolean;
   // The form layer (series_form): an estimated range, the completion plan and its wording.
   estimated?: boolean; plan_state?: "book" | "assemble" | "partial" | "missing"; plan_text?: string; redundant_book?: boolean;
+  language_check?: LanguageCheck | null;
 };
 /** What each source answered when Tankarr last looked for the chapters of the books. */
 export type BoundaryMapReport = { policy: number | string | null; source: string | null; outcomes: Record<string, "found" | "hint" | "none" | "error" | "skipped">; checked_at: string };
@@ -2165,6 +2174,7 @@ export type SeriesMetadataFinding = {
   book_numbers?: string[];
   code: "no_external_metadata" | "authors_not_linked" | "title_language_mismatch" | string;
   label: string; detected_language?: string; series_language?: string;
+  books?: { chapter_id: string; number: string | null; unit: "volume" | "chapter"; detected_language: string | null; confidence: number; verdict: string }[];
   volumes?: { chapter_id: string; unit: "volume" | "chapter"; number: string | null; pages: number[] }[];
 };
 export type SeriesAuditSourceKey = Pick<SeriesAuditSource, "provider" | "provider_manga_id">;

@@ -32,7 +32,7 @@ from tankarr.native_reader import (
     book_label,
     readable_releases,
 )
-from tankarr.reader_index import indexes, navigation
+from tankarr.reader_index import chapter_suffix, chapter_summary, indexes
 
 # The identifiers the app accepts in a path.
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}")
@@ -274,8 +274,7 @@ def book_item(release: dict[str, Any], index: dict[str, Any]) -> dict[str, Any] 
     title = str(release.get("title") or "").strip()
     if title.casefold() in {label.casefold(), "uploaded source archive"}:
         title = ""
-    if index.get("chapter_span"):
-        label += f" · Ch. {index['chapter_span']}"
+    label += chapter_suffix(index)
     revision = _revision(release.get("library_sha256"))
     return {
         "id": release["id"],
@@ -399,7 +398,7 @@ def register_reader_app_routes(
             raise HTTPException(status_code=404, detail="Series not found") from exc
         entries = indexes(settings.data_dir)
         books = [
-            book_item(release, navigation(release, entries))
+            book_item(release, chapter_summary(release, entries))
             for release in readable_releases(database, series_id)
         ]
         return private({"books": [book for book in books if book is not None]})

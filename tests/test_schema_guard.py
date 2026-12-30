@@ -13,6 +13,7 @@ from tankarr.app import create_app
 from tankarr.backups import ApplicationBackups, create_pre_migration_backup
 from tankarr.config import Settings
 from tankarr.database import SCHEMA_VERSION, Database, DatabaseTooNew
+from tests.test_deletion import chapter, manga
 
 
 def _set_version(path, version):
@@ -82,6 +83,37 @@ def test_databases_of_released_versions_keep_opening(tmp_path, version):
     Database(path).initialize()
     with sqlite3.connect(path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_schema_31_gains_the_language_checks_and_keeps_its_rows(tmp_path):
+    """Upstream numbered this table 16, a number this schema had already used."""
+
+    path = tmp_path / "tankarr.sqlite3"
+    database = Database(path)
+    database.initialize()
+    database.upsert_manga(manga(), "en", "all")
+    database.upsert_chapters("manga-1", [chapter("chapter-1", "1")])
+    database.mark_chapter_downloaded("chapter-1", tmp_path / "a.cbz")
+    database.close()
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE language_check")
+    connection.close()
+    _set_version(path, 31)
+
+    backup = Mock()
+    database = Database(path)
+    database.initialize(before_migration=backup)
+
+    backup.assert_called_once()
+    assert database.get_chapter("chapter-1")["downloaded"]
+    assert database.language_checks("manga-1") == []
+    with database.connect() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='idx_language_check_manga'"
+        ).fetchone()
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    database.close()
 
 
 def test_a_database_with_the_first_job_table_migrates(tmp_path):

@@ -433,6 +433,11 @@ export function languageName(code: string) {
   return name ? t(name) : code.toUpperCase();
 }
 
+/** The language read on the pages: they do not tell the country. */
+export function detectedLanguageName(code: string) {
+  return languageName(code).replace(/ \(.*\)$/, "");
+}
+
 export function providerChainLabel(provider: string, sourceName?: string | null) {
   const normalized = provider.trim().toLocaleLowerCase();
   const gateway = normalized === "suwayomi" ? "Suwayomi" : humanize(provider);
