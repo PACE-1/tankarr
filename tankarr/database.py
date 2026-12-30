@@ -1418,12 +1418,13 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         manga_id: str,
         chapters: Iterable[dict[str, Any]],
         *,
-        monitor_new: bool = True,
+        monitor_new: bool | None = None,
     ) -> dict[str, Any]:
         """Store what a source lists; ``monitor_new`` asks to monitor new rows.
 
         That was decided before the source answered. When the series was set to
-        None meanwhile, nothing new is monitored.
+        None meanwhile, nothing new is monitored. Without an answer new rows are
+        monitored, whatever the profile of the series is.
         """
 
         now = utc_now()
@@ -1437,6 +1438,8 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                 monitor_new = row is not None and (
                     row["monitor_mode"] in BACKLOG_MONITOR_MODES | FUTURE_MONITOR_MODES
                 )
+            elif monitor_new is None:
+                monitor_new = True
             requested_ids = {
                 str(chapter["id"])
                 for chapter in chapter_list
