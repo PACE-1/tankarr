@@ -12,6 +12,7 @@ export type ComicRun = {
   issue_count: number;
   description: string;
   cover_url: string | null;
+  numbered_from_one: boolean;
   library_manga_id: string | null;
 };
 
@@ -52,9 +53,12 @@ export function ComicResults({ query, language }: { query: string; language: str
         expected_unit: "issues",
         expected_book_count: run.issue_count,
         description: run.description,
+        // Other numbering would want issues that do not exist: want none yet.
+        monitor_mode: run.numbered_from_one ? "all" : "none",
       };
       const added = await request<Manga>("/api/manga/manual", { method: "POST", body: JSON.stringify(work) });
       notify("success", t("{title} added.", { title: added.title }));
+      if (!run.numbered_from_one) notify("error", t("The issues of this run are not numbered from 1. Nothing is downloaded until you choose."));
       // Covers and issue details come with the Comic Vine identity.
       await request(`/api/manga/${encodeURIComponent(added.id)}/metadata/correlations`, {
         method: "PUT",
@@ -64,7 +68,7 @@ export function ComicResults({ query, language }: { query: string; language: str
       });
       // Every issue is Wanted now. Look for them at once, without holding the page.
       // Every issue is Wanted now. Look for them at once, without holding the page.
-      void request(`/api/manga/${encodeURIComponent(added.id)}/search`, { method: "POST" }).catch((caught) => {
+      if (run.numbered_from_one) void request(`/api/manga/${encodeURIComponent(added.id)}/search`, { method: "POST" }).catch((caught) => {
         notify("error", caught instanceof Error ? caught.message : String(caught));
       });
       navigate(`/series/${encodeURIComponent(added.id)}`);

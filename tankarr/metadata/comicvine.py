@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
+
 from tankarr.comic_editions import normalize_issue_number
 from tankarr.config import Settings
 from tankarr.metadata.base import MetadataSource, clean_text
@@ -13,6 +15,22 @@ API_URL = "https://comicvine.gamespot.com/api"
 USER_AGENT = "Tankarr (https://github.com/Renzodef/tankarr)"
 PAGE_SIZE = 100
 MAX_ISSUE_PAGES = 30
+# Far above a real description, far below what a manual work accepts.
+MAX_DESCRIPTION = 5_000
+# Comic Vine names no language: these lead, and their runs need no publisher
+# in the name to be told from a translation.
+ENGLISH_PUBLISHERS = frozenset(
+    {
+        "Marvel",
+        "DC Comics",
+        "Image",
+        "Dark Horse Comics",
+        "IDW Publishing",
+        "Boom! Studios",
+        "Dynamite Entertainment",
+        "Vertigo",
+    }
+)
 
 
 def _number(value: object) -> int | None:
@@ -31,24 +49,44 @@ def _cover(payload: dict[str, Any]) -> dict[str, str] | None:
 
 
 def _text(payload: dict[str, Any]) -> str:
-    return clean_text(payload.get("deck")) or clean_text(payload.get("description"))
+    text = clean_text(payload.get("deck")) or clean_text(payload.get("description"))
+    return text[:MAX_DESCRIPTION]
+
+
+def run_title(name: str, year: int | None, publisher: str | None) -> str:
+    """Runs share names, and the title names the folder: tell them apart."""
+
+    marks = [str(year)] if year else []
+    if publisher and publisher not in ENGLISH_PUBLISHERS:
+        marks.append(publisher)
+    return f"{name} ({', '.join(marks)})" if name and marks else name
+
+
+def numbered_from_one(payload: dict[str, Any]) -> bool:
+    """Whether issues 1 to the count are the issues of this run."""
+
+    first = clean_text((payload.get("first_issue") or {}).get("issue_number"))
+    last = clean_text((payload.get("last_issue") or {}).get("issue_number"))
+    return first == "1" and last == str(payload.get("count_of_issues"))
 
 
 def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
     """A Comic Vine "volume", which is what Tankarr calls a comic run."""
 
     external_id = clean_text(payload.get("id"))
-    title = clean_text(payload.get("name"))
+    name = clean_text(payload.get("name"))
     year = _number(payload.get("start_year"))
     issues = _number(payload.get("count_of_issues"))
     publisher = clean_text((payload.get("publisher") or {}).get("name")) or None
     url = f"https://comicvine.gamespot.com/volume/4050-{external_id}/"
+    title = run_title(name, year, publisher)
     return {
         "source": "comicvine",
         "external_id": external_id,
         "url": url,
         "title": title,
-        "alternate_titles": [f"{title} ({year})"] if title and year else [],
+        "alternate_titles": [name] if name != title else [],
+        "numbered_from_one": numbered_from_one(payload),
         "description": _text(payload),
         "authors": [],
         "creators": [],
@@ -129,11 +167,18 @@ class ComicVineMetadataSource(MetadataSource):
     async def _get(self, path: str, **params: Any) -> dict[str, Any]:
         if not self.configured:
             raise RuntimeError("Comic Vine not configured")
-        response = await self.api.request(
-            "GET",
-            f"{API_URL}/{path}/",
-            params={"api_key": self.api_key, "format": "json", **params},
-        )
+        try:
+            response = await self.api.request(
+                "GET",
+                f"{API_URL}/{path}/",
+                params={"api_key": self.api_key, "format": "json", **params},
+            )
+        except httpx.HTTPError as exc:
+            # The error text holds the address, and the address holds the key.
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            raise RuntimeError(
+                f"Comic Vine request failed ({status or type(exc).__name__})"
+            ) from None
         payload = response.json()
         if not isinstance(payload, dict) or payload.get("error") != "OK":
             raise RuntimeError("Comic Vine refused the request")

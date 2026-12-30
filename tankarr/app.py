@@ -130,6 +130,7 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
+from tankarr.metadata.comicvine import ENGLISH_PUBLISHERS
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -605,20 +606,6 @@ async def read_artwork_upload(request: Request) -> bytes:
             )
         content.extend(chunk)
     return bytes(content)
-
-
-ENGLISH_COMIC_PUBLISHERS = frozenset(
-    {
-        "Marvel",
-        "DC Comics",
-        "Image",
-        "Dark Horse Comics",
-        "IDW Publishing",
-        "Boom! Studios",
-        "Dynamite Entertainment",
-        "Vertigo",
-    }
-)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -3243,6 +3230,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "release_matches": {},
         }
 
+    def comic_runs_in_library() -> dict[str, str]:
+        """Comic Vine id (or the series id itself) to library series."""
+
+        owned: dict[str, str] = {}
+        for item in database.list_manga():
+            manga_id = str(item["id"])
+            owned[manga_id] = manga_id
+            for pin in database.list_manual_metadata_correlations(manga_id):
+                if pin.get("source") == "comicvine" and pin.get("external_id"):
+                    owned[str(pin["external_id"])] = manga_id
+        return owned
+
     @app.get("/api/search/comics")
     async def search_comics(q: str = Query(min_length=2, max_length=200)):
         # Comic runs MangaBaka does not carry. A chosen run is added as a
@@ -3258,16 +3257,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=502, detail="Comic Vine search failed"
             ) from exc
-        owned = {
-            str(item["id"]) for item in await run_api_blocking(database.list_manga)
-        }
+        owned = await run_api_blocking(comic_runs_in_library)
         results = []
         for record in records:
             if not record["chapter_count"]:
                 continue
             title = record["title"]
-            if record["year"]:
-                title = f"{title} ({record['year']})"
             manga_id = f"local-{local_series_identity(title, [])[:32]}"
             results.append(
                 {
@@ -3276,19 +3271,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "year": record["year"],
                     "publisher": record["publisher"],
                     "issue_count": record["chapter_count"],
+                    "numbered_from_one": record["numbered_from_one"],
                     "description": record["description"],
                     "cover_url": (record["cover"] or {}).get("url"),
-                    "library_manga_id": manga_id if manga_id in owned else None,
+                    "library_manga_id": owned.get(record["external_id"])
+                    or (manga_id if manga_id in owned.values() else None),
                 }
             )
-        # The run named exactly as asked leads, the longest first.
+        # The run named exactly as asked leads; one-issue books trail.
         wanted = q.strip().casefold()
         results.sort(
             key=lambda run: (
                 run["title"].rsplit(" (", 1)[0].casefold() != wanted,
                 # Comic Vine names no language: the English-language
                 # publishers lead the translations.
-                run["publisher"] not in ENGLISH_COMIC_PUBLISHERS,
+                run["publisher"] not in ENGLISH_PUBLISHERS,
                 run["issue_count"] == 1,
             )
         )

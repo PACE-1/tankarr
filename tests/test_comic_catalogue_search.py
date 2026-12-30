@@ -1,5 +1,8 @@
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from tankarr.app import create_app
@@ -57,3 +60,36 @@ def test_runs_carry_cover_and_description_and_the_exact_name_leads(
 def test_without_a_key_no_comics_are_offered(tmp_path: Path):
     with TestClient(make_app(tmp_path)) as client:
         assert client.get("/api/search/comics?q=secret wars").json() == {"results": []}
+
+
+def test_runs_that_share_a_name_get_their_own_title():
+    marvel = normalize_volume(volume(1, "Secret Wars", 9))
+    panini = volume(2, "Secret Wars", 9)
+    panini["publisher"] = {"name": "Panini"}
+    assert marvel["title"] == "Secret Wars (2015)"
+    assert normalize_volume(panini)["title"] == "Secret Wars (2015, Panini)"
+
+
+def test_a_run_not_numbered_from_one_is_marked():
+    run = volume(1, "Old Run", 2)
+    run["first_issue"] = {"issue_number": "500"}
+    run["last_issue"] = {"issue_number": "501"}
+    assert not normalize_volume(run)["numbered_from_one"]
+    run["first_issue"] = {"issue_number": "1"}
+    run["last_issue"] = {"issue_number": "2"}
+    assert normalize_volume(run)["numbered_from_one"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_request_does_not_carry_the_key(tmp_path: Path):
+    source = ComicVineMetadataSource(Settings(comicvine_api_key="topsecret"))
+    request = httpx.Request("GET", "https://example.test/?api_key=topsecret")
+    source.api.request = AsyncMock(
+        side_effect=httpx.HTTPStatusError(
+            str(request.url), request=request, response=httpx.Response(401)
+        )
+    )
+    with pytest.raises(RuntimeError) as failed:
+        await source.get_series("1")
+    assert "topsecret" not in str(failed.value)
+    await source.aclose()
