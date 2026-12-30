@@ -11,6 +11,7 @@ from tankarr.comic_editions import normalize_issue_number
 from tankarr.config import Settings
 from tankarr.metadata.base import MetadataSource, clean_text
 from tankarr.providers.base import ProviderHTTP
+from tankarr.release_kind import title_tokens
 
 API_URL = "https://comicvine.gamespot.com/api"
 USER_AGENT = "Tankarr (https://github.com/Renzodef/tankarr)"
@@ -113,6 +114,47 @@ def numbered_from_one(payload: dict[str, Any]) -> bool:
     return first == "1" and last == str(payload.get("count_of_issues"))
 
 
+def run_key(record: dict[str, Any]) -> str:
+    """What the names of two runs of one title have in common."""
+
+    words = title_tokens(record["run_name"])
+    return " ".join(words[1:] if words[:1] == ["the"] and len(words) > 1 else words)
+
+
+# How Comic Vine names the one issue, or every issue, of a collected edition.
+_BOOK_NAME = re.compile(
+    r"(?:vol(?:ume)?s?\.?\s*\d+|(?:hc|sc|tpb|gn)\b|hard\s?cover|soft\s?cover"
+    r"|trade paperback|omnibus|(?:absolute|deluxe) edition)",
+    re.IGNORECASE,
+)
+_COLLECTS = re.compile(
+    r"\bcollected editions? of\b"
+    r"|^(?:series|set) of (?:\S+ ){0,3}?(?:hard\s?covers|(?:trade[ -])?paperbacks)\b"
+    r"|\b(?:hard\s?covers?|paperbacks?|omnibus(?:es)?|editions?|tpbs?|trades?)\b"
+    r"[^.]{0,60}?\b(?:collect(?:s|ing)|reprint(?:s|ing))\b"
+    r"|^collect(?:s|ing)\b|\. collects\b",
+    re.IGNORECASE,
+)
+# From here on a description lists the books that collect the run itself.
+_COLLECTED_IN = re.compile(r"\bcollected (?:in|editions?(?! of\b))\b", re.IGNORECASE)
+
+
+def is_collected(payload: dict[str, Any]) -> bool:
+    """Whether a Comic Vine volume is a line of books, not of issues.
+
+    "Absolute Batman" is a monthly from 2024 and its hardcovers from 2025.
+    """
+
+    names = [
+        clean_text((payload.get(key) or {}).get("name"))
+        for key in ("first_issue", "last_issue")
+    ]
+    if all(_BOOK_NAME.match(name) for name in names):
+        return True
+    text = " ".join(f"{_plain(payload.get('deck'))} {_text(payload)}".split())
+    return bool(_COLLECTS.search(_COLLECTED_IN.split(text)[0]))
+
+
 def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
     """A Comic Vine "volume", which is what Tankarr calls a comic run."""
 
@@ -128,8 +170,11 @@ def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
         "external_id": external_id,
         "url": url,
         "title": title,
+        # Without the year and publisher.
+        "run_name": name,
         "alternate_titles": [name] if name != title else [],
         "numbered_from_one": numbered_from_one(payload),
+        "collected": is_collected(payload),
         "description": _text(payload),
         "authors": [],
         "creators": [],
@@ -237,6 +282,28 @@ class ComicVineMetadataSource(MetadataSource):
             normalize_volume(item)
             for item in payload.get("results") or []
             if item.get("id") and item.get("name")
+        ]
+
+    async def same_year_runs(self, series: dict[str, Any]) -> list[dict[str, Any]]:
+        """The other English-language runs that share the name and the year.
+
+        Spider-Gwen began twice in 2015. Releases name both alike.
+        """
+
+        run_id = clean_text((series.get("external_ids") or {}).get("comicvine"))
+        if not run_id:
+            return []
+        run = await self.get_series(run_id)
+        name = run_key(run)
+        found = await self.search_series(run["run_name"], limit=PAGE_SIZE)
+        return [
+            item
+            for item in found
+            if item["external_id"] != run_id
+            and run_key(item) == name
+            and item["year"] == run["year"]
+            and item["publisher"] in ENGLISH_PUBLISHERS | {run["publisher"]}
+            and not item["collected"]
         ]
 
     async def get_series(self, external_id: str) -> dict[str, Any]:

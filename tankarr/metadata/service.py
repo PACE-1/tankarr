@@ -2776,7 +2776,10 @@ class MetadataService:
             return False
         count = self._positive_integer(canonical.get("chapter_count"))
         return not any(
-            item["external_id"] == run_id and item["data"].get("issue_count") == count
+            item["external_id"] == run_id
+            and item["data"].get("issue_count") == count
+            # A listing of before Tankarr looked at the runs beside this one.
+            and "rival_dates" in item["data"]
             for item in self.database.list_metadata_source_records(
                 manga_id, entity_type="issue_listing"
             )
@@ -2794,6 +2797,27 @@ class MetadataService:
             and numbers[number] == 1
             and item.get("release_date")
         }
+
+    async def _rival_issue_dates(
+        self, source: MetadataSource, canonical: dict[str, Any]
+    ) -> dict[str, list[str]] | None:
+        """The dates of the issues in other runs of the same name and year.
+
+        None when the source did not answer: it is asked again later.
+        """
+
+        find_runs = getattr(source, "same_year_runs", None)
+        dates: dict[str, list[str]] = {}
+        try:
+            for run in await find_runs(canonical) if find_runs else []:
+                for item in await source.list_volumes(run):
+                    number = str(item.get("issue_number") or "")
+                    if number and item.get("release_date"):
+                        dates.setdefault(number, []).append(str(item["release_date"]))
+        except Exception as exc:  # noqa: BLE001 - the dates of this run still count
+            logger.info("No list of same-year runs: %s", type(exc).__name__)
+            return None
+        return dates
 
     async def _enrich_volumes(
         self, manga: dict[str, Any], canonical: dict[str, Any], *, force: bool
@@ -2984,6 +3008,7 @@ class MetadataService:
         ):
             try:
                 issue_listing = await comicvine.list_volumes(canonical)
+                rival_dates = await self._rival_issue_dates(comicvine, canonical)
             except Exception as exc:  # noqa: BLE001 - cached data stays usable
                 issue_listing_error = exc
             else:
@@ -2996,6 +3021,7 @@ class MetadataService:
                             canonical.get("chapter_count")
                         ),
                         dates=self._issue_dates(issue_listing),
+                        rival_dates=rival_dates,
                     )
 
         output: list[dict[str, Any]] = []

@@ -4716,7 +4716,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from tankarr.release_kind import title_matches_release
             from tankarr.slot_history import hinted_volumes
             from tankarr.torrent_utils import (
-                TRAILING_YEAR_PATTERN,
+                bare_run_title,
                 build_slot_search_queries,
                 cap_per_protocol,
             )
@@ -4757,10 +4757,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 and title_matches_release(
                                     title, str(item.get("title") or "")
                                 )
-                                for title in (
-                                    TRAILING_YEAR_PATTERN.sub("", name)
-                                    for name in titles
-                                )
+                                for title in map(bare_run_title, titles)
                             )
                         found = str(item.get("chapter") or "").strip()
                         number = canonical_number(found)

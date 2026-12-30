@@ -14,7 +14,7 @@ from typing import Any
 
 from tankarr.chapter_mapping import canonical_number
 from tankarr.quality_profile import indexer_kind
-from tankarr.release_decision import Decision, SeriesWanted, decide_for_series
+from tankarr.release_decision import Decision, RunClues, SeriesWanted, decide_for_series
 from tankarr.release_kind import classify_release
 from tankarr.torrent_utils import REVISION_PATTERN
 
@@ -93,6 +93,7 @@ def decide_upgrade(
     *,
     revisions: bool = False,
     corroborated: frozenset[str] = frozenset(),
+    clues: RunClues | None = None,
 ) -> tuple[Decision, Held | None]:
     """May this release replace one of these files of the series?
 
@@ -110,6 +111,7 @@ def decide_upgrade(
             chapters=frozenset(item.chapter for item in files if item.chapter),
         ),
         corroborated=corroborated,
+        clues=clues,
     )
     if not decision.accepted:
         return decision, None

@@ -26,7 +26,6 @@ from tankarr.release_decision import (
     SeriesWanted,
     TitleRules,
     decide_for_series,
-    slow_issues,
 )
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.service import RecoveryBlocked
@@ -262,9 +261,7 @@ class PendingReleases:
                     release,
                     series,
                     corroborated=frozenset(series.titles),
-                    slow=slow_issues(
-                        [], series.titles, series.year, series.issue_count
-                    ),
+                    clues=series.clues([]),
                 )
                 if not decision.accepted or rules.refusal(release):
                     self._delete(row["id"])  # filled meanwhile, or not wanted

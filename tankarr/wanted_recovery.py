@@ -40,9 +40,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from tankarr.release_decision import Wanted, best_release, slow_issues
+from tankarr.release_decision import RunClues, Wanted, best_release, run_clues
 from tankarr.release_decision import decimal_number as _decimal
-from tankarr.torrent_utils import TRAILING_YEAR_PATTERN, build_slot_search_queries
+from tankarr.torrent_utils import bare_run_title, build_slot_search_queries
 from tankarr.volume_hunt import series_queries
 
 logger = logging.getLogger(__name__)
@@ -273,7 +273,7 @@ def issue_queries(title: str, issue: str) -> list[str]:
     """
 
     primary, fallbacks = build_slot_search_queries(title, chapter=issue, is_comic=True)
-    base = TRAILING_YEAR_PATTERN.sub("", " ".join(str(title or "").split()))
+    base = bare_run_title(title)
     return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_ISSUE_QUERIES]
 
 
@@ -326,6 +326,7 @@ def pick_chapter_release(
     year: int | None = None,
     issue_count: int | None = None,
     issue_dates: Mapping[Decimal, str] | None = None,
+    rival_dates: Mapping[Decimal, tuple[str, ...]] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     """The one indexer result that is unmistakably this chapter of this work.
 
@@ -345,10 +346,9 @@ def pick_chapter_release(
         else tuple(publisher or ()),
         comic=comic,
         year=year,
-        slow_issues=slow_issues(results, (title,), year, issue_count)
-        if comic
-        else frozenset(),
+        clues=run_clues(results, (title,), year, issue_count) if comic else RunClues(),
         issue_dates=issue_dates or {},
+        rival_dates=rival_dates or {},
     )
     chosen, decisions = best_release(results, wanted)
     if chosen is not None:

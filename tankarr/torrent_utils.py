@@ -57,7 +57,19 @@ REVISION_PATTERN = re.compile(
     r"|(?:^|\s)\d{2,4}(?:\.\d+)?"
     r")v[2-9](?![\d.]*\d)(?![a-z])[\])]?"
 )
-TRAILING_YEAR_PATTERN = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
+# "(2015)", and "(2015, Panini Verlag)" for a publisher outside the English market.
+TRAILING_YEAR_PATTERN = re.compile(r"\s*\((?:19|20)\d{2}(?:,[^()]*)?\)\s*$")
+# What Add New puts in a title to tell two runs of one name and year apart.
+_RUN_MARK = re.compile(r"\s*\((?:\d+ issues?|Comic Vine \d+)\)\s*$")
+
+
+def bare_run_title(title: str) -> str:
+    """The name of a comic run as releases carry it: "Spider-Gwen" for
+    "Spider-Gwen (35 issues) (2015)"."""
+
+    full = " ".join(str(title or "").split())
+    name = TRAILING_YEAR_PATTERN.sub("", full) or full
+    return _RUN_MARK.sub("", name) or name
 
 
 def _text(element: ET.Element | None) -> str:
@@ -242,7 +254,7 @@ def build_slot_search_queries(
         fallbacks = [f"{clean_title} volume {volume}"] if chapter and volume else []
         return primary, fallbacks
 
-    base_title = TRAILING_YEAR_PATTERN.sub("", clean_title).strip() or clean_title
+    base_title = bare_run_title(clean_title) or clean_title
     fallbacks: list[str] = []
     if chapter:
         annual_match = re.match(r"(?i)^annual\s*#?\s*(.+)$", str(chapter).strip())
