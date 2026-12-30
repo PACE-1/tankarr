@@ -19,6 +19,7 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 | `service_reader_sync.py` | `ReaderSync` | Scans, the full refresh, deletion receipts and trash of the reader server |
 | `service_organizer.py` | `LibraryOrganizer` | Standard names, naming templates, duplicate copies, untracked files, empty folders |
 | `service_wanted.py` | `WantedList` | `list_wanted` and its cache per series |
+| `service_downloads.py` | `DownloadJobs` | `process_download_job`, publishing and recovery of a download, retries and local faults |
 | `service_common.py` | | Errors, `FileQuarantine`, `LibraryRelocation`, constants |
 
 ## 2. Regions

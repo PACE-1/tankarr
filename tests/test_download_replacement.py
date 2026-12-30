@@ -75,7 +75,7 @@ async def test_failed_replacement_copy_preserves_current_file_and_database(
     def fail_copy(*args, **kwargs):
         raise OSError("simulated staging disk failure")
 
-    monkeypatch.setattr("tankarr.service.install_atomically", fail_copy)
+    monkeypatch.setattr("tankarr.service_downloads.install_atomically", fail_copy)
     await service.process_download_job(job["id"])
 
     failed = database.get_job(job["id"])
@@ -296,7 +296,7 @@ async def test_legacy_replacement_path_io_error_is_recorded_without_escaping_wor
     def cannot_read(path):
         raise OSError("simulated legacy archive read failure")
 
-    monkeypatch.setattr("tankarr.service.sha256", cannot_read)
+    monkeypatch.setattr("tankarr.service_downloads.sha256", cannot_read)
     await service.process_download_job(job["id"])
 
     stored = database.get_job(job["id"])
