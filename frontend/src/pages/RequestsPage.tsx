@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { Cover, EmptyState, LANGUAGES, Modal, Spinner, StatusPill, formatDate, seriesPath, titlePath, useApp } from "../components";
+import { Cover, EmptyState, LANGUAGES, Modal, Spinner, StatusPill, formatDate, languageName, seriesPath, titlePath, useApp } from "../components";
 import { LoadError } from "../components/LoadError";
 import { describeWish, requestStateLabel } from "../requestText";
 import type { MangaSummary, RequestGroup, RequestQueue } from "../types";
@@ -110,6 +110,12 @@ export default function RequestsPage() {
                           <strong>{person(request.username)}</strong>
                           <span className="muted small"> {describeWish(request)} · {formatDate(request.created_at)}</span>
                           {request.state === "failed" ? <> <StatusPill kind="danger">{t("Failed")}</StatusPill></> : null}
+                          {group.library && group.library.language !== request.language ? (
+                            <div className="small warn-text">
+                              {t("In the library in {language}, asked for {wanted}.", { language: languageName(group.library.language), wanted: languageName(request.language) })}{" "}
+                              <a href={seriesPath(group.library.manga_id)}>{t("Open series")}</a>
+                            </div>
+                          ) : null}
                           {request.note ? <div className="small request-note">{request.note}</div> : null}
                         </li>
                       ))}

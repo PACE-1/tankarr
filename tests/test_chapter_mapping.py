@@ -2132,6 +2132,8 @@ def test_a_book_far_off_the_editions_size_is_suspect_with_its_reason():
     releases += [book(11, 434, "manual"), book(12, 218, "manual")]
 
     suspects = suspect_volume_reasons(releases)
+    # Series pages pass a generator; it must not lose the size check.
+    assert suspect_volume_reasons(iter(releases)) == suspects
 
     assert set(suspects) == {"11", "12"}
     assert "another edition or a wrong split" in suspects["11"]

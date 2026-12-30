@@ -683,10 +683,20 @@ def test_another_language_of_a_title_in_the_library_is_not_called_available(site
         site.own(manga_id, volume)
     french = site.ask(site.second, language="fr")
     assert french["state"] == "pending"
+    [group] = site.queue()
+    assert group["library_manga_id"] is None
+    assert group["library"] == {"manga_id": manga_id, "language": "en"}
     refused = site.answer("approve", 1, french["id"], status=409)["detail"]
     assert "English" in refused and "French" in refused
     site.sync()
     assert site.states(site.second) == ["pending"]
+
+
+def test_the_page_of_a_series_names_the_title_to_ask_for(site):
+    first = site.ask(site.reader)
+    manga_id = site.answer("approve", 1, first["id"])["library_manga_id"]
+    link = site.reader.get(f"/api/manga/{manga_id}/reader-link").json()
+    assert link["title_id"] == "mb:1"
 
 
 def test_new_releases_only_is_following_and_an_old_volume_is_not_news(site):

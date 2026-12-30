@@ -33,7 +33,8 @@ and there is nothing to install or to switch on next to it.
     One of the two is enough. With both, **Automatic** tries the local address
     first and then the HTTPS one.
 3. Enter the user name and password you use to sign in to Tankarr, then tap
-   **Connect**.
+   **Connect**. Every [user](configuration.md#users-and-roles) with a password
+   can connect, not only an administrator.
 
 The app accepts plain `http://` only for addresses of a local network:
 `localhost`, names ending in `.local` and private IPv4 addresses. Everything
@@ -60,6 +61,21 @@ separate notification service with an Apple key, which Tankarr does not
 include, so the app does not offer it when it is connected to Tankarr. Use
 Tankarr's own [notifications](integrations.md#notifications) instead.
 
+## Accounts in the app
+
+Each account has its own bookmarks, the same ones as in the browser. A requester
+sees less than an administrator:
+
+- the series with books, without those that Tankarr still waits for;
+- no links to catalogue pages, and no titles of the downloaded releases;
+- with a [content limit](configuration.md#users-and-roles), only the series
+  within it. The others are not listed, and their covers, books and pages are
+  not found. Books that were saved on the device before the limit was set stay
+  there: remove them in the app.
+
+An app key does not open the app, and neither does an account that signs in only
+through an identity provider, because it has no password in Tankarr.
+
 ## Behind a reverse proxy
 
 The app talks to the paths under `/v1/` with HTTP Basic authentication and does
@@ -79,10 +95,10 @@ not follow redirects.
 
 | What you see | What to check |
 | --- | --- |
-| "Invalid reader username or password." | Use the user name and password of **Settings → Security**, not the API key. |
+| "Invalid reader username or password." | Use the user name and password of your Tankarr account, not the API key or an app key. A wrong password is refused at home too, also with `TANKARR_AUTH_REQUIRED_FOR_LOCAL=false`. |
 | "Resource unavailable (429)" | Too many failed attempts. Wait a minute, then try again with the right password. |
 | "The data couldn't be read because it isn't in the correct format." | The Tankarr version, on the System page: it must be 0.25 or later. Behind a proxy with its own login, let `/v1/` through. |
 | "This address is not your configured Tankarr reader." | Another server or another library answers at this address. Sign in again to use it. |
 | "Use a valid HTTPS address." | `http://` works only for addresses of the local network. Use `https://` for the others. |
-| A series is not in the library | The app lists the series that have a downloaded book or chapter, and the monitored ones that still miss some. |
+| A series is not in the library | Your account may have a content limit. For an administrator the app lists the series that have a downloaded book or chapter, and the monitored ones that still miss some. |
 | A series has books, but its page is empty | The reader opens CBZ archives and folders of pictures. Other files, such as PDF, are counted but not listed. |
