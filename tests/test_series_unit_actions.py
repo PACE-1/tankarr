@@ -12,6 +12,7 @@ from tankarr.chapter_map import MapEntry
 from tankarr.config import Settings
 from tankarr.naming import final_library_path
 from tests.test_deletion import (
+    _readable_book,
     add_downloaded_chapter,
     chapter,
     make_service,
@@ -41,7 +42,7 @@ def series_client(tmp_path):
         }
         path = final_library_path(settings.library_dir, manga(), release)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"cbz")
+        _readable_book(path)
         database.publish_external_chapter("manga-1", release, path, "a" * 64, "b" * 64)
         paths[f"v{number}"] = path
     database.replace_chapter_map(
