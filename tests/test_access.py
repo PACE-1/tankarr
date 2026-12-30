@@ -179,6 +179,10 @@ def test_a_requester_reads_the_library_without_paths_or_operational_data(library
         client.get("/api/reader/bookmarks"),
     ]
     assert [answer.status_code for answer in answers] == [200] * len(answers)
+    link = answers[2].json()
+    # The catalogue does not know this series: there is nothing to ask for.
+    assert link["title_id"] is None
+    assert {"unit", "volume"} <= set(link["books"][0])
     hidden = ("library_path", "last_check", "source_", "provider", "sha256", "monitor")
     root = str(library.state.settings.library_dir)
     for answer in answers:

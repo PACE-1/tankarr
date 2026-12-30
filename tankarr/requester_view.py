@@ -103,8 +103,13 @@ class RequesterLibrary:
         return shown
 
 
-def requester_reader_link(link: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: link.get(key) for key in ("reader", "available", "books", "bookmark")}
+def requester_reader_link(
+    link: Mapping[str, Any], title_id: str | None
+) -> dict[str, Any]:
+    """``title_id``: the catalogue title of the series, to ask for more of it."""
+
+    shown = {key: link.get(key) for key in ("reader", "available", "books", "bookmark")}
+    return {**shown, "title_id": title_id}
 
 
 def requester_book(book: Mapping[str, Any]) -> dict[str, Any]:

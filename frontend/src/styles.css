@@ -650,9 +650,44 @@ h3 {
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
+  /* One row: back, title, page, bookmark and settings. */
   .reader-toolbar {
-    flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .reader-back {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .reader-title {
+    max-width: none;
+  }
+
+  .reader-counter {
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .reader-toolbar > .reader-tool {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .reader-tools-panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px;
+    border-bottom: 1px solid #292929;
+    background: #151515;
+  }
+
+  .reader-tools-panel[hidden] {
+    display: none;
   }
 
   .reader-tool {
@@ -5165,6 +5200,8 @@ select.input option {
   .navigation-dialog { width: min(320px, calc(100vw - 40px)); max-height: 100%; border-radius: 0; }
   .navigation-dialog .modal-body { padding: 8px 0 max(16px, env(safe-area-inset-bottom)); }
   .navigation-dialog .nav-item { position: relative; min-height: 48px; font-size: 16px; }
+  .navigation-dialog .nav-item { justify-content: flex-start; padding: 12px 18px; }
+  .navigation-dialog .nav-item > span:first-child { margin-left: 30px; }
   .navigation-dialog .nav-badge { position: absolute; right: 18px; margin: 0; }
   .mobile-logout { margin: 20px 18px 0; }
 }
@@ -5468,6 +5505,36 @@ select.input option {
 }
 
 .user-actions,
+.requester-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.requester-group {
+  border-top: 1px solid var(--border);
+}
+
+.requester-group > summary {
+  min-height: 44px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+
+.requester-group > .requester-books {
+  padding-bottom: 14px;
+}
+
+.requester-books .book-read {
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.requester-books .book-current {
+  border-color: var(--accent);
+}
+
 .requester-books {
   display: flex;
   flex-wrap: wrap;
