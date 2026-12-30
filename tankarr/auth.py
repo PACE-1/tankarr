@@ -1139,9 +1139,13 @@ class AuthenticationManager:
             # A reader app sends its key only when it is asked for one. Let in
             # without asking, it would show everything to whoever has a limit.
             return None
-        if self.method == "external" and route_path(scope).startswith(READER_APP_PATH):
+        if route_path(scope).startswith(READER_APP_PATH) and (
+            self.method == "external" or Headers(scope=scope).get("authorization")
+        ):
             # The proxy lets the app through without its own sign-in, so an
             # address that vouches for everything else proves nothing here.
+            # Nor may a refused login become the first administrator's: the app
+            # of a user with a content limit would then show everything.
             return None
         if not self.settings.auth_required_for_local and self.client_is_local(scope):
             return self.owner()
