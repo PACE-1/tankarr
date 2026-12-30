@@ -2,8 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from tankarr.app import _torrent_review_reason
 from tankarr.database import Database
 from tankarr.download_recycle import BIN_NAME
+from tankarr.importer import LanguageReviewRequired
 from tankarr.internet_archive import PROTOCOL as DIRECT_PROTOCOL
 from tankarr.torrents import TorrentManager
 from tests.test_torrents import (
@@ -269,3 +271,96 @@ async def test_refused_remove_when_seeded_is_reaped_by_the_seeding_sweep(
     assert not (tmp_path / BIN_NAME).exists()
     # The seeding sweep does not pick the reaped row up again.
     assert await manager._finish_seeded() == 0
+
+
+class DoubtfulImporter(SuccessfulImporter):
+    """A wordless book: OCR says nothing until a person confirms it."""
+
+    verdict = "review"
+
+    async def import_torrent_download(self, job, content, **options):
+        if options["confirm_language"]:
+            return await super().import_torrent_download(job, content, **options)
+        raise LanguageReviewRequired(
+            {
+                "verdict": "review",
+                "ocr": [{"automatic_decision": {"verdict": self.verdict}}],
+            }
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["torrent", "usenet", DIRECT_PROTOCOL])
+@pytest.mark.parametrize(
+    "action", ["seed", "remove_after_import", "remove_when_seeded"]
+)
+async def test_a_language_doubt_keeps_the_download_and_stops_the_search(
+    tmp_path, action, protocol
+):
+    database, manager, qbit, job, content = refusal_context(tmp_path, action, protocol)
+    manager.importer = DoubtfulImporter()
+    database.update_torrent_download(job["id"], content_path=content)
+    slots = {int(value) for value in str(job["volume_hint"]).split("-")}
+
+    held = await manager._import(
+        database.get_torrent_download(job["id"]), {}, confirm_language=False
+    )
+
+    assert held["status"] == "failed"
+    assert _torrent_review_reason(held) == "language"
+    assert (content / "v1.cbz").read_bytes() == b"refused bytes"
+    assert qbit.deleted == []
+    assert database.list_release_blocklist() == []
+    assert slots <= database.pending_book_volumes(["kamui"])["kamui"]
+    # A file nobody has answered for is not cleaned up after seeding.
+    assert held["id"] not in [row["id"] for row in database.iter_torrent_cleanup()]
+
+    imported = await manager._import(held, {}, confirm_language=True)
+    assert imported["status"] == "imported"
+    assert database.pending_book_volumes(["kamui"]) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_held_chapter_is_not_searched_again(tmp_path):
+    database, manager, _qbit, job, content = refusal_context(tmp_path, "seed")
+    manager.importer = DoubtfulImporter()
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE torrent_download SET volume_hint=NULL, chapter_hint='4'"
+        )
+    database.update_torrent_download(job["id"], content_path=content)
+    await manager._import(
+        database.get_torrent_download(job["id"]), {}, confirm_language=False
+    )
+    assert database.pending_chapters("kamui") == {"4"}
+
+
+@pytest.mark.asyncio
+async def test_removing_a_held_download_blocks_it_and_frees_the_slot(tmp_path):
+    database, manager, _qbit, job, content = refusal_context(tmp_path, "seed")
+    manager.importer = DoubtfulImporter()
+    database.update_torrent_download(job["id"], content_path=content)
+    await manager._import(
+        database.get_torrent_download(job["id"]), {}, confirm_language=False
+    )
+    await manager.discard(job["id"])
+    assert database.pending_book_volumes(["kamui"]) == {}
+    (blocked,) = database.list_release_blocklist()
+    assert blocked["info_hash"] == job["info_hash"]
+
+
+@pytest.mark.asyncio
+async def test_foreign_pages_are_still_refused_and_the_search_goes_on(tmp_path):
+    database, manager, _qbit, job, content = refusal_context(
+        tmp_path, "remove_after_import"
+    )
+    manager.importer = DoubtfulImporter()
+    manager.importer.verdict = "refused"
+    database.update_torrent_download(job["id"], content_path=content)
+    refused = await manager._import(
+        database.get_torrent_download(job["id"]), {}, confirm_language=False
+    )
+    assert "conflict with the series language" in refused["message"]
+    assert database.pending_book_volumes(["kamui"]) == {}
+    assert len(database.list_release_blocklist()) == 1
+    assert not content.exists()

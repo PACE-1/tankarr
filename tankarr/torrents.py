@@ -15,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from tankarr.chapter_mapping import canonical_number
-from tankarr.database import Database, local_release_identity
+from tankarr.database import LANGUAGE_QUESTION, Database, local_release_identity
 from tankarr.error_text import failure_text
 from tankarr.failures import (
     LOCAL,
@@ -669,6 +669,34 @@ class TorrentManager:
             if task is not None and not task.done():
                 task.cancel()
         return await self._recycle_rejected_payload(failed)
+
+    def _hold_for_language(
+        self, job: dict[str, Any], content: Path, message: str, evidence: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Ask a person which language the pages are in, and keep the download.
+
+        OCR that finds no English is no proof of another language: a wordless
+        or hand-lettered book reads the same as a scan in an alphabet the
+        English model does not know. So nothing is imported, and nothing is
+        refused either. The release is not blocklisted, its files stay whatever
+        the completed action says, and its slots count as pending
+        (``LANGUAGE_QUESTION``) until a person confirms or removes it.
+        """
+
+        logger.info(
+            "Import of job %s (%s) waits for a person to confirm the language",
+            job["id"],
+            redact_secrets(str(job.get("title") or "")),
+        )
+        return self.database.update_torrent_download(
+            job["id"],
+            status="failed",
+            progress=1,
+            content_path=content,
+            message=message,
+            qbit_state="review_required",
+            language_evidence={**evidence, LANGUAGE_QUESTION: True},
+        )
 
     async def sweep_orphans(self) -> dict[str, Any]:
         """Remove Tankarr's own torrents in its category that no job references.
@@ -2135,6 +2163,12 @@ class TorrentManager:
             if selected_paths is not None
             else None,
             assigned=assigned,
+            # This attempt answers the question, or asks it again.
+            language_evidence={
+                key: value
+                for key, value in (job.get("language_evidence") or {}).items()
+                if key != LANGUAGE_QUESTION
+            },
         )
         # An automatic retry (a restart mid-import, the poller picking the job
         # back up) carries no selection of its own: fall back to the one the
@@ -2172,13 +2206,19 @@ class TorrentManager:
                 (audit.get("automatic_decision") or audit).get("verdict") == "refused"
                 for audit in exc.evidence.get("ocr") or []
             )
+            if not refused:
+                return self._hold_for_language(
+                    job,
+                    content,
+                    "Not imported yet: OCR could not confirm the pages are English. "
+                    "Confirm the language to import them, or remove the download "
+                    "to search for another release.",
+                    exc.evidence,
+                )
             return await self._refuse_import(
                 job,
                 content,
-                "Import refused: the pages or release language conflict with the series language."
-                if refused
-                else "Import refused: OCR could not confirm the pages are English; "
-                "confirm the language to import them.",
+                "Import refused: the pages or release language conflict with the series language.",
                 evidence=exc.evidence,
             )
         except TorrentImportAmbiguous as exc:
@@ -2490,6 +2530,11 @@ class TorrentManager:
             else:
                 await self.qbittorrent.delete_torrent(
                     job["info_hash"], delete_files=delete_files
+                )
+            if (job.get("language_evidence") or {}).get(LANGUAGE_QUESTION):
+                # Removing it is the answer: do not fetch the same pages again.
+                self.database.block_failed_release(
+                    job, "Removed while its language was in doubt"
                 )
             self.database.delete_torrent_download(download_id)
             return {

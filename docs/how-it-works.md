@@ -235,8 +235,19 @@ decision and how many files confirmed English. Dialogue confirmation needs
 distinct multi-letter English words, so repeated one-letter OCR fragments
 cannot count as dialogue. Prowlarr also checks explicit raw tags and flags.
 
-A script guess on pages the OCR could not read is not treated as evidence. A
-refused import stays in **Activity** with its reason and evidence and is not
+A script guess on pages the OCR could not read is not treated as evidence.
+
+**Requires manual confirmation** is a question, not a refusal. A wordless or
+hand-lettered book looks the same to the OCR as a scan in an alphabet the English
+model does not read: in both it finds next to nothing. Tankarr therefore keeps
+the finished download, whatever the action for completed downloads is, does not
+blocklist the release, and stops searching for the books it was grabbed for.
+**Confirm the language and import** in **History** or on the series page brings it
+in. Removing the download on the series page answers "no": that release is then
+blocklisted and the search goes on. A release that states its language is not
+held for lack of text.
+
+A refused import stays in **Activity** with its reason and evidence and is not
 retried automatically. Its files stay on the download mount when that mount is
 read-only; otherwise they are moved to a recycle folder on the download
 filesystem. The Docker image includes Tesseract; when running from source,
