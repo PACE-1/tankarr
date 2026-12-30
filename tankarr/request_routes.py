@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from tankarr.access import CurrentUser, Principal, Role
 from tankarr.catalogue import catalogue_id
 from tankarr.config import Settings
-from tankarr.content_limit import rating_allowed, visible_series
+from tankarr.content_limit import title_allowed, visible_series
 from tankarr.models import MonitorMode
 from tankarr.request_rules import Rule
 from tankarr.requests import (
@@ -54,6 +54,8 @@ class NewRequest(BaseModel):
     volumes: Volumes = Field(default_factory=list)
     language: str | None = Field(default=None, min_length=2, max_length=16)
     note: str = Field(default="", max_length=NOTE_LENGTH)
+    # A comic marked as adult is only found, and only requested, on purpose.
+    adult: bool = False
 
     @model_validator(mode="after")
     def volumes_fit_the_scope(self) -> NewRequest:
@@ -186,8 +188,10 @@ def register_request_routes(
         shown = []
         for row in rows:
             # A limit set after the request hides the title again.
-            if not rating_allowed(
-                user.content_limit, [row["work"].get("content_rating")]
+            if not title_allowed(
+                user.content_limit,
+                row["external_id"],
+                row["work"].get("content_rating"),
             ):
                 continue
             request = _public(row)
@@ -208,6 +212,7 @@ def register_request_routes(
             "languages": list(settings.search_language_codes),
             "default_language": settings.default_language,
             "discovery_enabled": settings.discovery_enabled,
+            "comics": requests.comics.offered(user),
         }
 
     @app.post("/api/requests", status_code=201)
@@ -219,7 +224,9 @@ def register_request_routes(
             note=clean_text(body.note, NOTE_LENGTH),
         )
         try:
-            request_id = await requests.create(user, body.title_id, wish)
+            request_id = await requests.create(
+                user, body.title_id, wish, adult=body.adult
+            )
         except (HTTPException, TitleHidden, RequestError) as exc:
             raise refused(exc, user) from exc
         [row] = await run_in_threadpool(store.rows, "request.id=?", (request_id,))
@@ -272,7 +279,18 @@ def register_request_routes(
             language = manga_id and requests.language_of(manga_id)
             return {"manga_id": manga_id, "language": language} if language else None
 
-        owners = requests.database.catalogue_identity_owners()
+        owners = requests.owners()
+        comics = requests.comics.library()
+
+        def namesake(row: Mapping[str, Any]) -> bool:
+            """A comic whose name and year another run in the library has."""
+
+            comic = row["work"].get("comic")
+            if not comic:
+                return False
+            title, manga_id = comics.place(comic)
+            return manga_id is None and title != comic["title"]
+
         groups: dict[str, dict[str, Any]] = {}
         for row in store.open():
             group = groups.setdefault(
@@ -280,8 +298,9 @@ def register_request_routes(
                 {
                     "title_id": catalogue_id(row["external_id"]),
                     "external_id": row["external_id"],
-                    **row["work"],
+                    **{key: row["work"][key] for key in row["work"] if key != "comic"},
                     "library_manga_id": row["manga_id"],
+                    "namesake": namesake(row),
                     "library": library(row["external_id"]),
                     "requests": [],
                 },
@@ -289,6 +308,8 @@ def register_request_routes(
             group["requests"].append({**_public(row), "username": person(row)})
         for group in groups.values():
             mode, volumes = asked_for(group["requests"])
+            if group["namesake"]:
+                mode = "none"
             group.update(monitor_mode=mode, volumes=list(volumes))
         answered = store.rows(
             "request.state IN ('approved', 'declined') "
@@ -320,7 +341,9 @@ def register_request_routes(
             )
         except (HTTPException, RecoveryBlocked, ValueError) as exc:
             raise refused(exc, admin) from exc
-        logger.info("Request for mb:%s approved by %r", external_id, admin.username)
+        logger.info(
+            "Request for %s approved by %r", catalogue_id(external_id), admin.username
+        )
         return {"library_manga_id": manga_id}
 
     @app.post("/api/requests/queue/{external_id}/decline")
@@ -334,7 +357,9 @@ def register_request_routes(
             )
         except AlreadyDecided as exc:
             raise refused(exc, admin) from exc
-        logger.info("Request for mb:%s declined by %r", external_id, admin.username)
+        logger.info(
+            "Request for %s declined by %r", catalogue_id(external_id), admin.username
+        )
         return {"declined": len(declined)}
 
     return OwnRequests(own, request_title, withdraw_request)

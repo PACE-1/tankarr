@@ -475,8 +475,13 @@ class TankarrService(
         monitor_mode: str,
         *,
         library_root: str | None = None,
+        together: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Create an empty local work; expected books are slots, never files."""
+        """Create an empty local work; expected books are slots, never files.
+
+        ``together`` is called with the new id inside the transaction that adds
+        the series; an error it raises leaves nothing behind.
+        """
         from tankarr.models import AddManualMangaRequest
 
         request = AddManualMangaRequest.model_validate(
@@ -493,7 +498,7 @@ class TankarrService(
                     )
                     == identity
                 ):
-                    raise ValueError(f"{existing['title']} is already in the library")
+                    raise AlreadyInLibrary(existing)
             manga_id = f"local-{identity[:32]}"
             try:
                 self.database.get_manga(manga_id)
@@ -524,26 +529,33 @@ class TankarrService(
                     or series_category(manga, {"content_kind": request.work_type})
                 ),
             )
-            self.database.upsert_manga(manga, request.language, request.monitor_mode)
-            if folder is not None:
-                self.roots.place(manga_id, folder)
-            self.database.set_manual_metadata(
-                manga_id, request.model_dump(exclude={"library_root"})
-            )
-            self.database.update_manga(
-                manga_id,
-                {
-                    # An issue is a chapter of a comic everywhere in Tankarr.
-                    "series_unit_override": "chapters" if by_issue else "volumes",
-                    "expected_count_override": request.expected_book_count,
-                    "expected_count_unit_override": "chapter" if by_issue else "volume",
-                    "category_override": category,
-                },
-            )
-            self.database.set_future_monitoring_capability(
-                manga_id, allowed=False, reason="No download source linked yet"
-            )
-            self.database.record_monitor_result(manga_id)
+            with self.database.write_snapshot():
+                self.database.upsert_manga(
+                    manga, request.language, request.monitor_mode
+                )
+                if folder is not None:
+                    self.roots.place(manga_id, folder)
+                self.database.set_manual_metadata(
+                    manga_id, request.model_dump(exclude={"library_root"})
+                )
+                self.database.update_manga(
+                    manga_id,
+                    {
+                        # An issue is a chapter of a comic everywhere in Tankarr.
+                        "series_unit_override": "chapters" if by_issue else "volumes",
+                        "expected_count_override": request.expected_book_count,
+                        "expected_count_unit_override": "chapter"
+                        if by_issue
+                        else "volume",
+                        "category_override": category,
+                    },
+                )
+                self.database.set_future_monitoring_capability(
+                    manga_id, allowed=False, reason="No download source linked yet"
+                )
+                self.database.record_monitor_result(manga_id)
+                if together is not None:
+                    together(manga_id)
             return self.database.get_manga(manga_id)
 
     ADOPTION_MIN_CONFIDENCE = 0.85

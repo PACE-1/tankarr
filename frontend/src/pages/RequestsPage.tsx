@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Cover, EmptyState, LANGUAGES, Modal, Spinner, StatusPill, formatDate, languageName, seriesPath, titlePath, useApp } from "../components";
 import { LoadError } from "../components/LoadError";
-import { describeWish, requestStateLabel } from "../requestText";
+import { describeWish, isComicTitle, requestStateLabel } from "../requestText";
 import type { MangaSummary, RequestGroup, RequestQueue } from "../types";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import { AddModal } from "./AddPage";
 
 function person(username: string) {
@@ -96,10 +96,10 @@ export default function RequestsPage() {
                   <Cover url={group.cover_url} title="" className="table-cover" />
                   <div className="request-text">
                     <strong>
-                      {health?.discovery_enabled ? <a href={titlePath(group.title_id)}>{group.title}</a> : group.title}
+                      {health?.discovery_enabled && !isComicTitle(group.title_id) ? <a href={titlePath(group.title_id)}>{group.title}</a> : group.title}
                     </strong>
                     <div className="muted small">
-                      {[group.work_type, group.year, group.authors.join(", ")].filter(Boolean).join(" · ")}
+                      {[group.work_type, group.year, group.authors.join(", "), group.publisher, isComicTitle(group.title_id) && group.chapter_count ? tn(group.chapter_count, "{count} issue", "{count} issues") : null].filter(Boolean).join(" · ")}
                     </div>
                     {group.library_manga_id ? (
                       <a className="small" href={seriesPath(group.library_manga_id)}>{t("In the library; this asks for more of it.")}</a>

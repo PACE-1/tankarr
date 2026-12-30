@@ -21,8 +21,9 @@ import { ComicResults } from "../components/ComicResults";
 import { ManualSeriesDialog } from "../components/ManualSeriesDialog";
 import { LibraryFolderChoice } from "../components/SeriesFolder";
 import { genreLabel, statusLabel } from "../discoverLabels";
-import { formatVolumes, parseVolumes } from "../requestText";
+import { formatVolumes, isComicTitle, parseVolumes } from "../requestText";
 import type { DiscoverTitle, MangaPreview, MangaSummary, MonitorMode, QualityProfile, RequestGroup, SeriesUnitChoice } from "../types";
+import { tu } from "../slotUnit";
 import { workYears } from "../workYears";
 import { t, tn } from "../i18n";
 
@@ -141,7 +142,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
       ))}
 
       {/* The search that the address holds, so typing does not ask anew. */}
-      {!requester && initialQuery.trim().length >= 2 && !/mangabaka\.(org|dev)\//i.test(initialQuery) ? (
+      {(!requester || requester.comics) && initialQuery.trim().length >= 2 && !/mangabaka\.(org|dev)\//i.test(initialQuery) ? (
         <ComicResults query={initialQuery.trim()} language={configuredDefault} showAdult={showAdult} />
       ) : null}
 
@@ -284,6 +285,8 @@ export function AddModal({
   onFailed?: () => Promise<void>;
 }) {
   const { notify } = useApp();
+  // A requested comic is followed as a whole run or not at all.
+  const comic = isComicTitle(work.id);
   const [language, setLanguage] = useState(initialLanguage);
   const [mode, setMode] = useState<MonitorMode>(approval?.monitor_mode ?? "all");
   const [volumes, setVolumes] = useState(formatVolumes(approval?.volumes ?? []));
@@ -297,6 +300,10 @@ export function AddModal({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (comic) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     api
@@ -386,7 +393,7 @@ export function AddModal({
           ))}
         </select>
         <p className="muted small">
-          {t("Chapters are searched in {language} on every enabled source; the language belongs to the release, not to the series.", { language: languageName(language) })}
+          {comic ? null : t("Chapters are searched in {language} on every enabled source; the language belongs to the release, not to the series.", { language: languageName(language) })}
         </p>
       </div>}
       {loading ? (
@@ -417,7 +424,7 @@ export function AddModal({
       <div className="form-row">
         <label>{t("Monitor")}</label>
         <div className="option-cards">
-          {MONITOR_OPTIONS.map((option) => (
+          {(comic ? MONITOR_OPTIONS.filter(({ value }) => value === "all" || value === "none") : MONITOR_OPTIONS).map((option) => (
             <button
               key={option.value}
               type="button"
@@ -426,13 +433,16 @@ export function AddModal({
               onClick={() => setMode(option.value)}
               title={t(option.description)}
             >
-              <strong>{t(option.title)}</strong>
-              <span>{t(option.description)}</span>
+              <strong>{comic ? tu("issue", option.title) : t(option.title)}</strong>
+              <span>{comic ? tu("issue", option.description) : t(option.description)}</span>
             </button>
           ))}
         </div>
+        {approval?.namesake ? (
+          <p className="warn-text small">{t("The library has another run with this name and year. Release names do not tell them apart, so nothing is downloaded unless you choose it here.")}</p>
+        ) : null}
       </div>
-      {approval ? (
+      {approval && !comic ? (
         <div className="form-row">
           <label htmlFor="approve-volumes">{t("Single volumes to follow as well")}</label>
           <VolumesInput id="approve-volumes" value={volumes} onChange={setVolumes} count={approval.volume_count} />
@@ -447,7 +457,7 @@ export function AddModal({
           </select>
         </div>
       ) : null}
-      {extending ? null : <div className="form-row">
+      {extending || comic ? null : <div className="form-row">
         <label htmlFor="add-series-unit">{t("Follow in")}</label>
         <select id="add-series-unit" className="input" value={seriesUnit} onChange={(event) => setSeriesUnit(event.target.value as SeriesUnitChoice)}>
           <option value="automatic">{t("Automatic")}</option>

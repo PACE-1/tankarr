@@ -312,3 +312,29 @@ it("offers the first book without a bookmark, and splits a long run without volu
   // A series the catalogue does not know cannot be asked for.
   expect(screen.queryByRole("button", { name: "Request more" })).toBeNull();
 });
+
+it("approves a comic as a whole run, and warns about a namesake", async () => {
+  const group = {
+    title_id: "cv:2", external_id: "cv:2", title: "Secret Wars (2015)", cover_url: null, authors: [], work_type: "Comic", year: 2015,
+    volume_count: null, chapter_count: 5, publisher: "Marvel", namesake: true, library_manga_id: null, monitor_mode: "none", volumes: [],
+    requests: [{ ...asked({ id: 7, title_id: "cv:2" }), username: "reader" }],
+  } as RequestGroup;
+  vi.spyOn(api, "requestQueue").mockResolvedValue({ open: [group], answered: [] });
+  vi.spyOn(api, "qualityProfiles").mockResolvedValue([]);
+  const preview = vi.spyOn(api, "previewManga");
+  const approve = vi.spyOn(api, "approveRequests").mockResolvedValue({ library_manga_id: "one" });
+  mount(<RequestsPage />, null);
+  expect(await screen.findByText(/Marvel · 5 issues/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Approve Secret Wars (2015)" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/another run with this name and year/)).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /Future/ })).toBeNull();
+  expect(dialog.queryByLabelText("Follow in")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: /All issues/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith("cv:2", {
+    request_ids: [7], monitor_mode: "all", volumes: [], quality_profile_id: null,
+    language: "en", series_unit: "automatic", library_root: null,
+  }));
+  expect(preview).not.toHaveBeenCalled();
+});

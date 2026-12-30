@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from "react";
 import { api } from "../api";
 import { Icon, LANGUAGES, Modal, Spinner, useAppActions } from "../components";
 import { RequestQuota } from "./RequestQuota";
-import { parseVolumes } from "../requestText";
+import { isComicTitle, parseVolumes } from "../requestText";
 import type { DiscoverTitle, RequestOptions, RequestScope, TitleRequest } from "../types";
 import { msg, t } from "../i18n";
 
@@ -49,6 +49,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
   onRequested: (request: TitleRequest) => void;
 }) {
   const { notify } = useAppActions();
+  const comic = isComicTitle(work.id);
   const [scope, setScope] = useState<RequestScope>("all");
   const [volumes, setVolumes] = useState("");
   const [language, setLanguage] = useState(options.default_language);
@@ -62,7 +63,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
   const send = async () => {
     setSaving(true);
     try {
-      const request = await api.createRequest({ title_id: work.id, scope, volumes: chosen ?? [], language, note });
+      const request = await api.createRequest({ title_id: work.id, scope, volumes: chosen ?? [], language, note, ...(comic && work.content_rating ? { adult: true } : {}) });
       notify("success", request.state === "approved" || request.state === "following"
         ? t("{title} is already on its way.", { title: work.title })
         : t("{title} requested.", { title: work.title }));
@@ -86,7 +87,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
         </>
       }
     >
-      <div className="form-row">
+      {comic ? <p>{t("You ask for every issue of this run.")}</p> : <div className="form-row">
         <div className="option-cards" role="group" aria-label={t("What would you like?")}>
           {SCOPES.map((option) => (
             <button
@@ -101,7 +102,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
       {scope === "volumes" ? (
         <div className="form-row">
           <label htmlFor="request-volumes">{t("Volumes")}</label>

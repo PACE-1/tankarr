@@ -289,7 +289,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     "POST /api/reviews/{review_id}/reject": ADMIN,
     # /api/search
     "GET /api/search": REQUESTER,
-    "GET /api/search/comics": ADMIN,
+    "GET /api/search/comics": REQUESTER,
     # /api/settings
     "GET /api/settings": ADMIN,
     "PUT /api/settings": ADMIN,
@@ -357,6 +357,7 @@ ROUTE_POLICIES: dict[str, Policy] = {
     # /api/v1
     "GET /api/v1/status": Policy(Access.REQUESTER, scope="status"),
     "GET /api/v1/search": REQUESTING,
+    "GET /api/v1/search/comics": REQUESTING,
     "GET /api/v1/requests": REQUESTING,
     "POST /api/v1/requests": REQUESTING,
     "DELETE /api/v1/requests/{request_id}": REQUESTING,

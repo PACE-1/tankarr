@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from tankarr.catalogue import catalogue_id
-from tankarr.content_limit import rating_allowed
+from tankarr.content_limit import title_allowed
 from tankarr.notify import Notification
 
 if TYPE_CHECKING:
@@ -88,8 +88,10 @@ class RequestNotices:
     def requester(self, row: Mapping[str, Any], event: str) -> None:
         """``event``: ``approved``, ``declined``, ``part`` or ``complete``."""
 
-        if row["user_disabled"] or not rating_allowed(
-            row["content_limit"], [row["work"].get("content_rating")]
+        if row["user_disabled"] or not title_allowed(
+            row["content_limit"],
+            row["external_id"],
+            row["work"].get("content_rating"),
         ):
             return
         title = str(row["work"]["title"])[:200]

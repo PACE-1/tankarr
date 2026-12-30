@@ -58,7 +58,7 @@ def test_runs_carry_cover_and_description_and_the_exact_name_leads(
 
 def test_without_a_key_no_comics_are_offered(tmp_path: Path):
     with TestClient(make_app(tmp_path)) as client:
-        assert client.get("/api/search/comics?q=secret wars").json() == {"results": []}
+        assert client.get("/api/search/comics?q=secret wars").json()["results"] == []
 
 
 def test_runs_that_share_a_name_get_their_own_title():

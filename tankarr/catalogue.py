@@ -23,6 +23,7 @@ CATALOGUE_LABEL = "MangaBaka"
 NO_REMOTE_PROVIDERS = frozenset({"local", CATALOGUE_PROVIDER})
 
 _ID_PATTERN = re.compile(r"^(?:(mb|mangabaka):)?([1-9][0-9]*)$", re.IGNORECASE)
+_COMIC_PATTERN = re.compile(r"cv:([1-9][0-9]{0,11})", re.ASCII)
 _URL_PATTERN = re.compile(
     r"mangabaka\.(?:org|dev)/(?:series/)?([1-9][0-9]*)", re.IGNORECASE
 )
@@ -39,7 +40,23 @@ def parse_catalogue_id(value: object) -> str | None:
     return match.group(1) if match else None
 
 
+def comic_id(run_id: object) -> str:
+    """The title id of a Comic Vine run, which is also its ``external_id`` in a
+    request: MangaBaka's numbers mean other works."""
+
+    return f"cv:{run_id}"
+
+
+def parse_comic_id(value: object) -> str | None:
+    """``"cv:123"`` → ``"123"``; else ``None``."""
+
+    match = _COMIC_PATTERN.fullmatch(str(value or "").strip())
+    return match.group(1) if match else None
+
+
 def catalogue_id(external_id: object) -> str:
+    if parse_comic_id(external_id):
+        return str(external_id)
     return f"mb:{external_id}"
 
 
@@ -148,7 +165,9 @@ __all__ = [
     "NO_REMOTE_PROVIDERS",
     "catalogue_card",
     "catalogue_id",
+    "comic_id",
     "manga_from_record",
     "mark_title_state",
     "parse_catalogue_id",
+    "parse_comic_id",
 ]

@@ -2,7 +2,8 @@
 
 One row per user and title. The administrator's queue groups the rows of a
 title, so two people who ask for the same work are answered together and end in
-one series. A title is always known by its MangaBaka id, never by its name.
+one series. A title is always known by its MangaBaka id, or as a comic by its
+Comic Vine id (``cv:<id>``), never by its name.
 
 ``state`` stores what people decided: ``pending``, ``approved``, ``declined``
 or ``failed`` (an approval that could not be carried out; it stays open). What
@@ -24,8 +25,9 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import HTTPException
 
 from tankarr.access import Principal
-from tankarr.catalogue import catalogue_card, parse_catalogue_id
-from tankarr.content_limit import rating_allowed, series_visible
+from tankarr.catalogue import catalogue_card, parse_catalogue_id, parse_comic_id
+from tankarr.comic_runs import ComicRuns, request_facts
+from tankarr.content_limit import series_visible, title_allowed
 from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.monitoring import FUTURE_MONITOR_MODES
 from tankarr.request_rules import QuotaReached, RequestRules, wish_size
@@ -488,12 +490,14 @@ class Requests:
         *,
         catalogue_record: Callable[[str], Awaitable[dict[str, Any]]],
         library_payload: Callable[[], Awaitable[bytes]],
+        comics: ComicRuns,
     ) -> None:
         self.database = database
         self.store = store
         self.adds = adds
         self.catalogue_record = catalogue_record
         self.library_payload = library_payload
+        self.comics = comics
         self._library = LibraryState()
         self._volumes: dict[int, tuple[Any, str]] = {}
 
@@ -520,25 +524,42 @@ class Requests:
         *,
         announce: bool = True,
         trusted: bool = True,
+        adult: bool = False,
     ) -> int:
         """Ask for a title. The catalogue's own record decides what it is and
-        whether this user may have it; nothing about it is taken from them."""
+        whether this user may have it; nothing about it is taken from them.
+        ``adult``: they asked for comics that are marked as adult."""
 
-        requested = parse_catalogue_id(title)
-        if requested is None:
+        comic = parse_comic_id(title) is not None
+        requested = str(title).strip() if comic else parse_catalogue_id(title)
+        # Refused before the catalogue is asked: a limit leaves no comics.
+        if requested is None or (
+            comic and not title_allowed(user.content_limit, requested, None)
+        ):
             raise TitleHidden(title)
-        record = await self.catalogue_record(requested)
-        external_id = str(record["external_id"])
+        if comic:
+            record = await self.comics.record(requested, user)
+            external_id = requested
+        else:
+            record = await self.catalogue_record(requested)
+            external_id = str(record["external_id"])
         rating = record.get("content_rating")
-        owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
-        manga_id = owners.get(external_id)
-        if not rating_allowed(user.content_limit, [rating]) or (
-            manga_id is not None
+        manga_id = await self._owner(external_id, record)
+        # A run that is marked as adult is only there for who asks for such.
+        unasked = comic and rating and manga_id is None and not user.is_admin
+        if (
+            (unasked and not adult)
+            or not title_allowed(user.content_limit, external_id, rating)
+            or manga_id is not None
             and not await asyncio.to_thread(
                 series_visible, self.database, user, manga_id
             )
         ):
             raise TitleHidden(title)
+        if comic and wish.scope != "all":
+            raise RequestError("A comic can only be requested as a whole run")
+        if comic and not record["chapter_count"]:
+            raise RequestError("Comic Vine lists no issues of this run yet")
         covered = False
         progress = "none"
         if manga_id is not None and await asyncio.to_thread(
@@ -561,6 +582,12 @@ class Requests:
             **{name: card.get(name) for name in _WORK_FIELDS},
             "content_rating": rating,
         }
+        if comic:
+            work["publisher"] = record["publisher"]
+            work["comic"] = request_facts(record)
+            if record["collected"]:
+                # Each item is a whole book, for the limit as well.
+                work["volume_count"] = work.pop("chapter_count")
         request_id = await asyncio.to_thread(
             self.store.create,
             user,
@@ -642,7 +669,14 @@ class Requests:
 
         from tankarr.service import AlreadyInLibrary
 
-        manga_id = await self._owner(external_id)
+        comic = waiting[-1]["work"].get("comic")
+        if comic and (
+            decision.volumes
+            or decision.monitor_mode not in {None, "all", "none"}
+            or decision.series_unit != "automatic"
+        ):
+            raise RequestError("A comic is followed as a whole run or not at all")
+        manga_id = await self._owner(external_id, comic)
         if manga_id is not None:
             current = await asyncio.to_thread(self.language_of, manga_id)
             if current not in {None, language}:
@@ -651,7 +685,32 @@ class Requests:
                     f"nothing in {language_label(language)} would be searched. "
                     "Change the series' language first, or decline the request"
                 )
-        if manga_id is None:
+        if manga_id is None and comic:
+            title, _ = (await asyncio.to_thread(self.comics.library)).place(comic)
+            namesake = title != comic["title"]
+            if namesake and decided_by is None:
+                raise RequestError(
+                    "The library has another run of this name and year; "
+                    "an administrator decides whether to follow this one"
+                )
+            try:
+                manga = await self.adds.add_comic(
+                    comic,
+                    title,
+                    language,
+                    # Release names do not tell two such runs apart.
+                    decision.monitor_mode or ("none" if namesake else mode),
+                    library_root=decision.library_root,
+                    quality_profile_id=decision.quality_profile_id,
+                    settle=settle,
+                )
+                return str(manga["id"])
+            except AlreadyInLibrary as exc:
+                manga_id = await self._owner(external_id, comic)
+                if manga_id is None:
+                    # Its title was just given to another run.
+                    raise RequestError("The library just changed; try again") from exc
+        elif manga_id is None:
             record = await self.catalogue_record(external_id)
             try:
                 manga = await self.adds.add(
@@ -687,8 +746,10 @@ class Requests:
             (request_id,),
         )
         for row in rows:
-            if not rating_allowed(
-                row["content_limit"], [row["work"].get("content_rating")]
+            if not title_allowed(
+                row["content_limit"],
+                row["external_id"],
+                row["work"].get("content_rating"),
             ):
                 # The limit is newer than the request.
                 await asyncio.to_thread(self.store.fail, row["id"])
@@ -708,9 +769,22 @@ class Requests:
                 ):
                     await asyncio.to_thread(self.store.fail, row["id"])
 
-    async def _owner(self, external_id: str) -> str | None:
-        owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
-        return owners.get(external_id)
+    def owners(self) -> dict[str, str]:
+        """Every title in the library, comics too, and its series."""
+
+        return {**self.database.catalogue_identity_owners(), **self.comics.owners()}
+
+    async def _owner(
+        self, external_id: str, record: Mapping[str, Any] | None
+    ) -> str | None:
+        """The series of a title. A comic without a pin is known by its name,
+        which ``record`` has."""
+
+        if parse_comic_id(external_id) is None:
+            owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
+            return owners.get(external_id)
+        library = await asyncio.to_thread(self.comics.library)
+        return None if record is None else library.place(record)[1]
 
     def _extend(
         self,
@@ -759,7 +833,7 @@ class Requests:
         await self.approve_automatic()
         waiting = await asyncio.to_thread(self.store.open)
         if any(row["manga_id"] is None for row in waiting):
-            owners = await asyncio.to_thread(self.database.catalogue_identity_owners)
+            owners = await asyncio.to_thread(self.owners)
             await asyncio.to_thread(self.store.link_added, owners)
         rows = await asyncio.to_thread(
             self.store.rows,

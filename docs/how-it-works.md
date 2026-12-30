@@ -44,9 +44,11 @@ author pages built from the same catalogue.
 
 MangaBaka does not carry most Western comics. With a
 [Comic Vine](https://comicvine.gamespot.com/api/) key set
-(`TANKARR_COMICVINE_API_KEY`), **Add New** also lists comic runs for an
-administrator, with cover and description. **Add** creates the run, pins its
-Comic Vine identity and searches for the issues at once. A year in the search
+(`TANKARR_COMICVINE_API_KEY`), **Add New** also lists comic runs, with cover and
+description. **Add** creates the run, pins its Comic Vine identity and searches
+for the issues at once. A requester finds the same runs under **Find a title** and
+[requests](configuration.md#users-and-roles) one as a whole; approving it does the
+same as **Add**. A year in the search
 ("Batman 2016") picks the run that began in it. A **Collected edition** is a line
 of books that reprints the issues of another run.
 
@@ -58,7 +60,9 @@ start at #1 is added with nothing monitored. Lowering the expected count takes
 the first issues of the list, raising it goes on after the last one.
 
 Comic Vine has no age ratings. Tankarr hides a run as adult when its name,
-description or publisher says so; a run whose record says nothing is shown. When
+description or publisher says so; a run whose record says nothing is shown. A
+user with a content limit finds, requests and sees no comics at all, because
+nobody rated them. When
 the library already has another run of the same name and year, the new one gets a
 title of its own and starts with nothing monitored, because release names do not
 tell the two apart.

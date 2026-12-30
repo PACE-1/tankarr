@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { api, request } from "../api";
 import { Cover, Icon, navigate, Spinner, StatusPill, useAppActions } from "../components";
 import { t, tn } from "../i18n";
-import type { Manga } from "../types";
+import type { DiscoverTitle, Manga, RequestState } from "../types";
+import { TitleAction } from "./DiscoverTitles";
+import { RequestDialog, useRequestOptions } from "./RequestDialog";
 
 export type ComicRun = {
   id: string;
+  /** What a request names it by. */
+  title_id?: string;
+  /** For a requester: what became of the run. */
+  title_state?: RequestState | null;
   title: string;
   year: number | null;
   /** The year that was searched, when the catalogue dates this run one off. */
@@ -25,8 +31,22 @@ export type ComicRun = {
 
 const SHOWN = 6;
 
-/** Comic runs for the search of Add New, which MangaBaka mostly does not carry. */
-export function ComicResults({ query, language, showAdult }: { query: string; language: string; showAdult: boolean }) {
+/** A run as the button and the dialog of a requested title know it. */
+function asTitle(run: ComicRun): DiscoverTitle {
+  const id = run.title_id ?? `cv:${run.id}`;
+  return { ...run, id, external_id: id, authors: [] } as unknown as DiscoverTitle;
+}
+
+/** Comic runs for the search of Add New, which MangaBaka mostly does not carry.
+ * An administrator adds one, a requester asks for it. */
+export function ComicResults({ query, language, showAdult: adultShown }: { query: string; language: string; showAdult: boolean }) {
+  const requester = useRequestOptions();
+  const [adultAsked, setAdultAsked] = useState(false);
+  const [wanted, setWanted] = useState<ComicRun | null>(null);
+  // The server leaves adult runs out for a requester who did not ask for them.
+  const [withheld, setWithheld] = useState(0);
+  const showAdult = requester ? adultAsked : adultShown;
+  const askAdult = requester !== null && adultAsked;
   const { notify } = useAppActions();
   const [runs, setRuns] = useState<ComicRun[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -41,9 +61,12 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
     setRuns(null);
     setFailed(null);
     setAll(false);
-    request<{ results: ComicRun[] }>(`/api/search/comics?q=${encodeURIComponent(query)}`, { signal: controller.signal })
+    setWanted(null);
+    request<{ results: ComicRun[]; hidden_adult?: number }>(`/api/search/comics?q=${encodeURIComponent(query)}${askAdult ? "&adult=true" : ""}`, { signal: controller.signal })
       .then((response) => {
-        if (!controller.signal.aborted) setRuns(response.results ?? []);
+        if (controller.signal.aborted) return;
+        setRuns(response.results ?? []);
+        setWithheld(response.hidden_adult ?? 0);
       })
       .catch((caught) => {
         if (!controller.signal.aborted) setFailed(caught instanceof Error ? caught.message : String(caught));
@@ -52,7 +75,7 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
       controller.abort();
       visit.current += 1;
     };
-  }, [query]);
+  }, [query, askAdult]);
 
   const add = async (run: ComicRun) => {
     setAdding(run.id);
@@ -109,9 +132,9 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
     );
   }
   if (runs === null) return <Spinner />;
-  if (runs.length === 0) return null;
+  if (runs.length === 0 && !withheld && !askAdult) return null;
   const shown = showAdult ? runs : runs.filter((run) => !run.content_rating);
-  const hidden = runs.length - shown.length;
+  const hidden = runs.length - shown.length + withheld;
   return (
     <section>
       <h2>{t("Comics")}</h2>
@@ -133,7 +156,9 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
               <p className="result-description">{run.description || t("No description available.")}</p>
             </div>
             <div className="result-actions">
-              {run.library_manga_id ? (
+              {requester ? (
+                <TitleAction work={asTitle(run)} onAdd={() => setWanted(run)} />
+              ) : run.library_manga_id ? (
                 <a className="btn" href={`#/series/${run.library_manga_id}`}>
                   <Icon name="library" /> {t("Open")}
                 </a>
@@ -150,10 +175,27 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
         <button type="button" className="btn" onClick={() => setAll(true)}>{t("Show all")}</button>
       ) : null}
       {hidden ? <p className="muted small">{tn(hidden, "{count} adult comic is hidden.", "{count} adult comics are hidden.")}</p> : null}
+      {requester && (hidden || askAdult) ? (
+        <label className="checkbox-row">
+          <input type="checkbox" checked={adultAsked} onChange={(event) => setAdultAsked(event.target.checked)} />
+          {t("Show adult comics")}
+        </label>
+      ) : null}
       <p className="muted small">
         {t("Comic data: Comic Vine.")}
         {showAdult ? null : <> {t("Comic Vine has no age ratings: only comics whose description or publisher says so are hidden as adult.")}</>}
       </p>
+      {wanted && requester ? (
+        <RequestDialog
+          work={asTitle(wanted)}
+          options={requester}
+          onClose={() => setWanted(null)}
+          onRequested={(made) => {
+            setRuns((current) => current?.map((run) => run.id === wanted.id ? { ...run, title_state: made.state } : run) ?? null);
+            setWanted(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
