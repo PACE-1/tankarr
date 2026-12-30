@@ -143,17 +143,17 @@ it("shows the bookmarked book and page, and refreshes after returning from anoth
   const read = screen.getByRole("link", { name: "Read" });
   expect(read.getAttribute("target")).toBe("_blank");
   expect(read.getAttribute("rel")).toBe("noreferrer");
-  expect(screen.queryByRole("link", { name: "Continue from bookmark" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Continue reading" })).toBeNull();
   reader.mockResolvedValue({ ...link, bookmark: { chapter_id: "book-2", label: "Volume 2", page_index: 41, url: "#/reader/book-2?page=42" } });
   fireEvent.focus(window);
-  const resume = await screen.findByRole("link", { name: "Continue from bookmark" });
+  const resume = await screen.findByRole("link", { name: "Continue reading" });
   expect(resume.getAttribute("href")).toBe("#/reader/book-2?page=42");
   expect(resume.getAttribute("target")).toBe("_blank");
   expect(resume.getAttribute("rel")).toBe("noreferrer");
   expect(screen.getByText("Volume 2 · page 42")).toBeTruthy();
   view.unmount();
   render(page);
-  expect((await screen.findByRole("link", { name: "Continue from bookmark" })).getAttribute("href")).toBe("#/reader/book-2?page=42");
+  expect((await screen.findByRole("link", { name: "Continue reading" })).getAttribute("href")).toBe("#/reader/book-2?page=42");
 });
 
 /** The page with the replies the API really sends (see apiPayloads.test.ts). */
@@ -192,4 +192,23 @@ it("refreshes the metadata even when the download sources fail", async () => {
   fireEvent.click(refresh);
   await waitFor(() => expect(context.notify).toHaveBeenCalledWith("error", "Error: Source offline"));
   expect(metadata).toHaveBeenCalledWith("example");
+});
+
+it("orders the actions, keeps the rare ones under More and explains the total and the pause", async () => {
+  vi.spyOn(api, "seriesUnits").mockResolvedValue({ manga_id: "example", mode: "flat", series_unit: "volumes", edition_book_count: null, expected_book_count: 34, warning: null, hints: [], books: [], unassigned_chapters: [] });
+  vi.spyOn(api, "manga").mockResolvedValue({
+    id: "example", title: "Example", authors: [], description: "", preferred_language: "en", provider: "local", chapter_count: 0, downloaded_count: 0, chapters: [], monitored: true, monitor_mode: "all", available_languages: ["en"], status_override: "ended",
+    metadata: { managed_edition: { publisher: "VIZ", volume_count: 34 } },
+    library_count: { unit: "volume", available_count: 0, downloaded_count: 3, expected_count: 34, total_count: 34, missing_count: 31, indexed_missing_count: 0, unindexed_missing_count: 0, source: "VIZ edition" },
+  } as unknown as Manga);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "readerLink").mockResolvedValue({ reader: "tankarr", available: true, url: "#/reader/book-1", books: [], bookmark: null } as unknown as Awaited<ReturnType<typeof api.readerLink>>);
+  const context = { health: null, notify: vi.fn(), refreshJobs: vi.fn().mockResolvedValue(undefined), refreshHealth: vi.fn().mockResolvedValue(undefined) };
+  const { container } = render(<AppContext.Provider value={context}><SeriesPage id="example" /></AppContext.Provider>);
+  expect(await screen.findByText(/3 \/ 34 volumes · VIZ English edition/)).toBeTruthy();
+  expect(screen.getByTestId("automatic-search-notice").textContent).toContain("set to Ended by hand");
+  await screen.findByRole("link", { name: "Read" });
+  const texts = (selector: string) => [...container.querySelectorAll(selector)].map((element) => element.textContent?.trim());
+  expect(texts(".series-toolbar .btn")).toEqual(["Read", "Search Missing", "Edit", "More"]);
+  expect(texts(".series-toolbar .row-menu-item")).toEqual(["Series Pack Search", "Audit files", "Set book boundaries", "Delete"]);
 });
