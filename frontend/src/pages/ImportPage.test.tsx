@@ -145,3 +145,19 @@ it("offers the file and folder pickers once, before and after a scan", async () 
   await screen.findByRole("combobox", { name: "Target series" });
   expect(screen.getAllByRole("button", { name: "Choose files" })).toHaveLength(1);
 });
+
+it.each([
+  [false, "Issues", "Issue"],
+  [true, "Books", "Book"],
+])("speaks of a comic target in its own unit (collected: %s)", async (collected, many, one) => {
+  vi.mocked(api.library).mockResolvedValue([{
+    id: "comic", title: "Comic", authors: [], preferred_language: "en", effective_series_unit: "chapters", category: "comic", metadata: { collected },
+  } as unknown as Manga]);
+  const bare = group("bare", "1", null);
+  bare.items[0].unlabelled_number = true;
+  const [target] = await scan([bare]);
+  fireEvent.change(target, { target: { value: "comic" } });
+  expect(screen.getByRole("button", { name: many })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: one })).toBeTruthy();
+  expect(screen.queryByText(/^Chapters?$/)).toBeNull();
+});

@@ -31,9 +31,9 @@ While the catalogue is down, `set_up` raises `SourceUnreachable` before the sear
 
 ## Comics
 
-- `title_allowed` in `content_limit.py` decides for both catalogues: with a content limit there are no comics, whatever their text says. `ComicRuns` refuses before it asks Comic Vine. A pinned comic in the library stays unrated even when another catalogue rates a namesake.
+- `title_allowed` in `content_limit.py` decides for both catalogues: with a content limit there are no runs of Comic Vine, whatever their text says. A comic from MangaBaka follows its rating. `ComicRuns` refuses before it asks Comic Vine. A pinned comic in the library stays unrated even when another catalogue rates a namesake.
 - A run marked as adult is left out of a requester's search and refused as "not found" unless the call says `adult`.
-- `Allowance` limits what requesters spend of the key, for each user and together. Answers are kept for an hour, single runs for six. An administrator's search is always new and is not counted.
+- `Allowance` limits what requesters spend of the key, for each user and together. Answers are kept for an hour, single runs for six. A question that Comic Vine does not answer is given back; an id it does not know is not. An administrator's search is always new and is not counted.
 - The request stores what the approval needs (`work.comic`), so approving asks Comic Vine nothing. `CatalogueAdds.add_comic` adds the manual work and pins it in one transaction. The set-up then reads the list of issues, and turns the monitoring on when the run is not numbered from 1.
 - A comic is requested as a whole run. When the library has another run of the same name and year, nothing is monitored unless the administrator chooses it, and automatic approval leaves the request to them.
 

@@ -32,9 +32,9 @@ export type ComicRun = {
 const SHOWN = 6;
 
 /** A run as the button and the dialog of a requested title know it. */
-function asTitle(run: ComicRun): DiscoverTitle {
+function asTitle(run: ComicRun): DiscoverTitle & Pick<ComicRun, "collected"> {
   const id = run.title_id ?? `cv:${run.id}`;
-  return { ...run, id, external_id: id, authors: [] } as unknown as DiscoverTitle;
+  return { ...run, id, external_id: id, authors: [] } as unknown as DiscoverTitle & Pick<ComicRun, "collected">;
 }
 
 /** Comic runs for the search of Add New, which MangaBaka mostly does not carry.

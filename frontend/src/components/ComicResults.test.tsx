@@ -185,3 +185,12 @@ it("asks the server for adult runs only when the requester wants them", async ()
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ title_id: "cv:6", adult: true })));
   expect(paths).toEqual(["/api/search/comics?q=first", "/api/search/comics?q=first&adult=true"]);
 });
+
+it("asks for the books of a collected edition, not for issues", async () => {
+  runs = [run("8", "First Library", { title_id: "cv:8", collected: true })];
+  vi.spyOn(api, "requestOptions").mockResolvedValue(options);
+  render(asRequester());
+  fireEvent.click(await screen.findByRole("button", { name: "Request First Library" }));
+  expect(screen.getByText("You ask for every book of this edition.")).toBeTruthy();
+  expect(screen.queryByText(/every issue/)).toBeNull();
+});

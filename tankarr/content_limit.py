@@ -40,7 +40,7 @@ def title_allowed(limit: str | None, title_id: object, rating: object) -> bool:
     """Whether somebody with ``limit`` may ask for this title.
 
     Comic Vine has no age ratings. What the text of a run gives away marks it as
-    adult, but never rates it: with a limit there are no comics.
+    adult, but never rates it: with a limit there are none of its runs.
     """
 
     if parse_comic_id(title_id) is not None:

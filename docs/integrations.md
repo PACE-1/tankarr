@@ -676,7 +676,7 @@ curl -H "X-Api-Key: $APP_KEY" "http://localhost:8787/api/v1/search?q=example"
 | --- | --- | --- |
 | `GET /api/v1/status` | any | Tankarr's version, your user name and role, and what the key may do. |
 | `GET /api/v1/search?q=` | requests | Works in the catalogue, and whether the library has them (`in_library`, `series_id`) and what became of your request (`state`). |
-| `GET /api/v1/search/comics?q=` | requests | Comic runs of Comic Vine in the same form; `chapter_count` is the number of issues. `adult=true` adds runs whose text marks them as adult. Empty without a Comic Vine key and for a user with a content limit. A user has 20 new searches an hour (`429` with `Retry-After` after that); repeated ones are free. |
+| `GET /api/v1/search/comics?q=` | requests | Comic runs of Comic Vine in the same form; `chapter_count` is the number of issues. `adult=true` adds runs whose text marks them as adult. Empty without a Comic Vine key and for a user with a content limit. A user has 20 new searches an hour (`429` with `Retry-After` after that); repeated ones, and those Comic Vine does not answer, are free. |
 | `GET /api/v1/requests` | requests | Your own requests, the latest first; `page` and `page_size` (up to 200). |
 | `POST /api/v1/requests` | requests | Asks for a title: `title_id` from the search, and if you like `scope` (`all`, `volumes`, `future`), `volumes`, `language` and `note`. A comic (`cv:…`) is requested as a whole, and one that is marked as adult needs `adult: true`. |
 | `DELETE /api/v1/requests/<id>` | requests | Takes back a request that nobody answered yet. |

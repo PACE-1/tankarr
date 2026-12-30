@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon, LANGUAGES, ProgressBar, Spinner, formatBytes, useApp } from "../components";
 import type { ImportGroup, ImportScan, ImportState, Manga, SeriesUnit } from "../types";
 import { t, tn } from "../i18n";
+import { seriesSlotUnit, tu } from "../slotUnit";
 import ReadOnlyLibraries from "../components/ReadOnlyLibraries";
 
 const NEW_LOCAL_SERIES = "__new_local_series__";
@@ -476,6 +477,7 @@ export default function ImportPage() {
             const target = targets[group.key] ?? "";
             const manga = libraryById.get(target);
             const unit = units[group.key] ?? inferredGroupUnit(group);
+            const slot = manga ? seriesSlotUnit(manga) : "chapter";
             const duplicateNumbers = new Set<string>();
             const seenNumbers = new Set<string>();
             for (const item of group.items) {
@@ -517,7 +519,7 @@ export default function ImportPage() {
                           onClick={() => setUnits((current) => ({ ...current, [group.key]: choice }))}
                           disabled={!selected.has(group.key) || running}
                         >
-                          {choice === "chapters" ? t("Chapters") : t("Volumes")}
+                          {choice === "chapters" ? tu(slot, "Chapters") : t("Volumes")}
                         </button>
                       ))}
                     </div>
@@ -555,7 +557,7 @@ export default function ImportPage() {
                     return (
                       <div key={item.path} className="import-item">
                         <label className="import-number-field">
-                          <span className="field-label">{unit === "chapters" ? t("Chapter") : t("Volume")}</span>
+                          <span className="field-label">{unit === "chapters" ? tu(slot, "Chapter") : t("Volume")}</span>
                           <input className={`input ${invalid ? "input-error" : ""}`} inputMode="decimal" value={value} onChange={(event) => updateNumber(group.key, item.path, event.target.value)} disabled={!selected.has(group.key) || running} />
                         </label>
                         <div className="import-file-detail">

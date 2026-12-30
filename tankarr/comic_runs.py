@@ -20,6 +20,7 @@ import math
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -65,7 +66,9 @@ class Allowance:
         self.together = together
         self._spent: deque[tuple[float, int]] = deque()
 
-    def spend(self, user_id: int) -> None:
+    def spend(self, user_id: int) -> tuple[float, int]:
+        """Count one question; the receipt gives it back with ``refund``."""
+
         now = time.monotonic()
         while self._spent and now - self._spent[0][0] >= HOUR:
             self._spent.popleft()
@@ -75,13 +78,20 @@ class Allowance:
         elif len(self._spent) >= self.together:
             oldest = self._spent[0][0]
         else:
-            self._spent.append((now, user_id))
-            return
+            receipt = (now, user_id)
+            self._spent.append(receipt)
+            return receipt
         raise HTTPException(
             429,
             "Too many comic searches in the last hour. Try again later",
             headers={"Retry-After": str(math.ceil(oldest + HOUR - now))},
         )
+
+    def refund(self, receipt: tuple[float, int]) -> None:
+        """Comic Vine did not answer: that is no fault of who asked."""
+
+        with suppress(ValueError):
+            self._spent.remove(receipt)
 
 
 class Kept:
@@ -220,8 +230,12 @@ class ComicRuns:
         async with self._asking.setdefault(user.user_id, asyncio.Lock()):
             found = self._searches.get(key)
             if found is None:
-                self.searches.spend(user.user_id)
-                found = await self._ask(source, query)
+                receipt = self.searches.spend(user.user_id)
+                try:
+                    found = await self._ask(source, query)
+                except HTTPException:
+                    self.searches.refund(receipt)
+                    raise
                 self._searches.put(key, found)
         return found
 
@@ -263,13 +277,14 @@ class ComicRuns:
         known = self._records.get(run_id)
         if known is not None:
             return known
-        if not user.is_admin:
-            self.lookups.spend(user.user_id)
+        receipt = None if user.is_admin else self.lookups.spend(user.user_id)
         try:
             record = await source.get_series(run_id)
         except ComicVineNotFound as exc:
             raise HTTPException(404, "Title not found") from exc
         except Exception as exc:  # noqa: BLE001 - the address holds the API key
+            if receipt is not None:
+                self.lookups.refund(receipt)
             raise HTTPException(502, "Comic Vine did not answer") from exc
         if record["external_id"] != run_id or not record["run_name"]:
             raise HTTPException(404, "Title not found")
