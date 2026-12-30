@@ -2780,6 +2780,7 @@ export function FileDeleteModal({
 
   return (
     <Modal
+      keepsInput={false}
       title={title}
       onClose={busy ? () => undefined : onClose}
       footer={
@@ -2877,6 +2878,7 @@ export function DeleteModal({
 
   return (
     <Modal
+      keepsInput={false}
       title={t("Delete {title}", { title: manga.title })}
       onClose={onClose}
       footer={

@@ -562,7 +562,7 @@ const SECTIONS: SectionDef[] = [
     fields: [
       {
         key: "suwayomi_enabled",
-        label: msg("Enabled"),
+        label: msg("Use Suwayomi"),
         hint: msg("Disabling stops Suwayomi searches and downloads immediately. Existing Suwayomi series cannot refresh or download until it is enabled again."),
         kind: "boolean",
       },
@@ -655,7 +655,7 @@ const SECTIONS: SectionDef[] = [
     fields: [
       {
         key: "internet_archive_enabled",
-        label: msg("Enabled"),
+        label: msg("Use the Internet Archive"),
         hint: msg("Include archive.org in Series release search and the Wanted book search."),
         kind: "boolean",
       },
@@ -669,7 +669,7 @@ const SECTIONS: SectionDef[] = [
     fields: [
       {
         key: "prowlarr_enabled",
-        label: msg("Enabled"),
+        label: msg("Use Prowlarr"),
         hint: msg("Enables Prowlarr for interactive release searches and for the automatic Wanted recovery."),
         kind: "boolean",
       },
@@ -737,7 +737,7 @@ const SECTIONS: SectionDef[] = [
     fields: [
       {
         key: "discovery_enabled",
-        label: msg("Enabled"),
+        label: msg("Show the Discover page"),
         hint: msg("While it is off, the page is hidden and neither catalogue is asked for lists."),
         kind: "boolean",
       },
@@ -1749,14 +1749,6 @@ export default function SettingsPage() {
           <input type="checkbox" checked={showAdvanced} onChange={toggleAdvanced} />
           <span>{t("Show advanced")}</span>
         </label>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={saving || dirtyKeys.length === 0}
-          onClick={() => void save()}
-        >
-          <Icon name="check" /> {saving ? t("Saving…") : t("Save Changes")}
-        </button>
       </div>
       <p className="muted small">
         {t("Values set here are stored in the database and override the container environment. Sensitive credentials are stored separately in")} <span className="mono">/config/metadata.env</span>
@@ -1829,10 +1821,10 @@ export default function SettingsPage() {
               const removingSecret = savedMask !== null && (values[field.key] ?? "") === "";
               return (
                 <div key={field.key} className="form-row">
-                  <label id={`${fieldId}-label`} htmlFor={fieldId}>
-                    {t(field.label)}{" "}
-
-                  </label>
+                  {/* A tick box carries the label itself, the same one on and off. */}
+                  {field.kind === "boolean" ? null : (
+                    <label id={`${fieldId}-label`} htmlFor={fieldId}>{t(field.label)}</label>
+                  )}
                   {field.kind === "language" ? (
                     <select
                       id={fieldId}
@@ -1950,7 +1942,6 @@ export default function SettingsPage() {
                     <label className="setting-toggle">
                       <input
                         id={fieldId}
-                        aria-labelledby={`${fieldId}-label`}
                         aria-describedby={hintId}
                         type="checkbox"
                         // An "always on" setting that was saved as off can be switched on again.
@@ -1963,7 +1954,7 @@ export default function SettingsPage() {
                           }))
                         }
                       />
-                      <span>{(values[field.key] ?? "false") === "true" ? t("Enabled") : t("Disabled")}</span>
+                      <span id={`${fieldId}-label`}>{t(field.label)}</span>
                     </label>
                   ) : (
                     <input
@@ -2238,7 +2229,7 @@ export default function SettingsPage() {
               {t("Discard")}
             </button>
             <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
-              <Icon name="check" /> {saving ? t("Saving…") : t("Apply Changes")}
+              <Icon name="check" /> {saving ? t("Saving…") : t("Save Changes")}
             </button>
           </div>
         </div>
