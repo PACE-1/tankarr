@@ -16,6 +16,7 @@ It does not own SQL and release selection (`database.py`), ranking rules (`sourc
 |---|---|---|
 | `service_paths.py` | `LibraryPaths` | Library roots, recorded paths, the shared-file guard, path checks, the library identity file |
 | `service_journal.py` | `DeletionJournal` | Quarantine, commit, rollback and recovery of deletions; the recycle bin |
+| `service_reader_sync.py` | `ReaderSync` | Scans, the full refresh, deletion receipts and trash of the reader server |
 | `service_common.py` | | Errors, `FileQuarantine`, `LibraryRelocation`, constants |
 
 ## 2. Regions
