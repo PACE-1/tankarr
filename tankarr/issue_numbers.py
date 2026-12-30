@@ -6,10 +6,35 @@ and a title that went back to its old numbering runs from #789 to #801.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 #: "DC One Million" gave its issues the number 1 000 000: no sequence reaches it.
 _HIGHEST = 9_999
+
+
+def is_one_shot(manga: dict[str, Any], metadata: dict[str, Any] | None) -> bool:
+    """Whether the run is one issue, which releases often do not number."""
+
+    count = (metadata or {}).get("chapter_count")
+    if manga.get("expected_count_unit_override") == "chapter":
+        count = manga.get("expected_count_override") or count
+    return str(count) == "1"
+
+
+def listed_issues(metadata: dict[str, Any] | None) -> set[Decimal]:
+    """The numbers the catalogue lists, as far as they are numbers."""
+
+    labels = (metadata or {}).get("issue_numbers")
+    numbers = set()
+    for label in labels if isinstance(labels, list) else ():
+        try:
+            number = Decimal(str(label))
+        except InvalidOperation:
+            continue
+        if number.is_finite():
+            numbers.add(number)
+    return numbers
 
 
 def expected_issues(

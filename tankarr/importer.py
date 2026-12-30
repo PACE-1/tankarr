@@ -13,6 +13,8 @@ import tempfile
 import time
 import zipfile
 from collections.abc import AsyncIterable
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 from urllib.parse import urlsplit
@@ -45,6 +47,7 @@ from tankarr.import_limits import (
     check_page_geometry,
     run_decoder,
 )
+from tankarr.issue_numbers import is_one_shot, listed_issues
 from tankarr.language_audit import (
     accept_declared_english_release,
     audit_english_pages,
@@ -66,7 +69,7 @@ from tankarr.torrent_sources import (
     TORRENT_IMPORT_PROVIDERS,
     torrent_source_label,
 )
-from tankarr.torrent_utils import CHAPTER_PATTERN
+from tankarr.torrent_utils import CHAPTER_PATTERN, is_bare_year
 
 ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf", ".epub"}
 logger = logging.getLogger(__name__)
@@ -444,6 +447,53 @@ def infer_numbered_name(stem: str) -> tuple[str, str | None, str | None]:
     if selected is chapter_match:
         return base, None, number
     return base or stem.strip(), number, None
+
+
+def _rest_after_bare_number(stem: str, number: str | None) -> str | None:
+    """What follows a number no word marks ("Series 2011 (2016)"), else None.
+
+    ``number`` is what ``infer_numbered_name`` made of the name. A marked one
+    ("v2011", "#2011") is what it says and not a year.
+    """
+
+    tagless = _release_stem(stem)
+    if (
+        number is None
+        or CHAPTER_PATTERN.search(tagless)
+        or FLEXIBLE_VOLUME_PATTERN.search(tagless)
+        or (found := SERIES_NUMBER_PATTERN.match(tagless)) is None
+        or tagless[: found.start("number")].rstrip()[-1:] == "#"
+    ):
+        return None
+    return stem[len(tagless) :]
+
+
+def _drop_bare_years(members: list[dict[str, Any]]) -> None:
+    """Take the number from the files that give a year and no number.
+
+    The other files of the series tell the two apart: next to "2000 AD 2012"
+    the 2011 of "2000 AD 2011" is a number, and alone it is a year.
+    """
+
+    numbers = {
+        id(item): Decimal(str(number).split("-")[0])
+        for item in members
+        if IMPORT_NUMBER_PATTERN.fullmatch(
+            str(number := item.get("chapter") or item.get("volume") or "")
+        )
+    }
+    for item in members:
+        rest = item.pop("after_number", None)
+        number = numbers.get(id(item))
+        if rest is None or number is None or not item.get("volume"):
+            continue
+        known = [other for key, other in numbers.items() if key != id(item)]
+        if is_bare_year(number, known, rest=rest):
+            item["volume"] = None
+            item["bare_number"] = False
+            if number > datetime.now(UTC).year + 1:
+                # Nothing is dated 2099: that is the end of the title.
+                item["series_hint"] = f"{item['series_hint']} {number}"
 
 
 def _one_archive_beside_pdfs(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -1063,6 +1113,9 @@ class LibraryImporter:
                 chapter_match.group("number") if chapter_match else inferred_chapter
             ),
             "chapter_title": chapter_title,
+            "after_number": None
+            if chapter_match or volume_match
+            else _rest_after_bare_number(path.name, inferred_volume),
         }
 
     @staticmethod
@@ -1089,6 +1142,7 @@ class LibraryImporter:
             # Internal hints for _group_items; removed there.
             "explicit_volume": explicit_volume and chapter is None,
             "bare_number": volume is not None and not explicit_volume,
+            "after_number": _rest_after_bare_number(stem, volume),
             "ambiguous_number": volume is None
             and chapter is None
             and bool(BARE_RANGE_PATTERN.search(tagless)),
@@ -1103,6 +1157,7 @@ class LibraryImporter:
         ``known_books`` settles the numbers no pack title explains.
         """
 
+        _drop_bare_years(members)
         mixed = any(
             item.get("explicit_volume") or item.get("chapter") for item in members
         )
@@ -1828,8 +1883,12 @@ class LibraryImporter:
                 known.append(int(float(label)))
         return max(known)
 
-    def _issue_reading(self, manga_id: str) -> tuple[list[str], int | None] | None:
-        """The titles and run year of a comic followed in issues, else None."""
+    def _issue_reading(self, manga_id: str) -> dict[str, Any] | None:
+        """How to read the names of a comic followed in issues, else None.
+
+        What the catalogue says of the run goes to the reading here as it does
+        in the search, so that both give a name the same issue.
+        """
 
         try:
             manga = self.database.get_manga(manga_id)
@@ -1856,14 +1915,21 @@ class LibraryImporter:
             if text and text.casefold() not in {title.casefold() for title in titles}:
                 titles.append(text)
         year = int(metadata.get("year") or manga.get("year") or 0) or None
-        return titles, year
+        return {
+            "titles": titles,
+            "year": year,
+            "one_shot": is_one_shot(manga, metadata),
+            "known": {
+                *self.database.issue_dates(manga_id),
+                *listed_issues(metadata),
+            },
+        }
 
     @staticmethod
     def _read_issue_numbers(
         items: list[dict[str, Any]],
         release_title: str,
-        titles: list[str],
-        year: int | None,
+        reading: dict[str, Any],
     ) -> None:
         """Number the files of a comic followed in issues by issue.
 
@@ -1877,20 +1943,27 @@ class LibraryImporter:
         for item in items:
             path = Path(str(item["path"]))
             name = path.name if item.get("kind") == "folder" else path.stem
-            number = issue_number_in_name(titles, year, name)
+            number = issue_number_in_name(name=name, **reading)
             if (
                 number is None
                 and len(items) == 1
                 and release_title
                 and not item.get("explicit_volume")
             ):
-                number = issue_number_in_name(titles, year, release_title)
+                number = issue_number_in_name(name=release_title, **reading)
             if number is not None:
                 item["chapter"], item["volume"] = number, None
             elif item.get("bare_number") and item.get("volume"):
+                if item.get("after_number") is not None and is_bare_year(
+                    Decimal(item["volume"]),
+                    reading["known"],
+                    rest=item["after_number"],
+                ):
+                    item["volume"] = None
                 item["chapter"], item["volume"] = item["volume"], None
             else:
                 continue
+            item["after_number"] = None
             item["bare_number"] = False
             item["explicit_volume"] = False
             item["ambiguous_number"] = False
@@ -1947,7 +2020,7 @@ class LibraryImporter:
             packs.setdefault(key, []).append(item)
         reading = self._issue_reading(manga_id) if manga_id else None
         if reading is not None:
-            self._read_issue_numbers(items, release_title, *reading)
+            self._read_issue_numbers(items, release_title, reading)
         known_books = self._known_book_count(manga_id) if manga_id else None
         for members in packs.values():
             parent = (root / members[0]["path"]).parent

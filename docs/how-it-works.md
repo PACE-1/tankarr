@@ -870,7 +870,9 @@ refused if anything changed since the preview.
   stays blocked.
 - An indexer release whose download failed in a way a retry would not fix is
   blocklisted: SABnzbd reporting the job failed (missing articles, a failed
-  unpack), or a magnet whose metadata never arrived. Automatic searches skip a
+  unpack), a magnet whose metadata never arrived, an import that Tankarr
+  refused, or a download that did not hold the issue, chapter or book it was
+  grabbed for. Automatic searches skip a
   blocklisted release even after its job is discarded, and a Usenet entry also
   covers the same post on another indexer (same normalized title and exact positive size). Torrents
   match by hash only. Interactive search still lists the release with its

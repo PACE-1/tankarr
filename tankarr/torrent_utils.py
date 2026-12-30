@@ -9,6 +9,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
+from decimal import Decimal
 from urllib.parse import parse_qsl, urlsplit
 
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
@@ -36,12 +37,15 @@ CHAPTER_PATTERN = re.compile(
     r"(?:\s*[-–]\s*(?:ch(?:apter)?|c)?\.?\s*0*(?P<end>\d++(?:\.\d++)?))?"
     r"(?:v\d{1,2}|[a-f])?(?![a-z0-9])"
 )
-ANNUAL_ISSUE_PATTERN = re.compile(r"(?i)\bannual\s*#?\s*0*(\d+(?:\.\d+)?)(?![a-z0-9])")
+ANNUAL_ISSUE_PATTERN = re.compile(
+    r"(?i)\bannual\s*(#?)\s*0*(\d+(?:\.\d+)?)(?![a-z0-9])"
+)
 ISSUE_PATTERN = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:#|issue\s*#?)\s*0*(\d+(?:\.\d+)?)"
     r"(?:\s*[-–]\s*#?0*(\d+(?:\.\d+)?))?"
     r"(?![a-z0-9])"
 )
+_YEAR_IN_NAME = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 # Standard digital/scene comic naming: "Series Title 003 (2006)" or "Title 012 (2016)"
 SCENE_COMIC_ISSUE_PATTERN = re.compile(
     r"(?:^|[\s._\-])0*(\d{1,3}(?:\.\d+)?)\s*(?:\((?:19|20)\d{2}\))"
@@ -106,6 +110,28 @@ def parse_size_bytes(value: str) -> int:
     return int(amount * (base ** powers[unit]))
 
 
+#: How far a run may be from an issue known to exist and still number one.
+_NEAR_ISSUES = 100
+
+
+def is_bare_year(
+    number: Decimal, known: Iterable[Decimal] = (), *, rest: str = ""
+) -> bool:
+    """Whether a number without a marker is a year and not an issue.
+
+    "Batman.Noel.2011.Digital" gives its year. "2000 AD 2011" is an issue: the
+    run has others near it (``known``), or the ``rest`` of the name gives its
+    year as well. Everything that reads an issue or a book from a name asks here.
+    """
+
+    if not 1900 <= number < 2100:
+        return False
+    others = list(known)
+    if others:
+        return all(abs(other - number) > _NEAR_ISSUES for other in others)
+    return all(Decimal(year) == number for year in _YEAR_IN_NAME.findall(rest))
+
+
 def _unpadded(number: str) -> str:
     """``010`` as ``10`` and ``00.5`` as ``0.5``."""
 
@@ -152,8 +178,13 @@ def release_number_hints(title: str) -> tuple[str | None, str | None]:
     chapter_hint = value(chapter_match)
     if chapter_hint is None:
         annual_match = ANNUAL_ISSUE_PATTERN.search(title)
-        if annual_match is not None:
-            num = _unpadded(annual_match.group(1))
+        if annual_match is not None and (
+            annual_match.group(1)
+            or not is_bare_year(
+                Decimal(annual_match.group(2)), rest=title[annual_match.end() :]
+            )
+        ):
+            num = _unpadded(annual_match.group(2))
             chapter_hint = f"Annual {num}"
         else:
             issue_match = ISSUE_PATTERN.search(title)

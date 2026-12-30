@@ -6,7 +6,7 @@ import shutil
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -2192,6 +2192,55 @@ async def test_refused_remove_after_import_moves_the_payload_to_the_recycle_bin(
     row = database.get_torrent_download(job["id"])
     assert row["qbit_state"] == "removed"
     assert row["language_evidence"]["retired_payload"] == str(retired)
+
+
+@pytest.mark.parametrize("protocol", ["torrent", "usenet"])
+async def test_a_refused_import_is_not_grabbed_again(tmp_path: Path, protocol: str):
+    """The slot stays Wanted, so the search found the same release again (#340)."""
+    database, manager, _qbit, job, content = refusal_context(tmp_path, "seed", protocol)
+
+    await manager._refuse_import(job, content, "Import refused: another number")
+
+    blocks = database.failed_release_blocks([job])
+    assert [block["reason"] for block in blocks.values()] == [
+        "Import refused: another number"
+    ]
+
+
+async def test_an_import_that_breaks_is_not_grabbed_again(tmp_path: Path):
+    database, manager, _qbit, job, _content = refusal_context(tmp_path, "seed")
+    manager.importer.import_torrent_download = AsyncMock(
+        side_effect=RuntimeError("the archive is damaged")
+    )
+    database.update_torrent_download(job["id"], status="completed")
+    with pytest.raises(RuntimeError):
+        await manager.import_now(job["id"])
+    assert database.failed_release_blocks([job])
+
+
+@pytest.mark.parametrize("filled", [False, True])
+async def test_a_release_without_the_wanted_book_is_not_grabbed_again(
+    tmp_path: Path, filled: bool
+):
+    """Imported, but as something else: the book is still Wanted (#340)."""
+    database, manager, _qbit, _job, _content = refusal_context(tmp_path, "seed")
+    job = database.create_torrent_download(
+        "kamui", {**release(info_hash="e" * 40), "id": "2053712", "volume": "7"}
+    )
+    database.update_torrent_download(job["id"], status="completed")
+    manager.qbittorrent.current["hash"] = job["info_hash"]
+    # Refused before; a retry by hand that works must lift that.
+    database.block_failed_release(job, "refused before")
+    row = {"downloaded": True, "volume": "7" if filled else "2011", "chapter": None}
+    with (
+        patch.object(database, "list_all_chapters", return_value=[row]),
+        patch("tankarr.torrents.is_volume_release", return_value=True),
+    ):
+        updated = await manager.import_now(job["id"])
+
+    assert updated["status"] == "imported"
+    assert bool(database.failed_release_blocks([job])) is not filled
+    assert ("does not hold volume 7" in updated["message"]) is not filled
 
 
 @pytest.mark.parametrize("protocol", ["torrent", "usenet"])
