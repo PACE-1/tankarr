@@ -2404,8 +2404,13 @@ class ReleaseMonitor:
                     payload={
                         key: value
                         for key, value in release.items()
-                        if key not in {"_review", "_review_resolution"}
-                    },
+                        if not key.startswith("_review")
+                    }
+                    | (
+                        {"issue": release["_review_issue"]}
+                        if release.get("_review_issue")
+                        else {}
+                    ),
                     resolution=release.get("_review_resolution"),
                 )
             except Exception:  # noqa: BLE001 - reviews are best effort
