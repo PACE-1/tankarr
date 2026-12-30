@@ -593,6 +593,116 @@ def test_a_subfolder_mounted_on_its_own_is_recognised(tmp_path, monkeypatch, rem
     assert not readonly_guard.ReadOnlyGuard(database).protection().owned(other)
 
 
+@pytest.fixture
+def mounted(tmp_path, monkeypatch):
+    """A library folder and a read-only library as two mounts, with own inodes.
+
+    Two real folders stand in for two views of one storage: nothing the file
+    system says connects them, as with a server that gives no stable inodes.
+    """
+
+    from tankarr import readonly_guard
+
+    database, service, _reader = make_service(tmp_path)
+    folder, view = tmp_path / "share", tmp_path / "collection"
+    files = ("One/One v01.cbz", "One/Extras.cbz", "One/cover.jpg", "Pages/Vol 1/1.jpg")
+    for root in (folder, view):
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(b"theirs")
+            os.utime(root / name, ns=(1_700_000_000 * 10**9,) * 2)
+    add_readonly_root(database, "ro", view)
+    adopt(database, "ro", view, "One/One v01.cbz", _series(database))
+    adopt(database, "ro", view, "Pages/Vol 1", "manga-1")
+    # The same moment, through a protocol that keeps whole seconds only.
+    os.utime(folder / files[0], ns=(1_700_000_001 * 10**9,) * 2)
+    mounts = tmp_path / "mountinfo"
+    monkeypatch.setattr(readonly_guard, "MOUNTINFO", mounts)
+
+    def mount(library: str, collection: str) -> None:
+        lines = ["1 0 0:1 / / rw - overlay overlay rw"]
+        for number, (point, (shown, source)) in enumerate(
+            {folder: library.split("|"), view: collection.split("|")}.items(), start=40
+        ):
+            lines.append(f"{number} 1 0:{number} {shown} {point} rw - {source} rw")
+        mounts.write_text("\n".join(lines) + "\n")
+
+    return SimpleNamespace(
+        database=database,
+        service=service,
+        folder=folder,
+        view=view,
+        mount=mount,
+        guard=lambda: readonly_guard.ReadOnlyGuard(database).protection(),
+    )
+
+
+def _series(database) -> str:
+    database.upsert_manga(manga(), "en", "none")
+    return "manga-1"
+
+
+@pytest.mark.parametrize(
+    ("library", "collection"),
+    [
+        # One export, mounted twice; a folder below it; and the folder above.
+        ("/|nfs4 nas.local:/volume/manga", "/|nfs4 nas.local:/volume/manga"),
+        ("/manga|nfs4 nas.local:/volume", "/|nfs4 NAS.local:/volume/manga"),
+        ("/|nfs nas.local:/", "/|nfs nas.local:/"),
+        ("/|cifs //nas.local/media/manga", "/manga|cifs //NAS.local/Media"),
+        ("/manga|cifs //nas.local/media/manga", "/manga|smb3 //nas.local/media"),
+        # Nothing to compare: other protocol, other name of the server, two shares.
+        ("/|cifs //nas.local/manga", "/|nfs4 nas.local:/volume/manga"),
+        ("/|nfs4 192.0.2.7:/volume/manga", "/|nfs4 nas.local:/volume/manga"),
+        ("/|cifs //nas.local/manga", "/|cifs //nas.local/media/manga"),
+        ("/|cifs //nas.local/media/Manga", "/|cifs //nas.local/media/manga"),
+        ("/|fuse.sshfs nas.local:/manga", "/|fuse.sshfs reader@nas.local:/manga"),
+        ("/|9p none", "/|9p none"),
+    ],
+)
+@pytest.mark.parametrize("available", [True, False])
+def test_separate_network_mounts_keep_the_files(
+    mounted, library, collection, available
+):
+    mounted.mount(library, collection)
+    mounted.guard()  # one look at both, as every start takes
+    if not available:
+        mounted.view.rename(mounted.view.with_name("gone"))
+    guard = mounted.guard()
+    book = mounted.folder / "One/One v01.cbz"
+    extra = mounted.folder / "One/Extras.cbz"
+    with pytest.raises(AdoptedFileProtected):
+        guard.refuse_adopted([book])
+    assert guard.adopted(mounted.folder / "Pages/Vol 1/1.jpg")
+    assert not guard.adopted(extra)
+    assert not guard.untracked_allowed(extra)
+    assert guard.owned(mounted.folder / "One/cover.jpg")
+    mounted.service.roots.add(str(mounted.folder), share_readonly=True)
+    assert mounted.service.library_orphans()["count"] == 0
+    # What Tankarr writes there itself stays its own.
+    own = mounted.folder / "One/poster.jpg"
+    own.write_bytes(b"ours")
+    mounted.service.readonly_guard.record([own])
+    assert not mounted.guard().owned(own)
+
+
+@pytest.mark.parametrize(
+    ("library", "collection"),
+    [
+        ("/|nfs4 nas.local:/volume/mine", "/|nfs4 nas.local:/volume/manga"),
+        ("/|cifs //nas.local/media/mine", "/|cifs //nas.local/media/manga"),
+        ("/|nfs4 nas.local:/volume/manga2", "/|nfs4 nas.local:/volume/manga"),
+        # One of them is a local disk.
+        ("/|ext4 /dev/sda1", "/|nfs4 nas.local:/volume/manga"),
+    ],
+)
+def test_separate_storage_is_still_cleaned(mounted, library, collection):
+    mounted.mount(library, collection)
+    guard = mounted.guard()
+    assert guard.untracked_allowed(mounted.folder / "One/Extras.cbz")
+    assert not guard.owned(mounted.folder / "One/cover.jpg")
+
+
 def test_the_read_only_library_cannot_go_while_a_folder_relies_on_it(world):
     libraries = ReadOnlyLibraries(world.service.settings, world.database, world.service)
     add_readonly_root(world.database, "inner", world.view / "Owned")

@@ -15,6 +15,12 @@ The rules, applied by everything that retires, renames, overwrites or deletes:
   wrote it there itself (``record``).
 * While a read-only library is not available, no untracked file is touched in
   any folder: nothing can tell which of them it holds.
+
+Two network mounts have device numbers of their own, also when the server shows
+the same files in both. They are compared by server and exported path. Where that
+says nothing (NFS beside SMB, two names of one server, two SMB shares), the
+folder is ``unclear`` against that library: no untracked file and no artwork of
+unknown origin is touched there.
 """
 
 from __future__ import annotations
@@ -43,6 +49,29 @@ WRITTEN_SETTING = "__readonly_library_own_files"
 MOUNTINFO = Path("/proc/self/mountinfo")
 _ESCAPE = re.compile(r"\\([0-7]{3})")
 
+# Protocols keep dates with different precision; FAT-like servers to 2 seconds.
+_MTIME_TOLERANCE_NS = 2_000_000_000
+
+_NFS = frozenset({"nfs", "nfs4", "ceph"})  # "server:/exported/path"
+_SMB = frozenset({"cifs", "smb3", "smbfs"})  # "//server/share/path"
+_NETWORK = (
+    _NFS
+    | _SMB
+    | {
+        "9p",
+        "afs",
+        "davfs",
+        "fuse.davfs",
+        "fuse.davfs2",
+        "fuse.glusterfs",
+        "fuse.rclone",
+        "fuse.smbnetfs",
+        "fuse.sshfs",
+        "glusterfs",
+        "virtiofs",
+    }
+)
+
 
 @dataclass(frozen=True)
 class Place:
@@ -65,6 +94,51 @@ class _Root:
     place: Place | None = None
 
 
+def _place(device: str, source: str, path: str) -> Place:
+    """A place; that of a network share under its server, for every mount.
+
+    ``source`` is "<type> <what is mounted>". Two mounts of one share, or of a
+    folder and a folder inside it, get another device number each time.
+    """
+
+    kind, _, name = source.partition(" ")
+    if kind in _NFS and ":/" in name:
+        server, _, exported = name.partition(":/")
+        path = os.path.normpath(f"/{f'{exported}/{path}'.lstrip('/')}")
+        return Place("", f"{kind} {server.casefold()}", path)
+    if kind in _SMB and name.startswith(("//", "\\\\")):
+        server, _, shared = name.replace("\\", "/").strip("/").partition("/")
+        share, _, inner = shared.partition("/")
+        # Some kernels name the mounted folder of the share here as well.
+        if not (inner and _below(path, f"/{inner}")):
+            path = f"/{inner}/{path}"
+        return Place(
+            "",
+            f"{kind} {server.casefold()}/{share.casefold()}",
+            os.path.normpath(f"/{path.lstrip('/')}"),
+        )
+    return Place(device, source, path)
+
+
+def _is_network(place: Place) -> bool:
+    return place.source.partition(" ")[0] in _NETWORK
+
+
+def _comparable(place: Place, other: Place) -> bool:
+    """Whether the paths of two network places say if one holds the other."""
+
+    if (place.device, place.source) != (other.device, other.source):
+        return False
+    # An SMB server takes "Comics" and "comics" for one folder.
+    one, two = place.path.casefold(), other.path.casefold()
+    return (
+        place.source.partition(" ")[0] not in _SMB
+        or not (_below(one, two) or _below(two, one))
+        or _below(place.path, other.path)
+        or _below(other.path, place.path)
+    )
+
+
 def _mounts() -> list[tuple[str, Place]]:
     """Every mount point with the place it shows; empty where unknown."""
 
@@ -85,7 +159,7 @@ def _mounts() -> list[tuple[str, Place]]:
             _ESCAPE.sub(lambda match: chr(int(match[1], 8)), value)
             for value in (shown, point)
         )
-        mounts.append((point, Place(device, source, shown)))
+        mounts.append((point, _place(device, source, shown)))
     return mounts
 
 
@@ -107,8 +181,11 @@ class Protection:
         self.roots: list[_Root] = []
         self._files: dict[int, list[tuple[int, int]]] = defaultdict(list)
         self._folders: dict[int, set[str]] = defaultdict(set)
+        self._named: dict[tuple[str, int], list[int]] = defaultdict(list)
+        self._page_folders: list[tuple[str, Path]] = []
         self._written: set[str] = set()
         self._shared: dict[str, bool] = {}
+        self._unclear: dict[str, bool] = {}
         self._mounts: list[tuple[str, Place]] = []
         with database.connect() as connection:
             rows = connection.execute(
@@ -124,6 +201,13 @@ class Protection:
         adopted: dict[str, set[str]] = defaultdict(set)
         for book in (*books, *forgotten):
             adopted[str(book["root_id"])].add(str(book["relative_path"]))
+            relative = Path(str(book["relative_path"]))
+            if book["format"] == "folder":
+                self._page_folders.append((str(book["root_id"]), relative))
+            else:
+                self._named[relative.name, int(book["size"])].append(
+                    int(book["mtime_ns"])
+                )
             if book["inode"] is None:
                 continue
             if book["format"] == "folder":
@@ -179,7 +263,7 @@ class Protection:
             root.identity = (None, int(record["inode"]))
             if record.get("place"):
                 source, path = record["place"]
-                root.place = Place("", str(source), str(path))
+                root.place = _place("", str(source), str(path))
 
     @staticmethod
     def _is_the_library(
@@ -264,6 +348,32 @@ class Protection:
             self._shared[key] = bool(self._holders(path))
         return self._shared[key]
 
+    def unclear(self, path: Path) -> bool:
+        """Whether ``path`` may lie in a read-only library without a sign of it.
+
+        Both are on network mounts that cannot be compared. Not so when they are
+        one mount, or when one server exports them to one protocol under two
+        paths; an SMB share name is no path, so two shares can still overlap.
+        """
+
+        if not self.active:
+            return False
+        key = str(path)
+        if key not in self._unclear:
+            real = Path(os.path.realpath(path))
+            place = self._place(real)
+            self._unclear[key] = (
+                place is not None
+                and _is_network(place)
+                and any(
+                    root.place is not None
+                    and _is_network(root.place)
+                    and not _comparable(place, root.place)
+                    for root in self.roots
+                )
+            )
+        return self._unclear[key]
+
     def adopted(self, path: Path) -> bool:
         """Whether ``path`` is an adopted book, or a page in an adopted folder."""
 
@@ -286,6 +396,28 @@ class Protection:
                 for item in (inner, *inner.parents)
             ):
                 return True
+        return self.unclear(path) and self._looks_adopted(path, info)
+
+    def _looks_adopted(self, path: Path, info: os.stat_result) -> bool:
+        """The adopted book of this name, size and date, or a page of one.
+
+        For a network mount whose inodes and exported path say nothing.
+        """
+
+        if any(
+            abs(info.st_mtime_ns - known) <= _MTIME_TOLERANCE_NS
+            for known in self._named.get((path.name, info.st_size), ())
+        ):
+            return True
+        roots = {root.id: root for root in self.roots}
+        for root_id, relative in self._page_folders:
+            root = roots.get(root_id)
+            for folder in (path, *path.parents) if root is not None else ():
+                if folder.name != relative.name:
+                    continue
+                page = root.path / relative / path.relative_to(folder)
+                if not root.available or os.path.lexists(page):
+                    return True
         return False
 
     def _adopted_folder(self, folder: Path) -> bool:
@@ -304,11 +436,18 @@ class Protection:
         """Whether a file or folder that nothing claims may be cleaned up."""
 
         return not self.active or not (
-            self.unavailable or self.shares(path) or self.adopted(path)
+            self.unavailable
+            or self.shares(path)
+            or self.unclear(path)
+            or self.adopted(path)
         )
 
     def _maybe_shares(self, path: Path) -> bool:
-        return self.shares(path) or any(root.identity is None for root in self.roots)
+        return (
+            self.shares(path)
+            or self.unclear(path)
+            or any(root.identity is None for root in self.roots)
+        )
 
     def owned(self, path: Path) -> bool:
         """Whether an existing file belongs to the operator, not to Tankarr.
