@@ -26,6 +26,7 @@ def test_only_books_that_open_let_their_chapters_go(tmp_path: Path):
         _series_root=lambda manga: tmp_path,
         _recorded_library_path=lambda path, root: Path(path),
     )
+    service._book_opens = TankarrService._book_opens.__get__(service)
     readable = TankarrService._volumes_with_readable_book(
         service, {"id": "m", "preferred_language": "en"}
     )
