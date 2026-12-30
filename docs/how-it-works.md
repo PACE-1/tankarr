@@ -531,7 +531,7 @@ cover or a sample. Import it by hand if it is complete. Files already in the
 library are not checked again.
 
 The indexers are asked with care. A chapter costs at most three indexer
-searches per pass, a channel that answered "nobody has it" is not asked again
+searches per pass (an issue of a comic four), a channel that answered "nobody has it" is not asked again
 for seven days, and a series gets about 40 indexer searches per pass. The same
 question is never asked twice in one pass, and books are not asked for by number
 when the indexers have nothing at all under the title. Slots
