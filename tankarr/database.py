@@ -259,6 +259,15 @@ HISTORY_ORDER = {
     "state": ("state = 'completed'", "title_order(series)", "CAST(item AS REAL)"),
 }
 
+# In a download's evidence while a person has to say which language it is in.
+LANGUAGE_QUESTION = "language_question"
+# Downloads that bring a slot in, or wait for that answer: search nothing else.
+_OCCUPIES_SLOT = f"""(
+    status IN ('adding','queued','downloading','checking','completed','importing')
+    OR (status = 'failed' AND CASE WHEN json_valid(language_evidence_json)
+        THEN json_extract(language_evidence_json, '$.{LANGUAGE_QUESTION}') END)
+)"""
+
 ACTIVE_DOWNLOAD_STATUSES = ("running", "downloading", "packaging", "importing")
 CANCELLABLE_DOWNLOAD_STATUSES = ("queued", "running", "downloading", "packaging")
 ACTIVE_TORRENT_STATUSES = (
@@ -7602,12 +7611,13 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         self, manga_ids: Iterable[str] | None = None
     ) -> dict[str, set[int]]:
         """Books a grab is bringing in right now, per series, from the hint
-        the indexer release carried ("7", "1-14"). Chapter grabs say nothing."""
+        the indexer release carried ("7", "1-14"). Chapter grabs say nothing.
+        A finished download whose language a person must confirm still counts."""
 
         ids = [str(value) for value in (manga_ids or [])]
         query = (
             "SELECT manga_id, volume_hint FROM torrent_download "
-            "WHERE status IN ('adding','queued','downloading','checking','completed','importing') "
+            f"WHERE {_OCCUPIES_SLOT} "
             "AND volume_hint IS NOT NULL AND volume_hint <> ''"
         )
         params: tuple = ()
@@ -7680,7 +7690,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         with self.connect() as connection:
             rows = connection.execute(
                 "SELECT chapter_hint FROM torrent_download WHERE manga_id=? "
-                "AND status IN ('adding','queued','downloading','checking','completed','importing') "
+                f"AND {_OCCUPIES_SLOT} "
                 "AND chapter_hint IS NOT NULL AND chapter_hint <> ''",
                 (manga_id,),
             ).fetchall()
@@ -9100,10 +9110,13 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                 if refusal:
                     raise VolumesOnlyRefusal(refusal)
             cursor = connection.execute(
-                """
+                f"""
                 UPDATE torrent_download
                 SET status='queued', message='Retry requested', failure_scope='',
                     failure_count=0, metadata_since=NULL, stalled_since=NULL,
+                    language_evidence_json=CASE WHEN json_valid(language_evidence_json)
+                        THEN json_remove(language_evidence_json, '$.{LANGUAGE_QUESTION}')
+                        ELSE language_evidence_json END,
                     updated_at=?
                 WHERE id=? AND status IN ('failed', 'review', 'completed')
                 """,
