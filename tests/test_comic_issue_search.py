@@ -7,6 +7,7 @@ import pytest
 
 from tankarr.config import Settings
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
+from tankarr.metadata.comicvine import ComicVineMetadataSource, normalize_volume
 from tankarr.release_decision import (
     SeriesWanted,
     decide_for_series,
@@ -476,6 +477,225 @@ def test_a_slow_run_is_taken_at_the_date_the_catalogue_gives(
 )
 def test_a_catalogue_date_never_lets_another_run_in(name, dates):
     assert issue_choice("Harbor", 2020, "5", name, dates)[0] is False
+
+
+HOWARD_2015 = {
+    "1": "2015-03-11",
+    "2": "2015-04-08",
+    "3": "2015-05-13",
+    "4": "2015-06-24",
+    "5": "2015-08-12",
+}
+SPIDER_MAN_2014 = {"1": "2014-04-30", "11": "2014-12-10", "12": "2015-01-07"}
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "name", "dates", "taken"),
+    [
+        # The next run began within a year of this one (#308).
+        *(
+            ("Howard the Duck (2015)", number, name, HOWARD_2015, False)
+            for number, name in (
+                ("1", "Howard The Duck 001 (2016) (Digital) (BlackManta-Empire)"),
+                ("3", "Howard The Duck 003 (2016) (digital) (Oroboros-DCP)"),
+                ("5", "Howard.The.Duck.005.2016.Digital.BlackManta-Empire"),
+            )
+        ),
+        (
+            "The Amazing Spider-Man (2014)",
+            "1",
+            "The Amazing Spider-Man 001 (2015) (Digital) (Zone-Empire)",
+            SPIDER_MAN_2014,
+            False,
+        ),
+        # An issue without a date came out before the one after it.
+        (
+            "The Amazing Spider-Man (2014)",
+            "2",
+            "Amazing Spider-Man 002 (2015) (Digital) (Zone-Empire)",
+            {"1": "2014-04-30", "3": "2014-06-25"},
+            False,
+        ),
+        # An older run that reached this number while this one was young.
+        (
+            "X-Men (2013)",
+            "25",
+            "X-Men 025 (2013) (Digital)",
+            {"25": "2015-03-18"},
+            False,
+        ),
+        # What belongs to the run is still taken.
+        (
+            "Howard the Duck (2015)",
+            "4",
+            "Howard The Duck 004 (2015) (Digital) (BlackManta-Empire)",
+            HOWARD_2015,
+            True,
+        ),
+        (
+            "The Amazing Spider-Man (2014)",
+            "11",
+            "Amazing Spider-Man 011 (2015) (Digital)",
+            SPIDER_MAN_2014,
+            True,
+        ),
+        (
+            "The Amazing Spider-Man (2014)",
+            "12",
+            "Amazing Spider-Man 012 (2015) (Digital)",
+            SPIDER_MAN_2014,
+            True,
+        ),
+        (
+            "Absolute Batman (2024)",
+            "1",
+            "Absolute Batman 001 (1st Print) (DC 2024) (c2c) (GD-Pmack)",
+            {"1": "2024-10-09"},
+            True,
+        ),
+        (
+            "Hawkeye (2012)",
+            "1",
+            "Hawkeye Vol 4 No 1 Oct 2012 SCAN Comic eBook-iNTENSiTY",
+            {"1": "2012-08-01"},
+            True,
+        ),
+        # Only the cover date is known: sold in the last weeks of 2014.
+        ("Harbor (2014)", "9", "Harbor 009 (2014)", {"9": "2015-01-31"}, True),
+        ("Harbor (2014)", "9", "Harbor 009 (2015)", {"9": "2015-01-31"}, True),
+    ],
+)
+def test_the_date_of_the_issue_tells_the_runs_apart(title, issue, name, dates, taken):
+    year = int(title[-5:-1])
+    chosen, review = issue_choice(title, year, issue, name, dates)
+    assert chosen is taken, review
+    assert bool(review) is not taken
+
+
+def judged(series: SeriesWanted, names: list[str]) -> list[str]:
+    results = [offer(name) for name in names]
+    explain_results(results, series, Settings())
+    return [item["title"] for item in results if item["decision"]["accepted"]]
+
+
+def test_without_dates_the_search_itself_shows_a_restart():
+    series = SeriesWanted(
+        manga_id="m",
+        titles=("Howard the Duck (2015)",),
+        chapters=frozenset("12345"),
+        comic=True,
+        year=2015,
+    )
+    names = [
+        "Howard the Duck 001 (2015) (digital) (Minutemen-PhD)",
+        "Howard The Duck 002 (2015) (Digital) (BlackManta-Empire)",
+        "Howard The Duck 001 (2016) (Digital) (BlackManta-Empire)",
+        "Howard The Duck 005 (2016) (Digital) (BlackManta-Empire)",
+    ]
+    assert judged(series, names) == names[:2]
+    # A run that only goes on into the next year is not restarted.
+    names = ["Howard The Duck 002 (2015)", "Howard The Duck 005 (2016)"]
+    assert judged(series, names) == names
+
+
+def test_two_runs_of_one_name_and_year_are_a_question():
+    def series(number, date, rival):
+        return SeriesWanted(
+            manga_id="m",
+            titles=("Spider-Gwen (35 issues) (2015)",),
+            chapters=frozenset({number}),
+            comic=True,
+            year=2015,
+            issue_dates={Decimal(number): date},
+            rival_dates={Decimal(number): (rival,)},
+        )
+
+    name = "Spider-Gwen 001 (2015) (Digital) (BlackManta-Empire)"
+    release = offer(name)
+    decision, _books, chapter = decide_for_series(
+        release, series("1", "2015-10-14", "2015-02-25")
+    )
+    assert chapter is None and "two runs" in decision.review
+    # The other run had this number a year earlier: the date settles it.
+    name = "Spider-Gwen 005 (2016) (Digital)"
+    assert judged(series("5", "2016-02-10", "2015-06-10"), [name]) == [name]
+
+
+@pytest.mark.asyncio
+async def test_the_catalogue_names_the_other_run_of_the_year(monkeypatch):
+    def run(number, name, year, publisher="Marvel", issue="Most Wanted?", **more):
+        return normalize_volume(
+            {
+                "id": number,
+                "name": name,
+                "start_year": year,
+                "publisher": {"name": publisher},
+                "count_of_issues": 5,
+                "first_issue": {"issue_number": "1", "name": issue},
+                "last_issue": {"issue_number": "5", "name": issue},
+                **more,
+            }
+        )
+
+    source = ComicVineMetadataSource(
+        SimpleNamespace(comicvine_api_key="fixture-key", request_timeout_seconds=5)
+    )
+    own = run(1, "Spider-Gwen", 2015)
+
+    async def get_series(_self, _id):
+        return own
+
+    async def search(_self, query, limit=10):
+        assert query == "Spider-Gwen"
+        return [
+            own,
+            run(2, "Spider-Gwen", 2015, issue="Greater Power"),
+            run(3, "Spider-Gwen", 2017),
+            run(4, "Spider-Gwen", 2015, "Panini Verlag"),
+            run(5, "Spider-Gwen Annual", 2015),
+            run(6, "Spider-Gwen", 2015, issue="Volume 1"),
+        ]
+
+    monkeypatch.setattr(ComicVineMetadataSource, "get_series", get_series)
+    monkeypatch.setattr(ComicVineMetadataSource, "search_series", search)
+    rivals = await source.same_year_runs({"external_ids": {"comicvine": "1"}})
+    assert [item["external_id"] for item in rivals] == ["2"]
+    await source.aclose()
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "description", "collected"),
+    [
+        ("Vol. 1: The Zoo", "Vol. 3: Devil's Workshop", "", True),
+        ("TPB", "TPB", "", True),
+        ("HC/TPB", "HC/TPB", "", True),
+        ("", "", "Collected editions of Absolute Batman.", True),
+        ("", "", "Series of deluxe hardcovers.", True),
+        ("", "", "Deluxe hardcover collecting Batman #1-11.", True),
+        ("", "", "A trade paperback that collects the 3 issue mini-series", True),
+        ("The Zoo, Part One", "The Straw Man", "Collected in Absolute Batman.", False),
+        ("I Am Gotham Part One", "Chapter Six: Draw", "Volume 3", False),
+        (
+            "Infinity",
+            "Amber",
+            "Six issue mini-series. Collected Editions Infinity (hardcover "
+            "collecting #1-6)",
+            False,
+        ),
+        ("", "", "One shot Graphic novel by Alan Moore and Brian Bolland.", False),
+    ],
+)
+def test_a_line_of_books_is_not_a_run_of_issues(first, last, description, collected):
+    record = normalize_volume(
+        {
+            "id": 1,
+            "name": "Harbor",
+            "first_issue": {"name": first},
+            "last_issue": {"name": last},
+            "description": f"<p>{description}</p>",
+        }
+    )
+    assert record["collected"] is collected
 
 
 @pytest.mark.parametrize(

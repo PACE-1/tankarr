@@ -20,6 +20,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import respx
@@ -52,6 +53,12 @@ def no_nightly_run(monkeypatch):
         return None
 
     monkeypatch.setattr(MaintenanceWorker, "run", run)
+
+
+def english_pages(pages: list[Any], **_options: Any) -> dict[str, Any]:
+    """The drawn pages hold no text, and a host may have no Tesseract."""
+
+    return {"verdict": "confirmed", "successful_samples": len(pages)}
 
 
 def page_image(number: int) -> bytes:
@@ -240,7 +247,10 @@ class Chain:
             setattr(settings, name, value)
         app = create_app(settings)
         self.database = app.state.database
-        with respx.mock(assert_all_called=False) as router:
+        with (
+            respx.mock(assert_all_called=False) as router,
+            patch("tankarr.importer.audit_english_pages", english_pages),
+        ):
             router.route(url__startswith=CATALOGUE).mock(
                 side_effect=lambda request: self.network.catalogue(request)
             )

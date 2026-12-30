@@ -148,7 +148,8 @@ Check, in order:
    ambiguous, or whose pages contradict the expected language, stop in review
    instead of entering the library; decisions wait on **System → To confirm**.
 3. **Tesseract**: the OCR language check needs Tesseract, which the Docker
-   image includes. When running from source, install `tesseract-ocr`.
+   image includes. When running from source, install `tesseract-ocr`. Without it
+   only releases that say they are English are imported by themselves.
 
 ### New files take a while to appear in Komga, Stump or Grimmory
 

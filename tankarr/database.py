@@ -4380,8 +4380,12 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         external_id: str,
         issue_count: int | None,
         dates: dict[str, str],
+        rival_dates: dict[str, list[str]] | None = None,
     ) -> None:
-        """Keep when each issue of a comic run came out, owned or not."""
+        """Keep when each issue of a comic run came out, owned or not.
+
+        ``rival_dates`` are those of the other runs with its name and year.
+        """
 
         self.save_metadata_source_record(
             manga_id,
@@ -4391,7 +4395,11 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             external_id=external_id,
             match_confidence=1.0,
             match_reason="the issues of the matched run",
-            data={"issue_count": issue_count, "dates": dates},
+            data={
+                "issue_count": issue_count,
+                "dates": dates,
+                **({} if rival_dates is None else {"rival_dates": rival_dates}),
+            },
             raw={},
         )
 
@@ -4405,6 +4413,18 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             for number, date in (record["data"].get("dates") or {}).items():
                 with suppress(InvalidOperation):
                     dates[Decimal(number)] = str(date)
+        return dates
+
+    def rival_issue_dates(self, manga_id: str) -> dict[Decimal, tuple[str, ...]]:
+        """The dates of each issue in the other runs of this name and year."""
+
+        dates: dict[Decimal, tuple[str, ...]] = {}
+        for record in self.list_metadata_source_records(
+            manga_id, entity_type="issue_listing"
+        ):
+            for number, values in (record["data"].get("rival_dates") or {}).items():
+                with suppress(InvalidOperation):
+                    dates[Decimal(number)] = tuple(map(str, values))
         return dates
 
     def forget_catalogue_work(

@@ -155,6 +155,17 @@ def test_foreign_pack_directory_is_not_offered_as_english():
     assert normalize_item_files(ITEM, files, query="Gundam", language="en") == []
 
 
+@pytest.mark.parametrize(
+    ("declared", "marked"), [("eng", True), (None, False), ("Unknown", False)]
+)
+def test_a_release_keeps_whether_its_item_says_it_is_english(declared, marked):
+    releases = normalize_item_files(
+        {**ITEM, "language": declared}, FILES, query="Ultra Heaven", language="en"
+    )
+    assert {item["language"] for item in releases} == {"en"}
+    assert {item["category"].endswith(" [English]") for item in releases} == {marked}
+
+
 @pytest.mark.asyncio
 @respx.mock
 async def test_archive_item_declaring_another_language_is_not_offered_as_english():

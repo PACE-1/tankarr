@@ -23,6 +23,7 @@ from tankarr.release_kind import (
 )
 from tankarr.torrent_utils import (
     TRAILING_YEAR_PATTERN,
+    bare_run_title,
     identity_text,
     release_match_score,
 )
@@ -307,10 +308,14 @@ class Wanted:
     #: the other runs of the same title.
     comic: bool = False
     year: int | None = None
-    #: The issues that may have come out later than a monthly's (slow_issues).
-    slow_issues: frozenset[Decimal] = frozenset()
+    #: What the other releases of the same search say of the run (run_clues).
+    clues: RunClues = field(default_factory=lambda: RunClues(), hash=False)
     #: The date the catalogue gives the issues of exactly this run.
     issue_dates: Mapping[Decimal, str] = field(default_factory=dict, hash=False)
+    #: The dates of the same issues in other runs of this title and year.
+    rival_dates: Mapping[Decimal, tuple[str, ...]] = field(
+        default_factory=dict, hash=False
+    )
 
 
 @dataclass(frozen=True)
@@ -395,7 +400,7 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
 _ISSUE_AFTER_TITLE = re.compile(
     r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
     r"(?:v(?:ol(?:ume)?)?[\s._]*\d+[\s._-]+)?"
-    r"(?:\#|issue[\s._]*\#?|no\.)?[\s._]*"
+    r"(?:\#|issue[\s._]*\#?|no\b\.?)?[\s._]*"
     r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
     r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)(?![\s._]*and[\s._]+\#?\d)"
     # "100-Page Giant 001" counts pages; the issue is the other number.
@@ -474,10 +479,10 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
 
     Runs restart: Batman #12 exists for 1942, 2012 and 2016 under one title.
     The year in the release name tells them apart. A year before the run began
-    is another run. No year, or one long after a monthly comic would have
-    reached this number (a later run, or a slow one), is a question, unless the
-    catalogue dates this very issue that late: the date belongs to the run that
-    was chosen, so it can not let the next run in.
+    is another run. No year is a question. So is a year in which this issue did
+    not come out: the date the catalogue gives it decides, because the next run
+    can begin within months (Howard the Duck in 2015 and in 2016). Without a
+    date the pace of a monthly comic is all there is to go by.
     """
 
     number = decimal_number(wanted.chapter)
@@ -509,73 +514,160 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     else:
         # A year of a monthly is twelve numbers; a year of an annual is one.
         per_year = 1 if title.casefold().endswith(" annual") else 12
-        if number in wanted.slow_issues:
-            per_year = min(per_year, 4)
-        latest = max(
-            began + 1 + int(number) // per_year,
-            _listed_until(wanted.issue_dates.get(number)),
-        )
-        if (dated or began) > latest:
-            review = "release is dated long after this issue was due"
-        else:
+        review = _date_question(number, dated, began, wanted, per_year)
+        if review is None and wanted.rival_dates:
+            review = _rival_question(number, dated or began, wanted)
+        if review is None:
             review = _publisher_conflict_reason(name, list(wanted.publishers))
     if review:
         return _review(release, review)
     return _ranked(release, wanted, f"issue {number}")
 
 
-def _listed_until(date: str | None) -> int:
-    """The last year a release of an issue with this catalogue date may name.
+def _date_question(
+    number: Decimal, dated: int | None, began: int, wanted: Wanted, per_year: int
+) -> str | None:
+    """Why the year in the release name may be that of another run, if so."""
 
-    The cover date runs about two months ahead of the day of sale, so an issue
-    from the last quarter is often named after the next year.
+    if dated is None:
+        return None  # the year of the run itself is in the name
+    first, last = _release_years(wanted.issue_dates.get(number))
+    listed = last is not None
+    if last is None:
+        # An issue without a date of its own came out between its neighbours.
+        first, last = _neighbour_years(number, wanted.issue_dates)
+        listed = first is not None and last is not None
+    if first is not None and dated < first:
+        return "release is dated before this issue came out"
+    if not listed:
+        if number in wanted.clues.slow:
+            per_year = min(per_year, 4)
+        due = began + 1 + int(number) // per_year
+        last = due if last is None else min(due, last)
+        later_run = wanted.clues.later_run
+        if (
+            later_run is not None
+            and dated >= later_run
+            or dated > wanted.clues.first_dated.get(number, dated)
+        ):
+            return "a later run of the title had begun when this release came out"
+    if dated > max(last or began, began):
+        return "release is dated long after this issue was due"
+    return None
+
+
+def _rival_question(number: Decimal, dated: int, wanted: Wanted) -> str | None:
+    for date in wanted.rival_dates.get(number, ()):
+        first, last = _release_years(date)
+        if first is None or last is None or first <= dated <= last:
+            return "two runs of the title have this issue in that year"
+    return None
+
+
+def _neighbour_years(
+    number: Decimal, dates: Mapping[Decimal, str]
+) -> tuple[int | None, int | None]:
+    """The years between which the issues before and after this one lie."""
+
+    before = [_release_years(date)[0] for key, date in dates.items() if key < number]
+    after = [_release_years(date)[1] for key, date in dates.items() if key > number]
+    return (
+        max((year for year in before if year is not None), default=None),
+        min((year for year in after if year is not None), default=None),
+    )
+
+
+def _release_years(date: str | None) -> tuple[int | None, int | None]:
+    """The years a release of an issue with this catalogue date may name.
+
+    The cover date runs about two months ahead of the day of sale, and the
+    catalogue gives one or the other. So an issue sold in the last quarter is
+    often named after the next year, and one with a cover date in the first
+    quarter after the year before.
     """
 
     found = re.match(r"((?:19|20)\d{2})(?:-(\d{2}))?", str(date or ""))
     if found is None:
-        return 0
-    return int(found[1]) + (int(found[2] or 0) >= 10)
+        return None, None
+    year, month = int(found[1]), int(found[2] or 0)
+    return year - (month <= 3), year + (month >= 10)
 
 
 def _run_of(title: str, year: int | None) -> tuple[str, int | None]:
-    """The title without its year, and the year the run began."""
+    """The title without its year and its mark, and the year the run began."""
 
     full_title = " ".join(title.split())
-    bare = TRAILING_YEAR_PATTERN.sub("", full_title)
-    named_year = _YEAR.search(full_title[len(bare) :])
-    return bare, int(named_year.group()) if named_year else year
+    named_year = TRAILING_YEAR_PATTERN.search(full_title)
+    return (
+        bare_run_title(full_title),
+        int(_YEAR.search(named_year.group()).group()) if named_year else year,
+    )
 
 
 #: The longest finished run that counts as a mini-series.
 MINI_SERIES_ISSUES = 6
 
 
-def slow_issues(
+@dataclass(frozen=True)
+class RunClues:
+    """What the releases of one search tell about the runs of a title.
+
+    They only matter for an issue the catalogue does not date.
+    """
+
+    #: The issues of a finished mini-series that may have come out late.
+    slow: frozenset[Decimal] = frozenset()
+    #: The year in which a later run of the title is seen to begin.
+    later_run: int | None = None
+    #: The first year that a release gives each issue of the run.
+    first_dated: Mapping[Decimal, int] = field(default_factory=dict, hash=False)
+
+
+def run_clues(
     results: list[dict[str, Any]],
     titles: Iterable[str],
     year: int | None,
-    issue_count: int | None,
-) -> frozenset[Decimal]:
-    """The issues of a finished mini-series that may have come out late.
+    issue_count: int | None = None,
+) -> RunClues:
+    """Read the runs of a title from the numbers and years of its releases.
 
-    "The Last Ronin" took from 2020 to 2022 for five issues. A longer title is
-    more often restarted within that time (Black Cat in 2019 and in 2020), and
-    where the search also holds the number dated in time, a later one is the
-    next run: both stay a question.
+    "The Last Ronin" took from 2020 to 2022 for five issues, so a finished
+    mini-series may be slow. A longer title is more often restarted within
+    that time (Black Cat in 2019 and in 2020), and where the search also holds
+    the number dated in time, a later one is the next run.
+
+    Numbers only go up within a run. A search that holds "Harbor 002 (2015)"
+    and "Harbor 001 (2016)" shows that the title was restarted in 2016.
     """
 
-    if issue_count is None or not 0 < issue_count <= MINI_SERIES_ISSUES:
-        return frozenset()
+    seen: set[tuple[Decimal, int]] = set()
     in_time: set[Decimal] = set()
-    for title, began in (_run_of(item, year) for item in titles):
+    for title, began in {_run_of(item, year) for item in titles}:
+        if began is None:
+            continue
         for release in results:
             found = _issue_of_release(title, str(release.get("title") or ""))
-            if found is None or began is None:
+            if found is None:
                 continue
             number, run, dated = found
-            if (run or began) == began and began <= (dated or 0) <= began + 1:
-                in_time.add(number)
-    return frozenset(map(Decimal, range(1, issue_count + 1))) - in_time
+            if (run or began) == began and (dated or 0) >= began:
+                seen.add((number, int(dated or 0)))
+                if (dated or 0) <= began + 1:
+                    in_time.add(number)
+    first_dated: dict[Decimal, int] = {}
+    for number, dated in seen:
+        first_dated[number] = min(dated, first_dated.get(number, dated))
+    later_run: int | None = None
+    highest: dict[int, Decimal] = {}
+    for number, dated in seen:
+        highest[dated] = max(number, highest.get(dated, number))
+    for number, dated in seen:
+        if any(top > number for when, top in highest.items() if when < dated):
+            later_run = min(dated, later_run or dated)
+    slow: frozenset[Decimal] = frozenset()
+    if issue_count is not None and 0 < issue_count <= MINI_SERIES_ISSUES:
+        slow = frozenset(map(Decimal, range(1, issue_count + 1))) - in_time
+    return RunClues(slow, later_run, first_dated)
 
 
 def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
@@ -722,6 +814,17 @@ class SeriesWanted:
     issue_count: int | None = None
     #: The date the catalogue gives each issue of the run, by number.
     issue_dates: Mapping[Decimal, str] = field(default_factory=dict, hash=False)
+    #: The dates of the same issues in other runs of this title and year.
+    rival_dates: Mapping[Decimal, tuple[str, ...]] = field(
+        default_factory=dict, hash=False
+    )
+
+    def clues(self, results: list[dict[str, Any]]) -> RunClues:
+        """What these releases tell about the runs of a comic."""
+
+        if not self.comic:
+            return RunClues()
+        return run_clues(results, self.titles, self.year, self.issue_count)
 
 
 def corroborated_titles(
@@ -745,7 +848,7 @@ def decide_slot(
     volume: int | None = None,
     chapter: str | None = None,
     corroborated: frozenset[str] = frozenset(),
-    slow: frozenset[Decimal] = frozenset(),
+    clues: RunClues | None = None,
 ) -> Decision:
     """Judge a release for one slot, by every title the series goes by."""
 
@@ -767,8 +870,9 @@ def decide_slot(
                 family_corroborated=title in corroborated,
                 comic=series.comic,
                 year=series.year,
-                slow_issues=slow,
+                clues=clues or RunClues(),
                 issue_dates=series.issue_dates,
+                rival_dates=series.rival_dates,
             ),
         )
         if decision.accepted:
@@ -785,7 +889,7 @@ def decide_for_series(
     series: SeriesWanted,
     *,
     corroborated: frozenset[str] = frozenset(),
-    slow: frozenset[Decimal] = frozenset(),
+    clues: RunClues | None = None,
 ) -> tuple[Decision, tuple[int, ...], str | None]:
     """Judge a release against every missing item of a series.
 
@@ -802,7 +906,7 @@ def decide_for_series(
         # An issue names no unit, so its kind cannot be read from the name.
         near_miss: Decision | None = None
         for chapter in series.chapters:
-            decision = decide_slot(release, series, chapter=chapter, slow=slow)
+            decision = decide_slot(release, series, chapter=chapter, clues=clues)
             if decision.accepted:
                 return decision, (), chapter
             near_miss = decision if decision.review else near_miss
@@ -854,6 +958,7 @@ def judge_slots(
     """
 
     corroborated = corroborated_titles(releases, series)
+    clues = series.clues(releases)
     rows: list[dict[str, Any]] = []
     for release in releases:
         name = str(release.get("title") or "")
@@ -868,6 +973,7 @@ def judge_slots(
                 volume=volume,
                 chapter=chapter,
                 corroborated=corroborated,
+                clues=clues,
             )
             rows.append(
                 {
@@ -928,14 +1034,14 @@ def explain_results(
             book = int(number)
             series = replace(series, volumes=series.volumes | {book})
     corroborated = corroborated_titles(results, series)
-    slow = slow_issues(results, series.titles, series.year, series.issue_count)
+    clues = series.clues(results)
     for release in results:
         candidate = rules.apply(release)
         if refusal := rules.refusal(release):
             decision = _reject(refusal)
         elif chapter is None and volume is None:
             decision = decide_for_series(
-                candidate, series, corroborated=corroborated, slow=slow
+                candidate, series, corroborated=corroborated, clues=clues
             )[0]
         elif chapter is None and book is None:
             decision = _reject("automatic search only asks for whole volume numbers")
@@ -946,7 +1052,7 @@ def explain_results(
                 volume=book,
                 chapter=chapter,
                 corroborated=corroborated,
-                slow=slow,
+                clues=clues,
             )
         release["decision"] = {
             "accepted": decision.accepted,

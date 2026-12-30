@@ -152,6 +152,7 @@ class ReleasePush:
             release,
             wanted,
             corroborated=corroborated_titles([release, *offers], wanted),
+            clues=wanted.clues([release, *offers]),
         )
 
     async def _obtain(

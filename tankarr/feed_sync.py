@@ -27,6 +27,7 @@ from tankarr.prowlarr import FEED_PAGE_SIZE, ProwlarrClient
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
     Decision,
+    RunClues,
     SeriesWanted,
     TitleRules,
     corroborated_titles,
@@ -316,6 +317,7 @@ class FeedSync:
         accepted: dict[str, list[tuple[Decision, dict[str, Any]]]] = {}
         wanted: dict[str, SeriesWanted] = {}
         vouched: dict[str, frozenset[str]] = {}
+        clues: dict[str, RunClues] = {}
         takers: dict[str, set[str]] = {}
         for manga_id, candidates in matches.items():
             if manga_id in self.monitor.hunting:
@@ -328,12 +330,16 @@ class FeedSync:
             vouched[manga_id] = corroborated_titles(
                 [*candidates, *offers], wanted[manga_id]
             )
+            clues[manga_id] = wanted[manga_id].clues([*candidates, *offers])
             candidates = self.torrents.prepare(manga_id, candidates)
             for release in candidates:
                 if release["download"]:
                     continue  # tried before: the Wanted search decides on retries
                 decision, _books, _chapter = decide_for_series(
-                    release, wanted[manga_id], corroborated=vouched[manga_id]
+                    release,
+                    wanted[manga_id],
+                    corroborated=vouched[manga_id],
+                    clues=clues[manga_id],
                 )
                 if decision.accepted:
                     accepted.setdefault(manga_id, []).append((decision, release))
@@ -360,7 +366,10 @@ class FeedSync:
                 # Judged again against what is left: an earlier choice may
                 # already fill the slot, or most of what a pack holds.
                 decision, books, chapter = decide_for_series(
-                    release, wanted[manga_id], corroborated=vouched[manga_id]
+                    release,
+                    wanted[manga_id],
+                    corroborated=vouched[manga_id],
+                    clues=clues[manga_id],
                 )
                 if not decision.accepted:
                     continue
@@ -428,9 +437,15 @@ class FeedSync:
                 if rules.refusal(release) is None
             ]
             vouched = corroborated_titles(candidates, series)
+            clues = series.clues(candidates)
             for release in self.torrents.prepare(manga_id, candidates):
                 decision, owned = decide_upgrade(
-                    release, series, held, revisions=revisions, corroborated=vouched
+                    release,
+                    series,
+                    held,
+                    revisions=revisions,
+                    corroborated=vouched,
+                    clues=clues,
                 )
                 if release["download"] or owned is None:
                     continue
