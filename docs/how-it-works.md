@@ -235,8 +235,19 @@ decision and how many files confirmed English. Dialogue confirmation needs
 distinct multi-letter English words, so repeated one-letter OCR fragments
 cannot count as dialogue. Prowlarr also checks explicit raw tags and flags.
 
-A script guess on pages the OCR could not read is not treated as evidence. A
-refused import stays in **Activity** with its reason and evidence and is not
+A script guess on pages the OCR could not read is not treated as evidence.
+
+**Requires manual confirmation** is a question, not a refusal. A wordless or
+hand-lettered book looks the same to the OCR as a scan in an alphabet the English
+model does not read: in both it finds next to nothing. Tankarr therefore keeps
+the finished download, whatever the action for completed downloads is, does not
+blocklist the release, and stops searching for the books it was grabbed for.
+**Confirm the language and import** in **History** or on the series page brings it
+in. Removing the download on the series page answers "no": that release is then
+blocklisted and the search goes on. A release that states its language is not
+held for lack of text.
+
+A refused import stays in **Activity** with its reason and evidence and is not
 retried automatically. Its files stay on the download mount when that mount is
 read-only; otherwise they are moved to a recycle folder on the download
 filesystem. The Docker image includes Tesseract; when running from source,
@@ -595,8 +606,16 @@ never asked come first and, within them, the newest chapters, so a long backlog
 moves forward a few chapters per pass instead of repeating the same searches.
 An indexer that Prowlarr has suspended, or that fails during the search, is
 reported and the slot is asked again; it does not count as "nobody has it"
-unless that indexer has been failing for more than a week. Prowlarr does not
-report an indexer that reached its query limit, so that case still looks empty.
+unless that indexer has been failing for more than a week. The same goes for an
+indexer whose query limit in Prowlarr is used up: Prowlarr answers for it with
+an empty list, so Tankarr reads the limit and the query count from Prowlarr.
+A full pass over 25 series can send up to about 1,000 searches. For indexers with
+a small daily limit, set that limit on the indexer in Prowlarr, and either set
+`TANKARR_PROWLARR_DAILY_SEARCHES` (**Settings → Indexers & torrents**), at
+which automatic searches wait, or lower `TANKARR_WANTED_SEARCH_BUDGET`, the
+number of series per pass. A narrower wording of a query, with the year for
+example, is skipped when the wider one got a complete answer: under 10 results,
+or less than half of the most that indexer has given at once.
 Interactive search shows how many results were left out and why: for example a
 torrent without an info hash or magnet link, or one over the result limit. The
 limit applies to torrents and Usenet separately.

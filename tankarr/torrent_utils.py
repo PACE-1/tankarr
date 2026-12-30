@@ -10,6 +10,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 MAX_TORRENT_BYTES = 5 * 1024 * 1024
@@ -23,8 +24,8 @@ VOLUME_PATTERN = re.compile(
 PACK_RANGE = re.compile(
     r"(?i)(?:^|[\s._\-[(])(?:v|vols?|volumes?|tpb|t)\.?\s*0*(\d+)\s*[-–~]\s*(?:v|vols?|volumes?|tpb|t)?\.?\s*0*(\d+)(?![a-z0-9])"
 )
-#: An answer with fewer rows than this was cut off by no indexer.
-SHORTEST_PAGE = 50
+#: No indexer cuts an answer off below this many rows.
+SHORTEST_PAGE = 10
 #: The most books one pack is read as; "v01-72" is one series' whole run.
 MAX_PACK_BOOKS = 300
 # "c1100v2" is a second version of chapter 1100 and "ch10a" a part of chapter 10.
@@ -344,21 +345,30 @@ def build_slot_search_queries(
     return primary, fallbacks
 
 
-def already_answered(query: str, answers: Mapping[str, int | None]) -> bool:
+def is_complete(answer: Mapping[str, Any]) -> bool:
+    """Whether a search answer holds everything there is for its query.
+
+    The indexers' page sizes tell (``complete``). A source that does not know
+    them is only trusted with fewer rows than any page has.
+    """
+
+    if answer.get("errors"):
+        return False
+    if answer.get("complete") is not None:
+        return bool(answer["complete"])
+    received = answer.get("received")
+    return received is not None and int(received) < SHORTEST_PAGE
+
+
+def already_answered(query: str, complete: Iterable[str]) -> bool:
     """Whether an earlier answer holds all that this query can find.
 
-    ``answers`` has the number of rows each query brought. Indexers look for
-    every word, so "Saga 012 2013" finds nothing new once "Saga 012" got a
-    complete answer, which is one shorter than a page.
+    ``complete`` are the queries that got a complete answer. Indexers look for
+    every word, so "Saga 012 2013" finds nothing new after such a "Saga 012".
     """
 
     words = set(query.casefold().split())
-    return any(
-        rows is not None
-        and rows < SHORTEST_PAGE
-        and set(earlier.casefold().split()) <= words
-        for earlier, rows in answers.items()
-    )
+    return any(set(earlier.casefold().split()) <= words for earlier in complete)
 
 
 def _collected_queries(name: str, number: str) -> list[str]:

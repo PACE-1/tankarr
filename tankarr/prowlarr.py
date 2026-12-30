@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import re
 from collections import Counter, defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import unescape
@@ -18,9 +18,11 @@ from tankarr import USER_AGENT
 from tankarr.config import Settings
 from tankarr.http import async_client
 from tankarr.sabnzbd import nzb_pseudo_hash
+from tankarr.search_quota import SearchQuota
 from tankarr.torrent_utils import (
     INFO_HASH_PATTERN,
     MAX_TORRENT_BYTES,
+    SHORTEST_PAGE,
     cap_per_protocol,
     magnet_info_hash,
     release_match_score,
@@ -89,7 +91,8 @@ class SearchResults(list[dict[str, Any]]):
     ``discarded`` counts refused results by reason. ``unavailable`` names the
     indexers that could not answer: Prowlarr returns 200 and an empty list for
     those, which is not evidence that nobody has the release. ``received`` is
-    the size of Prowlarr's own answer.
+    the size of Prowlarr's own answer, and ``complete`` whether no indexer cut
+    its part of it off (None when that is not known).
     """
 
     def __init__(
@@ -99,11 +102,13 @@ class SearchResults(list[dict[str, Any]]):
         discarded: dict[str, int],
         unavailable: list[str],
         received: int,
+        complete: bool | None = None,
     ) -> None:
         super().__init__(releases)
         self.discarded = discarded
         self.unavailable = unavailable
         self.received = received
+        self.complete = complete
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -148,6 +153,11 @@ class ProwlarrClient:
 
     def __init__(self, settings: Settings):
         self.settings = settings
+        #: Set by the application: counts the searches of a day.
+        self.quota: SearchQuota | None = None
+        #: The most rows each indexer has given in one answer. Prowlarr does
+        #: not tell how long the pages of an indexer are.
+        self._longest_answers: dict[int, int] = {}
         self._indexer_cache: tuple[float, tuple[object, object], list[Any]] | None = (
             None
         )
@@ -208,6 +218,16 @@ class ProwlarrClient:
         normalized = " ".join(str(query or "").split()).strip()
         if len(normalized) < 2 or len(normalized) > 200:
             raise ValueError("Prowlarr search query must contain 2 to 200 characters")
+        if (
+            self.enabled
+            and self.configured
+            and self.quota is not None
+            and not self.quota.take()
+        ):
+            raise ProwlarrError(
+                f"The limit of {self.quota.limit} indexer searches per day is "
+                "reached; automatic searches go on later"
+            )
         bounded_limit = max(1, min(int(limit), 75))
         parameters: list[tuple[str, object]] = [
             ("query", normalized),
@@ -224,8 +244,15 @@ class ProwlarrClient:
             payload, silent = await self._ask(
                 client, parameters, self._searched_indexers(indexers), "search"
             )
+            rows = Counter(
+                indexer_id
+                for raw in payload
+                if isinstance(raw, dict)
+                and (indexer_id := _positive_integer(raw.get("indexerId")))
+            )
+            spent = await self._spent_indexers(client, indexers, rows)
             unavailable, every_one = await self._unavailable_indexers(
-                client, indexers, started, silent
+                client, indexers, started, silent, spent
             )
         if every_one and not payload:
             raise ProwlarrError(
@@ -270,7 +297,24 @@ class ProwlarrClient:
             discarded=dict(discarded),
             unavailable=unavailable,
             received=len(payload),
+            complete=self._is_complete(rows, bounded_limit),
         )
+
+    def _is_complete(self, rows: Mapping[int, int], limit: int) -> bool:
+        """Whether no indexer cut its answer off at the end of a page.
+
+        Pages have 20 to 100 rows, and Prowlarr leaves out some of them (other
+        categories). So an answer is only complete when it is very short, or
+        less than half of what the same indexer has given at once before.
+        """
+
+        complete = True
+        for indexer_id, count in rows.items():
+            longest = max(count, self._longest_answers.get(indexer_id, 0))
+            self._longest_answers[indexer_id] = longest
+            if count >= SHORTEST_PAGE and count * 2 >= min(longest, limit):
+                complete = False
+        return complete
 
     async def latest(
         self, *, offset: int = 0, indexer_ids: Collection[int] | None = None
@@ -421,18 +465,24 @@ class ProwlarrClient:
         indexers: list[dict[str, Any]],
         started: datetime,
         silent: frozenset[int],
+        spent: frozenset[int] = frozenset(),
     ) -> tuple[list[str], bool]:
         """The searched indexers that did not answer, and whether that is all.
 
         Prowlarr hides a failing indexer behind an empty result; only
         ``indexerstatus`` tells. One in ``silent`` gave no answer at all: a
-        recent outage, unless Prowlarr has been reporting it for long. The names
+        recent outage, unless Prowlarr has been reporting it for long. One in
+        ``spent`` was not asked, because its query limit is reached. The names
         cover recent outages; the flag covers every outage, however old.
         """
 
         failing = dict.fromkeys(silent, True)
         failing |= await self._failing_indexers(client, started)
-        searched = self._searched_indexers(indexers)
+        failing |= dict.fromkeys(spent, True)
+        searched = {
+            identifier: f"{name} (query limit reached)" if identifier in spent else name
+            for identifier, name in self._searched_indexers(indexers).items()
+        }
         down = [identifier for identifier in searched if identifier in failing]
         every_one = bool(searched) and len(down) == len(searched)
         return [
@@ -483,6 +533,57 @@ class ProwlarrClient:
             since = _timestamp(item.get("initialFailure"))
             failing[indexer_id] = since is None or now - since < OUTAGE_HOLDS_VERDICT
         return failing
+
+    async def _spent_indexers(
+        self,
+        client: httpx.AsyncClient,
+        indexers: list[dict[str, Any]],
+        rows: Mapping[int, int],
+    ) -> frozenset[int]:
+        """The searched indexers whose query limit in Prowlarr is used up.
+
+        Prowlarr then answers with an empty list and reports nothing. Only an
+        indexer that has a limit and gave no result is looked at, and only
+        Prowlarr's own statistics are read: this costs the indexers nothing.
+        """
+
+        searched = self._searched_indexers(indexers)
+        limits: dict[int, dict[int, int]] = {}
+        for item in indexers:
+            identifier = int(item["id"])
+            if identifier not in searched or rows.get(identifier):
+                continue
+            fields = {
+                str(field.get("name")): field.get("value")
+                for field in item.get("fields") or []
+                if isinstance(field, dict)
+            }
+            limit = _positive_integer(fields.get("baseSettings.queryLimit"))
+            if limit is not None:
+                hours = 1 if str(fields.get("baseSettings.limitsUnit")) == "1" else 24
+                limits.setdefault(hours, {})[identifier] = limit
+        spent: set[int] = set()
+        for hours, limited in limits.items():
+            since = datetime.now(UTC) - timedelta(hours=hours)
+            try:
+                raw = await self._get_json(
+                    client,
+                    "/api/v1/indexerstats",
+                    params=[
+                        ("startDate", since.strftime("%Y-%m-%dT%H:%M:%SZ")),
+                        ("indexers", ",".join(map(str, sorted(limited)))),
+                    ],
+                )
+            except ProwlarrError:
+                continue
+            for item in (raw.get("indexers") or []) if isinstance(raw, dict) else []:
+                identifier = _positive_integer(item.get("indexerId")) or 0
+                queries = _nonnegative_integer(
+                    item.get("numberOfQueries")
+                ) + _nonnegative_integer(item.get("numberOfRssQueries"))
+                if identifier in limited and queries >= limited[identifier]:
+                    spent.add(identifier)
+        return frozenset(spent)
 
     async def resolve_download(
         self, download_ref: str, expected_hash: str
