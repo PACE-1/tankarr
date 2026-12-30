@@ -1653,6 +1653,44 @@ def test_torrent_scan_keeps_a_bare_numbered_pack_as_volumes(tmp_path: Path):
     }
 
 
+@pytest.mark.parametrize(
+    ("names", "volumes"),
+    [
+        # A lone book without a number is the first one.
+        (["Noel 2011"], ["1"]),
+        (["Noel 01", "Noel 2011"], ["1", None]),
+        (["Noel v2011"], ["2011"]),
+        # A series that did get that far: its neighbours or a second year say so.
+        (["2000 AD 2011", "2000 AD 2012"], ["2011", "2012"]),
+        (["2000 AD 2011 (2016)"], ["2011"]),
+    ],
+)
+def test_a_bare_year_is_no_volume_in_library_and_folder_scans(
+    tmp_path: Path, names: list[str], volumes: list[str | None]
+):
+    """Import, read-only adoption and packs share this grouping (#340)."""
+    root = tmp_path / "library"
+    for name in names:
+        make_volume_zip(root / "Series" / f"{name}.cbz")
+    importer = LibraryImporter.__new__(LibraryImporter)
+
+    pack = importer.scan_torrent_content(root / "Series")["items"]
+    items = [
+        LibraryImporter._archive_item(path, f"Series/{path.name}", 3)
+        for path in sorted((root / "Series").iterdir())
+    ]
+    groups = LibraryImporter._group_items(items, root=root)
+
+    assert [item["volume"] for item in pack] == volumes
+    assert [
+        item["volume"]
+        for item in sorted(
+            (item for group in groups for item in group["items"]),
+            key=lambda item: item["path"],
+        )
+    ] == volumes
+
+
 def test_a_bare_number_range_is_not_read_as_its_last_volume():
     for stem in ("Pineapple Army 1-6 (ja)", "Pineapple Army 1-6"):
         assert infer_numbered_name(stem) == ("Pineapple Army 1-6", None, None)

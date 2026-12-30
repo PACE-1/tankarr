@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
+from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, local_release_identity
 from tankarr.error_text import failure_text
 from tankarr.failures import (
@@ -36,10 +37,12 @@ from tankarr.metadata.service import MetadataService
 from tankarr.prowlarr import DISCARD_LIMIT, ProwlarrClient
 from tankarr.qbittorrent import QBitTorrentClient, QBitTorrentError
 from tankarr.redaction import redact_secrets
+from tankarr.release_decision import decimal_number
 from tankarr.release_kind import classify_release
 from tankarr.release_upgrade import Held, slot_owner
 from tankarr.sabnzbd import SABnzbdError, SABnzbdNoJobId
 from tankarr.search_memo import current_memo
+from tankarr.series_category import slot_label
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
 from tankarr.source_circuit import source_outage
@@ -611,6 +614,9 @@ class TorrentManager:
             redact_secrets(str(job.get("title") or "")),
             redact_secrets(message),
         )
+        # The slot stays Wanted, and the next copy of this release would be
+        # refused for the same reason. A person can still grab it.
+        self.database.block_failed_release(job, message)
         action = self.completed_action
         usenet = str(job.get("protocol") or "torrent") == "usenet"
         if action == "remove_when_seeded" and not usenet and not self._is_direct(job):
@@ -2162,6 +2168,9 @@ class TorrentManager:
             if isinstance(exc, LibraryRootUnavailable):
                 return self._wait_for_folder(job, exc)
             held = pauses_downloads(exc)
+            scope = self._transfer_scope(exc)
+            if not held and not scope:
+                self.database.block_failed_release(job, failure_text(exc))
             self.database.update_torrent_download(
                 job["id"],
                 # The download itself is fine: import it once this host is.
@@ -2169,7 +2178,7 @@ class TorrentManager:
                 message=redact_secrets(
                     f"{'Waiting for this host: ' if held else ''}{failure_text(exc)}"
                 ),
-                failure_scope=self._transfer_scope(exc),
+                failure_scope=scope,
             )
             raise
         self.service.clear_local_fault()
@@ -2213,6 +2222,11 @@ class TorrentManager:
             return await self._refuse_import(
                 job, content, import_message, evidence=evidence
             )
+        # An earlier refusal does not hold for a release that came in after all.
+        self.database.unblock_failed_release(str(job["info_hash"]))
+        if missed := self._slot_not_filled(job):
+            import_message += f"; it does not hold {missed}"
+            self.database.block_failed_release(job, f"Does not hold {missed}")
         updated = self.database.update_torrent_download(
             job["id"],
             status="imported",
@@ -2257,6 +2271,42 @@ class TorrentManager:
             )
         self._after_import(str(job["manga_id"]))
         return updated
+
+    def _slot_not_filled(self, job: dict[str, Any]) -> str | None:
+        """The one chapter or book a release was grabbed for and did not bring.
+
+        That slot is still Wanted, and the same release would be found for it
+        again: a name can promise another number than its files hold.
+        """
+
+        manga_id = str(job["manga_id"])
+        chapter, volume = (
+            canonical_number(hint) if decimal_number(hint) is not None else None
+            for hint in (job.get("chapter_hint"), job.get("volume_hint"))
+        )
+        if chapter is None and volume is None:
+            return None  # a pack, or a name without a number
+        owned = [
+            row
+            for row in self.database.list_all_chapters(manga_id)
+            if row["downloaded"]
+        ]
+        if chapter is not None:
+            if any(
+                canonical_number(row.get(key)) == chapter
+                for row in owned
+                for key in ("chapter", "canonical_chapter", "source_chapter")
+            ):
+                return None
+            manga = self.database.get_manga(manga_id)
+            metadata = (self.database.get_series_metadata(manga_id) or {}).get("data")
+            return slot_label(manga, chapter, metadata or {}).lower()
+        if any(
+            is_volume_release(row) and canonical_number(row["volume"]) == volume
+            for row in owned
+        ):
+            return None
+        return f"volume {volume}"
 
     def _after_import(self, manga_id: str) -> None:
         """Complete the series from the catalogues, then tell the reader."""

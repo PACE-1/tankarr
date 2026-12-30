@@ -26,6 +26,7 @@ from tankarr.torrent_utils import (
     TRAILING_YEAR_PATTERN,
     bare_run_title,
     identity_text,
+    is_bare_year,
     release_match_score,
 )
 
@@ -421,7 +422,7 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
 _ISSUE_AFTER_TITLE = re.compile(
     r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
     r"(?:v(?:ol(?:ume)?)?[\s._]*(?P<mark>\d+)[\s._-]+)?"
-    r"(?:\#|issue[\s._]*\#?|no\b\.?)?[\s._]*"
+    r"(?P<sign>\#|issue[\s._]*\#?|no\b\.?)?[\s._]*"
     r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
     r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)(?![\s._]*and[\s._]+\#?\d)"
     # "100-Page Giant 001" counts pages; the issue is the other number.
@@ -505,21 +506,25 @@ def _numbered(title: str, name: str) -> tuple[str, re.Match[str]] | None:
 
 
 def _issue_of_release(
-    title: str, name: str
+    title: str, name: str, known: Iterable[Decimal] = ()
 ) -> tuple[Decimal, int | None, int | None] | None:
     """(number, year of the run, year of the issue) named by a release.
 
     The title must open the name: "Absolute Batman 012" is not Batman, and
     "Batman Beyond 012" and "Batman Annual 001" are not either, because no
-    number follows "Batman".
+    number follows "Batman". A bare year is no number either; ``known`` are
+    the issues of the run, for one that did get that far.
     """
 
     if (numbered := _numbered(title, name)) is None:
         return None
     name, found = numbered
     dated = _YEAR.search(name, found.end())
+    number = Decimal(found["number"])
+    if not found["sign"] and is_bare_year(number, known, rest=name[found.end() :]):
+        return None
     return (
-        Decimal(found["number"]),
+        number,
         int(found["run"]) if found["run"] else None,
         int(dated.group()) if dated else None,
     )
@@ -545,21 +550,46 @@ def _one_shot_of_release(
     return None
 
 
+def _read_issue(
+    title: str, name: str, *, one_shot: bool, known: Iterable[Decimal] = ()
+) -> tuple[Decimal, int | None, int | None] | None:
+    """The one reading of the issue that a release or file name gives.
+
+    The search and the import both use it: a name read in two ways is grabbed
+    for one issue and filed as another, and then grabbed again.
+    """
+
+    if one_shot:
+        known = {Decimal(1), *known}
+    found = _issue_of_release(title, name, known)
+    if found is None and one_shot:
+        # "The Killing Joke 1988" ends in its year, not in issue 1988.
+        found = _one_shot_of_release(title, name)
+    return found
+
+
 def issue_number_in_name(
-    titles: Iterable[str], year: int | None, name: str
+    titles: Iterable[str],
+    year: int | None,
+    name: str,
+    *,
+    one_shot: bool = False,
+    known: Iterable[Decimal] = (),
 ) -> str | None:
     """The one issue a file or release name gives, read as the search reads it.
 
     "Jumbo Comics 105 November 1947" is issue 105 and "Jumbo Comics 091
     1946.09" issue 91: the date after the number is not a volume. A name that
-    does not open with a title of the series, or that holds a range, is None.
+    does not open with a title of the series, or that holds a range or only a
+    year, is None. The only issue of a ``one_shot`` needs no number.
     """
 
+    known = frozenset(known)
     for item in titles:
         title, _began = _run_of(str(item or ""), year)
         if not title.strip():
             continue
-        found = _issue_of_release(title, name)
+        found = _read_issue(title, name, one_shot=one_shot, known=known)
         if found is not None:
             # normalize() writes 100 as 1E+2; "f" spells it out again.
             return format(found[0].normalize(), "f")
@@ -585,10 +615,12 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
     if kind.kind in {"rejected", "pack", "issues"}:
         return _reject(_kind_refusal(kind, "an issue"))
     title, began = _run_of(wanted.title, wanted.year)
-    found = _issue_of_release(title, name)
-    if wanted.one_shot and number == 1 and (found is None or found[0] >= 1900):
-        # "The Killing Joke 1988" ends in its year, not in issue 1988.
-        found = _one_shot_of_release(title, name) or found
+    found = _read_issue(
+        title,
+        name,
+        one_shot=wanted.one_shot,
+        known={number, *wanted.issue_dates},
+    )
     if found is None:
         return _reject("does not name one issue of this work")
     offered, run, dated = found
