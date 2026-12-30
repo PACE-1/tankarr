@@ -181,3 +181,15 @@ it("refreshes the metadata even when the download sources fail", async () => {
   await waitFor(() => expect(context.notify).toHaveBeenCalledWith("error", "Error: Source offline"));
   expect(metadata).toHaveBeenCalledWith("example");
 });
+
+it("names the monitor button of each chapter and tells whether it is on", async () => {
+  const chapter = { chapter: "12", volume: null, releases: [release], monitored: true, downloaded: false, missing: true, ignored: false } as unknown as SeriesUnits["unassigned_chapters"][number];
+  vi.spyOn(api, "seriesUnits").mockResolvedValue({ manga_id: "example", mode: "flat", series_unit: "chapters", form: "chapters", edition_book_count: null, expected_book_count: null, warning: null, hints: [], books: [], unassigned_chapters: [chapter] });
+  vi.spyOn(api, "manga").mockResolvedValue({ id: "example", title: "Example", authors: [], description: "", preferred_language: "en", provider: "local", chapter_count: 1, downloaded_count: 0, chapters: [{ ...release, chapter: "12" }], monitored: true, monitor_mode: "all", available_languages: ["en"] } as unknown as Manga);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "readerLink").mockRejectedValue(new Error("Unavailable"));
+  const context = { health: null, notify: vi.fn(), refreshJobs: vi.fn().mockResolvedValue(undefined), refreshHealth: vi.fn().mockResolvedValue(undefined) };
+  render(<AppContext.Provider value={context}><SeriesPage id="example" /></AppContext.Provider>);
+  const button = await screen.findByRole("button", { name: "Monitor Chapter 12" });
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+});
