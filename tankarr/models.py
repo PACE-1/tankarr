@@ -226,6 +226,9 @@ class TorrentGrabRequest(BaseModel):
     # replaced by the release; without them no owned file is touched.
     chapter: str | None = Field(default=None, min_length=1, max_length=32)
     volume: str | None = Field(default=None, min_length=1, max_length=32)
+    # The automatic rules reject the release, it may be of another series, and
+    # the person was told so.
+    confirm_rejected: bool = False
 
 
 class TorrentAdoptRequest(BaseModel):

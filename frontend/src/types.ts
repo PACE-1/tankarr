@@ -434,7 +434,7 @@ export type LibraryArrival = {
 };
 
 export type Chapter = LibraryArrival & {
-  selection?: { selected: boolean; reasons: string[]; source_class: string; source_priority: number; next_retry_at: number | null };
+  selection?: { selected: boolean; rejected?: boolean; reasons: string[]; source_class: string; source_priority: number; next_retry_at: number | null };
   /** "volume" for a whole book listed among the releases, else a chapter. */
   release_unit?: string | null;
   id: string;

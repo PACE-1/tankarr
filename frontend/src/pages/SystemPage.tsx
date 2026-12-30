@@ -9,6 +9,7 @@ import SystemIntegrationHealth from "../components/SystemIntegrationHealth";
 import type { MaintenanceStatus } from "../operationTypes";
 import { Icon, Spinner, StatusPill, availabilityLabel, chapterLabel, formatBytes, formatDate, useApp, Cover, seriesPath } from "../components";
 import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview } from "../types";
+import { confirmRejected } from "../rejectedGrab";
 import { scheduleLabel } from "../taskLabels";
 import { t, tn } from "../i18n";
 import { jobSlotUnit } from "../slotUnit";
@@ -30,7 +31,11 @@ export default function SystemPage() {
       // the panel simply stays empty
     }
   };
-  const decide = async (id: number, accept: boolean) => {
+  const decide = async ({ id, kind, title, reason, source_name, provider }: MatchReview, accept: boolean) => {
+    if (
+      accept && kind === "release" &&
+      !confirmRejected({ title, source: source_name ?? provider, decision: { accepted: false, reasons: [reason] } })
+    ) return;
     setReviewBusy(id);
     try {
       if (accept) await api.acceptReview(id);
@@ -270,10 +275,10 @@ export default function SystemPage() {
                         <Icon name="external" size={14} /> {t("Review")}
                       </a>
                     ) : null}
-                    <button type="button" className="btn btn-small btn-primary" disabled={reviewBusy === review.id} onClick={() => void decide(review.id, true)}>
+                    <button type="button" className="btn btn-small btn-primary" disabled={reviewBusy === review.id} onClick={() => void decide(review, true)}>
                       {t("Accept")}
                     </button>
-                    <button type="button" className="btn btn-small btn-ghost" disabled={reviewBusy === review.id} onClick={() => void decide(review.id, false)}>
+                    <button type="button" className="btn btn-small btn-ghost" disabled={reviewBusy === review.id} onClick={() => void decide(review, false)}>
                       {t("Reject")}
                     </button>
                   </div>

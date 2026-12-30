@@ -245,7 +245,10 @@ The variables are listed under
   For a chapter or book the library already has, the button says
   **Replace file**: the old file stays until the new one is ready and then goes
   to the recycle bin. Only a file that came from an indexer release can be
-  replaced this way; delete any other file first.
+  replaced this way; delete any other file first. A result that the automatic
+  rules reject asks for confirmation first, with its name and the reason: the
+  number can be right and the work a different one. The API refuses such a grab
+  with status 409 unless the request sets `confirm_rejected`.
 - The scheduled Wanted pass asks the indexers by itself for missing chapters,
   for the books that contain them, and for the missing volumes of series
   followed as books. It grabs a result on its own only when the match is

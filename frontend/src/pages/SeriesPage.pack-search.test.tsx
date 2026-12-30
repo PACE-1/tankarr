@@ -108,3 +108,23 @@ it("keeps failed and finished packs listed with their buttons, beyond the first 
   expect(retry).toHaveBeenCalledWith(3);
   expect(downloads).toHaveBeenCalled();
 });
+
+it("asks before it grabs a release that the rules reject", async () => {
+  const context = setup();
+  const row = {
+    id: "spin", provider: "prowlarr", provider_label: "Prowlarr", title: "Venom - Space Knight 011", volume: null,
+    chapter: "11", size: "60 MiB", seeders: 1, protocol: "torrent", match_score: 100, download: null,
+    decision: { accepted: false, reasons: ["does not name one issue of this work"] },
+  };
+  vi.spyOn(api, "searchTorrents").mockResolvedValue({ ...empty, results: [row] } as unknown as TorrentSearchResponse);
+  const grab = vi.spyOn(api, "grabTorrent").mockResolvedValue({ id: 1, protocol: "torrent" } as unknown as TorrentDownload);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<AppContext.Provider value={context}><SeriesPackSearchPanel manga={manga("one")} open onClose={vi.fn()} /></AppContext.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Grab" }));
+  expect(confirm.mock.lastCall?.[0]).toContain("“Venom - Space Knight 011”");
+  expect(confirm.mock.lastCall?.[0]).toContain("does not name one issue of this work");
+  expect(grab).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Grab" })); });
+  expect(grab).toHaveBeenCalledWith("one", "prowlarr", "spin", undefined, true);
+});
