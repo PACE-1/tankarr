@@ -1118,11 +1118,12 @@ class TorrentManager:
         info_hash = str(payload.get("info_hash") or "").casefold()
         title = str(payload.get("title") or "").strip()
         key = (manga_id, provider, release_id)
+        issue = str(payload.get("issue") or "") or None
         loop = asyncio.get_running_loop()
         if payload.get("download") or payload.get("magnet_url"):
             self._release_cache[key] = (loop.time(), dict(payload))
             try:
-                return await self.grab(*key)
+                return await self.grab(*key, issue=issue)
             except ValueError:
                 logger.info("Stored reference for %s expired; searching again", title)
         found = await self.search(manga_id, title or None, limit=50)
@@ -1146,6 +1147,7 @@ class TorrentManager:
             manga_id,
             str(match.get("provider") or provider),
             str(match["id"]),
+            issue=issue,
         )
 
     def found_release(
@@ -1184,10 +1186,11 @@ class TorrentManager:
         """
 
         asked = chapter is not None or volume is not None
-        if not asked:
-            release = self._release_cache.get(
-                (manga_id, str(provider or "").casefold(), release_id), (0, {})
-            )[1]
+        release = self.found_release(manga_id, provider, release_id) or {}
+        issue = (release.get("decision") or {}).get("issue")
+        if not asked and issue is not None:
+            chapter = issue
+        elif not asked:
             chapter, volume = release.get("chapter"), release.get("volume")
         replaces: Held | None = None
         if chapter is not None or volume is not None:
@@ -1204,7 +1207,13 @@ class TorrentManager:
             if owned and held is None:
                 raise ValueError(NOT_REPLACEABLE)
             replaces = held
-        return await self.grab(manga_id, provider, release_id, replaces=replaces)
+        return await self.grab(
+            manga_id,
+            provider,
+            release_id,
+            replaces=replaces,
+            issue=issue if issue == chapter else None,
+        )
 
     async def grab(
         self,
@@ -1214,11 +1223,14 @@ class TorrentManager:
         *,
         translation: dict | None = None,
         replaces: Held | None = None,
+        issue: str | None = None,
     ) -> dict[str, Any]:
         """Hand a found release to its client.
 
         ``replaces`` is the owned file that the import may put in the recycle
         bin once the new one is ready; without it owned files are left alone.
+        ``issue`` is the issue that a person confirmed a release numbered as a
+        book to be ("Asterix v01").
         """
 
         # An automatic search that is about to take the same book has to see
@@ -1232,6 +1244,7 @@ class TorrentManager:
                 release_id,
                 translation=translation,
                 replaces=replaces,
+                issue=issue,
             )
         return job if release is None else await self.hand_over(job, release)
 
@@ -1245,6 +1258,7 @@ class TorrentManager:
         replaces: Held | None = None,
         volume: int | None = None,
         chapter: str | None = None,
+        issue: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """The part of a grab before the first request: the job that takes the slot.
 
@@ -1280,6 +1294,8 @@ class TorrentManager:
         if cached is None or now - cached[0] > 900:
             raise ValueError("Search releases again before selecting this result")
         release = dict(cached[1])
+        if issue is not None:
+            release |= {"volume": None, "chapter": issue}
         existing = self.database.get_torrent_download_by_hash(release["info_hash"])
         if existing is not None:
             if existing["manga_id"] != manga_id:

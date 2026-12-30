@@ -348,6 +348,7 @@ class FeedSync:
                 elif decision.review:
                     release["_review"] = decision.review
                     release["_review_resolution"] = decision.resolution
+                    release["_review_issue"] = decision.issue
             self.monitor._queue_indexer_reviews(manga_id, candidates)
             await asyncio.to_thread(
                 record_judgements,

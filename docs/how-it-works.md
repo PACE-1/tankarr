@@ -551,13 +551,25 @@ another run. A release without a year, or dated long after a monthly comic (a
 yearly one, for annuals) would have reached that number, is a match to confirm.
 A finished comic of at most six issues may be slower: when a search for one of
 its issues finds no copy dated in time, a later one is grabbed.
+An older or slower series is taken as well once the search or the catalogue
+shows its pace: its earlier numbers go up year by year from the start of the
+run, over at least four years, and nothing shows a restart.
 A range of issues or a collected edition is never taken for one issue.
+European albums are numbered like books. When the catalogue lists the albums of
+a series as issues, `Series v01` is a match to confirm for issue 1, and becomes
+issue 1 when you take it. Tankarr sees such a series by its dates (five months
+or more between two numbers, or a whole edition on one day), or by a search that
+holds several numbered books and no single issue. A hardcover with the number
+of the issue (`Series 001 (2004) HC`) is a match to confirm too.
+The number can follow the title bare, or as `#5`, `No 5`, `nr 5`, `n.5`,
+`issue 5` or `prog 5`.
 A run of a single issue needs no number in the release name, but it does need
 the year. For a run that collects another one ("Absolute Batman" of 2025, the
 books of the monthly of 2024) only books are taken, such as `Series v02`,
 `Series Vol. 2` or `Series TPB`, and never a single issue.
-A file under 3 MiB is a cover, and so is one named after a variant cover under
-10 MiB; previews are refused as well. Among the copies that fit, a variant,
+A file under 1 MiB holds no issue, and one named after a variant cover holds only
+that under 10 MiB; previews are refused as well. A file under 3 MiB or over
+400 MiB is a match to confirm when its title, number and year fit. Among the copies that fit, a variant,
 a director's cut, a facsimile or a very small file is only taken when there is
 nothing better.
 When the catalogue dates the issue itself, that date decides instead: a
