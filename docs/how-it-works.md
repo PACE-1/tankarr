@@ -28,7 +28,8 @@ the [configuration reference](configuration.md).
 
 **Add New** searches one catalogue, [MangaBaka](https://mangabaka.org), by
 title, or accepts a pasted MangaBaka series URL. It never searches a download
-site. A work already in your library is marked **In library**. The series is
+site. A work already in your library is marked **In library**. Works rated erotica or
+pornographic are hidden; an administrator can tick **Show adult content**. The series is
 created from its catalogue identity, and download sources are mapped to it
 afterwards, in the background.
 

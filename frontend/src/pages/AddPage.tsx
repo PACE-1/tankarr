@@ -29,6 +29,8 @@ import { t, tn } from "../i18n";
 const CATALOGUE = "catalogue";
 const RESULT_PAGE_SIZE = 20;
 
+const ADULT_RATINGS = new Set(["erotica", "pornographic"]);
+
 export default function AddPage({ initialQuery }: { initialQuery: string }) {
   const { health, refreshJobs } = useApp();
   const requester = useRequestOptions();
@@ -40,12 +42,18 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
   const [selected, setSelected] = useState<MangaSummary | null>(null);
   const [resultPage, setResultPage] = useState(1);
   const [byHand, setByHand] = useState(false);
+  // Off until an administrator asks, on every visit: nobody meets it by accident.
+  const [showAdult, setShowAdult] = useState(false);
 
   const enabledLanguageCodes = health?.search_languages?.length ? health.search_languages : ["en"];
   const languageOptions = LANGUAGES.filter(([code]) => enabledLanguageCodes.includes(code));
   const configuredDefault = enabledLanguageCodes.includes(health?.default_language ?? "")
     ? health!.default_language
     : enabledLanguageCodes[0] ?? "en";
+  // A pasted address names one work on purpose.
+  const shown = results === null || (!requester && (showAdult || /mangabaka\.(org|dev)\//i.test(initialQuery)))
+    ? results
+    : results.filter((work) => !ADULT_RATINGS.has((work as { content_rating?: string | null }).content_rating ?? ""));
   const pastedId = /mangabaka\.(org|dev)\//i.test(query.trim());
 
   const runSearch = async (term: string) => {
@@ -111,6 +119,13 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         )}
       </div>
 
+      {requester ? null : (
+        <label className="checkbox-row">
+          <input type="checkbox" checked={showAdult} onChange={(event) => { setShowAdult(event.target.checked); setResultPage(1); }} />
+          {t("Show adult content")}
+        </label>
+      )}
+
       {errors.map((item, index) => (
         <div key={`${item.provider}:${index}`} className="banner banner-warn">
           <Icon name="alert" /> {item.provider}: {item.error}
@@ -133,7 +148,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
           title={t("Search the catalogue")}
           hint={requester ? t("Type a title in any language.") : t("Type a title in any language. The translation language is chosen per series when you add it.")}
         />
-      ) : results.length === 0 ? (
+      ) : shown === null || shown.length === 0 ? (
         <EmptyState
           icon="search"
           title={t("No works found")}
@@ -142,7 +157,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
       ) : (
         <>
         <div className="result-list">
-          {results
+          {shown
             .slice((resultPage - 1) * RESULT_PAGE_SIZE, resultPage * RESULT_PAGE_SIZE)
             .map((work) => {
             const years = workYears(work);
@@ -195,7 +210,7 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
         <Pagination
           page={resultPage}
           pageSize={RESULT_PAGE_SIZE}
-          total={results.length}
+          total={shown.length}
           onPageChange={setResultPage}
           itemLabel={t("works")}
           ariaLabel={t("Search result pages")}
