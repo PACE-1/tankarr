@@ -239,7 +239,8 @@ def _source_failure_status(exc: Exception, *, cached: bool) -> dict[str, Any]:
             "state": "rate_limited",
             "matched": cached,
             "error": None,
-            "reason": "Daily quota reached; Tankarr asks again on the next cycle",
+            "reason": getattr(exc, "quota_reason", None)
+            or "Daily quota reached; Tankarr asks again on the next cycle",
         }
     # A catalogue that is down (5xx, refused connection, timeout) is not a
     # fault of the setup either: MyAnimeList regularly refuses Jikan for
@@ -943,6 +944,9 @@ class MetadataService:
         # Series whose Suwayomi cover was skipped because the server was down.
         # The monitor fetches a bounded batch while it already holds the JVM.
         self._deferred_suwayomi_covers: set[str] = set()
+        # Comics that wait for the hourly limit of their catalogue to pass, and
+        # whether everything about them is to be asked again.
+        self._waiting_for_quota: dict[str, bool] = {}
         self.last_cycle_at: str | None = None
         self.last_cycle_error: str | None = None
         self.last_cycle_result: dict[str, Any] | None = None
@@ -1129,6 +1133,17 @@ class MetadataService:
                     ),
                 )
             )
+            if not force and self._waiting_for_quota:
+                listed = {manga["id"] for manga in manga_list}
+                manga_list = [
+                    *manga_list,
+                    *(
+                        manga
+                        for manga in self.database.list_manga()
+                        if manga["id"] in self._waiting_for_quota
+                        and manga["id"] not in listed
+                    ),
+                ]
             checked = 0
             synced = 0
             errors: list[dict[str, str]] = []
@@ -1137,9 +1152,17 @@ class MetadataService:
                     break
                 if not force and automatic_updates_paused(manga):
                     continue
+                if self._must_wait_for_quota(manga["id"]):
+                    # Matched now, it would be without its issues and dates, and
+                    # count as done until the next refresh.
+                    self._waiting_for_quota[manga["id"]] = (
+                        force or self._waiting_for_quota.get(manga["id"], False)
+                    )
+                    continue
+                everything = self._waiting_for_quota.pop(manga["id"], False) or force
                 self.current_manga_id = manga["id"]
                 try:
-                    result = await self.enrich_series(manga["id"], force=force)
+                    result = await self.enrich_series(manga["id"], force=everything)
                     publication = result.get("library") or result.get("komga", {})
                     for source_status in result.get("metadata", {}).get(
                         "source_status", []
@@ -1202,6 +1225,31 @@ class MetadataService:
                 self.last_cycle_error = errors[0]["error"] if errors else None
                 self.last_cycle_result = result
             return result
+
+    def _must_wait_for_quota(self, manga_id: str) -> bool:
+        """Whether this is a comic whose catalogue has no requests to spare."""
+
+        return any(
+            source.configured
+            and not source.ready_for_background()
+            and self._known_to(source.name, manga_id)
+            for source in self.sources
+        )
+
+    def _known_to(self, source: str, manga_id: str) -> bool:
+        if any(
+            item["source"] == source
+            for item in self.database.list_manual_metadata_correlations(manga_id)
+        ):
+            return True
+        data = (self.database.get_series_metadata(manga_id) or {}).get("data") or {}
+        return bool((data.get("external_ids") or {}).get(source))
+
+    def _retry_after_quota(self, manga_id: str, exc: Exception) -> None:
+        """The hourly limit cut this one short: a later cycle completes it."""
+
+        if getattr(exc, "quota_reason", None):
+            self._waiting_for_quota.setdefault(manga_id, False)
 
     async def _announce_released(self, manga_id: str, numbers: list[str]) -> None:
         """One notification for the books that went on sale and are Wanted now."""
@@ -2177,6 +2225,7 @@ class MetadataService:
                         if cached_matches
                         else self._correlation_stub(manga, exact)
                     )
+                    self._retry_after_quota(manga_id, exc)
                     failure = _source_failure_status(exc, cached=bool(cached_matches))
                     if failure["state"] == "cached_error" and not cached_matches:
                         failure["state"] = "exact_error"
@@ -2812,7 +2861,7 @@ class MetadataService:
         }
 
     async def _run_facts(
-        self, source: MetadataSource, canonical: dict[str, Any]
+        self, manga_id: str, source: MetadataSource, canonical: dict[str, Any]
     ) -> dict[str, Any]:
         """What the release search has to know of a comic run besides its dates.
 
@@ -2831,6 +2880,7 @@ class MetadataService:
                     if number and item.get("release_date"):
                         dates.setdefault(number, []).append(str(item["release_date"]))
         except Exception as exc:  # noqa: BLE001 - the dates of this run still count
+            self._retry_after_quota(manga_id, exc)
             logger.info("The runs beside this one are unknown: %s", type(exc).__name__)
             return {}
         return {
@@ -3027,9 +3077,10 @@ class MetadataService:
         ):
             try:
                 issue_listing = await comicvine.list_volumes(canonical)
-                run_facts = await self._run_facts(comicvine, canonical)
+                run_facts = await self._run_facts(manga["id"], comicvine, canonical)
             except Exception as exc:  # noqa: BLE001 - cached data stays usable
                 issue_listing_error = exc
+                self._retry_after_quota(manga["id"], exc)
             else:
                 if run_id and issue_listing:
                     self.database.save_issue_listing(

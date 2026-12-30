@@ -30,6 +30,7 @@ from tankarr.access import Principal
 from tankarr.catalogue import comic_id, parse_comic_id
 from tankarr.metadata.comicvine import (
     ENGLISH_PUBLISHERS,
+    ComicVineLimit,
     ComicVineMetadataSource,
     ComicVineNotFound,
     name_and_year,
@@ -244,6 +245,8 @@ class ComicRuns:
     ) -> list[dict[str, Any]]:
         try:
             records = await source.find_runs(query)
+        except ComicVineLimit as exc:
+            raise HTTPException(503, f"{exc}. Try again later") from exc
         except Exception as exc:  # noqa: BLE001 - the address holds the API key
             raise HTTPException(502, "Comic Vine search failed") from exc
         # Translations of a work often say nothing where the original does.
@@ -285,6 +288,8 @@ class ComicRuns:
         except Exception as exc:  # noqa: BLE001 - the address holds the API key
             if receipt is not None:
                 self.lookups.refund(receipt)
+            if isinstance(exc, ComicVineLimit):
+                raise HTTPException(503, f"{exc}. Try again later") from exc
             raise HTTPException(502, "Comic Vine did not answer") from exc
         if record["external_id"] != run_id or not record["run_name"]:
             raise HTTPException(404, "Title not found")
