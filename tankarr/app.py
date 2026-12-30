@@ -7236,6 +7236,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
         except RecoveryBlocked as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ReadOnlyLibraryError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/readonly-libraries/{root_id}/scan")
     async def scan_readonly_library(root_id: str):

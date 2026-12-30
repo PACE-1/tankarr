@@ -21,6 +21,8 @@ class AddLibraryRootRequest(BaseModel):
     label: str = Field(default="", max_length=120)
     categories: list[str] = Field(default_factory=list, max_length=20)
     reader_library: str = Field(default="", max_length=300)
+    # The operator wants this folder although a read-only library is there.
+    share_readonly: bool = False
 
 
 class UpdateLibraryRootRequest(BaseModel):

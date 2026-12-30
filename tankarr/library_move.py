@@ -76,6 +76,9 @@ class MovedFile:
     chapters: list[list[str]] = field(default_factory=list)
     sha256: str = ""
     copy: list[int] | None = None
+    # A cover that the new folder already holds, byte for byte. It is not
+    # copied, and it is never taken back.
+    present: bool = False
 
 
 def fingerprint(path: Path) -> list[int]:
@@ -454,13 +457,31 @@ class LibraryMoves:
             ),
         ]
         service._assert_library_paths_not_shared(manga_id, chapter_ids, list(owners))
+        protection = service.readonly_guard.protection()
         for item in files:
             destination = service._confined_regular_file(
                 target_root / item.relative, target_root
             )
-            if os.path.lexists(destination) and not self._is_leftover(destination):
+            if not os.path.lexists(destination):
+                continue
+            if not item.chapters and self._adopt_present(item, destination):
+                continue
+            if protection.owned(destination) or not self._is_leftover(destination):
                 raise MoveError(f"A file is already there: {destination}")
         return files, source_root, target_root
+
+    @staticmethod
+    def _adopt_present(item: MovedFile, destination: Path) -> bool:
+        """Accept a cover that is in the new folder already."""
+
+        source = Path(item.source)
+        if destination.stat().st_size != item.original[0]:
+            return False
+        digest = sha256(source)
+        if sha256(destination) != digest or fingerprint(source) != item.original:
+            return False
+        item.sha256, item.copy, item.present = digest, fingerprint(destination), True
+        return True
 
     @staticmethod
     def _is_leftover(path: Path) -> bool:
@@ -556,6 +577,8 @@ class LibraryMoves:
         files, source_root, target_root = self._plan(move)
         pending = []
         for item in files:
+            if item.present:
+                continue
             done = copied.get(item.source)
             if (
                 done is None
@@ -571,7 +594,9 @@ class LibraryMoves:
         if not pending:
             leftovers = [
                 path
-                for path in (target_root / item.relative for item in files)
+                for path in (
+                    target_root / item.relative for item in files if not item.present
+                )
                 if self._is_leftover(path)
             ]
             if leftovers:
@@ -684,7 +709,11 @@ class LibraryMoves:
 
         staging = target_root / f"{STAGING_PREFIX}{move['id']}"
         for item in files:
-            stage = self._stage(staging, item)
+            stage = (
+                target_root / item.relative
+                if item.present
+                else self._stage(staging, item)
+            )
             if not item.sha256 or fingerprint(stage) != item.copy:
                 raise MoveError(f"The copy of {item.source} changed")
         with self._durable() as connection:
@@ -693,7 +722,10 @@ class LibraryMoves:
                 (json.dumps([asdict(item) for item in files]), move["id"]),
             )
         parents = set()
+        published = []
         for item in files:
+            if item.present:
+                continue
             destination = self.service._confined_regular_file(
                 target_root / item.relative, target_root
             )
@@ -702,10 +734,12 @@ class LibraryMoves:
                 publish_without_overwrite(self._stage(staging, item), destination)
             except FileExistsError as exc:
                 raise MoveError(f"A file is already there: {destination}") from exc
+            published.append(destination)
             parents.update((destination.parent, *destination.parent.parents))
         self.service._fsync_directories(
             {path for path in parents if path.is_relative_to(target_root)}
         )
+        self.service.readonly_guard.record(published)
         self._commit(move, files, source_root, target_root)
 
     def _commit(
@@ -781,7 +815,10 @@ class LibraryMoves:
         target_root = self._folder(move["target_root"])
         staging = target_root / f"{STAGING_PREFIX}{move_id}"
         parents = set()
+        protection = self.service.readonly_guard.protection()
         for item in self._files(move):
+            if item.present:
+                continue
             destination = target_root / item.relative
             parents.add(destination.parent)
             stage = self._stage(staging, item)
@@ -792,8 +829,10 @@ class LibraryMoves:
                 if stage.samefile(destination):
                     destination.unlink()
                 continue
-            if not self._same(destination, item) or not self._same(
-                Path(item.source), item
+            if (
+                protection.adopted(destination)
+                or not self._same(destination, item)
+                or not self._same(Path(item.source), item)
             ):
                 logger.warning("Library move %s leaves %s", move_id, destination)
                 continue
@@ -832,6 +871,7 @@ class LibraryMoves:
         files = self._files(move)
         claimed = self.database.owned_library_paths(item.source for item in files)
         parents, kept = set(), 0
+        protection = self.service.readonly_guard.protection()
         # Covers last: a folder that keeps other books keeps its cover too.
         for item in sorted(files, key=lambda entry: not entry.chapters):
             source, copy = Path(item.source), target_root / item.relative
@@ -839,6 +879,11 @@ class LibraryMoves:
                 continue
             if (
                 item.source in claimed
+                or (
+                    protection.adopted(source)
+                    if item.chapters
+                    else protection.owned(source)
+                )
                 or not self._proven(source, item.original, item, fresh)
                 or not self._proven(copy, item.copy, item, fresh)
                 or (not item.chapters and self._has_books(source))

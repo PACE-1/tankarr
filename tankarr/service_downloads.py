@@ -209,7 +209,9 @@ class DownloadJobs:
 
         if supersedes_chapter_id:
             self._assert_superseded_file_unchanged(supersedes_chapter_id)
+        self.readonly_guard.protection().refuse_owned(destination)
         install_atomically(staged, destination, expected_sha256=archive_sha256)
+        self.readonly_guard.record([destination])
         self._record_download(chapter_id, destination, archive_sha256)
         if supersedes_chapter_id:
             self._retire_superseded_download_locked(chapter_id, supersedes_chapter_id)
@@ -227,6 +229,7 @@ class DownloadJobs:
         path = self._recorded_library_path(
             str(old["library_path"]), self._series_root(str(old["manga_id"]))
         )
+        self.readonly_guard.protection().refuse_adopted([path])
         expected = self._expected_library_digest(old)
         if expected and path.is_file() and sha256(path) != expected:
             raise UnsafeLibraryPath(SUPERSEDED_FILE_CHANGED)
@@ -348,6 +351,7 @@ class DownloadJobs:
         evidence: dict[str, Any],
         supersedes_chapter_id: str | None = None,
     ) -> Path:
+        self.readonly_guard.protection().refuse_owned(destination)
         self._record_download(chapter_id, destination, archive_sha256)
         self.database.update_job(
             job_id,

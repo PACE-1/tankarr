@@ -11,8 +11,11 @@ Safety rules:
   recorded marker (a mount that is gone, another disk) the folder is
   *unavailable*: every operation on its series is refused with
   ``LibraryRootUnavailable`` and nothing about them is changed.
-* Folders never overlap each other, the data folder, a download folder, a
-  read-only library or a recycle folder.
+* Folders never overlap each other, the data folder, a download folder or a
+  recycle folder.
+* A folder may share its storage with a read-only library, but only when the
+  operator says so. ``readonly_guard`` then keeps the files that were there
+  before Tankarr out of every deletion, rename and cleanup.
 * A folder that still holds series cannot be removed.
 
 Each folder has its own recycle bin, because a retired file is renamed inside
@@ -35,6 +38,7 @@ from tankarr.archive import fsync_directory
 from tankarr.config import Settings
 from tankarr.database import Database, utc_now
 from tankarr.failures import LibraryRootUnavailable
+from tankarr.readonly_guard import Protection
 from tankarr.series_category import SERIES_CATEGORIES
 
 MARKER = ".tankarr-library-id"
@@ -87,7 +91,7 @@ def _within(path: Path, other: Path) -> bool:
     return path == other or other in path.parents
 
 
-def _same_storage(path: Path, other: Path) -> bool:
+def same_storage(path: Path, other: Path) -> bool:
     """Whether ``path`` is ``other`` or below it, also through a bind mount."""
 
     try:
@@ -331,14 +335,9 @@ class LibraryRoots:
                 for root in self.additional()
             ),
         ]
-        with self.database.connect() as connection:
-            reserved.extend(
-                ("a read-only library", Path(row["path"]))
-                for row in connection.execute("SELECT path FROM readonly_library_root")
-            )
         return [(name, Path(path)) for name, path in reserved if path is not None]
 
-    def _checked_folder(self, raw_path: str) -> Path:
+    def _checked_folder(self, raw_path: str, share_readonly: bool) -> Path:
         text = str(raw_path or "").strip()
         if not text:
             raise LibraryRootError("Enter the folder of the library")
@@ -359,10 +358,16 @@ class LibraryRoots:
             if (
                 _within(resolved, reserved)
                 or _within(reserved, resolved)
-                or _same_storage(resolved, reserved)
-                or _same_storage(reserved, resolved)
+                or same_storage(resolved, reserved)
+                or same_storage(reserved, resolved)
             ):
                 raise LibraryRootError(f"The folder overlaps {name} ({other})")
+        shared = Protection(self.database).overlap(resolved)
+        if shared is not None and not share_readonly:
+            raise LibraryRootError(
+                f"The folder overlaps a read-only library ({shared.path}). Confirm "
+                "that new series are saved next to its books to use it anyway"
+            )
         if not os.access(resolved, os.R_OK | os.W_OK | os.X_OK):
             raise LibraryRootError(f"Tankarr cannot write to {resolved}")
         return resolved
@@ -424,8 +429,9 @@ class LibraryRoots:
         label: str = "",
         categories: Iterable[str] = (),
         reader_library: str = "",
+        share_readonly: bool = False,
     ) -> dict[str, Any]:
-        resolved = self._checked_folder(path)
+        resolved = self._checked_folder(path, share_readonly)
         selected = self._checked_categories(categories, owner=None)
         identity = self._claim(resolved)
         root_id = secrets.token_hex(8)
@@ -550,5 +556,6 @@ __all__ = [
     "LibraryRoots",
     "read_marker",
     "reader_key",
+    "same_storage",
     "split_reader_key",
 ]

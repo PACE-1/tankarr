@@ -115,6 +115,9 @@ class FileQuarantine:
     source_parents: set[Path]
     disposition: str = "delete"
     retired_at: str | None = None
+    # Whether its files were checked against the read-only libraries. Entries
+    # from before that check may hold files of the operator.
+    checked: bool = False
 
 
 @dataclass

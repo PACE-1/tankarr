@@ -5584,6 +5584,17 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                     "manga": manga,
                     "chapters": chapters,
                     "job_paths": job_paths,
+                    # These records go with the series; its files are cleaned up
+                    # later and must still be told from the operator's.
+                    "adopted": [
+                        dict(row)
+                        for row in connection.execute(
+                            "SELECT a.* FROM adopted_file a "
+                            "JOIN chapter_release c ON c.id=a.chapter_id "
+                            "WHERE c.manga_id=?",
+                            (manga_id,),
+                        )
+                    ],
                     "library_root": library_root(manga),
                     "requested_at_ns": time_ns(),
                 }
