@@ -114,7 +114,7 @@ def advance_clock(monkeypatch, now: datetime):
     monkeypatch.setattr(source_numbering, "datetime", Clock)
     monkeypatch.setattr(read_model_cache, "cache_now", lambda: now.timestamp())
     monkeypatch.setattr("tankarr.app.cache_now", lambda: now.timestamp())
-    monkeypatch.setattr("tankarr.service.cache_now", lambda: now.timestamp())
+    monkeypatch.setattr("tankarr.service_wanted.cache_now", lambda: now.timestamp())
 
 
 def test_publication_date_expires_every_layer_without_a_database_write(
@@ -473,7 +473,7 @@ def test_a_release_published_during_library_build_is_not_cached_forever(
 
 
 def test_health_changes_only_rebuild_wanted_series_using_that_source(cache_app):
-    import tankarr.service as service_module
+    from tankarr import service_wanted
 
     database = cache_app.state.database
     for manga_id, provider in (("first", "a"), ("second", "b")):
@@ -482,14 +482,14 @@ def test_health_changes_only_rebuild_wanted_series_using_that_source(cache_app):
     service = cache_app.state.service
     service.list_wanted()
     database.record_source_health("a", ok=False, reason="download failed")
-    build = service_module.build_chapter_index
+    build = service_wanted.build_chapter_index
     built: list[str] = []
 
     def counted(manga, *args, **kwargs):
         built.append(str(manga["id"]))
         return build(manga, *args, **kwargs)
 
-    with patch.object(service_module, "build_chapter_index", counted):
+    with patch.object(service_wanted, "build_chapter_index", counted):
         service.list_wanted()
     assert built == ["first"]
 
