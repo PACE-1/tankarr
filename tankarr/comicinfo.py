@@ -4,6 +4,7 @@ from xml.etree import ElementTree as ET
 
 from tankarr.assembly_provenance import assembly_provenance
 from tankarr.metadata.base import creator_roles
+from tankarr.series_category import slot_label
 
 _CREDIT_FIELDS = {
     "writer": "Writer",
@@ -33,9 +34,7 @@ def build_comic_info(manga: dict, chapter: dict, page_count: int) -> bytes:
     is_comic = str(series_metadata.get("content_kind") or "").casefold() == "comic"
     book_metadata = volume_metadata if not is_chapter or is_comic else {}
     if is_chapter:
-        book_title = (
-            f"Issue {chapter_number}" if is_comic else f"Chapter {chapter_number}"
-        )
+        book_title = slot_label({}, chapter_number, series_metadata)
     elif volume_number not in (None, ""):
         book_title = f"Volume {volume_number}"
     else:

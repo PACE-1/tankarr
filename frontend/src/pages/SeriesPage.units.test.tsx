@@ -212,3 +212,37 @@ it("orders the actions, keeps the rare ones under More and explains the total an
   expect(texts(".series-toolbar .btn")).toEqual(["Read", "Search Missing", "Edit", "More"]);
   expect(texts(".series-toolbar .row-menu-item")).toEqual(["Series Pack Search", "Audit files", "Set book boundaries", "Delete"]);
 });
+
+it.each([
+  [false, "Issues", "Issue #1", "11 / 13 issues", "ongoing"],
+  [false, "Issues", "Issue #1", "11 / 13 issues", "completed"],
+  [true, "Books", "Book 1", "11 / 13 books", "completed"],
+] as const)("has no word about chapters on a comic page (collected: %s, %s, %s, %s, %s)", async (collected, heading, item, count, status) => {
+  const chapter = (number: string, downloaded: boolean) => ({
+    key: `chapter:${number}`, chapter: number, volume: null, downloaded, monitored: true, ignored: false, open_release_id: downloaded ? `r${number}` : null,
+    releases: [{ id: `r${number}`, chapter: number, volume: null, language: "en", title: "", downloaded, provider: "local", groups: [], library_path: downloaded ? `/path/to/${number}.cbz` : null }],
+  });
+  vi.spyOn(api, "seriesUnits").mockResolvedValue({
+    manga_id: "example", mode: "flat", series_unit: "chapters", form: "chapters", edition_book_count: null, expected_book_count: null, warning: null, hints: [], books: [],
+    catalogue_chapter_count: 13, unassigned_chapters: [chapter("1", true), chapter("2", false)],
+  } as unknown as SeriesUnits);
+  vi.spyOn(api, "manga").mockResolvedValue({
+    id: "example", title: "Example", status, authors: [], description: "", preferred_language: "en", provider: "local", chapter_count: 13, downloaded_count: 11, chapters: [], monitored: false, monitor_mode: "none", available_languages: ["en"], book_total_count: null, category: "comic",
+    metadata: { content_kind: "comic", collected, authors: [], genres: [], tags: [], alternate_titles: [] },
+    library_count: { unit: "chapter", available_count: 12, downloaded_count: 11, expected_count: 13, total_count: 13, missing_count: 2, unindexed_missing_count: 1, indexed_missing_count: 1, reference_kind: "official", latest_chapter: "13" },
+  } as unknown as Manga);
+  vi.spyOn(api, "jobs").mockResolvedValue([]);
+  vi.spyOn(api, "readerLink").mockRejectedValue(new Error("Unavailable"));
+  const context = { health: null, notify: vi.fn(), refreshJobs: vi.fn().mockResolvedValue(undefined), refreshHealth: vi.fn().mockResolvedValue(undefined) };
+  render(<AppContext.Provider value={context}><SeriesPage id="example" /></AppContext.Provider>);
+  await screen.findByRole("heading", { name: heading });
+  expect(screen.getByText(count)).toBeTruthy();
+  expect(screen.getAllByText(item).length).toBeGreaterThan(0);
+  const said = () => [document.body.textContent ?? "", ...[...document.querySelectorAll("*")].flatMap((node) =>
+    ["title", "aria-label", "placeholder", "data-label"].map((name) => node.getAttribute(name) ?? ""))]
+    .flatMap((text) => text.match(/.{0,60}chapter.{0,40}/gi) ?? []);
+  expect(said()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(said()).toEqual([]);
+});

@@ -356,7 +356,7 @@ it("uses issue headings for Western comic series", () => {
     onDeleteBookFiles: vi.fn(), onRetireDuplicates: vi.fn(), onSetBoundaries: vi.fn(),
     renderChapterRows: (chapters: SeriesUnitChapter[]) => chapters.map((item) => <tr key={item.key}><td>{`Issue #${item.chapter}`}</td></tr>),
   };
-  render(<SeriesUnitGroups data={data([], { form: "chapters", uniform: "chapters", unassigned_chapters: [chapter("1", { downloaded: true, missing: false }), chapter("2")] })} isComic {...actions} />);
+  render(<SeriesUnitGroups data={data([], { form: "chapters", uniform: "chapters", unassigned_chapters: [chapter("1", { downloaded: true, missing: false }), chapter("2")] })} unit="issue" {...actions} />);
   expect(screen.getByRole("region", { name: "Series issues" })).toBeTruthy();
   expect(screen.getByText(/1 of 2 issues on disk/)).toBeTruthy();
 });
@@ -434,7 +434,7 @@ it("hides tankobon book boundary prompts for comics", () => {
         form: "volumes",
         map_confidence: { level: "none", estimated_books: 0, unknown_books: 1, sources: [], hint_sources: [] },
       })}
-      isComic
+      unit="issue"
       busy={false}
       readerLabel="Komga"
       readerUrl={() => undefined}

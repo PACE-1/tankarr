@@ -17,6 +17,7 @@ import {
   useApp,
 } from "../components";
 import { locale, t } from "../i18n";
+import { tu, type SlotUnit } from "../slotUnit";
 import { grabNotice } from "../grabNotice";
 import { DiscardedResults } from "./DiscardedResults";
 import { ReleaseVerdict } from "./ReleaseVerdict";
@@ -27,7 +28,7 @@ type SeriesTarget = {
   title: string;
   preferred_language: string;
   /** Numbered by issue, not by chapter. */
-  is_comic?: boolean;
+  unit?: SlotUnit;
 };
 
 export type ChapterSearchTarget = {
@@ -75,6 +76,7 @@ export function ChapterReleaseSearchModal({
   onQueued: () => Promise<void>;
 }) {
   const { notify } = useApp();
+  const unit = manga.unit ?? "chapter";
   const [result, setResult] = useState<ChapterReleaseSearchResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -131,7 +133,7 @@ export function ChapterReleaseSearchModal({
       replace &&
       !window.confirm(
         t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
-          chapter: chapterLabel(release.volume, release.chapter, manga.is_comic),
+          chapter: chapterLabel(release.volume, release.chapter, unit),
           source: release.source_name || release.provider,
         }),
       )
@@ -144,7 +146,7 @@ export function ChapterReleaseSearchModal({
       setQueuedIds((current) => new Set(current).add(release.id));
       notify(
         "success",
-        t("{chapter} queued from {source}.", { chapter: chapterLabel(release.volume, release.chapter, manga.is_comic), source: release.provider }),
+        t("{chapter} queued from {source}.", { chapter: chapterLabel(release.volume, release.chapter, unit), source: release.provider }),
       );
       await onQueued();
     } catch (caught) {
@@ -165,7 +167,7 @@ export function ChapterReleaseSearchModal({
     const filling = fills(release);
     if (filling && result?.owned) {
       const named = {
-        chapter: chapterLabel(target.volume, target.chapter, manga.is_comic),
+        chapter: chapterLabel(target.volume, target.chapter, unit),
         title: release.title,
         source: release.provider_label,
       };
@@ -194,13 +196,13 @@ export function ChapterReleaseSearchModal({
   return (
     <Modal keepsInput={false}
       wide
-      title={t("Interactive Search · {title} · {chapter}", { title: manga.title, chapter: chapterLabel(target.volume, target.chapter, manga.is_comic) })}
+      title={t("Interactive Search · {title} · {chapter}", { title: manga.title, chapter: chapterLabel(target.volume, target.chapter, unit) })}
       onClose={onClose}
       footer={<button type="button" className="btn" onClick={onClose}>{t("Close")}</button>}
     >
       <div className="search-scope manual-search-scope">
         <StatusPill kind="provider">
-          {target.volume && !target.chapter ? t("Exact volume") : manga.is_comic ? t("Exact issue") : t("Exact chapter")}
+          {target.volume && !target.chapter ? t("Exact volume") : tu(unit, "Exact chapter")}
         </StatusPill>
         <span className="muted small">{t("Direct providers and Prowlarr indexers")}</span>
       </div>
@@ -266,7 +268,7 @@ export function ChapterReleaseSearchModal({
                           onClick={() => void queueDirect(release, slotDownloaded && !release.downloaded)}
                           title={
                             slotDownloaded && !release.downloaded
-                              ? t("Delete the current file for this chapter and download this release instead")
+                              ? tu(unit, "Delete the current file for this chapter and download this release instead")
                               : undefined
                           }
                         >
@@ -283,7 +285,7 @@ export function ChapterReleaseSearchModal({
                   </article>
                 ))}
               </div>
-            ) : <p className="muted small">{manga.is_comic ? t("No source offers this issue yet.") : t("No verified direct release exposes this chapter yet.")}</p>}
+            ) : <p className="muted small">{tu(unit, "No verified direct release exposes this chapter yet.")}</p>}
           </section>
           <section>
             <h3>{t("Indexers")}</h3>
@@ -314,7 +316,7 @@ export function ChapterReleaseSearchModal({
                       </div>
                       <div className="manual-release-details">
                         <StatusPill kind={match && !rejected(release) ? "success" : "muted"}>
-                          {match && rejected(release) ? t("Same number") : match === "chapter" ? (manga.is_comic ? t("Issue match") : t("Chapter match")) : match === "volume" ? t("Volume match") : t("Series result")}
+                          {match && rejected(release) ? t("Same number") : match === "chapter" ? tu(unit, "Chapter match") : match === "volume" ? t("Volume match") : t("Series result")}
                         </StatusPill>
                         {/* The share of the searched words in the name: a spin-off has them all. */}
                         {rejected(release) ? null : <span className="muted small">{t("{percent}% match", { percent: release.match_score })}</span>}

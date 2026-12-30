@@ -72,6 +72,13 @@ it("does not come back after the page was left", async () => {
   expect(navigate).not.toHaveBeenCalled();
 });
 
+it("explains a run that the catalogue dates a year later than the search", async () => {
+  runs = [run("1", "Venom (2017)", { year: 2017, asked_year: 2016 }), run("2", "Venom (2018)", { year: 2018, asked_year: null })];
+  render(<ComicResults query="Venom 2016" language="en" showAdult={false} />);
+  expect(await screen.findAllByText(/^Comic Vine dates this run/)).toHaveLength(1);
+  expect(screen.getByText(/^Comic Vine dates this run 2017, not 2016\./)).toBeTruthy();
+});
+
 it("hides comics marked as adult, says how many and what it cannot know", async () => {
   runs = [run("1", "Everyday Run"), run("2", "Explicit Run", { content_rating: "erotica" })];
   const view = render(<ComicResults query="run" language="en" showAdult={false} />);

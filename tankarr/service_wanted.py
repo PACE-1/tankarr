@@ -386,6 +386,7 @@ class WantedList:
                         "provider": manga.get("provider", "catalogue"),
                         "source_name": manga.get("source_name"),
                         "is_comic": is_comic(manga, metadata),
+                        "is_collected": bool((metadata or {}).get("collected")),
                         "cover_url": manga.get("cover_url")
                         or (
                             series_artwork_url(

@@ -97,6 +97,7 @@ from tankarr.release_slots import (
     volume_releases,
 )
 from tankarr.rooted_reader import RootedReader
+from tankarr.series_category import slot_label
 from tankarr.series_summary import automatic_updates_paused
 from tankarr.series_units import load_series_units
 
@@ -5629,13 +5630,7 @@ class MetadataService:
         number = str(
             chapter.get("chapter") if is_chapter else chapter.get("volume") or "0"
         )
-        title = (
-            f"Issue {number}"
-            if is_chapter and is_comic
-            else f"Chapter {number}"
-            if is_chapter
-            else f"Volume {number}"
-        )
+        title = slot_label({}, number, canonical) if is_chapter else f"Volume {number}"
         try:
             number_sort = float(number)
         except ValueError:

@@ -17,6 +17,7 @@ import { countNoun, libraryStatus, publicationStatus, seriesCounts } from "../se
 import { workYears } from "../workYears";
 import { AddModal } from "./AddPage";
 import { locale, t, tn } from "../i18n";
+import { slotUnit } from "../slotUnit";
 
 type WorkFilter = "all" | "in_library" | "available" | "incomplete";
 
@@ -37,7 +38,7 @@ function libraryView(work: AuthorPageData["works"][number]) {
   } as unknown as Manga;
   const counts = seriesCounts(shape);
   const unitKey = (library.effective_series_unit ?? counts.unit).replace(/s$/, "");
-  const noun = countNoun(unitKey === "volume" || unitKey === "issue" || unitKey === "book" ? unitKey : "chapter", counts.total_count);
+  const noun = countNoun(unitKey === "volume" || unitKey === "issue" || unitKey === "book" ? unitKey : slotUnit(library.category === "comic", library.collected), counts.total_count);
   return {
     publication: publicationStatus(shape),
     availability: libraryStatus(shape),

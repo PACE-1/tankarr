@@ -11,6 +11,7 @@ import { Icon, Spinner, StatusPill, availabilityLabel, chapterLabel, formatBytes
 import type { ProviderProbe, SystemStatus, SystemLogs, SystemTask, MatchReview } from "../types";
 import { scheduleLabel } from "../taskLabels";
 import { t, tn } from "../i18n";
+import { jobSlotUnit } from "../slotUnit";
 
 export default function SystemPage() {
   const { health, notify, refreshHealth } = useApp();
@@ -246,7 +247,7 @@ export default function SystemPage() {
                       <div className="muted small">
                         {[
                           review.payload.volume ? t("Volumes {volume}", { volume: review.payload.volume }) : null,
-                          review.payload.chapter ? chapterLabel(null, review.payload.chapter, review.manga_is_comic) : null,
+                          review.payload.chapter ? chapterLabel(null, review.payload.chapter, jobSlotUnit(review)) : null,
                           review.payload.size,
                           review.payload.protocol || typeof review.payload.seeders === "number"
                             ? availabilityLabel(review.payload)

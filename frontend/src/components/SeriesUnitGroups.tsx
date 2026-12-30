@@ -3,6 +3,8 @@ import { LibraryDate } from "./LibraryDate";
 import { Cover, detectedLanguageName, formatDay, Icon, StatusPill } from "../components";
 import type { ReaderLink, SeriesBookGroup, SeriesUnitChapter, SeriesUnits, VolumeMonitorState } from "../types";
 import { msg, t, tn } from "../i18n";
+import { countNoun } from "../seriesStatus";
+import { tu, type SlotUnit } from "../slotUnit";
 
 type UnitFilter = "all" | "problems" | "missing" | "downloaded" | "monitored";
 type UnitOrder = "ascending" | "descending";
@@ -55,11 +57,11 @@ function orderedRows<T>(items: T[], order: UnitOrder): T[] {
 const PLAN_LABEL: Record<PlanState, string> = { book: msg("Book"), assemble: msg("From chapters"), partial: msg("In part"), missing: msg("Missing") };
 const PLAN_KIND: Record<PlanState, string> = { book: "success", assemble: "info", partial: "warn", missing: "danger" };
 
-function ChapterTable({ chapters, book, order, renderRows }: { chapters: SeriesUnitChapter[]; book: SeriesBookGroup | null; order: UnitOrder; renderRows: GroupActions["renderChapterRows"] }) {
+function ChapterTable({ chapters, unit = "chapter", book, order, renderRows }: { chapters: SeriesUnitChapter[]; unit?: SlotUnit; book: SeriesBookGroup | null; order: UnitOrder; renderRows: GroupActions["renderChapterRows"] }) {
   const ordered = orderedRows(chapters, order);
   return <div className="data-table-frame">
     <table className="table chapter-table">
-      <thead><tr><th className="col-monitor" aria-label={t("Monitored")} /><th className="col-chapter">{t("Chapter")}</th><th className="col-status">{t("Status")}</th><th className="col-actions" aria-label={t("Actions")} /></tr></thead>
+      <thead><tr><th className="col-monitor" aria-label={t("Monitored")} /><th className="col-chapter">{tu(unit, "Chapter")}</th><th className="col-status">{t("Status")}</th><th className="col-actions" aria-label={t("Actions")} /></tr></thead>
       <tbody>{renderRows(ordered, book)}</tbody>
     </table>
   </div>;
@@ -189,11 +191,12 @@ function CompletenessSummary({ data }: { data: SeriesUnits }) {
 }
 
 function QuickTargetSearch({
-  defaultKind,
+  defaultKind, unit = "chapter",
   busy,
   onSearchTarget,
 }: {
   defaultKind: "volume" | "chapter";
+  unit?: SlotUnit;
   busy: boolean;
   onSearchTarget: (target: { key: string; volume: string | null; chapter: string | null }) => void;
 }) {
@@ -210,30 +213,30 @@ function QuickTargetSearch({
   };
   return <form className="toolbar-group" onSubmit={(event) => { event.preventDefault(); submit(); }}>
     <select className="input" aria-label={t("Quick search unit type")} value={kind} onChange={(event) => setKind(event.target.value as "volume" | "chapter")}>
-      <option value="volume">{t("Volume")}</option>
-      <option value="chapter">{t("Chapter")}</option>
+      {unit !== "book" ? <option value="volume">{t("Volume")}</option> : null}
+      <option value="chapter">{tu(unit, "Chapter")}</option>
     </select>
     <input
       className="input"
       type="text"
       inputMode="decimal"
       size={5}
-      placeholder={kind === "volume" ? t("Vol #") : t("Ch #")}
+      placeholder={kind === "volume" ? t("Vol #") : tu(unit, "Ch #")}
       aria-label={t("Quick search unit number")}
       value={number}
       onChange={(event) => setNumber(event.target.value)}
     />
-    <button type="submit" className="btn btn-small" disabled={busy || !trimmed} title={t("Interactive search for this volume or chapter")}>
+    <button type="submit" className="btn btn-small" disabled={busy || !trimmed} title={tu(unit, "Interactive search for this volume or chapter")}>
       <Icon name="search" size={13} /> {t("Find")}
     </button>
   </form>;
 }
 
-export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, isComic = false, ...actions }: GroupActions & {
+export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = false, unit = "chapter", ...actions }: GroupActions & {
   data: SeriesUnits;
   onSetBoundaries: () => void;
   ongoing?: boolean;
-  isComic?: boolean;
+  unit?: SlotUnit;
 }) {
   const form: "volumes" | "chapters" = data.form ?? (data.books.length ? "volumes" : "chapters");
   const preference = data.preference ?? "volumes";
@@ -266,9 +269,9 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
     const ownedBooks = orderedRows(data.books.filter((book) => book.owned), order);
     const chapterFilesComplete = ownedBooks.length > 0 && all.length > 0 && onDisk === all.length;
     const hideBooks = (ongoing && all.length > 0) || chapterFilesComplete;
-    return <section aria-label={isComic ? t("Series issues") : t("Series chapters")}>
+    return <section aria-label={tu(unit, "Series chapters")}>
       <div className="toolbar">
-        <h2>{isComic ? t("Issues") : t("Chapters")}</h2>
+        <h2>{tu(unit, "Chapters")}</h2>
         <div className="toolbar-group">
           <label>{t("Show")} <select className="input" aria-label={t("Filter series units")} value={filter} onChange={(event) => setFilter(event.target.value as UnitFilter)}>
             <option value="all">{t("All")}</option><option value="missing">{t("Missing")}</option><option value="downloaded">{t("Downloaded")}</option><option value="monitored">{t("Monitored")}</option>
@@ -276,24 +279,24 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
           <label>{t("Number")} <select className="input" aria-label={t("Order series units")} value={order} onChange={(event) => setOrder(event.target.value as UnitOrder)}>
             <option value="ascending">{t("Ascending")}</option><option value="descending">{t("Descending")}</option>
           </select></label>
-          {actions.onSearchTarget ? <QuickTargetSearch defaultKind="chapter" busy={actions.busy} onSearchTarget={actions.onSearchTarget} /> : null}
+          {actions.onSearchTarget ? <QuickTargetSearch defaultKind="chapter" unit={unit} busy={actions.busy} onSearchTarget={actions.onSearchTarget} /> : null}
         </div>
       </div>
       <p className="muted small units-summary">
-        {isComic ? t("{onDisk} of {total} issues on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" }) : t("{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
+        {tu(unit, "{onDisk} of {total} chapters on disk{reason}.", { onDisk, total: all.length, reason: data.form_reason ? ` · ${data.form_reason}` : "" })}
         {coveredByBooks > 0 ? <>{" · "}{t("{count} in owned books", { count: coveredByBooks })}</> : null}
         {data.english_volume_count || data.official_latest_chapter ? <>{" · "}{t("Official (EN):")}{data.english_volume_count ? ` ${t("Vol. {volume}", { volume: data.english_volume_count })}` : ""}{data.english_volume_count && data.official_latest_chapter ? " ·" : ""}{data.official_latest_chapter ? ` ${t("Ch. {chapter}", { chapter: data.official_latest_chapter })}` : ""}</> : null}
-        {data.catalogue_volume_count || data.catalogue_chapter_count ? <>{" · "}{t("Catalogue:")}{data.catalogue_volume_count ? ` ${tn(data.catalogue_volume_count, "{count} book", "{count} books")}` : ""}{data.catalogue_volume_count && data.catalogue_chapter_count ? " ·" : ""}{data.catalogue_chapter_count ? ` ${tn(data.catalogue_chapter_count, "{count} chapter", "{count} chapters")}` : ""}</> : null}
+        {data.catalogue_volume_count || data.catalogue_chapter_count ? <>{" · "}{t("Catalogue:")}{data.catalogue_volume_count ? ` ${tn(data.catalogue_volume_count, "{count} book", "{count} books")}` : ""}{data.catalogue_volume_count && data.catalogue_chapter_count ? " ·" : ""}{data.catalogue_chapter_count ? ` ${data.catalogue_chapter_count} ${countNoun(unit, data.catalogue_chapter_count)}` : ""}</> : null}
       </p>
-      {!hideBooks ? <CompletenessSummary data={data} /> : null}
+      {!hideBooks && (unit === "chapter" || data.books.length > 0) ? <CompletenessSummary data={data} /> : null}
       {!hideBooks && ownedBooks.length > 0 ? <section className="volume-section" aria-label={t("Readable books")}>
         <header className="volume-header"><h2>{t("Books on disk")}</h2><span className="muted small">{t("Open a book to read chapters stored inside it.")}</span></header>
         {ownedBooks.map((book) => <BookRow key={book.key} book={book} chapters={[]} filter={filter} order={order} {...actions} />)}
       </section> : null}
       {!hideBooks && data.books.length > 0 ? <p className="muted small units-map"><button type="button" className="link-button" onClick={onSetBoundaries}>{t("Edit book boundaries")}</button></p> : null}
       {data.warning ? <p className="muted">{data.warning}</p> : null}
-      <section className="volume-section" aria-label={t("Chapters")}>
-        {allChapters.length ? <ChapterTable key={filter} chapters={allChapters} book={null} order={order} renderRows={actions.renderChapterRows} /> : <p className="muted small">{filter === "all" ? t("No chapters are indexed.") : t("No chapters match this filter.")}</p>}
+      <section className="volume-section" aria-label={tu(unit, "Chapters")}>
+        {allChapters.length ? <ChapterTable key={filter} chapters={allChapters} unit={unit} book={null} order={order} renderRows={actions.renderChapterRows} /> : <p className="muted small">{filter === "all" ? tu(unit, "No chapters are indexed.") : tu(unit, "No chapters match this filter.")}</p>}
       </section>
     </section>;
   }
@@ -323,7 +326,7 @@ export default function SeriesUnitGroups({ data, onSetBoundaries, ongoing = fals
     </p>
     <CompletenessSummary data={data} />
     {data.content_notes?.length ? <p className="muted small units-map">{data.content_notes.join(" ")}</p> : null}
-    {!isComic ? <p className="muted small units-map">{describeConfidence(data)} <button type="button" className="link-button" onClick={onSetBoundaries}>{completeBooks ? t("Edit book boundaries") : data.mode === "flat" ? t("Set boundaries") : t("Correct the map")}</button>{hasProblem && filter === "all" ? <> · <button type="button" className="link-button" onClick={() => setFilter("problems")}>{t("Problems only")}</button></> : null}</p> : null}
+    {unit === "chapter" ? <p className="muted small units-map">{describeConfidence(data)} <button type="button" className="link-button" onClick={onSetBoundaries}>{completeBooks ? t("Edit book boundaries") : data.mode === "flat" ? t("Set boundaries") : t("Correct the map")}</button>{hasProblem && filter === "all" ? <> · <button type="button" className="link-button" onClick={() => setFilter("problems")}>{t("Problems only")}</button></> : null}</p> : null}
     {data.warning ? <p className="muted">{data.warning}</p> : null}
     {books.map(({ book, chapters }) => <BookRow key={book.key} book={book} chapters={chapters} filter={filter} order={order} {...actions} />)}
     {!books.length ? <p className="muted">{filter === "all" ? t("No book releases are available.") : filter === "problems" ? t("No problems: every book is on disk or completes from its chapters.") : t("No books match this filter.")}</p> : null}

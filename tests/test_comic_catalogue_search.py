@@ -139,6 +139,35 @@ def test_a_year_in_the_search_leads_to_the_run_of_that_year(
         assert order("Secret Wars 2099")[0] == "4"
 
 
+def test_a_run_dated_a_year_beside_the_search_says_so(tmp_path: Path, monkeypatch):
+    foreign = volume(4, "Venom", 30, "2016")
+    foreign["publisher"] = {"name": "Panini"}
+    search_returns(
+        monkeypatch,
+        # On sale from November 2016; Comic Vine calls it the run of 2017.
+        volume(1, "Venom", 22, "2017"),
+        volume(2, "Venom", 35, "2018"),
+        volume(3, "Venom Inc", 5, "2017"),
+        foreign,
+    )
+    with TestClient(make_app(tmp_path, comicvine_api_key="key")) as client:
+
+        def beside(query):
+            runs = client.get("/api/search/comics", params={"q": query}).json()
+            return {
+                run["id"]: run["asked_year"]
+                for run in runs["results"]
+                if run["asked_year"]
+            }
+
+        assert beside("Venom 2016") == {"1": 2016}
+        assert beside("Venom (2019)") == {"2": 2019}
+        # The run that was asked for is there, or no year was asked.
+        assert beside("Venom 2017") == {}
+        assert beside("Venom 2014") == {}
+        assert beside("Venom") == {}
+
+
 def test_another_run_of_the_same_name_and_year_can_be_added(
     tmp_path: Path, monkeypatch
 ):

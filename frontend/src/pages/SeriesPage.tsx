@@ -44,7 +44,7 @@ import {
   titlePath,
   useApp,
 } from "../components";
-import { automaticSearchNotice, countNoun, expectedCountSource, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
+import { automaticSearchNotice, countNoun, countUnit, expectedCountSource, libraryStatus, needsBoundaryMap, publicationStatus, seriesCounts } from "../seriesStatus";
 import { titleNamesYear, workYears } from "../workYears";
 import { categoryLabel, seriesCategory } from "../seriesCategory";
 import type {
@@ -74,6 +74,7 @@ import type {
   UnitCoverage,
 } from "../types";
 import { locale, msg, t, tn } from "../i18n";
+import { seriesSlotUnit, slotUnit, tu, type SlotUnit } from "../slotUnit";
 import { grabNotice } from "../grabNotice";
 
 type LogicalChapter = ChapterSlot;
@@ -95,11 +96,6 @@ type FileDeletionTarget =
 
 const ACTIVE_JOB_STATUSES = new Set(["queued", "running", "downloading", "packaging", "importing"]);
 const PENDING_ARTWORK_UPLOAD = "__pending-artwork-upload__";
-
-/** Numbered by issue, not by chapter. */
-function isComicSeries(manga: Manga): boolean {
-  return manga.category === "comic" || manga.metadata?.content_kind === "comic";
-}
 
 function sameVolumeKey(left: string, right: string): boolean {
   if (left === right) return true;
@@ -156,7 +152,7 @@ const CONFIDENCE_LABELS: Record<string, string> = {
 };
 
 function describeCount(
-  kind: "chapter" | "volume",
+  kind: SlotUnit | "volume",
   value: number | null | undefined,
   confidence: string | undefined,
   votes: Record<string, number | null> | undefined,
@@ -166,10 +162,8 @@ function describeCount(
     [string, number]
   >;
   const head = value == null
-    ? (kind === "chapter" ? t("chapters unknown") : t("volumes unknown"))
-    : kind === "chapter"
-      ? tn(value, "{count} chapter", "{count} chapters")
-      : tn(value, "{count} volume", "{count} volumes");
+    ? (kind === "volume" ? t("volumes unknown") : tu(kind, "chapters unknown"))
+    : `${value} ${countNoun(kind, value)}`;
   if (entries.length === 0) return `${head} (${label})`;
   // "Agreed" means two catalogues put it within a chapter or ten percent of
   // each other; say which ones, and name the odd one out instead of listing
@@ -188,10 +182,12 @@ function describeCount(
 function describeCorroboration(metadata: CanonicalMetadata): string {
   const confidence = metadata.count_confidence ?? {};
   const votes = metadata.count_votes ?? {};
-  const parts = [
-    describeCount("chapter", metadata.chapter_count, confidence.chapter, votes.chapter),
-    describeCount("volume", metadata.volume_count, confidence.volume, votes.volume),
-  ];
+  const slot = slotUnit(metadata.content_kind === "comic", metadata.collected);
+  const parts = [describeCount(slot, metadata.chapter_count, confidence.chapter, votes.chapter)];
+  // The issues of a comic run are not printed in volumes of their own.
+  if (slot === "chapter" || metadata.volume_count != null) {
+    parts.push(describeCount("volume", metadata.volume_count, confidence.volume, votes.volume));
+  }
   const edition = metadata.managed_edition;
   if (edition?.publisher) {
     const size = edition.volume_count != null ? t("{count} vol", { count: edition.volume_count }) : t("size unknown");
@@ -673,20 +669,20 @@ export default function SeriesPage({ id }: { id: string }) {
                 kind="muted"
                 title={
                   counts.reference_kind === "available"
-                    ? t("Progress against the distinct chapters available from the sources, including chapters already in your library.")
+                    ? tu(seriesSlotUnit(manga), "Progress against the distinct chapters available from the sources, including chapters already in your library.")
                     : counts.reference_unknown
-                    ? t("No official source is mapped, so the real chapter count is unknown; {count} are offered by the sources so far and Tankarr follows whoever publishes the newest chapter first.", { count: counts.available_count })
+                    ? tu(seriesSlotUnit(manga), "No official source is mapped, so the real chapter count is unknown; {count} are offered by the sources so far and Tankarr follows whoever publishes the newest chapter first.", { count: counts.available_count })
                     : counts.reference_kind === "official"
-                      ? t("Chapter count from the official source ({source})", { source: counts.source ?? t("official") })
+                      ? tu(seriesSlotUnit(manga), "Chapter count from the official source ({source})", { source: counts.source ?? t("official") })
                       : counts.reference_kind === "verified"
-                        ? t("Verified published chapters; new releases are still monitored. Source: {source}", { source: counts.source ?? t("recorded verification") })
+                        ? tu(seriesSlotUnit(manga), "Verified published chapters; new releases are still monitored. Source: {source}", { source: counts.source ?? t("recorded verification") })
                         : undefined
                 }
               >
-                {counts.downloaded_count} / {counts.reference_unknown ? "?" : counts.total_count} {countNoun(counts.unit, 2)}
+                {counts.downloaded_count} / {counts.reference_unknown ? "?" : counts.total_count} {countNoun(countUnit(manga), 2)}
                 {totalSource ? ` · ${totalSource}` : ""}
               </StatusPill>
-              {!(counts.unit === "chapter" && (publication.key === "continuing" || publication.key === "hiatus")) ? <StatusPill
+              {!(counts.unit === "chapter" && (publication.key === "continuing" || publication.key === "hiatus" || (seriesSlotUnit(manga) !== "chapter" && manga.book_total_count == null))) ? <StatusPill
                 kind="muted"
                 title={t("The same series measured the other way: a shelf of books, and the chapters printed in them. A question mark means no catalogue has said.")}
               >
@@ -698,11 +694,11 @@ export default function SeriesPage({ id }: { id: string }) {
               </StatusPill> : null}
               {counts.unit === "chapter" && counts.latest_chapter ? (
                 <StatusPill kind="muted">
-                  {counts.reference_kind === "official" ? t("Latest official chapter") : t("Latest available chapter")}: {counts.latest_chapter}
+                  {counts.reference_kind === "official" ? tu(seriesSlotUnit(manga), "Latest official chapter") : tu(seriesSlotUnit(manga), "Latest available chapter")}: {counts.latest_chapter}
                 </StatusPill>
               ) : null}
               {counts.unindexed_missing_count > 0 ? (
-                <StatusPill kind="warn" title={counts.unit === "volume" ? t("{count} expected volumes are not exposed by the current download-provider index.", { count: counts.unindexed_missing_count }) : t("{count} expected chapters are not exposed by the current download-provider index.", { count: counts.unindexed_missing_count })}>
+                <StatusPill kind="warn" title={counts.unit === "volume" ? t("{count} expected volumes are not exposed by the current download-provider index.", { count: counts.unindexed_missing_count }) : tu(seriesSlotUnit(manga), "{count} expected chapters are not exposed by the current download-provider index.", { count: counts.unindexed_missing_count })}>
                   {t("{count} indexed", { count: counts.available_count })}
                 </StatusPill>
               ) : null}
@@ -885,7 +881,7 @@ export default function SeriesPage({ id }: { id: string }) {
               className="row-menu-item"
               disabled={busy}
               aria-busy={metadataRefreshing}
-              title={t("Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). New chapters of a monitored series are queued for download.")}
+              title={tu(seriesSlotUnit(manga), "Re-check every download source for new releases and reload the catalogue metadata (cover, description, counts). New chapters of a monitored series are queued for download.")}
               onClick={() =>
                 void run(
                   async () => {
@@ -968,7 +964,7 @@ export default function SeriesPage({ id }: { id: string }) {
       manga.chapter_index.unresolved_expected_count > 0 &&
       (manga.chapter_index.expected_available_count ?? 0) > 0 ? (
         (() => {
-          const unit = manga.chapter_index.series_unit ?? "chapters";
+          const unit = countNoun(manga.chapter_index.series_unit === "volumes" ? "volume" : seriesSlotUnit(manga), 2);
           return (
             <div className="banner banner-info">
               <Icon name="info" />
@@ -999,7 +995,7 @@ export default function SeriesPage({ id }: { id: string }) {
         key={`series-units:${manga.id}`}
         data={units}
         ongoing={publication.key === "continuing" || publication.key === "hiatus"}
-        isComic={isComicSeries(manga)}
+        unit={seriesSlotUnit(manga)}
         busy={busy}
         monitoringLocked={manga.library_status_override === "up_to_date"}
         readerLabel={readerLink?.label ?? "reader"}
@@ -1027,7 +1023,7 @@ export default function SeriesPage({ id }: { id: string }) {
           return <ChapterRows
             key={chapter.key}
             chapter={chapter}
-            isComic={isComicSeries(manga)}
+            unit={seriesSlotUnit(manga)}
             best={best}
             downloaded={downloaded}
             readerBook={chapter.open_release_id ? readerBooks.get(chapter.open_release_id) : undefined}
@@ -1049,7 +1045,7 @@ export default function SeriesPage({ id }: { id: string }) {
 
       {chapterSearch ? (
         <ChapterReleaseSearchModal
-          manga={{ ...manga, is_comic: isComicSeries(manga) }}
+          manga={{ ...manga, unit: seriesSlotUnit(manga) }}
           target={chapterSearch}
           onClose={() => setChapterSearch(null)}
           onQueued={async () => {
@@ -1193,12 +1189,13 @@ export default function SeriesPage({ id }: { id: string }) {
       {fileDeletion ? (
         <FileDeleteModal
           target={fileDeletion}
+          unit={seriesSlotUnit(manga)}
           busy={busy}
           onClose={() => setFileDeletion(null)}
           onConfirm={async () => {
             const subject =
               fileDeletion.kind === "chapter"
-                ? t("Chapter {chapter} file deleted", { chapter: fileDeletion.chapter.chapter ?? t("special") })
+                ? tu(seriesSlotUnit(manga), "Chapter {chapter} file deleted", { chapter: fileDeletion.chapter.chapter ?? t("special") })
                 : fileDeletion.kind === "duplicates"
                   ? t("Duplicate files for book {volume} retired", { volume: fileDeletion.volume })
                   : t("Volume {volume} files deleted", { volume: fileDeletion.volume });
@@ -1677,7 +1674,7 @@ const PACK_STATUSES = ["adding", "queued", "downloading", "checking", "importing
 const PACK_PAGE_SIZE = 10;
 
 export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; open: boolean; onClose: () => void }) {
-  const isComic = isComicSeries(manga);
+  const slot = seriesSlotUnit(manga);
   const { notify } = useApp();
   const [query, setQuery] = useState(manga.title);
   const [results, setResults] = useState<TorrentRelease[] | null>(null);
@@ -1847,7 +1844,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                   </StatusPill>
                   <div className="torrent-title" title={download.title}>{download.title}</div>
                   <div className="muted small">
-                    {download.volume_hint ? t("Volume {number}", { number: download.volume_hint }) : download.chapter_hint ? chapterLabel(null, download.chapter_hint, isComic) : t("Number pending archive inspection")}
+                    {download.volume_hint ? t("Volume {number}", { number: download.volume_hint }) : download.chapter_hint ? chapterLabel(null, download.chapter_hint, slot) : t("Number pending archive inspection")}
                     {" · "}{formatBytes(download.size_bytes)}{" · "}{download.message}
                   </div>
                   <div className="torrent-progress">
@@ -1967,7 +1964,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
                             ) : null}
                             <ReleaseVerdict decision={release.decision} />
                           </td>
-                          <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? chapterLabel(null, release.chapter, isComic) : t("Inspect archive")}</td>
+                          <td>{release.volume ? t("Volume {number}", { number: release.volume }) : release.chapter ? chapterLabel(null, release.chapter, slot) : t("Inspect archive")}</td>
                           <td>{release.size}</td>
                           <td>{availabilityLabel(release)}</td>
                           <td>{release.match_score}%</td>
@@ -2000,7 +1997,7 @@ export function SeriesPackSearchPanel({ manga, open, onClose }: { manga: Manga; 
 
 function ChapterRows({
   chapter,
-  isComic = false,
+  unit = "chapter",
   best,
   downloaded,
   readerBook,
@@ -2018,7 +2015,7 @@ function ChapterRows({
   onInteractiveSearch,
 }: {
   chapter: SeriesUnitChapter;
-  isComic?: boolean;
+  unit?: SlotUnit;
   best: Chapter | undefined;
   downloaded: Chapter | undefined;
   readerBook: ReaderBookLink | undefined;
@@ -2039,7 +2036,7 @@ function ChapterRows({
   void onToggleExpand;
   const shown = downloaded ?? best;
   const monitored = chapter.monitored;
-  const unitName = chapterLabel(chapter.volume, chapter.chapter, isComic);
+  const unitName = chapterLabel(chapter.volume, chapter.chapter, unit);
   const status = chapter.downloaded && chapter.duplicate_of_volume ? (
     <StatusPill kind="warn">
       <span title={t("This chapter file is also inside volume {volume}, which you own. Kept until you delete it.", { volume: chapter.duplicate_of_volume })}>
@@ -2048,7 +2045,7 @@ function ChapterRows({
     </StatusPill>
   ) : chapter.downloaded && downloaded?.page_quality?.verdict === "degraded" ? (
     <StatusPill kind="warn">
-      <span title={t("{reason}. Tankarr replaces it from another source when one carries the chapter; until then the file is kept.", { reason: downloaded.page_quality.reason })}>
+      <span title={tu(unit, "{reason}. Tankarr replaces it from another source when one carries the chapter; until then the file is kept.", { reason: downloaded.page_quality.reason })}>
         {t("Degraded pages")}
       </span>
     </StatusPill>
@@ -2340,7 +2337,7 @@ export function EditModal({
     ) {
       notify(
         "error",
-        t("Managed edition total cannot be lower than {count} imported {noun}.", { count: counts.downloaded_count, noun: countNoun(counts.unit, counts.downloaded_count) }),
+        t("Managed edition total cannot be lower than {count} imported {noun}.", { count: counts.downloaded_count, noun: countNoun(countUnit(manga), counts.downloaded_count) }),
       );
       return;
     }
@@ -2488,14 +2485,14 @@ export function EditModal({
       <div className="form-row">
         <p className="muted small">
           {t("Followed in {unit}, never both: the choice follows the catalogue and what the sources offer{reason}.", {
-            unit: manga.chapter_index?.series_unit === "volumes" ? t("whole books") : t("single chapters"),
+            unit: manga.chapter_index?.series_unit === "volumes" ? t("whole books") : tu(seriesSlotUnit(manga), "single chapters"),
             reason: manga.chapter_index?.series_unit_reason ? ` (${manga.chapter_index.series_unit_reason})` : "",
           })}
         </p>
       </div>
-      <div className="form-row">
+      {seriesSlotUnit(manga) === "chapter" ? <div className="form-row">
         <p className="muted small">{t("When every chapter in an exact book map is available, create the book and move its chapter files to the recycle bin for the configured retention period. This applies to future completed books too.")}</p>
-      </div>
+      </div> : null}
       <div className="form-row">
         <label>{t("Cover and metadata")}</label>
         <div className="toolbar-group">
@@ -2671,16 +2668,16 @@ export function EditModal({
           </select>
         ) : null}
         <p className="muted small">
-          {t("Automatic uses the original-work catalogue ({count} {noun}). Use a manual total when your managed edition combines or splits that work differently (a 12-book Viz run of an 18-tankobon work, an 8-book omnibus). It changes the expected slots, never the imported-file count, survives metadata refreshes, and when the series is tracked by chapters it also tells Tankarr which chapters each owned book covers.", {
+          {tu(seriesSlotUnit(manga), "Automatic uses the original-work catalogue ({count} {noun}). Use a manual total when your managed edition combines or splits that work differently (a 12-book Viz run of an 18-tankobon work, an 8-book omnibus). It changes the expected slots, never the imported-file count, survives metadata refreshes, and when the series is tracked by chapters it also tells Tankarr which chapters each owned book covers.", {
             count: counts.automatic_expected_count ?? counts.catalogue_expected_count ?? t("unknown"),
-            noun: countNoun(counts.unit, 2),
+            noun: countNoun(countUnit(manga), 2),
           })}
           {manga.library_count?.edition_split
             ? " " + t("Now: {owned} of {books} books cover {chapters} chapters.", { owned: manga.library_count.edition_split.owned_books, books: manga.library_count.edition_split.books, chapters: manga.library_count.edition_split.covered_chapters })
             : ""}
         </p>
       </div>
-      {counts.unit !== "volume" ? (
+      {counts.unit !== "volume" && (seriesSlotUnit(manga) === "chapter" || bookCountMode === "manual") ? (
         <div className="form-row">
           <label htmlFor="series-book-count">{t("Books in this edition")}</label>
           <select
@@ -2738,7 +2735,7 @@ export function EditModal({
         </select>
         {language !== manga.preferred_language ? (
           <p className="muted small">
-            {t("Changing language re-baselines monitoring and reloads the chapter index for the new language.")}
+            {tu(seriesSlotUnit(manga), "Changing language re-baselines monitoring and reloads the chapter index for the new language.")}
           </p>
         ) : null}
       </div>
@@ -2753,11 +2750,11 @@ export function EditModal({
                 type="button"
                 className={`option-card ${mode === option.value ? "selected" : ""}`}
                 disabled={disabled}
-                title={disabled ? manga.future_monitoring_reason : t(option.description)}
+                title={disabled ? manga.future_monitoring_reason : tu(seriesSlotUnit(manga), option.description)}
                 onClick={() => setMode(option.value)}
               >
-                <strong>{t(option.title)}</strong>
-                <span>{t(option.description)}</span>
+                <strong>{tu(seriesSlotUnit(manga), option.title)}</strong>
+                <span>{tu(seriesSlotUnit(manga), option.description)}</span>
               </button>
             );
           })}
@@ -2769,11 +2766,13 @@ export function EditModal({
 
 export function FileDeleteModal({
   target,
+  unit = "chapter",
   busy,
   onClose,
   onConfirm,
 }: {
   target: FileDeletionTarget;
+  unit?: SlotUnit;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => Promise<void>;
@@ -2782,7 +2781,7 @@ export function FileDeleteModal({
   const isChapter = target.kind === "chapter";
   const isDuplicates = target.kind === "duplicates";
   const title = isChapter
-    ? t("Delete chapter {chapter} file", { chapter: target.chapter.chapter ?? t("special") })
+    ? tu(unit, "Delete chapter {chapter} file", { chapter: target.chapter.chapter ?? t("special") })
     : isDuplicates
       ? tn(target.chapters.length, "Retire {count} duplicate chapter file", "Retire {count} duplicate chapter files")
       : t("Delete volume {volume} files", { volume: target.volume });
@@ -2816,7 +2815,7 @@ export function FileDeleteModal({
       <p>
         {isChapter ? (
           <>
-            {t("Tankarr will permanently delete the downloaded file for chapter {chapter}{volume} in {language}.", { chapter: target.chapter.chapter ?? t("special"), volume: target.chapter.volume ? `, ${t("volume {number}", { number: target.chapter.volume })}` : "", language: languageName(language) })}
+            {tu(unit, "Tankarr will permanently delete the downloaded file for chapter {chapter}{volume} in {language}.", { chapter: target.chapter.chapter ?? t("special"), volume: target.chapter.volume ? `, ${t("volume {number}", { number: target.chapter.volume })}` : "", language: languageName(language) })}
           </>
         ) : isDuplicates ? (
           <>
@@ -2833,7 +2832,7 @@ export function FileDeleteModal({
       ) : null}
       {!isChapter ? <ul className="deletion-path small" aria-label={t("Reviewed files")}>{target.chapters.map((chapter) => <li key={chapter.id}>{chapter.library_path ?? chapter.title ?? chapter.id}<br /><span className="muted">{t("File ID: {id}", { id: chapter.id })}</span></li>)}</ul> : null}
       <div className="banner banner-warn">
-        <Icon name="alert" /> {isDuplicates ? t("These files leave the library and are kept in the recycle bin for the configured retention period before automatic cleanup.") : t("The chapter records remain in Tankarr, but this deletion cannot be undone. Monitored chapters can be downloaded again later.")}
+        <Icon name="alert" /> {isDuplicates ? t("These files leave the library and are kept in the recycle bin for the configured retention period before automatic cleanup.") : tu(isChapter ? unit : "chapter", "The chapter records remain in Tankarr, but this deletion cannot be undone. Monitored chapters can be downloaded again later.")}
       </div>
       <label className="checkbox-row">
         <input
@@ -2906,7 +2905,7 @@ export function DeleteModal({
         </>
       }
     >
-      <p>{t("The series and its chapter index will be removed from Tankarr immediately.")}</p>
+      <p>{tu(seriesSlotUnit(manga), "The series and its chapter index will be removed from Tankarr immediately.")}</p>
       <label className="checkbox-row">
         <input type="checkbox" checked={deleteFiles} disabled={confirming || !preview}
           onChange={(event) => setDeleteFiles(event.target.checked)} />

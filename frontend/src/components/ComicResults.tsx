@@ -8,6 +8,8 @@ export type ComicRun = {
   id: string;
   title: string;
   year: number | null;
+  /** The year that was searched, when the catalogue dates this run one off. */
+  asked_year?: number | null;
   publisher: string | null;
   issue_count: number;
   description: string;
@@ -125,6 +127,9 @@ export function ComicResults({ query, language, showAdult }: { query: string; la
               <div className="muted small">
                 {[run.publisher, run.collected ? tn(run.issue_count, "{count} book", "{count} books") : tn(run.issue_count, "{count} issue", "{count} issues")].filter(Boolean).join(" · ")}
               </div>
+              {run.asked_year ? (
+                <p className="small">{t("Comic Vine dates this run {year}, not {asked}. A run that begins at the end of a year is often dated the next one.", { year: run.year, asked: run.asked_year })}</p>
+              ) : null}
               <p className="result-description">{run.description || t("No description available.")}</p>
             </div>
             <div className="result-actions">

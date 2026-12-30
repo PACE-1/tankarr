@@ -9,8 +9,10 @@ import respx
 from fastapi.testclient import TestClient
 
 from tankarr.app import create_app
+from tankarr.comicinfo import build_comic_info
 from tankarr.config import Settings
 from tankarr.database import Database
+from tankarr.metadata.service import MetadataService
 from tankarr.notify import NtfyNotifier
 from tankarr.settings_store import apply_setting_overrides, update_settings
 
@@ -389,3 +391,33 @@ def test_notification_test_endpoint_probes_one_channel_with_unsaved_values(
     status = client.get("/api/system/status").json()
     assert status["notifications"]["webhook"] is False
     client.close()
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("metadata", "said"),
+    [
+        ({}, "Chapter 2"),
+        ({"content_kind": "comic"}, "Issue 2"),
+        ({"content_kind": "comic", "collected": True}, "Book 2"),
+    ],
+)
+async def test_an_import_is_named_as_the_series_numbers_it(metadata, said):
+    route = respx.post(BASE_URL).mock(return_value=httpx.Response(200, json={}))
+    notifier = NtfyNotifier(Settings(ntfy_url=BASE_URL, ntfy_topic="tankarr"))
+    await notifier.chapter_imported(
+        {"title": "Example", "metadata": metadata},
+        {"chapter": "2", "language": "en", "provider": "x"},
+    )
+    assert f"Example \u2014 {said}" in route.calls[0].request.content.decode()
+    info = build_comic_info(
+        {"title": "Example", "metadata": metadata},
+        {"chapter": "2", "language": "en", "provider": "x"},
+        1,
+    )
+    assert f"<Title>{said}</Title>" in info.decode()
+    payload = MetadataService._komga_book_payload(
+        {"chapter": "2", "language": "en", "provider": "x"}, metadata, None
+    )
+    assert payload["title"] == said

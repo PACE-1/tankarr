@@ -60,6 +60,21 @@ def is_comic(manga: dict[str, Any], metadata: dict[str, Any] | None = None) -> b
     }
 
 
+def slot_label(
+    manga: dict[str, Any], number: object, metadata: dict[str, Any] | None = None
+) -> str:
+    """What one numbered item is called: "Chapter 5", "Issue 5" or "Book 5".
+
+    The items of a comic run that collects another one are books.
+    """
+
+    if metadata is None:
+        metadata = manga.get("metadata") or {}
+    if not is_comic(manga, metadata):
+        return f"Chapter {number}"
+    return f"Book {number}" if metadata.get("collected") else f"Issue {number}"
+
+
 def series_category(
     manga: dict[str, Any], metadata: dict[str, Any] | None = None
 ) -> str:

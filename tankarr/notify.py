@@ -23,6 +23,7 @@ import httpx
 from tankarr import USER_AGENT, __version__
 from tankarr.config import Settings
 from tankarr.http import async_client
+from tankarr.series_category import slot_label
 
 logger = logging.getLogger(__name__)
 
@@ -391,7 +392,7 @@ class Notifier:
         if chapter.get("volume") not in (None, ""):
             parts.append(f"Volume {chapter['volume']}")
         if chapter.get("chapter") not in (None, ""):
-            parts.append(f"Chapter {chapter['chapter']}")
+            parts.append(slot_label(manga, chapter["chapter"]))
         release = " · ".join(parts) or "Special"
         return await self.send(
             f"{manga['title']} — {release}",
