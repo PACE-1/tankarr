@@ -42,6 +42,7 @@ from tankarr.release_kind import classify_release
 from tankarr.release_upgrade import Held, slot_owner
 from tankarr.sabnzbd import SABnzbdError, SABnzbdNoJobId
 from tankarr.search_memo import current_memo
+from tankarr.search_quota import searching_by_hand
 from tankarr.series_category import slot_label
 from tankarr.series_unit import is_volume_release, normalize_series_unit
 from tankarr.service import ExternalImportConflict, TankarrService
@@ -903,10 +904,11 @@ class TorrentManager:
         source_counts: dict[str, int] = {}
         discarded: dict[str, int] = {}
         received = 0
+        complete: bool | None = True
         failed_sources = 0
 
         async def search_source(source: str) -> list[dict[str, Any]]:
-            nonlocal received, failed_sources
+            nonlocal received, complete, failed_sources
             try:
                 if source == DIRECT_PROVIDER:
                     # The archive is asked by identity, not by the indexer
@@ -927,6 +929,8 @@ class TorrentManager:
             for reason, count in getattr(batch, "discarded", {}).items():
                 discarded[reason] = discarded.get(reason, 0) + count
             received += getattr(batch, "received", len(batch))
+            if source != DIRECT_PROVIDER:
+                complete = getattr(batch, "complete", None)
             for indexer in getattr(batch, "unavailable", []):
                 errors.append(
                     {
@@ -981,6 +985,7 @@ class TorrentManager:
             "query": search_query,
             "discarded": discarded,
             "received": received,
+            "complete": complete,
             "results": list(releases),
         }
         if memo is not None and not errors:
@@ -1042,9 +1047,10 @@ class TorrentManager:
         if not self.prowlarr.enabled or not self.prowlarr.configured:
             raise ValueError("Enable and configure Prowlarr in Settings")
 
-        releases = await self.prowlarr.search(
-            normalized_query, normalized_language, limit=limit
-        )
+        with searching_by_hand():
+            releases = await self.prowlarr.search(
+                normalized_query, normalized_language, limit=limit
+            )
         now = asyncio.get_running_loop().time()
         for release in releases:
             self._release_cache[

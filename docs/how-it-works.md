@@ -595,8 +595,16 @@ never asked come first and, within them, the newest chapters, so a long backlog
 moves forward a few chapters per pass instead of repeating the same searches.
 An indexer that Prowlarr has suspended, or that fails during the search, is
 reported and the slot is asked again; it does not count as "nobody has it"
-unless that indexer has been failing for more than a week. Prowlarr does not
-report an indexer that reached its query limit, so that case still looks empty.
+unless that indexer has been failing for more than a week. The same goes for an
+indexer whose query limit in Prowlarr is used up: Prowlarr answers for it with
+an empty list, so Tankarr reads the limit and the query count from Prowlarr.
+A full pass over 25 series can send up to about 1,000 searches. For indexers with
+a small daily limit, set that limit on the indexer in Prowlarr, and either set
+`TANKARR_PROWLARR_DAILY_SEARCHES` (**Settings → Indexers & torrents**), at
+which automatic searches wait, or lower `TANKARR_WANTED_SEARCH_BUDGET`, the
+number of series per pass. A narrower wording of a query, with the year for
+example, is skipped when the wider one got a complete answer: under 10 results,
+or less than half of the most that indexer has given at once.
 Interactive search shows how many results were left out and why: for example a
 torrent without an info hash or magnet link, or one over the result limit. The
 limit applies to torrents and Usenet separately.

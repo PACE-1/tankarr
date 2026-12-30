@@ -24,6 +24,7 @@ from tankarr.release_kind import classify_release, title_matches_release
 from tankarr.torrent_utils import (
     already_answered,
     build_slot_search_queries,
+    is_complete,
     release_match_score,
     release_number_hints,
 )
@@ -998,10 +999,50 @@ async def test_a_complete_answer_is_not_asked_for_again_with_the_year(monitor): 
 
 
 def test_what_an_earlier_answer_covers():
-    assert already_answered("Saga 012 2013", {"Saga 012": 7})
-    assert not already_answered("Saga 012 2013", {"Saga 012": 100})
-    assert not already_answered("Saga 012 2013", {"Saga 012": None})
-    assert not already_answered("Saga", {"Saga 012": 7})
+    assert already_answered("Saga 012 2013", ["Saga 012"])
+    assert not already_answered("Saga 012 2013", [])
+    assert not already_answered("Saga", ["Saga 012"])
+
+
+@pytest.mark.parametrize(
+    ("answer", "complete"),
+    [
+        ({"received": 0}, True),
+        ({"received": 7}, True),
+        # A page of an indexer can be this short.
+        ({"received": 20}, False),
+        ({"received": 100}, False),
+        ({"received": None}, False),
+        ({}, False),
+        # What the indexers' own pages say goes first.
+        ({"received": 20, "complete": True}, True),
+        ({"received": 0, "complete": True, "errors": ["Slow is away"]}, False),
+        ({"received": 60, "complete": False}, False),
+    ],
+)
+def test_when_an_answer_is_complete(answer, complete):
+    assert is_complete(answer) is complete
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [15, 20, 25, 100])
+async def test_a_short_page_does_not_hide_the_issue(monitor, page):  # noqa: F811
+    """An indexer with 20 rows per page cuts "Batman 001" off as well (#356)."""
+
+    monitor.database.update_manga("m", {"category_override": "comic"})
+    manga = {**monitor.database.get_manga("m"), "title": "Batman (2016)", "year": 2016}
+    issue = "Batman 001 (2016) (Digital)"
+
+    def newest(query):
+        if query == "Batman 001 2016":
+            return [offer(issue)]
+        return [offer(f"Batman - Tale {n} 001 (2026)") for n in range(page)]
+
+    monitor.torrents = Indexers(newest)
+    monitor.database.update_torrent_download = lambda _id, chapter_hint: None
+    row = {"id": "x", "chapter": "1"}
+    assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 1}
+    assert monitor.torrents.queries == ["Batman 001", "Batman 001 2016"]
 
 
 @pytest.mark.parametrize(
