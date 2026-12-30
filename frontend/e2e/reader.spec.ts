@@ -45,7 +45,7 @@ for (const mode of ["manga", "webtoon"] as const) {
     await expect(page.getByRole("status")).toHaveText("Bookmark saved · Volume 1 · page 4");
     await page.getByTitle("Back to series").click();
     await expect(page.getByText("Volume 1 · page 4", { exact: true })).toBeVisible();
-    const continueLink = page.getByRole("link", { name: "Continue from bookmark" });
+    const continueLink = page.getByRole("link", { name: "Continue reading" });
     await expect(continueLink).toHaveAttribute("target", "_blank");
     const popupPromise = page.waitForEvent("popup");
     await continueLink.click();
@@ -109,6 +109,7 @@ test.describe("mobile reader seek bar", () => {
       const slider = page.getByRole("slider", { name: "Current page" });
       await expect(slider).toHaveValue("1");
       await expect(slider).toHaveAttribute("aria-orientation", "horizontal");
+      expect((await page.locator(".reader-toolbar").boundingBox())!.height).toBeLessThanOrEqual(64);
       const box = (await slider.boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(350);
       expect(box.height).toBeGreaterThanOrEqual(44);

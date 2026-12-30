@@ -184,6 +184,8 @@ def suspect_volume_reasons(
     """
     from tankarr.assembly_provenance import proven_assembly
 
+    # Read twice below: a generator would leave the size check without books.
+    releases = list(releases)
     current_map = chapters_by_volume(chapter_map) if chapter_map is not None else None
     suspects = {}
     verified: dict[str, str] = {}

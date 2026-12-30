@@ -13,6 +13,7 @@ import {
   Modal,
   Spinner,
   Toast,
+  ToastStack,
   languageName,
   navigate,
   seriesCoverUrl,
@@ -311,14 +312,17 @@ export default function App({
     return () => desktop.removeEventListener("change", changed);
   }, []);
 
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }, []);
   const notify = useCallback((kind: Toast["kind"], text: string) => {
     const id = ++toastId.current;
     setToasts((current) => [...current, { id, kind, text }]);
     window.setTimeout(
-      () => setToasts((current) => current.filter((toast) => toast.id !== id)),
+      () => dismissToast(id),
       kind === "error" ? 8000 : 4500,
     );
-  }, []);
+  }, [dismissToast]);
 
   // One failed poll keeps the last answer: menus and warnings stay. Offline
   // after the second failure in a row.
@@ -526,14 +530,7 @@ export default function App({
           </main>
         </div>
 
-        <div className="toast-stack">
-          {toasts.map((toast) => (
-            <div key={toast.id} className={`toast toast-${toast.kind}`}>
-              <Icon name={toast.kind === "success" ? "check" : toast.kind === "error" ? "alert" : "activity"} />
-              <span>{toast.text}</span>
-            </div>
-          ))}
-        </div>
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </div>
     </AppContext.Provider>
   );

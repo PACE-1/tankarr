@@ -1,10 +1,24 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const libraryCards = (page: Page) => page.locator(".poster-card");
-const wantedRows = (page: Page) => page.locator(".wanted-table tbody tr");
+const wantedRows = (page: Page) => page.locator(".wanted-table tbody tr:not(.wanted-group)");
+const wantedSeries = (page: Page) => page.locator(".wanted-table .wanted-group");
 const wantedFilter = (page: Page) => page.getByRole("combobox", {
   name: "Filter wanted items by series or pattern",
 });
+
+// Both actions read the list again when they finish. The work itself is not
+// under test, so the browser answers it.
+const recoverWanted = async (page: Page) => {
+  await page.route("**/api/wanted/search", route => route.fulfill({
+    json: { checked: 0, missing: 0, discovered: 0, queued: 0, errors: [] },
+  }));
+  await page.getByRole("button", { name: "Recover Wanted Now", exact: true }).click();
+};
+const checkReleases = async (page: Page) => {
+  await page.route("**/api/monitor/run", route => route.fulfill({ json: { checked: 0, queued: 0 } }));
+  await page.getByRole("button", { name: "Check for new releases", exact: true }).click();
+};
 
 test("real API: Library, series, Wanted sorting, filtering and pagination", async ({ page }) => {
   const errors: string[] = [];
@@ -15,11 +29,14 @@ test("real API: Library, series, Wanted sorting, filtering and pagination", asyn
   await expect(libraryCards(page)).toHaveCount(1);
   await libraryCards(page).first().click();
   await expect(page.getByRole("heading", { name: "Browser Series 012", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByPlaceholder("Filter library…")).toHaveValue("Browser Series 012");
+  await expect(libraryCards(page)).toHaveCount(1);
   await page.locator('a.nav-item[href="#/wanted"]').click();
   await expect(wantedRows(page)).toHaveCount(20);
   await wantedFilter(page).fill("Browser Series 012");
   await wantedFilter(page).press("Escape");
-  await expect(wantedRows(page).first()).toContainText("Browser Series 012");
+  await expect(wantedSeries(page).first()).toContainText("Browser Series 012");
   await expect(page.locator(".list-result-count")).toContainText("100 of");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(wantedRows(page).first()).toContainText("Chapter 21");
@@ -123,7 +140,7 @@ test("Wanted refresh failure keeps visible rows, then retry succeeds", async ({ 
   await page.route("**/api/wanted?*", route => route.fulfill({
     status: 503, json: { detail: "Refresh failed but cached data is valid" },
   }));
-  await page.getByRole("button", { name: "Refresh wanted", exact: true }).click();
+  await recoverWanted(page);
   await expect(page.getByRole("button", { name: "Retry wanted", exact: true })).toBeVisible();
   await expect(wantedRows(page).first()).toBeVisible();
   await page.unroute("**/api/wanted?*");
@@ -158,6 +175,8 @@ test("a superseded Wanted response cannot overwrite the newer refresh", async ({
   await page.goto("/#/wanted");
   await expect(wantedRows(page).first()).toBeVisible();
   const payload = await (await page.request.get("/api/wanted?compact=true")).json();
+  await page.locator('a.nav-item[href="#/"]').click();
+  await expect(libraryCards(page).first()).toBeVisible();
   const newest = [{ ...payload[0], manga: { ...payload[0].manga, title: "Newest response" } }];
   let releaseOld!: () => void;
   const oldGate = new Promise<void>(resolve => { releaseOld = resolve; });
@@ -179,18 +198,18 @@ test("a superseded Wanted response cannot overwrite the newer refresh", async ({
     }
   });
   try {
-    const refresh = page.getByRole("button", { name: "Refresh wanted", exact: true });
-    await refresh.click();
+    // The return visit shows the snapshot and revalidates it once idle.
+    await page.locator('a.nav-item[href="#/wanted"]').click();
     await expect.poll(() => calls).toBe(1);
-    await refresh.click();
-    await expect(wantedRows(page).first()).toContainText("Newest response");
+    await recoverWanted(page);
+    await expect(wantedSeries(page).first()).toContainText("Newest response");
     releaseOld();
     await expect.poll(() => oldFinished).toBe(true);
-    await expect(wantedRows(page).first()).toContainText("Newest response");
+    await expect(wantedSeries(page).first()).toContainText("Newest response");
     await page.locator('a.nav-item[href="#/"]').click();
     await expect(libraryCards(page).first()).toBeVisible();
     await page.locator('a.nav-item[href="#/wanted"]').click();
-    await expect(wantedRows(page).first()).toContainText("Newest response");
+    await expect(wantedSeries(page).first()).toContainText("Newest response");
   } finally {
     releaseOld();
   }
@@ -202,7 +221,7 @@ test("Library refresh failure preserves cards and can recover", async ({ page })
   await page.route(/\/api\/manga(?:\?.*)?$/, route => route.fulfill({
     status: 503, json: { detail: "Library refresh outage" },
   }));
-  await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+  await checkReleases(page);
   const retry = page.getByRole("button", { name: "Retry library", exact: true });
   await expect(retry).toBeVisible();
   await expect(libraryCards(page)).toHaveCount(30);
@@ -237,7 +256,7 @@ test("changing a still-loading cover preserves the replacement image request", a
     const cover = libraryCards(page).first().locator("img");
     await expect(cover).toHaveAttribute("src", "/browser-cover-old.svg");
     replacement = true;
-    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await checkReleases(page);
     await expect(cover).toHaveAttribute("src", "/browser-cover-new.svg");
     releaseImages();
     await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
@@ -253,7 +272,7 @@ test("mobile Wanted navigation and filtering fit the viewport", async ({ page })
   await expect(wantedRows(page).first()).toBeVisible();
   await wantedFilter(page).fill("Browser Series 012");
   await wantedFilter(page).press("Escape");
-  await expect(wantedRows(page).first()).toContainText("Browser Series 012");
+  await expect(wantedSeries(page).first()).toContainText("Browser Series 012");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
@@ -270,4 +289,20 @@ test("slow network and CPU still allow navigating and filtering", async ({ page,
   await wantedFilter(page).fill("Browser Series 012");
   await expect(page.locator(".list-result-count")).toContainText("100 of");
   await expect(wantedRows(page)).toHaveCount(20);
+});
+
+test("a phone reaches the first rows of Library and Wanted without scrolling past the filters", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  expect((await libraryCards(page).first().boundingBox())!.y).toBeLessThan(260);
+  const language = page.getByRole("combobox", { name: "Filter by library status" });
+  await expect(language).not.toBeVisible();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(language).toBeVisible();
+  await page.goto("/#/wanted");
+  await expect(wantedRows(page).first()).toBeVisible();
+  expect((await wantedSeries(page).first().boundingBox())!.y).toBeLessThan(420);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Filter wanted items by state" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });

@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { LoadError } from "../components/LoadError";
+import { FilterPanel } from "../components/FilterPanel";
 import { SeriesFilter } from "../components/SeriesFilter";
 import { WantedExplanation } from "../components/WantedExplanation";
 import {
@@ -120,13 +121,30 @@ function recoveryTooltip(recovery: WantedRecovery | undefined): string {
   if (!recovery || recovery.channels.length === 0) {
     return t("No recovery pass has run for this item yet.");
   }
-  return recovery.channels
+  return [recovery.summary, ...recovery.channels
     .map((channel) => {
       const label = RECOVERY_CHANNEL_LABELS[channel.channel] ?? channel.channel;
       const detail = channel.detail ? ` — ${channel.detail}` : "";
       return `${label}: ${channel.outcome}${detail}`;
-    })
-    .join("\n");
+    })].filter(Boolean).join("\n");
+}
+
+/** The title of a release, unless it only repeats its number ("Chapter 12"). */
+function releaseTitle({ title, volume, chapter }: WantedChapter): string {
+  const plain = chapter ? `Chapter ${chapter}` : `Volume ${volume}`;
+  const repeated = [plain, chapterLabel(volume, chapter)].map(normalized);
+  return title && !repeated.includes(normalized(title.trim())) ? title : "";
+}
+
+/** One group per series, in the order of each series' first row. */
+function groupBySeries<Row extends WantedRow>(rows: Row[]): Map<string, Row[]> {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const group = groups.get(row.entry.manga.id);
+    if (group) group.push(row);
+    else groups.set(row.entry.manga.id, [row]);
+  }
+  return groups;
 }
 
 function wantedUnit(row: WantedRow): Exclude<WantedUnitFilter, "all"> | "unavailable" {
@@ -525,12 +543,13 @@ export default function WantedPage() {
 
   const filteredRows = useMemo(() => {
     const query = normalized(deferredFilter.trim());
-    return sortedRows.filter((row) =>
+    const matching = sortedRows.filter((row) =>
       (stateFilter === "all" || row.state === stateFilter) &&
       (unitFilter === "all" || row.unit === unitFilter) &&
       (!languageFilter || row.entry.manga.preferred_language === languageFilter) &&
       (!query || row.searchText.includes(query)),
     );
+    return [...groupBySeries(matching).values()].flat();
   }, [deferredFilter, sortedRows, stateFilter, unitFilter, languageFilter]);
 
   useEffect(() => {
@@ -554,7 +573,13 @@ export default function WantedPage() {
     setPage((current) => Math.min(current, lastPage));
   }, [filteredRows.length]);
 
-  const visibleRows = filteredRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const visibleGroups = [...groupBySeries(filteredRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE))];
+  const seriesTotals = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of filteredRows) totals.set(row.entry.manga.id, (totals.get(row.entry.manga.id) ?? 0) + 1);
+    return totals;
+  }, [filteredRows]);
+  const activeFilters = [stateFilter !== "all", unitFilter !== "all", languageFilter].filter(Boolean).length;
   const totalMissing = useMemo(() => (entries ?? []).reduce(
     (sum, entry) => sum + entry.chapters.length + entry.unmapped_expected_count + Number(Boolean(entry.no_sources)),
     0,
@@ -589,9 +614,6 @@ export default function WantedPage() {
         <div className="toolbar-group wanted-summary">
           <strong>{totalMissing}</strong>
           <span className="muted">{t("missing from library")}</span>
-          <button type="button" className="btn" aria-label={t("Refresh wanted")} onClick={() => { void load(true); void loadMonitor(); }}>
-            <Icon name="refresh" /> {t("Refresh view")}
-          </button>
           <button
             type="button"
             className="btn btn-primary"
@@ -613,7 +635,7 @@ export default function WantedPage() {
 
       {entries !== null && rows.length ? (
         <div className="list-controls" aria-label={t("Filter and sort wanted items")}>
-          <div className="list-control-fields">
+          <div className="list-control-fields filtered-controls">
             <SeriesFilter
               value={filter}
               series={seriesFilterOptions}
@@ -621,69 +643,71 @@ export default function WantedPage() {
               placeholder={t("Filter series or pattern…")}
               ariaLabel={t("Filter wanted items by series or pattern")}
             />
-            <select
-              className="input"
-              value={stateFilter}
-              aria-label={t("Filter wanted items by state")}
-              onChange={(event) => setStateFilter(event.target.value as WantedStateFilter)}
-            >
-              <option value="all">{t("State: All ({count})", { count: rows.length })}</option>
-              {stateCounts.missing ? <option value="missing">{t("State: Missing ({count})", { count: stateCounts.missing })}</option> : null}
-              {stateCounts.queued ? <option value="queued">{t("State: Queued ({count})", { count: stateCounts.queued })}</option> : null}
-              {stateCounts.blocked ? <option value="blocked">{t("State: Blocked ({count})", { count: stateCounts.blocked })}</option> : null}
-              {stateCounts.exhausted ? (
-                <option value="exhausted">{t("State: Not obtainable ({count})", { count: stateCounts.exhausted })}</option>
-              ) : null}
-              {stateCounts.unavailable ? (
-                <option value="unavailable">{t("State: Unavailable ({count})", { count: stateCounts.unavailable })}</option>
-              ) : null}
-            </select>
-            <select
-              className="input"
-              value={unitFilter}
-              aria-label={t("Filter wanted items by type")}
-              onChange={(event) => setUnitFilter(event.target.value as WantedUnitFilter)}
-            >
-              <option value="all">{t("Item: All")}</option>
-              {unitCounts.chapter ? <option value="chapter">{t("Item: Chapters ({count})", { count: unitCounts.chapter })}</option> : null}
-              {unitCounts.volume ? <option value="volume">{t("Item: Volumes ({count})", { count: unitCounts.volume })}</option> : null}
-            </select>
-            <select
-              className="input"
-              value={languageFilter}
-              aria-label={t("Filter wanted items by language")}
-              onChange={(event) => setLanguageFilter(event.target.value)}
-            >
-              <option value="">{t("All languages")}</option>
-              {languages.map(({ code, label }) => (
-                <option key={code} value={code}>{t("Language: {language}", { language: label })}</option>
-              ))}
-            </select>
-            <select
-              className="input"
-              value={sort}
-              aria-label={t("Sort wanted items")}
-              onChange={(event) => {
-                const nextSort = event.target.value as WantedSort;
-                setSort(nextSort);
-                setSortDirection(nextSort === "published" ? "desc" : "asc");
-              }}
-            >
-              <option value="series">{t("Sort: Series and item")}</option>
-              <option value="item">{t("Sort: Item number")}</option>
-              <option value="published">{t("Sort: Uploaded")}</option>
-              <option value="state">{t("Sort: State")}</option>
-            </select>
-            <button
-              type="button"
-              className="btn sort-direction"
-              onClick={() => setSortDirection((current) => current === "asc" ? "desc" : "asc")}
-              aria-label={sortDirection === "asc" ? t("Sort descending") : t("Sort ascending")}
-              title={sortDirection === "asc" ? t("Currently ascending; click to reverse") : t("Currently descending; click to reverse")}
-            >
-              <Icon name={sortDirection === "asc" ? "sortAscending" : "sortDescending"} />
-              <span>{sortDirection === "asc" ? t("Ascending") : t("Descending")}</span>
-            </button>
+            <FilterPanel active={activeFilters}>
+              <select
+                className="input"
+                value={stateFilter}
+                aria-label={t("Filter wanted items by state")}
+                onChange={(event) => setStateFilter(event.target.value as WantedStateFilter)}
+              >
+                <option value="all">{t("State: All ({count})", { count: rows.length })}</option>
+                {stateCounts.missing ? <option value="missing">{t("State: Missing ({count})", { count: stateCounts.missing })}</option> : null}
+                {stateCounts.queued ? <option value="queued">{t("State: Queued ({count})", { count: stateCounts.queued })}</option> : null}
+                {stateCounts.blocked ? <option value="blocked">{t("State: Blocked ({count})", { count: stateCounts.blocked })}</option> : null}
+                {stateCounts.exhausted ? (
+                  <option value="exhausted">{t("State: Not obtainable ({count})", { count: stateCounts.exhausted })}</option>
+                ) : null}
+                {stateCounts.unavailable ? (
+                  <option value="unavailable">{t("State: Unavailable ({count})", { count: stateCounts.unavailable })}</option>
+                ) : null}
+              </select>
+              <select
+                className="input"
+                value={unitFilter}
+                aria-label={t("Filter wanted items by type")}
+                onChange={(event) => setUnitFilter(event.target.value as WantedUnitFilter)}
+              >
+                <option value="all">{t("Item: All")}</option>
+                {unitCounts.chapter ? <option value="chapter">{t("Item: Chapters ({count})", { count: unitCounts.chapter })}</option> : null}
+                {unitCounts.volume ? <option value="volume">{t("Item: Volumes ({count})", { count: unitCounts.volume })}</option> : null}
+              </select>
+              <select
+                className="input"
+                value={languageFilter}
+                aria-label={t("Filter wanted items by language")}
+                onChange={(event) => setLanguageFilter(event.target.value)}
+              >
+                <option value="">{t("All languages")}</option>
+                {languages.map(({ code, label }) => (
+                  <option key={code} value={code}>{t("Language: {language}", { language: label })}</option>
+                ))}
+              </select>
+              <select
+                className="input"
+                value={sort}
+                aria-label={t("Sort wanted items")}
+                onChange={(event) => {
+                  const nextSort = event.target.value as WantedSort;
+                  setSort(nextSort);
+                  setSortDirection(nextSort === "published" ? "desc" : "asc");
+                }}
+              >
+                <option value="series">{t("Sort: Series and item")}</option>
+                <option value="item">{t("Sort: Item number")}</option>
+                <option value="published">{t("Sort: Uploaded")}</option>
+                <option value="state">{t("Sort: State")}</option>
+              </select>
+              <button
+                type="button"
+                className="btn sort-direction"
+                onClick={() => setSortDirection((current) => current === "asc" ? "desc" : "asc")}
+                aria-label={sortDirection === "asc" ? t("Sort descending") : t("Sort ascending")}
+                title={sortDirection === "asc" ? t("Currently ascending; click to reverse") : t("Currently descending; click to reverse")}
+              >
+                <Icon name={sortDirection === "asc" ? "sortAscending" : "sortDescending"} />
+                <span>{sortDirection === "asc" ? t("Ascending") : t("Descending")}</span>
+              </button>
+            </FilterPanel>
           </div>
           <span className="muted small list-result-count">
             {filteredRows.length === rows.length
@@ -709,7 +733,6 @@ export default function WantedPage() {
             <table className="table responsive-list-table wanted-table">
               <thead>
                 <tr>
-                  <th>{t("Series")}</th>
                   <th className="col-wanted-item">{t("Item")}</th>
                   <th>{t("Release")}</th>
                   <th className="col-date">{t("Uploaded")}</th>
@@ -717,166 +740,183 @@ export default function WantedPage() {
                   <th className="col-actions" aria-label={t("Actions")} />
                 </tr>
               </thead>
-              <tbody>
-                {visibleRows.map((row) => {
-                  const { key, entry, chapter, unavailable, noSources } = row;
-                  const pill = chapter?.queue_status ? jobStatusPill(chapter.queue_status) : null;
-                  const recovery = rowRecovery(row);
-                  const exhausted = recovery?.verdict === "exhausted";
-                  return (
-                    <tr key={key}>
-                      <td className="wanted-series" data-label={t("Series")}>
-                        <a className="table-link" href={seriesPath(entry.manga.id)}>
-                          {entry.manga.title}
-                        </a>
-                      </td>
-                      <td className="col-wanted-item" data-label={t("Item")}>
-                        {chapter
-                          ? chapterLabel(chapter.volume, chapter.chapter)
-                          : noSources
-                            ? t("Whole series")
-                            : tn(unavailable, "{count} unindexed item", "{count} unindexed items")}
-                      </td>
-                      <td className="wanted-release" data-label={t("Release")}>
-                        <span className="wanted-release-title">
-                          {chapter?.title ||
-                            (chapter
-                              ? t("Untitled release")
-                              : noSources
-                                ? t("No installed source lists this work")
-                                : t("Not offered by any configured source yet"))}
-                        </span>
-                        <span className="muted small">
-                          {chapter
-                            ? sourceLabel(chapter)
-                            : noSources
-                              ? t("No catalogue count either — the indexers are asked for the whole work")
-                              : t("Catalogue count only")}
-                        </span>
-                      </td>
-                      <td className="col-date muted" data-label={t("Uploaded")}>
-                        {chapter?.publish_at ? formatDate(chapter.publish_at) : "—"}
-                      </td>
-                      <td className="col-status" data-label={t("Status")}>
-                        {pill ? (
-                          <StatusPill kind={pill.kind}>{pill.label}</StatusPill>
-                        ) : exhausted ? (
-                          <StatusPill kind="muted">
-                            <span title={recoveryTooltip(recovery)}>{t("Not obtainable")}</span>
-                          </StatusPill>
-                        ) : chapter?.blocked ? (
-                          <StatusPill kind="danger">
-                            <span
-                              title={
-                                chapter.block_reason ??
-                                t("Every release for this item failed; retry it from History to unblock.")
-                              }
-                            >
-                              {t("Blocked")}
-                            </span>
-                          </StatusPill>
-                        ) : chapter?.recovery?.verdict === "needs_review" ? (
-                          <StatusPill kind="warn">
-                            <span title={recoveryTooltip(chapter.recovery)}>
-                              {t("Needs review")}
-                            </span>
-                          </StatusPill>
-                        ) : chapter ? (
-                          <StatusPill kind="warn">
-                            <span title={recoveryTooltip(chapter.recovery)}>{t("Missing")}</span>
-                          </StatusPill>
-                        ) : noSources ? (
-                          recovery?.verdict === "exhausted" ? (
-                            <StatusPill kind="muted">
-                              <span title={recoveryTooltip(recovery)}>{t("Not obtainable")}</span>
-                            </StatusPill>
-                          ) : recovery?.verdict === "needs_review" ? (
-                            <StatusPill kind="warn">
-                              <span title={recoveryTooltip(recovery)}>{t("Needs review")}</span>
-                            </StatusPill>
-                          ) : (
-                            <StatusPill kind="warn">
-                              <span title={recoveryTooltip(recovery)}>{t("No source")}</span>
-                            </StatusPill>
-                          )
-                        ) : (
-                          <StatusPill kind="muted">{t("Unavailable")}</StatusPill>
-                        )}
-                        {recovery && recovery.channels.length > 0 ? (
-                          <span className="muted small wanted-recovery-summary">
-                            {recovery.summary}
-                          </span>
-                        ) : null}
-                        <button type="button" className="btn btn-small" aria-label={t("Why still wanted: {title} {item}", { title: entry.manga.title, item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : t("whole series") })} onClick={() => setExplanationKey(key)}>{t("Why still wanted?")}</button>
-                      </td>
-                      <td className="col-actions" data-label={t("Actions")}>
-                        <div className="chapter-actions">
-                          {exhausted ? (
-                            <button
-                              type="button"
-                              className={`btn btn-ghost ${ignoreScope(row) === "series" ? "btn-small" : "btn-icon"}`}
-                              disabled={busy}
-                              title={
-                                ignoreScope(row) === "release"
-                                  ? t("Ignore: stop monitoring this release (manual; never automatic)")
-                                  : ignoreScope(row) === "volume" && chapter
-                                    ? t("Ignore: stop monitoring volume {volume} (manual; never automatic)", { volume: chapter.volume })
-                                    : t("Stop monitoring the whole series: no source lists this item, so it cannot be ignored alone.")
-                              }
-                              aria-label={ignoreScope(row) === "series"
-                                ? t("Stop monitoring series {title}", { title: entry.manga.title })
-                                : t("Ignore {item}", { item: chapterLabel(chapter?.volume ?? null, chapter?.chapter ?? null) })}
-                              onClick={() => void ignoreRow(row)}
-                            >
-                              <Icon name="close" size={16} />
-                              {ignoreScope(row) === "series" ? t("Stop monitoring series") : null}
-                            </button>
-                          ) : null}
+              {visibleGroups.map(([id, rows]) => {
+                const { manga, chapters } = rows[0].entry;
+                const total = seriesTotals.get(id) ?? rows.length;
+                return (
+                  <tbody key={id}>
+                    <tr className="wanted-group">
+                      <th scope="rowgroup" colSpan={5}>
+                        <div>
+                          <a className="table-link" href={seriesPath(id)}>{manga.title}</a>
+                          <span className="muted small">{tn(total, "{count} item", "{count} items")}</span>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-icon"
-                            disabled={busy || Boolean(chapter?.queue_status)}
-                            title={t("Automatic Search: queue the best verified release")}
-                            aria-label={t("Automatic Search for {item}", {
-                              item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : entry.manga.title,
-                            })}
-                            onClick={() =>
-                              chapter
-                                ? void searchChapter(entry.manga, chapter)
-                                : void searchSeries(entry.manga.id, entry.manga.title)
-                            }
+                            className="btn btn-small"
+                            disabled={busy || (chapters.length > 0 && rows[0].entry.unmapped_expected_count === 0 && chapters.every((chapter) => chapter.queue_status))}
+                            aria-label={t("Search all missing items of {title}", { title: manga.title })}
+                            onClick={() => void searchSeries(id, manga.title)}
                           >
-                            <Icon name="search" size={16} />
+                            <Icon name="search" size={16} /> {t("Search all")}
                           </button>
-                          {chapter ? (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-icon"
-                              disabled={busy}
-                              title={t("Interactive Search: inspect every result")}
-                              aria-label={t("Interactive Search for {item}", {
-                                item: chapterLabel(chapter.volume, chapter.chapter),
-                              })}
-                              onClick={() =>
-                                setInteractiveTarget({
-                                  manga: entry.manga,
-                                  target: {
-                                    key: chapter.id,
-                                    chapter: chapter.chapter,
-                                    volume: chapter.volume,
-                                  },
-                                })
-                              }
-                            >
-                              <Icon name="user" size={16} />
-                            </button>
-                          ) : null}
                         </div>
-                      </td>
+                      </th>
                     </tr>
-                  );
-                })}
-              </tbody>
+                    {rows.map((row) => {
+                      const { key, entry, chapter, unavailable, noSources } = row;
+                      const pill = chapter?.queue_status ? jobStatusPill(chapter.queue_status) : null;
+                      const recovery = rowRecovery(row);
+                      const title = chapter
+                        ? releaseTitle(chapter)
+                        : noSources ? t("No installed source lists this work") : t("Not offered by any configured source yet");
+                      const exhausted = recovery?.verdict === "exhausted";
+                      return (
+                        <tr key={key}>
+                          <td className="col-wanted-item" data-label={t("Item")}>
+                            {chapter
+                              ? chapterLabel(chapter.volume, chapter.chapter)
+                              : noSources
+                                ? t("Whole series")
+                                : tn(unavailable, "{count} unindexed item", "{count} unindexed items")}
+                          </td>
+                          <td className={`wanted-release${title ? "" : " wanted-source-only"}`} data-label={t("Release")}>
+                            {title ? <span className="wanted-release-title">{title}</span> : null}{" "}
+                            <span className="muted small">
+                              {chapter
+                                ? sourceLabel(chapter)
+                                : noSources
+                                  ? t("No catalogue count either — the indexers are asked for the whole work")
+                                  : t("Catalogue count only")}
+                            </span>
+                          </td>
+                          <td className="col-date muted" data-label={t("Uploaded")}>
+                            {chapter?.publish_at ? formatDate(chapter.publish_at) : "—"}
+                          </td>
+                          <td className="col-status" data-label={t("Status")}>
+                            {pill ? (
+                              <StatusPill kind={pill.kind}>{pill.label}</StatusPill>
+                            ) : exhausted ? (
+                              <StatusPill kind="muted">
+                                <span title={recoveryTooltip(recovery)}>{t("Not obtainable")}</span>
+                              </StatusPill>
+                            ) : chapter?.blocked ? (
+                              <StatusPill kind="danger">
+                                <span
+                                  title={
+                                    chapter.block_reason ??
+                                    t("Every release for this item failed; retry it from History to unblock.")
+                                  }
+                                >
+                                  {t("Blocked")}
+                                </span>
+                              </StatusPill>
+                            ) : chapter?.recovery?.verdict === "needs_review" ? (
+                              <StatusPill kind="warn">
+                                <span title={recoveryTooltip(chapter.recovery)}>
+                                  {t("Needs review")}
+                                </span>
+                              </StatusPill>
+                            ) : chapter ? (
+                              <StatusPill kind="warn">
+                                <span title={recoveryTooltip(chapter.recovery)}>{t("Missing")}</span>
+                              </StatusPill>
+                            ) : noSources ? (
+                              recovery?.verdict === "exhausted" ? (
+                                <StatusPill kind="muted">
+                                  <span title={recoveryTooltip(recovery)}>{t("Not obtainable")}</span>
+                                </StatusPill>
+                              ) : recovery?.verdict === "needs_review" ? (
+                                <StatusPill kind="warn">
+                                  <span title={recoveryTooltip(recovery)}>{t("Needs review")}</span>
+                                </StatusPill>
+                              ) : (
+                                <StatusPill kind="warn">
+                                  <span title={recoveryTooltip(recovery)}>{t("No source")}</span>
+                                </StatusPill>
+                              )
+                            ) : (
+                              <StatusPill kind="muted">{t("Unavailable")}</StatusPill>
+                            )}
+                          </td>
+                          <td className="col-actions" data-label={t("Actions")}>
+                            <div className="chapter-actions">
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                title={t("Why still wanted?")}
+                                aria-label={t("Why still wanted: {title} {item}", { title: entry.manga.title, item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : t("whole series") })}
+                                onClick={() => setExplanationKey(key)}
+                              >
+                                <Icon name="info" size={16} />
+                              </button>
+                              {exhausted ? (
+                                <button
+                                  type="button"
+                                  className={`btn btn-ghost ${ignoreScope(row) === "series" ? "btn-small" : "btn-icon"}`}
+                                  disabled={busy}
+                                  title={
+                                    ignoreScope(row) === "release"
+                                      ? t("Ignore: stop monitoring this release (manual; never automatic)")
+                                      : ignoreScope(row) === "volume" && chapter
+                                        ? t("Ignore: stop monitoring volume {volume} (manual; never automatic)", { volume: chapter.volume })
+                                        : t("Stop monitoring the whole series: no source lists this item, so it cannot be ignored alone.")
+                                  }
+                                  aria-label={ignoreScope(row) === "series"
+                                    ? t("Stop monitoring series {title}", { title: entry.manga.title })
+                                    : t("Ignore {item}", { item: chapterLabel(chapter?.volume ?? null, chapter?.chapter ?? null) })}
+                                  onClick={() => void ignoreRow(row)}
+                                >
+                                  <Icon name="close" size={16} />
+                                  {ignoreScope(row) === "series" ? t("Stop monitoring series") : null}
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                disabled={busy || Boolean(chapter?.queue_status)}
+                                title={t("Automatic Search: queue the best verified release")}
+                                aria-label={t("Automatic Search for {item}", {
+                                  item: chapter ? chapterLabel(chapter.volume, chapter.chapter) : entry.manga.title,
+                                })}
+                                onClick={() =>
+                                  chapter
+                                    ? void searchChapter(entry.manga, chapter)
+                                    : void searchSeries(entry.manga.id, entry.manga.title)
+                                }
+                              >
+                                <Icon name="search" size={16} />
+                              </button>
+                              {chapter ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-icon"
+                                  disabled={busy}
+                                  title={t("Interactive Search: inspect every result")}
+                                  aria-label={t("Interactive Search for {item}", {
+                                    item: chapterLabel(chapter.volume, chapter.chapter),
+                                  })}
+                                  onClick={() =>
+                                    setInteractiveTarget({
+                                      manga: entry.manga,
+                                      target: {
+                                        key: chapter.id,
+                                        chapter: chapter.chapter,
+                                        volume: chapter.volume,
+                                      },
+                                    })
+                                  }
+                                >
+                                  <Icon name="user" size={16} />
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                );
+              })}
             </table>
           </div>
           <Pagination

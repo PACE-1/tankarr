@@ -163,7 +163,7 @@ export default function SeriesAuditDialog({ mangaId, title, client, onClose, onC
   const close = () => { if (busy === "confirm") return; invalidate(); onClose(); };
   const matching = (report?.files ?? []).filter((file) => !onlyAnomalies || file.anomalies.length > 0);
   const visible = matching.slice(0, visibleCount);
-  return <Modal wide title={t("Audit files · {title}", { title })} onClose={close} footer={<>
+  return <Modal keepsInput={false} wide title={t("Audit files · {title}", { title })} onClose={close} footer={<>
     <button type="button" className="btn" disabled={busy === "confirm"} onClick={close}>{t("Close")}</button>
     {review ? <><button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void load()}>{t("Back to files")}</button><button type="button" className="btn btn-danger" disabled={Boolean(busy) || !confirmed} onClick={() => void confirmAction()}>{busy === "confirm" ? t("Applying…") : review.action === "reject_source" ? t("Reject source and retire files") : t("Move files to recycle bin")}</button></> : <button type="button" className="btn btn-danger" disabled={Boolean(busy) || !selected.size} onClick={() => void previewAction(null)}>{t("Retire selected files… ({count})", { count: selected.size })}</button>}
   </>}>
