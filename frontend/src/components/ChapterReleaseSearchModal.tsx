@@ -61,6 +61,8 @@ function torrentMatch(
   return null;
 }
 
+const rejected = (release: TorrentRelease) => release.decision?.accepted === false;
+
 export function ChapterReleaseSearchModal({
   manga,
   target,
@@ -112,6 +114,8 @@ export function ChapterReleaseSearchModal({
     () =>
       [...(result?.torrent.results ?? [])].sort(
         (left, right) =>
+          // The number alone can be that of a spin-off or of another run.
+          Number(Boolean(right.decision?.accepted)) - Number(Boolean(left.decision?.accepted)) ||
           Number(Boolean(torrentMatch(right, target))) -
             Number(Boolean(torrentMatch(left, target))) ||
           right.match_score - left.match_score ||
@@ -159,17 +163,16 @@ export function ChapterReleaseSearchModal({
 
   const grabTorrent = async (release: TorrentRelease) => {
     const filling = fills(release);
-    if (
-      filling &&
-      result?.owned &&
-      !window.confirm(
-        t("Replace the file already in the library for {chapter} with this release from {source}? The current file is kept until the replacement is verified and imported.", {
-          chapter: chapterLabel(target.volume, target.chapter, manga.is_comic),
-          source: release.provider_label,
-        }),
-      )
-    ) {
-      return;
+    if (filling && result?.owned) {
+      const named = {
+        chapter: chapterLabel(target.volume, target.chapter, manga.is_comic),
+        title: release.title,
+        source: release.provider_label,
+      };
+      const question = rejected(release)
+        ? t("“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work. Replace the file already in the library for {chapter} with it anyway? The current file is kept until the replacement is verified and imported.", { ...named, reason: release.decision?.reasons.join(" · ") })
+        : t("Replace the file already in the library for {chapter} with “{title}” from {source}? The current file is kept until the replacement is verified and imported.", named);
+      if (!window.confirm(question)) return;
     }
     setBusy(true);
     try {
@@ -310,10 +313,11 @@ export function ChapterReleaseSearchModal({
                         <div className="muted small">{release.size} · {availabilityLabel(release)}</div>
                       </div>
                       <div className="manual-release-details">
-                        <StatusPill kind={match ? "success" : "muted"}>
-                          {match === "chapter" ? (manga.is_comic ? t("Issue match") : t("Chapter match")) : match === "volume" ? t("Volume match") : t("Series result")}
+                        <StatusPill kind={match && !rejected(release) ? "success" : "muted"}>
+                          {match && rejected(release) ? t("Same number") : match === "chapter" ? (manga.is_comic ? t("Issue match") : t("Chapter match")) : match === "volume" ? t("Volume match") : t("Series result")}
                         </StatusPill>
-                        <span className="muted small">{t("{percent}% match", { percent: release.match_score })}</span>
+                        {/* The share of the searched words in the name: a spin-off has them all. */}
+                        {rejected(release) ? null : <span className="muted small">{t("{percent}% match", { percent: release.match_score })}</span>}
                         <ReleaseVerdict decision={release.decision} />
                       </div>
                       <div className="manual-release-actions">

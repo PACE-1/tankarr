@@ -63,9 +63,11 @@
   "Psychological": "Psicologico",
   "Related titles": "Titoli collegati",
   "Release push key": "Chiave per l'invio delle release",
+  "Replace the file already in the library for {chapter} with “{title}” from {source}? The current file is kept until the replacement is verified and imported.": "Sostituire il file già in libreria per {chapter} con “{title}” da {source}? Il file attuale viene conservato finché la sostituzione non è verificata e importata.",
   "Replace the release push key? The tool using the current one stops working until it gets the new one.": "Sostituire la chiave per l'invio delle release? Lo strumento che usa quella attuale smette di funzionare finché non riceve quella nuova.",
   "Romance": "Romantico",
   "Safe for everyone": "Adatto a tutti",
+  "Same number": "Stesso numero",
   "School Life": "Vita scolastica",
   "Sci-Fi": "Fantascienza",
   "Seinen": "Seinen",
@@ -2646,5 +2648,6 @@
   "Keep saved value": "Mantieni il valore salvato",
   "Remove saved value": "Rimuovi il valore salvato",
   "Remove the extension {name}? Its sources stop being searched.": "Rimuovere l'estensione {name}? Le sue fonti non verranno più cercate.",
-  "Removed when you save": "Rimosso al salvataggio"
+  "Removed when you save": "Rimosso al salvataggio",
+  "“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work. Replace the file already in the library for {chapter} with it anyway? The current file is kept until the replacement is verified and imported.": "“{title}” da {source} è rifiutata dalle regole automatiche: {reason}. Può essere un'opera diversa. Sostituire comunque il file già in libreria per {chapter}? Il file attuale viene conservato finché la sostituzione non è verificata e importata."
 }
