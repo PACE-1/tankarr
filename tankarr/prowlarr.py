@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from time import monotonic
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -593,7 +594,9 @@ class ProwlarrClient:
         protocol = str(raw.get("protocol") or "").casefold()
         if protocol not in {"torrent", "usenet"}:
             raise _Discarded(DISCARD_UNREADABLE)
-        title = " ".join(str(raw.get("title") or "").split()).strip()
+        # Some indexers escape a name, even twice: "Locke &amp;amp; Key".
+        title = unescape(unescape(str(raw.get("title") or "")))
+        title = " ".join(title.split()).strip()
         indexer_id = _positive_integer(raw.get("indexerId"))
         indexer = " ".join(str(raw.get("indexer") or "").split()).strip()
         if not title or indexer_id is None or not indexer:

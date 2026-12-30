@@ -553,6 +553,9 @@ def _recounted_comic(
 
 #: How many comic runs Add New offers for one search.
 MAX_COMIC_RUNS = 60
+#: How many releases of each protocol Interactive Search keeps: the most a
+#: search gives, so that a page of variant covers does not hide the issue.
+SLOT_SEARCH_LIMIT = 75
 
 
 def require_volume_number(volume: str) -> str:
@@ -4689,10 +4692,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             direct_releases = release_sources.releases_for_slot(
                 manga_id, chapter=request.chapter, volume=request.volume
             )
-            from tankarr.release_decision import _title_leads
+            from tankarr.release_decision import _title_leads, search_years
             from tankarr.release_kind import title_matches_release
             from tankarr.slot_history import hinted_volumes
             from tankarr.torrent_utils import (
+                already_answered,
                 bare_run_title,
                 build_slot_search_queries,
                 cap_per_protocol,
@@ -4700,13 +4704,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             series_metadata = database.get_series_metadata(manga_id) or {}
             titles = await asyncio.to_thread(monitor._hunt_titles, manga)
+            comic, year, _ = monitor._comic_run(manga, series_metadata.get("data"))
+            issue_dates = await asyncio.to_thread(database.issue_dates, manga_id)
             query, fallback_queries = build_slot_search_queries(
                 str(manga["title"]),
                 chapter=request.chapter,
                 volume=request.volume,
-                is_comic=is_comic(manga, series_metadata.get("data")),
+                is_comic=comic,
                 aliases=titles[1:],
                 collected=await asyncio.to_thread(database.is_collected_run, manga_id),
+                years=search_years(
+                    request.chapter, str(manga["title"]), year, issue_dates
+                ),
             )
             slot = {"chapter": request.chapter, "volume": request.volume}
             series = None
@@ -4724,7 +4733,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (prowlarr.enabled and prowlarr.configured) or torrents.direct_available
             ):
                 try:
-                    torrent_result = await torrents.search(manga_id, query, limit=50)
+                    torrent_result = await torrents.search(
+                        manga_id, query, limit=SLOT_SEARCH_LIMIT
+                    )
+                    answers: dict[str, int | None] = {}
+
+                    def note(asked: str, answer: dict) -> None:
+                        if comic and not answer.get("errors"):
+                            answers[asked] = answer.get("received")
+
+                    note(query, torrent_result)
 
                     def fills_slot(item: dict) -> bool:
                         if request.chapter is None:
@@ -4758,9 +4776,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ):
                         used_fallbacks: list[str] = []
                         for fallback_query in fallback_queries:
+                            if already_answered(fallback_query, answers):
+                                continue
                             extra = await torrents.search(
-                                manga_id, fallback_query, limit=50
+                                manga_id, fallback_query, limit=SLOT_SEARCH_LIMIT
                             )
+                            note(fallback_query, extra)
                             used_fallbacks.append(fallback_query)
                             combined = {
                                 (item["provider"], item["id"]): item
@@ -4778,7 +4799,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 key=lambda item: (accepted(item), fills_slot(item)),
                                 reverse=True,
                             )
-                            torrent_result["results"] = cap_per_protocol(merged, 50)
+                            torrent_result["results"] = cap_per_protocol(
+                                merged, SLOT_SEARCH_LIMIT
+                            )
                             discarded = Counter(torrent_result["discarded"])
                             discarded.update(extra["discarded"])
                             if cut := len(merged) - len(torrent_result["results"]):

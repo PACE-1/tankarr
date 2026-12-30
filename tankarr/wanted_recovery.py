@@ -70,9 +70,10 @@ ERROR = "error"
 # live, five or six forms per chapter was what made a pass over a backlog
 # run into the request timeout before it reached the second series.
 MAX_CHAPTER_QUERIES = 3
-# Issues 1 to 9 of a comic have one more common form ("Title 05"). The search
-# stops at the first form that offers the issue, so it is seldom the fourth.
-MAX_ISSUE_QUERIES = 6
+# A comic issue has more forms: with the year, and "Title 05" for 1 to 9. The
+# search stops at the first form that offers the issue, and leaves out those
+# that an earlier answer already covers, so it seldom gets this far.
+MAX_ISSUE_QUERIES = 8
 # A channel that answered "nobody has it" is not asked again for this long:
 # indexer catalogues change over days, not minutes, and every repeated
 # question is a search the newer slots of other series are waiting on.
@@ -265,18 +266,28 @@ def chapter_queries(
 
 
 def issue_queries(
-    title: str, issue: str, aliases: Iterable[str] = (), *, collected: bool = False
+    title: str,
+    issue: str,
+    aliases: Iterable[str] = (),
+    *,
+    collected: bool = False,
+    years: Iterable[int] = (),
 ) -> list[str]:
     """Indexer queries for one comic issue, most specific first.
 
     Comic releases are named "Series 012 (2016)": no word says "chapter", and
-    the year is that of the issue. Annuals are a series of their own, as the
+    the year is that of the issue: ``years`` has the likely ones. Annuals are a series of their own, as the
     catalogues list them: "Series Annual", issue 1. A ``collected`` run is
     asked for by book: "Series v02".
     """
 
     primary, fallbacks = build_slot_search_queries(
-        title, chapter=issue, is_comic=True, aliases=aliases, collected=collected
+        title,
+        chapter=issue,
+        is_comic=True,
+        aliases=aliases,
+        collected=collected,
+        years=years,
     )
     queries = dict.fromkeys([primary, *fallbacks])
     base = comic_search_title(title)

@@ -2,19 +2,25 @@ from __future__ import annotations
 
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
+from tankarr.app import create_app
 from tankarr.config import Settings
 from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
 from tankarr.metadata.comicvine import ComicVineMetadataSource, normalize_volume
+from tankarr.prowlarr import ProwlarrClient, SearchResults
 from tankarr.release_decision import (
     SeriesWanted,
     decide_for_series,
     explain_results,
+    search_years,
 )
 from tankarr.release_kind import classify_release, title_matches_release
 from tankarr.torrent_utils import (
+    already_answered,
     build_slot_search_queries,
     release_match_score,
     release_number_hints,
@@ -22,6 +28,7 @@ from tankarr.torrent_utils import (
 from tankarr.wanted_recovery import issue_queries, pick_chapter_release
 from tests.test_acquisition_defects import Indexers
 from tests.test_acquisition_defects import monitor as monitor  # noqa: F401
+from tests.test_app_e2e import provision_library_identity
 
 
 def test_release_number_hints_parses_comic_issues_and_annuals():
@@ -43,13 +50,17 @@ def test_build_slot_search_queries_formats_comic_issues_annuals_and_tpbs():
         "Marvel Zombies (2005)", chapter="3", is_comic=True
     )
     assert primary == "Marvel Zombies 003"
-    assert fallbacks == ["Marvel Zombies 03", "Marvel Zombies #3"]
+    assert fallbacks == ["Marvel Zombies 03", "Marvel Zombies #3", "Marvel Zombies"]
 
     primary_ann, fallbacks_ann = build_slot_search_queries(
         "Batman (2016)", chapter="Annual 1", is_comic=True
     )
     assert primary_ann == "Batman Annual 001"
-    assert fallbacks_ann == ["Batman Annual 01", "Batman Annual #1"]
+    assert fallbacks_ann == [
+        "Batman Annual 01",
+        "Batman Annual #1",
+        "Batman Annual",
+    ]
 
     primary_vol, fallbacks_vol = build_slot_search_queries(
         "Batman (2016)", volume="1", is_comic=True
@@ -935,3 +946,263 @@ async def test_the_wanted_search_reads_the_stored_issue_dates(monitor):  # noqa:
     )
     assert database.issue_dates("m") == {Decimal(21): "2015-02-04"}
     assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 1}
+
+
+def slots(title, issue, dates=None, year=None):
+    dates = {Decimal(number): date for number, date in (dates or {}).items()}
+    return search_years(issue, title, year, dates)
+
+
+def test_the_year_of_an_issue_is_what_a_release_may_name():
+    assert slots("Batman (2016)", "1") == (2016,)
+    assert slots("Batman (2016)", "1", {"1": "2016-06-15"}) == (2016,)
+    # On sale in the last quarter it is often named after the next year.
+    assert slots("Venom (2017)", "1", {"1": "2016-11-23"}) == (2016, 2017)
+    # Without a date of its own: that of its neighbours, or the pace of a run.
+    dates = {"11": "2017-04-05", "13": "2017-08-02"}
+    assert slots("Batman (2016)", "12", dates) == (2017,)
+    assert slots("Batman (2016)", "30") == (2018, 2017)
+    assert slots("Batman", "1") == slots("Batman (2016)", "Annual 1") == ()
+
+
+@pytest.mark.asyncio
+async def test_an_issue_buried_under_newer_releases_is_found_by_its_year(monitor):  # noqa: F811
+    monitor.database.update_manga("m", {"category_override": "comic"})
+    manga = {**monitor.database.get_manga("m"), "title": "Batman (2016)", "year": 2016}
+    issue = "Batman 001 (2016) (2 covers) (Digital) (Zone-Empire)"
+
+    def newest(query):
+        if query == "Batman 001 2016":
+            return [offer(issue)]
+        return [offer(f"Batman - Tale {n} 001 (2026) (Digital)") for n in range(100)]
+
+    monitor.torrents = Indexers(newest)
+    monitor.database.update_torrent_download = lambda _id, chapter_hint: None
+    row = {"id": "x", "chapter": "1"}
+    assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 1}
+    assert monitor.torrents.grabbed == [issue]
+    assert monitor.torrents.queries == ["Batman 001", "Batman 001 2016"]
+
+
+@pytest.mark.asyncio
+async def test_a_complete_answer_is_not_asked_for_again_with_the_year(monitor):  # noqa: F811
+    monitor.database.update_manga("m", {"category_override": "comic"})
+    manga = {**monitor.database.get_manga("m"), "title": "Harbor (2016)", "year": 2016}
+    monitor.torrents = Indexers(lambda query: [offer("Harbor Lights 001 (2016)")])
+    row = {"id": "x", "chapter": "1"}
+    assert await monitor._recover_one_chapter(manga, row) == {"grabbed": 0}
+    assert monitor.torrents.queries[0] == "Harbor 001"
+    assert not any("2016" in query for query in monitor.torrents.queries)
+
+
+def test_what_an_earlier_answer_covers():
+    assert already_answered("Saga 012 2013", {"Saga 012": 7})
+    assert not already_answered("Saga 012 2013", {"Saga 012": 100})
+    assert not already_answered("Saga 012 2013", {"Saga 012": None})
+    assert not already_answered("Saga", {"Saga 012": 7})
+
+
+@pytest.mark.parametrize(
+    ("title", "asked"),
+    [
+        ("The Wicked + The Divine (2014)", "Wicked The Divine 001"),
+        ("Locke & Key: Alpha (2013)", "Locke Key Alpha 001"),
+        ("Mr. & Mrs. X (2018)", "Mr Mrs X 001"),
+        ("Batman: Noël (2012)", "Batman Noel 001"),
+        ("Batman/Catwoman (2020)", "Batman/Catwoman 001"),
+    ],
+)
+def test_a_sign_that_stands_alone_is_not_searched_for(title, asked):
+    assert issue_queries(title, "1")[0] == asked
+
+
+def test_a_title_with_and_is_also_searched_for_without_it():
+    queries = issue_queries("Wolverine and the X-Men (2011)", "1")
+    assert queries[0] == "Wolverine and the X-Men 001"
+    assert "Wolverine the X-Men 001" in queries
+
+
+@pytest.mark.parametrize(
+    ("name", "taken"),
+    [
+        ("The Wicked + The Divine 001 (2014) (digital) (Minutemen-Spaztastic)", True),
+        ("The Wicked & The Divine 001 (2014) (Digital) (Darkness-Empire)", True),
+        ("The.Wicked.+.The.Divine.001.2014.digital.Minutemen-Spaztastic", True),
+        ("The_Wicked___The_Divine_001_(2014)_(digital)_(Minutemen-Spaztast", True),
+        ("The Wicked 2B The Divine 001 (2014) (Digital) (Zone-Empire)", True),
+        ("The Wicked 2B The Divine - The Funnies 001 (2018) (Digital)", False),
+        ("The Wicked + The Divine 1831 001 (2016) (Digital)", False),
+    ],
+)
+def test_every_spelling_of_a_plus_is_the_title(name, taken):
+    title = "The Wicked + The Divine (2014)"
+    assert (choice(title, "1", 2014, [(name, 60)]) == name) is taken
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "name", "size", "taken"),
+    [
+        ("Batman (2016)", "135", "Batman 135 (2023) (Digitial) (Zone-Empire)", 194, True),
+        ("Detective Comics (2016)", "1027", "Detective Comics 1027 [2020]", 229, True),
+        ("Action Comics (2016)", "1050", "Action.Comics.1050.2023.Digital.Zone-Empire", 164, True),
+        ("X-Men (2021)", "35", "X-Men 035 (2024) (digital) (Marika-Empire)", 258, True),
+        # Books, whatever their size.
+        ("Superman Smashes the Klan (2019)", "1", "Superman Smashes the Klan #001 (2020) - TPB", 181, False),
+        ("Superman Smashes the Klan (2019)", "1", "Superman Smashes the Klan 001 (2020) (HC)", 90, False),
+        ("Batman (2016)", "1", "Batman 001 (2016)", 900, False),
+        ("Batman (2016)", "1", "Batman v01 - I Am Gotham (2017) (Digital)", 260, False),
+        ("Batman (2016)", "1", "Batman by Tom King Omnibus 001 (2016)", 300, False),
+        ("Detective Comics (2016)", "1000", "Detective Comics 1000 - The Deluxe Edition (2019)", 207, False),
+        ("X-Men (2021)", "21", "021 Dead X-Men (2024) (Digital) (EJGriffin-Empire)", 321, False),
+    ],
+)  # fmt: skip
+def test_a_long_issue_is_an_issue_and_a_book_is_not(title, issue, name, size, taken):
+    chosen = choice(title, issue, int(title[-5:-1]), [(name, size)])
+    assert (chosen == name) is taken
+
+
+def test_a_long_one_shot_is_taken():
+    title = "Avengers: Rage of Ultron (2015)"
+    name = "Avengers - Rage of Ultron (2015) (Digital) (Zone-Empire)"
+    assert choice(title, "1", 2015, [(name, 243)], one_shot=True) == name
+    assert choice(title, "1", 2015, [(name, 900)], one_shot=True) is None
+
+
+def test_a_reduced_scan_is_the_last_resort():
+    full = ("Batman 125 (2022) (Digital) (Zone-Empire)", 181)
+    reduced = ("Batman 125 (2022) (digital-SD)", 21)
+    assert choice("Batman (2016)", "125", 2016, [reduced, full]) == full[0]
+    assert choice("Batman (2016)", "125", 2016, [reduced]) == reduced[0]
+
+
+@pytest.mark.parametrize(
+    ("title", "issue", "date", "name", "one_shot", "taken"),
+    [
+        ("Batman: Noel (2012)", "1", "2011-11-02", "Batman.Noel.2011.Digital.HC.Zone-Empire", True, True),
+        ("Batman: Noel (2012)", "1", "2012-01-01", "Batman.Noel.2011.Digital.HC.Zone-Empire", True, True),
+        ("Batman: Noel (2012)", "1", None, "Batman.Noel.2011.Digital.HC.Zone-Empire", True, False),
+        ("Venom (2017)", "1", "2016-11-23", "Venom 001 (2016) (Digital) (Zone-Empire)", False, True),
+        ("Venom (2017)", "1", "2016-11-23", "Venom (2016) 001 (2016) (Digital)", False, True),
+        ("Venom (2017)", "1", "2016-11-23", "Venom 001 (2011) (Digital) (Zone-Empire)", False, False),
+        ("Venom (2017)", "1", "2016-11-23", "Venom 001 (2018) (Digital) (Zone-Empire)", False, False),
+        # The year before is the other run when this one began on time.
+        ("Howard the Duck (2016)", "1", "2016-01-06", "Howard the Duck 001 (2015)", False, False),
+        ("Batman Annual (2012)", "1", "2012-03-01", "Batman Annual 001 (2011)", True, False),
+    ],
+)  # fmt: skip
+def test_the_catalogue_can_date_a_run_a_year_late(
+    title, issue, date, name, one_shot, taken
+):
+    dates = {Decimal(issue): date} if date else {}
+    chosen = choice(
+        title,
+        issue,
+        int(title[-5:-1]),
+        [(name, 60)],
+        one_shot=one_shot,
+        issue_dates=dates,
+    )
+    assert (chosen == name) is taken
+
+
+@pytest.mark.parametrize(
+    ("date", "rival", "name", "taken"),
+    [
+        ("2015-10-14", "2015-02-25", "Spider-Gwen v2 001 (2015) (Digital)", True),
+        ("2015-10-14", "2015-02-25", "Spider-Gwen 001 (2015) (Digital)", False),
+        ("2015-02-25", "2015-10-14", "Spider-Gwen v2 001 (2015) (Digital)", False),
+    ],
+)
+def test_a_run_mark_tells_two_runs_of_one_year_apart(date, rival, name, taken):
+    chosen = choice(
+        "Spider-Gwen (2015)",
+        "1",
+        2015,
+        [(name, 40)],
+        issue_dates={Decimal(1): date},
+        rival_dates={Decimal(1): (rival,)},
+    )
+    assert (chosen == name) is taken
+
+
+@pytest.mark.parametrize(
+    ("name", "taken"),
+    [
+        ("Paper.Girls.v04.2018.Digital.Zone-Empire", True),
+        ("Paper Girls v04 (2018) (Digital) (Zone-Empire)", True),
+        ("Image.Comics-Paper.Girls.Vol.04.2018.Retail.Comic.eBook-BitBook", True),
+        ("Paper.Girls.v04-2018.Digital", True),
+        ("Paper.Girls.v03.2017.Digital.Zone-Empire", False),
+        ("Paper.Girls.v04.5.2018.Digital", False),
+        ("Paper.Girls.v04.001.2018.Digital", False),
+        ("Paper.Girls.v04-06.2018.Digital", False),
+        ("Paper.Girls.004.2018.Digital-Empire", False),
+    ],
+)
+def test_a_dotted_name_of_a_book_is_that_book(name, taken):
+    title = "Paper Girls (2016)"
+    chosen = choice(title, "4", 2016, [(name, 250)], collected=True)
+    assert (chosen == name) is taken
+
+
+def test_interactive_search_asks_with_the_year_of_the_issue(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        library_dir=tmp_path / "library",
+        monitor_enabled=False,
+        metadata_enabled=False,
+        auth_required=False,
+        prowlarr_enabled=True,
+        prowlarr_url="http://prowlarr",
+        prowlarr_api_key="fixture-key",
+    )
+    provision_library_identity(settings)
+    app = create_app(settings)
+    app.state.database.upsert_manga(
+        {
+            "id": "local-batman",
+            "provider": "local",
+            "title": "Batman (2016)",
+            "authors": [],
+            "status": "ongoing",
+            "available_languages": ["en"],
+        },
+        "en",
+        "all",
+    )
+    app.state.database.update_manga("local-batman", {"category_override": "comic"})
+    issue = "Batman 001 (2016) (2 covers) (Digital) (Zone-Empire)"
+    asked = []
+
+    async def search(_self, query, _language="en", limit=50):
+        asked.append(query)
+        names = (
+            [issue]
+            if query == "Batman 001 2016"
+            else [f"Batman - Tale {n} 001 (2026)" for n in range(60)]
+        )
+        return SearchResults(
+            [
+                offer(name, info_hash=f"{number:040x}", downloads=0, match_score=100)
+                for number, name in enumerate(names, len(asked) * 1000)
+            ],
+            discarded={},
+            unavailable=[],
+            received=len(names),
+        )
+
+    with (
+        patch.object(ProwlarrClient, "search", search),
+        TestClient(app) as client,
+    ):
+        found = client.post(
+            "/api/manga/local-batman/chapters/search", json={"chapter": "1"}
+        )
+    assert found.status_code == 200
+    taken = [
+        release["title"]
+        for release in found.json()["torrent"]["results"]
+        if release["decision"]["accepted"]
+    ]
+    assert taken == [issue]
+    assert asked == ["Batman 001", "Batman 001 2016"]

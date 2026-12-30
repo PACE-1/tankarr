@@ -2088,7 +2088,9 @@ class ReleaseMonitor:
 
         from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
         from tankarr.pending_releases import SlotFilled, grab_or_wait
+        from tankarr.release_decision import search_years
         from tankarr.series_summary import publication_summary
+        from tankarr.torrent_utils import already_answered
         from tankarr.volume_hunt import automatic_candidates, hunt_volumes
         from tankarr.wanted_recovery import (
             AMBIGUOUS,
@@ -2143,11 +2145,18 @@ class ReleaseMonitor:
             queries = []
         elif comic:
             queries = issue_queries(
-                title, chapter, titles[1:], collected=run["collected"]
+                title,
+                chapter,
+                titles[1:],
+                collected=run["collected"],
+                years=search_years(chapter, title, year, run["issue_dates"]),
             )
         else:
             queries = chapter_queries(title, chapter, publishers)
+        answers: dict[str, int | None] = {}
         for query in queries:
+            if comic and already_answered(query, answers):
+                continue
             try:
                 # Indexers only for a manga chapter: archive.org holds its
                 # books and is asked once per pass by the book rung. A comic
@@ -2163,6 +2172,8 @@ class ReleaseMonitor:
                 errors.append(failure_text(exc)[:120])
                 continue
             errors.extend(str(error)[:200] for error in result.get("errors") or [])
+            if not result.get("errors"):
+                answers[query] = result.get("received")
             for release in automatic_candidates(
                 result.get("results") or [],
                 self.settings,
