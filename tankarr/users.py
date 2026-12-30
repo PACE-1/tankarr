@@ -16,6 +16,7 @@ import binascii
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import sqlite3
 import threading
@@ -103,6 +104,28 @@ def same_name(one: str | None, other: str | None) -> bool:
         for name in (one, other)
     )
     return bool(first) and first == second
+
+
+#: Cyrillic and Greek letters that look like a Latin one, in small letters. Some
+#: only do so as a capital, which ``casefold`` has already turned into these.
+_LOOKALIKES = str.maketrans(
+    "авеікмнорсѕтухјһԁԛԝӏαβεηικμνορτυχζϲϳı",
+    "abeikmhopcstyxjhdqwlabehikmnoptuxzcji",
+)
+
+
+def _shape(name: str) -> str:
+    text = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return text.translate(_LOOKALIKES)
+
+
+def looks_like(one: str, other: str) -> bool:
+    """Whether a reader could take one shown name for the other.
+
+    Wider than ``same_name``: letters of another alphabet count as well.
+    """
+
+    return bool(_shape(one)) and _shape(one) == _shape(other)
 
 
 class UserError(ValueError):
@@ -235,7 +258,7 @@ class UserStore:
     def name_taken(self, username: str | None) -> bool:
         """Whether an account that signs in with a password has this name.
 
-        The names from an identity provider are only shown, and may repeat.
+        The names from an identity provider are only shown and do not count.
         """
 
         return any(
@@ -315,6 +338,24 @@ class UserStore:
             password_hash=hash_password(password),
         )
 
+    def _unlike_others(self, username: str, user_id: int | None) -> str:
+        """The name, with a number when another account is shown under it.
+
+        An account keeps the number it has, so that it does not change its name
+        with every sign-in.
+        """
+
+        others = {_shape(user.username) for user in self.list() if user.id != user_id}
+        current = self._users[user_id].username if user_id is not None else ""
+        numbered = re.fullmatch(re.escape(username) + r" \(\d+\)", current)
+        if numbered and _shape(current) not in others:
+            return current
+        name, number = username, 1
+        while _shape(name) in others:
+            number += 1
+            name = f"{username} ({number})"
+        return name
+
     def oidc_user(self, identity: str, username: str, *, role: Role | None) -> User:
         """The account of a provider identity, created as a requester at first.
 
@@ -323,7 +364,10 @@ class UserStore:
         """
 
         username = clean_text(username, 200) or "OpenID Connect"
-        if self.name_taken(username):
+        if any(
+            user.kind == "local" and looks_like(user.username, username)
+            for user in self.list()
+        ):
             # Never shown under the name of an account with a password: the
             # two would be mistaken for one person in lists and logs.
             username = f"{username[:180]} (OpenID Connect)"
@@ -331,6 +375,7 @@ class UserStore:
             row = connection.execute(
                 "SELECT id FROM user_account WHERE identity=?", (identity,)
             ).fetchone()
+        username = self._unlike_others(username, row["id"] if row else None)
         if row is None:
             return self._write(
                 "INSERT INTO user_account (kind, username, role, identity, "
