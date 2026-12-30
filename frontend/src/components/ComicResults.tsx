@@ -31,7 +31,9 @@ export function ComicResults({ query, language }: { query: string; language: str
     setFailed(null);
     setAll(false);
     request<{ results: ComicRun[] }>(`/api/search/comics?q=${encodeURIComponent(query)}`, { signal: controller.signal })
-      .then((response) => setRuns(response.results ?? []))
+      .then((response) => {
+        if (!controller.signal.aborted) setRuns(response.results ?? []);
+      })
       .catch((caught) => {
         if (!controller.signal.aborted) setFailed(caught instanceof Error ? caught.message : String(caught));
       });
