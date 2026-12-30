@@ -557,6 +557,31 @@ def test_a_comic_followed_in_issues_reads_names_as_issues(context, name, expecte
     assert [(item["volume"], item["chapter"]) for item in scan["items"]] == [expected]
 
 
+@pytest.mark.parametrize(
+    ("count", "names", "expected"),
+    [
+        # The only issue of a one-shot, named with its year (#340).
+        (1, ["Example.2011.Digital"], [(None, "1")]),
+        # A run of several issues: the year does not say which one.
+        (6, ["Example 2011"], [(None, None)]),
+        (6, ["Example 001 2011", "Example 002 2011"], [(None, "1"), (None, "2")]),
+    ],
+)
+def test_a_year_is_not_the_issue_of_a_comic(context, count, names, expected):
+    database, _service, importer, content, *_ = context
+    _follow_in_issues(database)
+    database.update_manga(
+        "manga-1",
+        {"expected_count_override": count, "expected_count_unit_override": "chapter"},
+    )
+    for name in names:
+        archive(context, f"{name}.cbz")
+
+    scan = importer.scan_torrent_content(content, manga_id="manga-1")
+
+    assert [(item["volume"], item["chapter"]) for item in scan["items"]] == expected
+
+
 def test_issue_reading_needs_a_comic_followed_in_issues(context):
     database, _service, importer, content, *_ = context
     archive(context, "Example 082.cbz")

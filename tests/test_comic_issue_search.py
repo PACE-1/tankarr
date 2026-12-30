@@ -17,6 +17,7 @@ from tankarr.release_decision import (
     SeriesWanted,
     decide_for_series,
     explain_results,
+    issue_number_in_name,
     search_years,
 )
 from tankarr.release_kind import classify_release, title_matches_release
@@ -1220,3 +1221,51 @@ def test_interactive_search_asks_with_the_year_of_the_issue(tmp_path):
     assert asked == ["Batman 001", "Batman 001 2016"]
     # Every page waits for the event loop: judging happens beside it.
     assert judged_on_the_loop and not any(judged_on_the_loop)
+
+
+@pytest.mark.parametrize(
+    ("title", "year", "name"),
+    [
+        ("Batman: Noël (2011)", 2011, "Batman.Noel.2011.Digital.Comic"),
+        ("Batman: The Killing Joke (1988)", 1988, "Batman-The Killing Joke 1988"),
+        ("Avengers: Rage of Ultron (2015)", 2015, "Avengers - Rage of Ultron 2015"),
+    ],
+)
+def test_search_and_import_read_the_year_of_a_one_shot_alike(title, year, name):
+    """The search took it as issue 1 and the import filed it as issue 2011 (#340)."""
+
+    assert choice(title, "1", year, [(name, 80)], one_shot=True) == name
+    assert issue_number_in_name([title], year, name, one_shot=True) == "1"
+    # In a run of several issues the year says nothing.
+    assert issue_number_in_name([title], year, name) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "name", "known", "issue"),
+    [
+        ("Batman", "Batman 2011", (), None),
+        ("Batman", "Batman 2011", (Decimal(1), Decimal(12)), None),
+        ("Batman", "Batman #2011", (), "2011"),
+        ("Batman", "Batman 012 2017", (), "12"),
+        ("2000 AD", "2000 AD 2011 (2016)", (), "2011"),
+        ("2000 AD", "2000 AD 2011", (Decimal(2010),), "2011"),
+    ],
+)
+def test_a_bare_year_is_an_issue_only_in_a_run_that_long(title, name, known, issue):
+    assert issue_number_in_name([title], None, name, known=known) == issue
+
+
+def test_the_year_of_an_annual_is_not_its_number():
+    assert release_number_hints("Batman Annual 2017 (Digital)") == (None, None)
+    assert release_number_hints("Batman Annual #2017 (Digital)") == (
+        None,
+        "Annual 2017",
+    )
+
+
+@pytest.mark.parametrize("edition", ["Absolute", "Artist's", "Gallery"])
+def test_a_large_edition_is_not_the_first_issue(edition):
+    name = f"Kingdom Come 001 (1996) ({edition} Edition)"
+    assert choice("Kingdom Come (1996)", "1", 1996, [(name, 380)]) is None
+    whole = "Kingdom Come 001 (1996) (Digital)"
+    assert choice("Kingdom Come (1996)", "1", 1996, [(whole, 80)]) == whole

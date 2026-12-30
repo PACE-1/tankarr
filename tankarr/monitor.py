@@ -1147,15 +1147,14 @@ class ReleaseMonitor:
     ) -> dict[str, Any]:
         """What the catalogue's listing of a comic run tells the release rules."""
 
+        from tankarr.issue_numbers import is_one_shot
+
         manga_id = str(manga["id"])
-        count = (metadata or {}).get("chapter_count")
-        if manga.get("expected_count_unit_override") == "chapter":
-            count = manga.get("expected_count_override") or count
         return {
             "issue_dates": self.database.issue_dates(manga_id),
             "rival_dates": self.database.rival_issue_dates(manga_id),
             "collected": self.database.is_collected_run(manga_id),
-            "one_shot": str(count) == "1",
+            "one_shot": is_one_shot(manga, metadata),
         }
 
     def _creators_for(self, manga_id: str) -> list[str]:

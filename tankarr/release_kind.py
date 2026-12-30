@@ -43,7 +43,8 @@ FRENCH_TOME = re.compile(r"(?i)\bT0*(\d+)\b")
 # tankobon 13-14) and grabbing it beside single volumes filed the same
 # story twice under two numberings.
 OTHER_EDITION = re.compile(
-    r"(?i)\b(?:deluxe|omnibus|collector'?s?|perfect|master|big|ultimate|definitive)[\s._-]+edition\b"
+    r"(?i)\b(?:deluxe|omnibus|collector'?s?|perfect|master|big|ultimate|definitive"
+    r"|absolute|artist'?s?|gallery)[\s._-]+edition\b"
     r"|\bomnibus\b|\bdeluxe\b|\bviz[\s._-]?big\b|\blibrary[\s._-]+edition\b"
     r"|\b(?:kanzenban|bunkoban|aizoban)\b|\b\d+\s*-?\s*in\s*-?\s*1\b"
 )
