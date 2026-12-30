@@ -93,3 +93,14 @@ it("downloads nothing for a run that shares name and year with one in the librar
   expect(posted?.monitor_mode).toBe("none");
   expect(paths).not.toContain("/api/manga/added/search");
 });
+
+it("tells the books that collect a run from the run itself", async () => {
+  runs = [
+    run("1", "Absolute Batman", { issue_count: 20 }),
+    run("2", "Absolute Batman", { issue_count: 3, collected: true }),
+  ];
+  render(<ComicResults query="absolute batman" language="en" showAdult={false} />);
+  expect(await screen.findByText("Marvel · 20 issues")).toBeTruthy();
+  expect(screen.getByText("Collected edition")).toBeTruthy();
+  expect(screen.getByText("Marvel · 3 books")).toBeTruthy();
+});

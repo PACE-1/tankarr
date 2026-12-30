@@ -671,3 +671,26 @@ async def test_a_short_manga_chapter_is_not_measured(context):
     pages(content, "Example c001.cbz", 1)
     await importer.import_torrent_download(job, content, automatic_decision=True)
     assert len(published) == 1
+
+
+@pytest.mark.parametrize(
+    ("collected", "numbering"), [(True, (None, "2")), (False, ("2", None))]
+)
+async def test_the_books_of_a_collected_run_fill_its_numbers(
+    context, collected, numbering
+):
+    database, _service, importer, content, job, published, _calls = context
+    database.update_manga("manga-1", {"category_override": "comic"})
+    database.save_issue_listing(
+        "manga-1",
+        source="comicvine",
+        external_id="4050-1",
+        issue_count=3,
+        dates={"2": "2026-04-01"},
+        facts={"rival_dates": {}, "collected": collected},
+    )
+    pages(content, "Example v02 (2026).cbz", 4)
+    await importer.import_torrent_download(
+        {**job, "title": "Example v02 (2026)"}, content, confirm_language=True
+    )
+    assert _numbering(published) == [numbering]

@@ -20,6 +20,7 @@ from tankarr.release_kind import (
     classify_release,
     title_matches_release,
     without_publisher_prefix,
+    without_title,
 )
 from tankarr.torrent_utils import (
     TRAILING_YEAR_PATTERN,
@@ -316,6 +317,12 @@ class Wanted:
     rival_dates: Mapping[Decimal, tuple[str, ...]] = field(
         default_factory=dict, hash=False
     )
+    #: Other names of a comic: "TMNT" beside "Teenage Mutant Ninja Turtles".
+    aliases: tuple[str, ...] = ()
+    #: The run is one issue, which releases often do not number.
+    one_shot: bool = False
+    #: The "issues" of the run are books that collect another run.
+    collected: bool = False
 
 
 @dataclass(frozen=True)
@@ -351,6 +358,18 @@ def decide(release: dict[str, Any], wanted: Wanted) -> Decision:
     the same reasons wherever it came from. Nothing is changed or recorded.
     """
 
+    if wanted.aliases:
+        # The first title is the catalogue's own: its refusal reads best,
+        # unless another name got as far as a near-miss.
+        refusal: Decision | None = None
+        for title in (wanted.title, *wanted.aliases):
+            decision = decide(release, replace(wanted, title=title, aliases=()))
+            if decision.accepted:
+                return decision
+            if refusal is None or (decision.review and not refusal.review):
+                refusal = decision
+        assert refusal is not None
+        return refusal
     job = release.get("download")
     if job and not job.get("retryable"):
         return _reject("already grabbed or being grabbed")
@@ -360,6 +379,8 @@ def decide(release: dict[str, Any], wanted: Wanted) -> Decision:
     if release.get("dropped"):
         return _reject("dropped from the waiting releases")
     if wanted.chapter is not None:
+        if wanted.comic and wanted.collected:
+            return _decide_collected(release, wanted)
         if wanted.comic:
             return _decide_issue(release, wanted)
         return _decide_chapter(release, wanted)
@@ -413,6 +434,59 @@ _LEADING_TAGS = re.compile(r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\))\s*)+")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 # An issue is far smaller than this; a collected edition is not.
 _MAX_ISSUE_BYTES = 160 * 1024 * 1024
+# Below the first size nothing holds the pages of an issue. Below the second a
+# release named after a variant is a post of that one cover, and any other is a
+# last resort: digital issues are several times as large.
+_MIN_ISSUE_BYTES = 3 * 1024 * 1024
+_SMALL_ISSUE_BYTES = 10 * 1024 * 1024
+# "(Skottie Young Variant)", "(VC - Jim Lee)". A whole issue with its variant
+# covers can say so as well; the size tells them apart.
+_VARIANT_COVER = re.compile(r"\bvariants?\b|[\[(]\s*VC\b", re.IGNORECASE)
+_PREVIEW = re.compile(r"\b(?:previews?|ashcan|sampler)\b", re.IGNORECASE)
+# The same issue in a version of its own: taken when nothing else is there.
+_OTHER_VERSION = re.compile(
+    r"\bdirectors?\s?(?:['’]?\s?s)?[\s._-]+cut\b|\b(?:facsimile|noir|unlettered"
+    r"|sketch(?:book)?|annotated|mobile)\b",
+    re.IGNORECASE,
+)
+
+
+def _title_lead(title: str) -> re.Pattern[str] | None:
+    """Matches the title at the start of a release name.
+
+    Releases drop a "The", spell "&" as "and" or leave it out, and write "vs."
+    in every way there is.
+    """
+
+    words = re.findall(
+        r"[^\W_]+", identity_text(title.replace(" + ", " & ")).casefold()
+    )
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    if not words:
+        return None
+    parts = [
+        f"(?:{word}[\\W_]*)?"
+        if word in {"and", "the"} and 0 < place < len(words) - 1
+        else ("(?:vs|versus)" if word in {"vs", "versus"} else re.escape(word))
+        + (r"[\W_]*" if place < len(words) - 1 else "")
+        for place, word in enumerate(words)
+    ]
+    return re.compile(
+        r"\s*(?:the[\s._-]+)?" + "".join(parts) + r"(?![^\W_])", re.IGNORECASE
+    )
+
+
+def _after_title(title: str, name: str) -> Iterator[tuple[str, int]]:
+    """The release name, and where in it the title that opens it ends."""
+
+    lead = _title_lead(title)
+    if lead is None:
+        return
+    for text in dict.fromkeys([name, without_publisher_prefix(name)]):
+        text = _LEADING_TAGS.sub("", identity_text(text))
+        if (opening := lead.match(text)) is not None:
+            yield text, opening.end()
 
 
 def _issue_of_release(
@@ -425,25 +499,10 @@ def _issue_of_release(
     number follows "Batman".
     """
 
-    words = re.findall(r"[^\W_]+", identity_text(title).casefold())
-    if words[:1] == ["the"] and len(words) > 1:
-        words = words[1:]
-    if not words:
-        return None
-    lead = re.compile(
-        r"\s*(?:the[\s._-]+)?" + r"[\W_]*".join(map(re.escape, words)) + r"(?![^\W_])",
-        re.IGNORECASE,
-    )
-    found = None
-    for text in dict.fromkeys([name, without_publisher_prefix(name)]):
-        text = _LEADING_TAGS.sub("", identity_text(text))
-        opening = lead.match(text)
-        found = _ISSUE_AFTER_TITLE.match(text, opening.end()) if opening else None
-        if found is not None:
-            name = text
+    for name, end in _after_title(title, name):
+        if (found := _ISSUE_AFTER_TITLE.match(name, end)) is not None:
             break
-    found = _ISSUE_AFTER_TITLE.match(name, opening.end()) if opening else None
-    if found is None:
+    else:
         return None
     dated = _YEAR.search(name, found.end())
     return (
@@ -451,6 +510,26 @@ def _issue_of_release(
         int(found["run"]) if found["run"] else None,
         int(dated.group()) if dated else None,
     )
+
+
+# What may follow the title of a one-shot that carries no number: a tag, a year,
+# or nothing. "Batman - The Killing Joke - The Deluxe Edition" goes on.
+_ONE_SHOT_AFTER_TITLE = re.compile(
+    r"[\s._-]*(?:$|[\[(]|(?:19|20)\d{2}(?!\d)|(?:digital|c2c|webrip|one[\s._-]?shot)\b)",
+    re.IGNORECASE,
+)
+
+
+def _one_shot_of_release(
+    title: str, name: str
+) -> tuple[Decimal, int | None, int | None] | None:
+    """The same for a run of one issue, whose releases often give no number."""
+
+    for text, end in _after_title(title, name):
+        if _ONE_SHOT_AFTER_TITLE.match(text, end):
+            dated = _YEAR.search(text, end)
+            return Decimal(1), None, int(dated.group()) if dated else None
+    return None
 
 
 def issue_number_in_name(
@@ -494,6 +573,9 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
         return _reject(_kind_refusal(kind, "an issue"))
     title, began = _run_of(wanted.title, wanted.year)
     found = _issue_of_release(title, name)
+    if wanted.one_shot and number == 1 and (found is None or found[0] >= 1900):
+        # "The Killing Joke 1988" ends in its year, not in issue 1988.
+        found = _one_shot_of_release(title, name) or found
     if found is None:
         return _reject("does not name one issue of this work")
     offered, run, dated = found
@@ -504,6 +586,17 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
         or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES
     ):
         return _reject("not an issue: book-sized")
+    tags = without_title(name, title)
+    size = int(release.get("size_bytes") or 0)
+    variant = bool(_VARIANT_COVER.search(tags))
+    if _PREVIEW.search(tags):
+        return _reject("a preview, not the whole issue")
+    if 0 < size < (_SMALL_ISSUE_BYTES if variant else _MIN_ISSUE_BYTES):
+        return _reject(
+            "only a variant cover, not the pages"
+            if variant
+            else "too small to hold the pages of an issue"
+        )
     review: str | None
     if began is None:
         review = _identity_review_reason(title, name, list(wanted.publishers))
@@ -521,7 +614,84 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
             review = _publisher_conflict_reason(name, list(wanted.publishers))
     if review:
         return _review(release, review)
-    return _ranked(release, wanted, f"issue {number}")
+    plain = not (
+        variant or 0 < size < _SMALL_ISSUE_BYTES or _OTHER_VERSION.search(tags)
+    )
+    return _ranked(release, wanted, f"issue {number}", lead=(int(plain),))
+
+
+# How a collected edition is numbered: "v01", "Vol. 1", "TPB 1", "Book One".
+_BOOK_AFTER_TITLE = re.compile(
+    r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
+    r"(?:(?:v|vols?|volume|tpb|hc|book)[\s._]*\#?(?P<number>\d{1,3})(?![\d.]*\d)"
+    # "Hawkeye v4 001" is an issue of the fourth run, not its fourth book.
+    r"(?!\s*[-–]\s*(?:v|vol)?\.?\s*\d)(?![\s._-]+\#?\d{1,3}(?!\d))(?![a-z]))",
+    re.IGNORECASE,
+)
+_BOOK_MARK = re.compile(
+    r"\b(?:tpb|hc|hard\s?cover|trade paperback|collected)\b", re.IGNORECASE
+)
+_BOOK_MARK_AFTER_TITLE = re.compile(rf"[\s._:-]*{_BOOK_MARK.pattern}", re.IGNORECASE)
+
+
+def _decide_collected(release: dict[str, Any], wanted: Wanted) -> Decision:
+    """Whether a release is this book of a run that collects another one.
+
+    "Absolute Batman" is a monthly from 2024 and a line of books from 2025. Its
+    second book is "Absolute Batman v02", and never "Absolute Batman 002".
+    """
+
+    number = decimal_number(wanted.chapter)
+    if number is None:
+        return _reject("the slot has no book number to search for")
+    name = str(release.get("title") or "")
+    kind = classify_release(title=name, work_title=wanted.title)
+    if kind.kind in {"rejected", "pack", "issues"}:
+        return _reject(_kind_refusal(kind, "a book"))
+    title, began = _run_of(wanted.title, wanted.year)
+    size = int(release.get("size_bytes") or 0)
+    for text, end in _after_title(title, name):
+        if (found := _BOOK_AFTER_TITLE.match(text, end)) is not None:
+            offered = Decimal(found["number"])
+            run = int(found["run"]) if found["run"] else None
+            end = found.end()
+            break
+        # A single collected edition has no number, but says what it is.
+        if (
+            wanted.one_shot
+            and (
+                _ONE_SHOT_AFTER_TITLE.match(text, end)
+                or _BOOK_MARK_AFTER_TITLE.match(text, end)
+            )
+            and (_BOOK_MARK.search(text, end) or size >= _MAX_ISSUE_BYTES)
+        ):
+            offered, run = Decimal(1), None
+            break
+    else:
+        if _issue_of_release(title, name) is not None:
+            return _reject("a single issue, not the collected edition")
+        return _reject("does not name a book of this work")
+    if offered != number:
+        return _reject(f"book {offered}, not book {number}")
+    if 0 < size < _SMALL_ISSUE_BYTES:
+        return _reject("too small to hold the pages of a book")
+    year = _YEAR.search(text, end)
+    dated = int(year.group()) if year else None
+    review: str | None = None
+    if run is None and dated is None:
+        review = "release does not say which run of the title it belongs to"
+    elif began is not None:
+        if (run or began) != began:
+            return _reject(f"another run of the title, not the one of {began}")
+        # Books come out about twice a year. A first book can be dated before
+        # the year the catalogue gives the run.
+        review = _date_question(number, dated, began, wanted, 2)
+        if review is None and dated is not None and dated < began - 1:
+            return _reject(f"another run of the title, not the one of {began}")
+    review = review or _publisher_conflict_reason(name, list(wanted.publishers))
+    if review:
+        return _review(release, review)
+    return _ranked(release, wanted, f"book {number}")
 
 
 def _date_question(
@@ -818,6 +988,10 @@ class SeriesWanted:
     rival_dates: Mapping[Decimal, tuple[str, ...]] = field(
         default_factory=dict, hash=False
     )
+    #: The run is one issue, which releases often do not number.
+    one_shot: bool = False
+    #: The "issues" of the run are books that collect another run.
+    collected: bool = False
 
     def clues(self, results: list[dict[str, Any]]) -> RunClues:
         """What these releases tell about the runs of a comic."""
@@ -873,6 +1047,8 @@ def decide_slot(
                 clues=clues or RunClues(),
                 issue_dates=series.issue_dates,
                 rival_dates=series.rival_dates,
+                one_shot=series.one_shot,
+                collected=series.collected,
             ),
         )
         if decision.accepted:
@@ -882,6 +1058,9 @@ def decide_slot(
         if refusal is None or (decision.review and not refusal.review):
             refusal = decision
     return refusal or _reject("the series has no title")
+
+
+_OTHER_NUMBER = re.compile(r"(?:issue|book) [\d.E+]+, not ")
 
 
 def decide_for_series(
@@ -904,14 +1083,22 @@ def decide_for_series(
     )
     if series.comic:
         # An issue names no unit, so its kind cannot be read from the name.
-        near_miss: Decision | None = None
+        refusals: list[Decision] = []
         for chapter in series.chapters:
             decision = decide_slot(release, series, chapter=chapter, clues=clues)
             if decision.accepted:
                 return decision, (), chapter
-            near_miss = decision if decision.review else near_miss
-        if near_miss is not None:
-            return near_miss, (), None
+            refusals.append(decision)
+        for decision in refusals:
+            # Another number says nothing; a near-miss is a question to ask.
+            if decision.review:
+                return decision, (), None
+        for decision in refusals:
+            if _OTHER_NUMBER.match(decision.reasons[0]) is None:
+                return decision, (), None
+        if refusals and not series.volumes:
+            offered = refusals[0].reasons[0].partition(",")[0]
+            return _reject(f"{offered} is not missing"), (), None
     if kind.kind == "issues":
         return _reject(_kind_refusal(kind, "one book or chapter")), (), None
     if kind.kind == "chapter":

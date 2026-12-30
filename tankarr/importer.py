@@ -2238,6 +2238,11 @@ class LibraryImporter:
             item["volume"] = volume or None
             item["chapter"] = chapter or None
         manga = self.database.get_manga(str(job["manga_id"]))
+        if self.database.is_collected_run(str(manga["id"])):
+            # The books of a collected edition are the "issues" of its run.
+            for item in items:
+                if item.get("volume") and not item.get("chapter"):
+                    item["chapter"], item["volume"] = item["volume"], None
         if len(items) == 1 and not assigned:
             self._read_as_grabbed_chapter(items[0], job, manga)
         language = str(job["language"])

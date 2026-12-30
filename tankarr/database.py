@@ -4380,11 +4380,12 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         external_id: str,
         issue_count: int | None,
         dates: dict[str, str],
-        rival_dates: dict[str, list[str]] | None = None,
+        facts: dict[str, Any] | None = None,
     ) -> None:
         """Keep when each issue of a comic run came out, owned or not.
 
-        ``rival_dates`` are those of the other runs with its name and year.
+        ``facts`` tell the run from others: the ``rival_dates`` of the runs
+        with its name and year, and whether it is ``collected`` books.
         """
 
         self.save_metadata_source_record(
@@ -4398,7 +4399,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             data={
                 "issue_count": issue_count,
                 "dates": dates,
-                **({} if rival_dates is None else {"rival_dates": rival_dates}),
+                **(facts or {}),
             },
             raw={},
         )
@@ -4414,6 +4415,16 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                 with suppress(InvalidOperation):
                     dates[Decimal(number)] = str(date)
         return dates
+
+    def is_collected_run(self, manga_id: str) -> bool:
+        """Whether the catalogue run is a line of books that collect issues."""
+
+        return any(
+            record["data"].get("collected")
+            for record in self.list_metadata_source_records(
+                manga_id, entity_type="issue_listing"
+            )
+        )
 
     def rival_issue_dates(self, manga_id: str) -> dict[Decimal, tuple[str, ...]]:
         """The dates of each issue in the other runs of this name and year."""

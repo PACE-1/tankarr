@@ -215,6 +215,21 @@ def book_queries(title: str, volume: int) -> list[str]:
     return [f"{base} v{number:02d}", f"{base} Vol {number}", f"{base} volume {number}"]
 
 
+# Punctuation that releases leave out: "Ms Marvel", "Age of Ultron vs Marvel
+# Zombies", "Dark Nights - Metal". Some indexers look for it literally.
+_QUERY_PUNCTUATION = re.compile(r"(?<=\w)[:;,!?]+(?=\s|$)|(?<=\w\w)\.(?=\s|$)")
+
+
+def comic_search_title(title: str) -> str:
+    """The words to ask an indexer for: "Immortal Hulk" for "The Immortal Hulk
+    (2018)". Releases drop the article, and a search has to match every word."""
+
+    base = _QUERY_PUNCTUATION.sub("", spelled_out(bare_run_title(title)))
+    first, _, rest = base.partition(" ")
+    # What is left of "The Flash" would find every flash there is.
+    return rest if first.casefold() == "the" and " " in rest else base
+
+
 def build_slot_search_queries(
     title: str,
     *,
@@ -222,10 +237,12 @@ def build_slot_search_queries(
     volume: str | None = None,
     is_comic: bool = False,
     aliases: Iterable[str] = (),
+    collected: bool = False,
 ) -> tuple[str, list[str]]:
     """Return ``(primary_query, fallback_queries)`` for interactive slot search.
 
-    ``aliases`` are other names of the work that releases may carry.
+    ``aliases`` are other names of the work that releases may carry, and a
+    ``collected`` comic run is numbered by book.
     """
 
     clean_title = spelled_out(title)
@@ -254,33 +271,47 @@ def build_slot_search_queries(
         fallbacks = [f"{clean_title} volume {volume}"] if chapter and volume else []
         return primary, fallbacks
 
-    base_title = bare_run_title(clean_title) or clean_title
-    fallbacks: list[str] = []
+    names = [comic_search_title(name) for name in (title, *aliases)]
+    if names[0].casefold().startswith("the "):
+        names.insert(1, names[0][4:])
+    first, *others = (
+        _collected_queries(name, str(chapter))
+        if collected and chapter
+        else _comic_queries(name, chapter, volume)
+        for name in names
+    )
+    # Every name in its usual wording, then the rarer ones of the title itself.
+    ordered = [first[0], *(queries[0] for queries in others), *first[1:]]
+    primary, *fallbacks = {query.casefold(): query for query in ordered}.values()
+    return primary, fallbacks
+
+
+def _collected_queries(name: str, number: str) -> list[str]:
+    padded = _two_digit_issue(number) or number
+    return [f"{name} v{padded}", f"{name} Vol {number}", f"{name} TPB"]
+
+
+def _comic_queries(name: str, chapter: str | None, volume: str | None) -> list[str]:
+    """One comic slot in the wordings of releases, the usual one first."""
+
     if chapter:
-        annual_match = re.match(r"(?i)^annual\s*#?\s*(.+)$", str(chapter).strip())
-        if annual_match:
-            num = annual_match.group(1).strip().lstrip("#").lstrip("0") or "1"
-            padded = _format_padded_issue(num)
-            primary = f"{base_title} Annual {padded}"
-            if short := _two_digit_issue(num):
-                fallbacks.append(f"{base_title} Annual {short}")
-            if padded != num:
-                fallbacks.append(f"{base_title} Annual #{num}")
-            return primary, fallbacks
-        num = str(chapter).strip().lstrip("#").lstrip("0") or str(chapter).strip()
-        padded = _format_padded_issue(num)
-        primary = f"{base_title} {padded}"
-        if short := _two_digit_issue(num):
-            fallbacks.append(f"{base_title} {short}")
-        fallbacks.append(f"{base_title} #{num}")
-        if volume:
-            fallbacks.append(f"{base_title} Vol. {volume}")
-        return primary, fallbacks
+        annual = re.match(r"(?i)^annual\s*#?\s*(.+)$", str(chapter).strip())
+        if annual:
+            name, chapter = f"{name} Annual", annual.group(1)
+        number = str(chapter).strip().lstrip("#")
+        number = number.lstrip("0") or ("1" if annual else "0")
+        padded = _format_padded_issue(number)
+        queries = [f"{name} {padded}"]
+        if short := _two_digit_issue(number):
+            queries.append(f"{name} {short}")
+        if padded != number or not annual:
+            queries.append(f"{name} #{number}")
+        if volume and not annual:
+            queries.append(f"{name} Vol. {volume}")
+        return queries
     if volume:
-        primary = f"{base_title} Vol. {volume}"
-        fallbacks.append(f"{base_title} TPB {volume}")
-        return primary, fallbacks
-    return base_title, []
+        return [f"{name} Vol. {volume}", f"{name} TPB {volume}"]
+    return [name]
 
 
 def _normalized_words(value: str) -> set[str]:

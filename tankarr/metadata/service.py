@@ -2779,7 +2779,7 @@ class MetadataService:
             item["external_id"] == run_id
             and item["data"].get("issue_count") == count
             # A listing of before Tankarr looked at the runs beside this one.
-            and "rival_dates" in item["data"]
+            and "collected" in item["data"]
             for item in self.database.list_metadata_source_records(
                 manga_id, entity_type="issue_listing"
             )
@@ -2798,26 +2798,32 @@ class MetadataService:
             and item.get("release_date")
         }
 
-    async def _rival_issue_dates(
+    async def _run_facts(
         self, source: MetadataSource, canonical: dict[str, Any]
-    ) -> dict[str, list[str]] | None:
-        """The dates of the issues in other runs of the same name and year.
+    ) -> dict[str, Any]:
+        """What the release search has to know of a comic run besides its dates.
 
-        None when the source did not answer: it is asked again later.
+        ``rival_dates`` are those of the other runs of its name and year, and
+        ``collected`` tells a line of books from a run of issues. Empty when
+        the source did not answer: it is asked again later.
         """
 
-        find_runs = getattr(source, "same_year_runs", None)
+        find_runs = getattr(source, "run_family", None)
         dates: dict[str, list[str]] = {}
         try:
-            for run in await find_runs(canonical) if find_runs else []:
-                for item in await source.list_volumes(run):
+            run, rivals = await find_runs(canonical) if find_runs else (None, [])
+            for rival in rivals:
+                for item in await source.list_volumes(rival):
                     number = str(item.get("issue_number") or "")
                     if number and item.get("release_date"):
                         dates.setdefault(number, []).append(str(item["release_date"]))
         except Exception as exc:  # noqa: BLE001 - the dates of this run still count
-            logger.info("No list of same-year runs: %s", type(exc).__name__)
-            return None
-        return dates
+            logger.info("The runs beside this one are unknown: %s", type(exc).__name__)
+            return {}
+        return {
+            "rival_dates": dates,
+            "collected": bool(run and run["collected"]),
+        }
 
     async def _enrich_volumes(
         self, manga: dict[str, Any], canonical: dict[str, Any], *, force: bool
@@ -3008,7 +3014,7 @@ class MetadataService:
         ):
             try:
                 issue_listing = await comicvine.list_volumes(canonical)
-                rival_dates = await self._rival_issue_dates(comicvine, canonical)
+                run_facts = await self._run_facts(comicvine, canonical)
             except Exception as exc:  # noqa: BLE001 - cached data stays usable
                 issue_listing_error = exc
             else:
@@ -3021,7 +3027,7 @@ class MetadataService:
                             canonical.get("chapter_count")
                         ),
                         dates=self._issue_dates(issue_listing),
-                        rival_dates=rival_dates,
+                        facts=run_facts,
                     )
 
         output: list[dict[str, Any]] = []

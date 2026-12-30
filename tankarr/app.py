@@ -6,7 +6,6 @@ import json
 import logging
 import mimetypes
 import platform
-import re
 import shutil
 import sqlite3
 import threading
@@ -133,7 +132,6 @@ from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
 from tankarr.metadata.comicvine import (
-    ENGLISH_PUBLISHERS,
     names_adult_content,
     run_title,
 )
@@ -550,6 +548,10 @@ def _recounted_comic(
         "expected_count_override": int(count),
         "expected_count_unit_override": "chapter",
     }
+
+
+#: How many comic runs Add New offers for one search.
+MAX_COMIC_RUNS = 60
 
 
 def require_volume_number(volume: str) -> str:
@@ -3276,7 +3278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if source is None or not source.configured:
             return {"results": []}
         try:
-            records = await source.search_series(q.strip(), limit=25)
+            records = await source.find_runs(q)
         except Exception as exc:  # noqa: BLE001 - the address holds the API key
             raise HTTPException(
                 status_code=502, detail="Comic Vine search failed"
@@ -3287,7 +3289,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def place(record: dict[str, Any]) -> tuple[str, str | None]:
             """The title the run is added under, and its library series."""
 
-            name = run_name(record)
+            name = record["run_name"]
             count = record["chapter_count"]
             marks = [
                 f"{count} issue" if count == 1 else f"{count} issues",
@@ -3309,24 +3311,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     return title, manga_id
             return titles[-1], manga_id
 
-        def run_name(record: dict[str, Any]) -> str:
-            return (record["alternate_titles"] or [record["title"]])[0]
-
         # Translations of a work often say nothing where the original does.
         adult_names = {
-            run_name(record).casefold()
+            record["run_name"].casefold()
             for record in records
             if names_adult_content(
-                run_name(record), record["publisher"], record["description"]
+                record["run_name"], record["publisher"], record["description"]
             )
         }
-        names = {}
         results = []
         for record in records:
             if not record["chapter_count"]:
                 continue
             title, library_id = place(record)
-            name = names[record["external_id"]] = run_name(record).casefold()
+            name = record["run_name"].casefold()
             results.append(
                 {
                     "id": record["external_id"],
@@ -3335,6 +3333,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "publisher": record["publisher"],
                     "issue_count": record["chapter_count"],
                     "numbered_from_one": record["numbered_from_one"],
+                    "collected": record["collected"],
                     "description": record["description"],
                     "cover_url": (record["cover"] or {}).get("url"),
                     "library_manga_id": library_id,
@@ -3343,29 +3342,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "content_rating": "erotica" if name in adult_names else None,
                 }
             )
-        # The run named exactly as asked leads; one-issue books trail.
-        wanted = " ".join(q.split()).casefold()
-        with_year = re.fullmatch(r"(.+?) \(?((?:19|20)\d{2})\)?", wanted)
-        asked_name, asked_year = with_year.groups() if with_year else (wanted, None)
-
-        def distance(run: dict[str, Any]) -> int:
-            name = names[run["id"]]
-            if name == wanted:
-                return 0
-            if name != asked_name:
-                return 2
-            return 0 if str(run["year"]) == asked_year else 1
-
-        results.sort(
-            key=lambda run: (
-                distance(run),
-                # Comic Vine names no language: the English-language
-                # publishers lead the translations.
-                run["publisher"] not in ENGLISH_PUBLISHERS,
-                run["issue_count"] == 1,
-            )
-        )
-        return {"results": results}
+        # The likeliest come first; nobody reads two hundred.
+        return {"results": results[:MAX_COMIC_RUNS]}
 
     @app.get("/api/authors")
     async def list_authors():
@@ -4729,6 +4707,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 volume=request.volume,
                 is_comic=is_comic(manga, series_metadata.get("data")),
                 aliases=titles[1:],
+                collected=await asyncio.to_thread(database.is_collected_run, manga_id),
             )
             slot = {"chapter": request.chapter, "volume": request.volume}
             series = None

@@ -35,14 +35,14 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from tankarr.release_decision import RunClues, Wanted, best_release, run_clues
 from tankarr.release_decision import decimal_number as _decimal
-from tankarr.torrent_utils import bare_run_title, build_slot_search_queries
+from tankarr.torrent_utils import build_slot_search_queries, comic_search_title
 from tankarr.volume_hunt import series_queries
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ ERROR = "error"
 MAX_CHAPTER_QUERIES = 3
 # Issues 1 to 9 of a comic have one more common form ("Title 05"). The search
 # stops at the first form that offers the issue, so it is seldom the fourth.
-MAX_ISSUE_QUERIES = 4
+MAX_ISSUE_QUERIES = 6
 # A channel that answered "nobody has it" is not asked again for this long:
 # indexer catalogues change over days, not minutes, and every repeated
 # question is a search the newer slots of other series are waiting on.
@@ -264,17 +264,25 @@ def chapter_queries(
     return queries[:MAX_CHAPTER_QUERIES]
 
 
-def issue_queries(title: str, issue: str) -> list[str]:
+def issue_queries(
+    title: str, issue: str, aliases: Iterable[str] = (), *, collected: bool = False
+) -> list[str]:
     """Indexer queries for one comic issue, most specific first.
 
     Comic releases are named "Series 012 (2016)": no word says "chapter", and
     the year is that of the issue. Annuals are a series of their own, as the
-    catalogues list them: "Series Annual", issue 1.
+    catalogues list them: "Series Annual", issue 1. A ``collected`` run is
+    asked for by book: "Series v02".
     """
 
-    primary, fallbacks = build_slot_search_queries(title, chapter=issue, is_comic=True)
-    base = bare_run_title(title)
-    return list(dict.fromkeys([primary, *fallbacks, base]))[:MAX_ISSUE_QUERIES]
+    primary, fallbacks = build_slot_search_queries(
+        title, chapter=issue, is_comic=True, aliases=aliases, collected=collected
+    )
+    queries = dict.fromkeys([primary, *fallbacks])
+    base = comic_search_title(title)
+    queries.pop(base, None)
+    # The bare title pools everything the indexers have, so it is always asked.
+    return [*list(queries)[: MAX_ISSUE_QUERIES - 1], base]
 
 
 def recently_answered(
@@ -326,7 +334,8 @@ def pick_chapter_release(
     year: int | None = None,
     issue_count: int | None = None,
     issue_dates: Mapping[Decimal, str] | None = None,
-    rival_dates: Mapping[Decimal, tuple[str, ...]] | None = None,
+    aliases: Iterable[str] = (),
+    **run: Any,
 ) -> tuple[dict[str, Any] | None, str]:
     """The one indexer result that is unmistakably this chapter of this work.
 
@@ -338,17 +347,19 @@ def pick_chapter_release(
 
     if _decimal(chapter) is None:
         return None, "the slot has no chapter number to search for"
+    titles = (title, *aliases)
     wanted = Wanted(
         title=title,
+        aliases=tuple(aliases),
         chapter=chapter,
         publishers=(publisher,)
         if isinstance(publisher, str)
         else tuple(publisher or ()),
         comic=comic,
         year=year,
-        clues=run_clues(results, (title,), year, issue_count) if comic else RunClues(),
+        clues=run_clues(results, titles, year, issue_count) if comic else RunClues(),
         issue_dates=issue_dates or {},
-        rival_dates=rival_dates or {},
+        **run,
     )
     chosen, decisions = best_release(results, wanted)
     if chosen is not None:
