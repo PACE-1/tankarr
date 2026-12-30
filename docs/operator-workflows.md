@@ -56,7 +56,7 @@ other books remain. A changed duplicate set requires a new preview.
 
 ## Book boundaries
 
-Open **Set book boundaries** on a series to enter each book number and its first
+Open **More**, **Set book boundaries** on a series to enter each book number and its first
 canonical chapter. Catalogue suggestions are labelled as unverified. Book and
 chapter numbers must increase; decimal numbers and chapter zero are supported.
 The next boundary ends the preceding book, and the last book ends at the last

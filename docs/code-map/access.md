@@ -12,6 +12,7 @@ These small modules decide who a request is from and what it may do.
 | `api_keys.py` | `ApiKeyStore` and `/api/auth/keys`: a user's limited keys. |
 | `api_v1.py` | `/api/v1`: typed routes for other applications. |
 | `opds.py` | `/opds`: the read-only catalogue for reader apps. |
+| `reader_app.py` | `/v1`: the API of the Tankarr Reader app, for the login of any account. |
 | `content_limit.py` | The optional highest content rating of a user. |
 | `requester_view.py` | Allow-lists: which fields of a series, book or link a requester sees. |
 
@@ -71,6 +72,12 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 
 `Principal.is_admin` is false for every limited key, also for a key of an administrator, so such a key gets the requester's view.
 
+## The Tankarr Reader app
+
+The routes under `/v1` take the login of any account and no limited key. The list goes through `requester_series` and `visible_series`; every other path is checked by its `manga_id` or `release_id`. One route is not: `DELETE /v1/series/{series_id}/bookmark` removes only the user's own bookmark and always gives the same answer, because the app repeats it until it succeeds.
+
+A login that is refused there stays refused at a trusted address, which would otherwise make it the first administrator.
+
 ## Rules that must hold
 
 | Rule | Test |
@@ -85,6 +92,7 @@ A refused key counts as a failed sign-in when it came in the `Authorization` or 
 | A key opens the routes of its scope only, and nothing its user may not do now. | `tests/test_api_keys.py` |
 | No key in the database, a list or the log. | `test_a_key_is_shown_once_and_stored_as_a_digest` |
 | An app reaches only readable books within the content limit, and no file outside the library. | `tests/test_opds.py` |
+| The Tankarr Reader app shows an added account nothing outside its limit, and its login opens no administrator route. | `tests/test_reader_app.py` |
 | The schema of `/api/v1` changes only on purpose. | `test_the_published_schema_only_changes_on_purpose` |
 
 ## The versioned API

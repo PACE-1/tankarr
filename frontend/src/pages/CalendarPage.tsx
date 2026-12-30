@@ -7,13 +7,16 @@ import type { CalendarEntry } from "../types";
 import { locale, msg, t } from "../i18n";
 
 const STATES: Record<CalendarEntry["state"], { label: string; kind: string }> = {
-  announced: { label: msg("Announced"), kind: "info" },
+  announced: { label: msg("Announced"), kind: "muted" },
   released: { label: msg("Released"), kind: "muted" },
   wanted: { label: msg("Wanted"), kind: "warn" },
   grabbed: { label: msg("Grabbed"), kind: "info" },
   imported: { label: msg("Imported"), kind: "success" },
   unknown: { label: msg("Unknown"), kind: "muted" },
 };
+
+// A day with more books shows these and a button for the rest.
+const DAY_ENTRIES = 3;
 
 // Days are compared as text ("2027-03-02") and in UTC, like the server does.
 const day = (value: Date) => value.toISOString().slice(0, 10);
@@ -45,6 +48,7 @@ export default function CalendarPage() {
   const [upcoming, setUpcoming] = useState<CalendarEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [openDays, setOpenDays] = useState<string[]>([]);
   const days = useMemo(() => monthDays(month), [month]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -107,6 +111,7 @@ export default function CalendarPage() {
       <ol className="calendar-grid" aria-label={monthName} aria-busy={loading}>
         {days.map((value) => {
           const items = byDay.get(value) ?? [];
+          const open = openDays.includes(value) || items.length <= DAY_ENTRIES;
           return (
             <li key={value} className={[
               "calendar-day",
@@ -115,16 +120,26 @@ export default function CalendarPage() {
               items.length ? "" : "calendar-empty",
             ].filter(Boolean).join(" ")}>
               <time dateTime={value} aria-label={formatDay(value)}>{Number(value.slice(8))}</time>
-              {items.map((entry) => (
+              {(open ? items : items.slice(0, DAY_ENTRIES)).map((entry) => (
                 <a key={`${entry.manga_id}:${entry.volume}`} href={seriesPath(entry.manga_id)} className={`calendar-entry calendar-${entry.state}`}>
                   <span>{entry.title}</span>
                   <span className="muted small">{chapterLabel(entry.volume, null)} · {t(STATES[entry.state].label)}</span>
                 </a>
               ))}
+              {items.length > DAY_ENTRIES ? (
+                <button type="button" className="calendar-more" aria-expanded={open} onClick={() => setOpenDays((current) => open ? current.filter((item) => item !== value) : [...current, value])}>
+                  {open ? t("Show fewer") : t("+{count} more", { count: items.length - DAY_ENTRIES })}
+                </button>
+              ) : null}
             </li>
           );
         })}
       </ol>
+      <ul className="calendar-legend" aria-label={t("Legend")}>
+        {Object.entries(STATES).filter(([state]) => state !== "unknown").map(([state, { label }]) => (
+          <li key={state} className={`calendar-${state}`}>{t(label)}</li>
+        ))}
+      </ul>
 
       <h2>{t("Upcoming")}</h2>
       {upcoming === null ? (loading ? <Spinner /> : null) : upcoming.length === 0 ? (

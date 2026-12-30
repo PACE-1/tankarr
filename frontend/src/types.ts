@@ -1270,6 +1270,8 @@ export type RequestGroup = {
   year: number | null;
   volume_count: number | null;
   library_manga_id: string | null;
+  /** The series that holds this title now, in whatever language. */
+  library?: { manga_id: string; language: string } | null;
   monitor_mode: MonitorMode;
   volumes: number[];
   requests: RequestOfUser[];
@@ -1633,6 +1635,9 @@ export type ReaderBookLink = {
   book_id: string;
   /** Only the built-in reader names its books. */
   label?: string;
+  unit?: "chapter" | "volume";
+  /** The volume of the book, or the one its chapter is collected in. */
+  volume?: string | null;
   url: string;
 };
 
@@ -1663,6 +1668,8 @@ export type ReaderLink = {
     label: string;
     url: string;
   } | null;
+  /** Only for a requester: the catalogue title, to ask for more of it. */
+  title_id?: string | null;
   reason?: string;
 };
 

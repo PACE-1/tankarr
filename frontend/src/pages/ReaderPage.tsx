@@ -81,6 +81,7 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
   const [savingBookmark, setSavingBookmark] = useState(false);
   const [compactControls, setCompactControls] = useState(() =>
     window.matchMedia?.("(max-width: 720px), (pointer: coarse)").matches ?? false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [seekPage, setSeekPage] = useState<number | null>(null);
   const seeking = useRef(false);
   const stopSeekListener = useRef<() => void>(() => {});
@@ -298,6 +299,62 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
   const nextLabel = displayMode === "webtoon"
     ? t("Next ↓")
     : readingDirection === "ltr" ? t("Next →") : t("← Next");
+  const bookmarkLabel = savingBookmark ? t("Saving…") : currentBookmark ? t("Remove bookmark") : t("Save bookmark");
+  const bookmarkButton = (
+    <button
+      className={`reader-tool${currentBookmark ? " active" : ""}`}
+      type="button"
+      onClick={() => void toggleBookmark()}
+      disabled={savingBookmark}
+      aria-label={compactControls ? bookmarkLabel : undefined}
+      title={compactControls ? bookmarkLabel : undefined}
+      aria-pressed={currentBookmark}
+    >
+      <Icon name="bookmark" size={16} /> {compactControls ? null : bookmarkLabel}
+    </button>
+  );
+  const bookmarkStatus = (
+    <span className="reader-bookmark-status" role="status">
+      {book.bookmarked && book.bookmark_page_index !== null
+        ? t("Bookmark saved · {book} · page {page}", { book: book.book_title, page: book.bookmark_page_index + 1 })
+        : t("No bookmark in this book")}
+    </span>
+  );
+  const progressWarning = book.anilist_progress === "stopped" ? (
+    <a className="warn-text small" href="#/bookmarks">{t("AniList progress has stopped. Connect again.")}</a>
+  ) : null;
+  const tools = (
+    <>
+      {book.index_revision && <ChapterEditor key={id} book={book} revision={book.index_revision} page={page} onPreview={goToPage} onSave={setBook} />}
+      {markers.length > 0 && (
+        <select className="reader-tool" aria-label={t("Chapters")} value={active}
+          onChange={(event) => goToPage(Number(event.currentTarget.value))}>
+          {active < 0 && <option value={-1} disabled>{t("Chapters")}</option>}
+          {markers.map(({ number, page_index }) => (
+            <option key={page_index} value={page_index}>
+              {t("Chapter {number}", { number })} · p. {page_index + 1}
+            </option>
+          ))}
+        </select>
+      )}
+      <button className="reader-tool" type="button" onClick={() => setFitWidth((value) => !value)} aria-pressed={fitWidth}>
+        {fitWidth ? t("Fit page") : t("Fit width")}
+      </button>
+      <button className="reader-tool" type="button" onClick={() => {
+        setPreloadReady(false);
+        setDisplayMode((value) => value === "manga" ? "webtoon" : "manga");
+      }}>
+        {displayMode === "manga" ? t("Pages · {direction}", { direction: readingDirection.toUpperCase() }) : t("Webtoon · Vertical")}
+      </button>
+      <select className="reader-tool" aria-label={t("My view for this series")} value={savedView}
+        onChange={(event) => void changeView(event.currentTarget.value)}>
+        <option value="">{t("View: series setting")}</option>
+        <option value="rtl">{t("View: right to left")}</option>
+        <option value="ltr">{t("View: left to right")}</option>
+        <option value="webtoon">{t("View: webtoon")}</option>
+      </select>
+    </>
+  );
   return (
     <section className={`native-reader ${displayMode}`} aria-label={`${book.series_title}, ${book.book_title}`}>
       <BackgroundPagePreload key={`${id}-${book.page_version ?? ""}`} id={id} version={book.page_version} pageCount={book.page_count} page={page} ready={preloadReady} />
@@ -306,48 +363,36 @@ export default function ReaderPage({ id, initialPage }: { id: string; initialPag
           <span aria-hidden="true">←</span>
           <span className="reader-title"><strong>{book.series_title}</strong><small>{book.book_title}</small></span>
         </a>
-        <div className="reader-actions">
-          {book.index_revision && <ChapterEditor key={id} book={book} revision={book.index_revision} page={page} onPreview={goToPage} onSave={setBook} />}
-          {markers.length > 0 && (
-            <select className="reader-tool" aria-label={t("Chapters")} value={active}
-              onChange={(event) => goToPage(Number(event.currentTarget.value))}>
-              {active < 0 && <option value={-1} disabled>{t("Chapters")}</option>}
-              {markers.map(({ number, page_index }) => (
-                <option key={page_index} value={page_index}>
-                  {t("Chapter {number}", { number })} · p. {page_index + 1}
-                </option>
-              ))}
-            </select>
-          )}
-          <button className="reader-tool" type="button" onClick={() => setFitWidth((value) => !value)} aria-pressed={fitWidth}>
-            {fitWidth ? t("Fit page") : t("Fit width")}
-          </button>
-          <button className="reader-tool" type="button" onClick={() => {
-            setPreloadReady(false);
-            setDisplayMode((value) => value === "manga" ? "webtoon" : "manga");
-          }}>
-            {displayMode === "manga" ? t("Pages · {direction}", { direction: readingDirection.toUpperCase() }) : t("Webtoon · Vertical")}
-          </button>
-          <select className="reader-tool" aria-label={t("My view for this series")} value={savedView}
-            onChange={(event) => void changeView(event.currentTarget.value)}>
-            <option value="">{t("View: series setting")}</option>
-            <option value="rtl">{t("View: right to left")}</option>
-            <option value="ltr">{t("View: left to right")}</option>
-            <option value="webtoon">{t("View: webtoon")}</option>
-          </select>
-          <button className={`reader-tool${currentBookmark ? " active" : ""}`} type="button" onClick={() => void toggleBookmark()} disabled={savingBookmark} aria-pressed={currentBookmark}>
-            <Icon name="bookmark" size={16} /> {savingBookmark ? t("Saving…") : currentBookmark ? t("Remove bookmark") : t("Save bookmark")}
-          </button>
-          <span className="reader-bookmark-status" role="status">
-            {book.bookmarked && book.bookmark_page_index !== null
-              ? t("Bookmark saved · {book} · page {page}", { book: book.book_title, page: book.bookmark_page_index + 1 })
-              : t("No bookmark in this book")}
-          </span>
-          {book.anilist_progress === "stopped" ? (
-            <a className="warn-text small" href="#/bookmarks">{t("AniList progress has stopped. Connect again.")}</a>
-          ) : null}
-          <span className="reader-counter">{sliderPage + 1} / {book.page_count}</span>
-        </div>
+        {compactControls ? (
+          <>
+            <span className="reader-counter">{sliderPage + 1} / {book.page_count}</span>
+            {bookmarkButton}
+            <span className="visually-hidden">{bookmarkStatus}</span>
+            <button
+              className={`reader-tool${book.anilist_progress === "stopped" ? " warn-text" : ""}`}
+              type="button"
+              aria-label={t("Reader settings")}
+              title={t("Reader settings")}
+              aria-expanded={toolsOpen}
+              aria-controls="reader-tools"
+              onClick={() => setToolsOpen(!toolsOpen)}
+            >
+              <Icon name="settings" size={16} />
+            </button>
+            <div id="reader-tools" className="reader-actions reader-tools-panel" hidden={!toolsOpen}>
+              {tools}
+              {progressWarning}
+            </div>
+          </>
+        ) : (
+          <div className="reader-actions">
+            {tools}
+            {bookmarkButton}
+            {bookmarkStatus}
+            {progressWarning}
+            <span className="reader-counter">{sliderPage + 1} / {book.page_count}</span>
+          </div>
+        )}
       </header>
 
       <div ref={canvasRef} className={`reader-canvas ${displayMode} ${readingDirection}${fitWidth ? " fit-width" : ""}`}>

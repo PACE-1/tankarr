@@ -370,6 +370,8 @@ def native_reader_link(
             "chapter_id": str(item["id"]),
             "book_id": str(item["id"]),
             "label": book_label(item),
+            "unit": str(item.get("release_unit") or "chapter"),
+            "volume": item.get("volume") or None,
             "url": f"#/reader/{item['id']}",
         }
         for item in releases

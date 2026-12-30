@@ -5,6 +5,11 @@ routes give it a small and stable view of the library: only the fields it
 shows, never paths, settings or source addresses. The app can read, and save
 the one bookmark a series has, which it shares with the built-in reader.
 
+An added account sees what it sees elsewhere: the series within its content
+limit, with the fields of ``requester_view``. Paths name their series
+``manga_id`` and their book ``release_id``, so that ``AccessMiddleware`` checks
+the limit before a route runs.
+
 The field names are a contract with released versions of the app: add
 optional ones, never rename or remove them.
 """
@@ -24,8 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from tankarr import fastjson
-from tankarr.access import CurrentUser
+from tankarr.access import CurrentUser, Principal
 from tankarr.config import Settings
+from tankarr.content_limit import visible_series
 from tankarr.database import Database
 from tankarr.native_reader import (
     NativeReaderRoutes,
@@ -33,6 +39,7 @@ from tankarr.native_reader import (
     readable_releases,
 )
 from tankarr.reader_index import chapter_suffix, chapter_summary, indexes
+from tankarr.requester_view import requester_series
 
 # The identifiers the app accepts in a path.
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}")
@@ -257,21 +264,32 @@ def library_item(series: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def library_items(payload: bytes) -> list[dict[str, Any]]:
-    items = [library_item(series) for series in json.loads(payload)]
+def library_items(payload: bytes, *, admin: bool = True) -> list[dict[str, Any]]:
+    """The series of a library snapshot; without ``admin``, as a requester sees
+    them: only those with books, and nothing about what Tankarr follows."""
+
+    items = [
+        library_item(series if admin else requester_series(series))
+        for series in json.loads(payload)
+    ]
     return sorted(
         (item for item in items if item is not None),
         key=lambda item: item["title"].casefold(),
     )
 
 
-def book_item(release: dict[str, Any], index: dict[str, Any]) -> dict[str, Any] | None:
-    """A readable book of a series, as the app lists it."""
+def book_item(
+    release: dict[str, Any], index: dict[str, Any], *, admin: bool = True
+) -> dict[str, Any] | None:
+    """A readable book of a series, as the app lists it.
+
+    A release title may quote a download, so only an administrator gets it.
+    """
 
     if not _is_identifier(release.get("id")):
         return None
     label = book_label(release)
-    title = str(release.get("title") or "").strip()
+    title = str(release.get("title") or "").strip() if admin else ""
     if title.casefold() in {label.casefold(), "uploaded source archive"}:
         title = ""
     label += chapter_suffix(index)
@@ -351,18 +369,27 @@ def register_reader_app_routes(
     series_metadata: Callable[[str], dict[str, Any]],
     cover: Callable[..., Awaitable[Response]],
 ) -> None:
-    # The snapshot changes only with the library: convert each one once.
-    converted: tuple[bytes, list[dict[str, Any]], bytes] | None = None
+    # The snapshot changes only with the library: convert each one once for
+    # administrators and once for requesters.
+    converted: dict[bool, tuple[bytes, list[dict[str, Any]], bytes]] = {}
 
-    async def library(refresh: bool = False) -> tuple[list[dict[str, Any]], bytes]:
-        nonlocal converted
+    def render(items: list[dict[str, Any]]) -> bytes:
+        return fastjson.dumps({"items": items, "read_only": True})
+
+    async def library(
+        user: Principal, refresh: bool = False
+    ) -> tuple[list[dict[str, Any]], bytes]:
         payload = await library_snapshot(refresh)
-        current = converted
+        current = converted.get(user.is_admin)
         if current is None or current[0] is not payload:
-            items = await run_in_threadpool(library_items, payload)
-            body = fastjson.dumps({"items": items, "read_only": True})
-            current = converted = (payload, items, body)
-        return current[1], current[2]
+            items = await run_in_threadpool(library_items, payload, admin=user.is_admin)
+            current = converted[user.is_admin] = (payload, items, render(items))
+        # Asked every time: a new rating counts before the next snapshot.
+        visible = await run_in_threadpool(visible_series, database, user)
+        if visible is None:
+            return current[1], current[2]
+        items = [item for item in current[1] if item["id"] in visible]
+        return items, render(items)
 
     def private(payload: object) -> Response:
         body = payload if isinstance(payload, bytes) else fastjson.dumps(payload)
@@ -384,36 +411,39 @@ def register_reader_app_routes(
         )
 
     @app.get("/v1/library")
-    async def list_library(request: Request):
+    async def list_library(request: Request, user: CurrentUser):
         # The app asks for exact counts when it connects or is pulled to refresh.
         refresh = request.headers.get("cache-control") == "no-cache"
-        _items, body = await library(refresh)
+        _items, body = await library(user, refresh)
         return private(body)
 
-    @app.get("/v1/series/{series_id}")
-    def list_books(series_id: str):
+    @app.get("/v1/series/{manga_id}")
+    def list_books(manga_id: str, user: CurrentUser):
         try:
-            database.get_manga(series_id, include_logical_counts=False)
+            database.get_manga(manga_id, include_logical_counts=False)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Series not found") from exc
         entries = indexes(settings.data_dir)
         books = [
-            book_item(release, chapter_summary(release, entries))
-            for release in readable_releases(database, series_id)
+            book_item(release, chapter_summary(release, entries), admin=user.is_admin)
+            for release in readable_releases(database, manga_id)
         ]
         return private({"books": [book for book in books if book is not None]})
 
-    @app.get("/v1/series/{series_id}/cover")
-    async def series_cover(series_id: str, request: Request):
-        return await cover(series_id, _COVER_WIDTH, request, None)
+    @app.get("/v1/series/{manga_id}/cover")
+    async def series_cover(manga_id: str, request: Request):
+        return await cover(manga_id, _COVER_WIDTH, request, None)
 
-    @app.get("/v1/series/{series_id}/catalogues")
-    async def series_catalogues(series_id: str):
-        items, _body = await library()
-        item = next((item for item in items if item["id"] == series_id), None)
+    @app.get("/v1/series/{manga_id}/catalogues")
+    async def series_catalogues(manga_id: str, user: CurrentUser):
+        items, _body = await library(user)
+        item = next((item for item in items if item["id"] == manga_id), None)
         if item is None:
             raise HTTPException(status_code=404, detail="Series not found")
-        metadata = await run_in_threadpool(series_metadata, series_id)
+        if not user.is_admin:
+            # The sources of a series are an administrator's, as in the browser.
+            return private({"items": item["catalogue_links"]})
+        metadata = await run_in_threadpool(series_metadata, manga_id)
         data = _dict(_dict(metadata.get("series")).get("data"))
         return private(
             {
@@ -423,10 +453,10 @@ def register_reader_app_routes(
             }
         )
 
-    @app.get("/v1/books/{book_id}")
-    async def get_book(book_id: str, user: CurrentUser):
-        book = await run_in_threadpool(reader.read_book, book_id, user)
-        release = await run_in_threadpool(database.get_chapter, book_id)
+    @app.get("/v1/books/{release_id}")
+    async def get_book(release_id: str, user: CurrentUser):
+        book = await run_in_threadpool(reader.read_book, release_id, user)
+        release = await run_in_threadpool(database.get_chapter, release_id)
         return private(open_book(book, _revision(release.get("library_sha256"))))
 
     app.add_api_route(
@@ -438,18 +468,16 @@ def register_reader_app_routes(
         items = reader.list_bookmarks(user)
         return private({"items": [bookmark_item(item) for item in items]})
 
-    @app.put("/v1/series/{series_id}/bookmark")
-    async def save_bookmark(
-        series_id: str, bookmark: ReaderBookmark, user: CurrentUser
-    ):
+    @app.put("/v1/series/{manga_id}/bookmark")
+    async def save_bookmark(manga_id: str, bookmark: ReaderBookmark, user: CurrentUser):
         await run_in_threadpool(
             reader.save_bookmark,
-            series_id,
+            manga_id,
             {"release_id": bookmark.book_id, "page_index": bookmark.page_index},
             user,
         )
         saved = await run_in_threadpool(reader.list_bookmarks, user)
-        kept = next((each for each in saved if each["manga_id"] == series_id), None)
+        kept = next((each for each in saved if each["manga_id"] == manga_id), None)
         if kept is None:
             raise HTTPException(
                 status_code=409, detail="The bookmark was removed at the same time"
@@ -458,6 +486,9 @@ def register_reader_app_routes(
 
     @app.delete("/v1/series/{series_id}/bookmark")
     def delete_bookmark(series_id: str, user: CurrentUser):
+        # Not ``manga_id``: the content limit must not refuse this one, or the
+        # app would repeat it for ever. It removes only the user's own bookmark
+        # and answers the same for a hidden, a missing and a visible series.
         try:
             reader.delete_bookmark(series_id, user)
         except HTTPException as exc:

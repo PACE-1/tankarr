@@ -66,6 +66,21 @@ test("Settings save preserves newer typing, labels fields, and guards unsaved na
   } finally { releaseSave(); }
 });
 
+test("on a desktop, Save stays on the screen in Settings and in a tall dialog", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.goto("/#/settings?tab=notifications");
+  await expect(page.getByRole("button", { name: "Save Changes", exact: true })).toHaveCount(0);
+  await page.getByLabel("Topic", { exact: true }).fill("tall-window-topic");
+  await expect(page.getByRole("button", { name: "Save Changes", exact: true })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+
+  await page.goto("/#/series/browser-046");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.locator(".modal-body").evaluate(body => getComputedStyle(body).overflowY)).toBe("auto");
+});
+
 test("shared dialog has a name, contains keyboard focus and restores its trigger", async ({ page }) => {
   await page.goto("/#/series/browser-046");
   const edit = page.getByRole("button", { name: "Edit", exact: true });
