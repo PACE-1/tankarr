@@ -253,6 +253,21 @@ async def test_encoded_foreign_tag_in_download_url_prevents_automatic_import(con
     assert published == []
 
 
+async def test_a_file_without_any_sign_of_english_waits_for_a_person(context):
+    archive(context, "Example v01.cbz")
+    _database, _service, importer, content, job, published, _calls = context
+    # Tankarr searched for English; nothing found says that this is English.
+    job.update(title="Example v01 (2017) NWME", category="Internet Archive · Example")
+    with pytest.raises(LanguageReviewRequired) as held:
+        await importer.import_torrent_download(job, content, automatic_decision=True)
+    decision = held.value.evidence["ocr"][0]["automatic_decision"]
+    assert decision["basis"] == "no_english_evidence"
+    assert published == []
+    # A person who has looked at it can still import it.
+    result = await importer.import_torrent_download(job, content, confirm_language=True)
+    assert result["books"] == 1
+
+
 async def test_default_caller_keeps_manual_language_review_behavior(context):
     archive(context, "Example v01.cbz")
     _database, _service, importer, content, job, published, calls = context

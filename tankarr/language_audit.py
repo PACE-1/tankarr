@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -213,7 +214,7 @@ def _sample_indexes(page_count: int) -> list[int]:
     return sorted(candidates)
 
 
-def _english_dialogue_pages(texts: list[str]) -> int:
+def _english_dialogue_pages(texts: list[str], *, words: int = 4) -> int:
     """Count pages with several distinct, multi-letter English function words."""
     return sum(
         len(
@@ -223,8 +224,22 @@ def _english_dialogue_pages(texts: list[str]) -> int:
                 if len(word) >= 3 and word.casefold() in COMMON_ENGLISH_WORDS
             }
         )
-        >= 4
+        >= words
         for text in texts
+    )
+
+
+def _shows_english(texts: list[str]) -> bool:
+    """Whether some sampled page holds English words that OCR noise does not.
+
+    The English model reads letters into any page. Four Arabic pages of a
+    Batman comic came back with 541 "words", among them "a", "is", "we", "see",
+    "his" and "and", but never two words of three letters on one page.
+    """
+
+    return (
+        _english_dialogue_pages(texts) >= 1
+        or _english_dialogue_pages(texts, words=3) >= 2
     )
 
 
@@ -268,14 +283,48 @@ def _without_repeated_lines(texts: list[str], *, one_word_pages: int = 2) -> lis
     ]
 
 
+# "(En Sabah Nur Variant)" is no language, and "[Non-English]" is not this one.
+_ENGLISH_TAG = re.compile(
+    r"[\[(]\s*(?:en|eng)\s*[\])]|(?<!non)(?<!non.)\benglish\b", re.IGNORECASE
+)
+_ENGLISH_CATEGORY = re.compile(r"\benglish[\s-]+translated\b", re.IGNORECASE)
+
+
+def declares_english(names: list[str], publishers: Iterable[str] = ()) -> bool:
+    """Whether a name says by itself that the release is English.
+
+    A tag ("[English]"), the category of the indexer, or the publisher of the
+    English edition. That Tankarr searched for English says nothing.
+    """
+
+    for name in map(unquote, names):
+        if _ENGLISH_CATEGORY.search(name):
+            return True
+        for tag in re.findall(r"[\[(][^\])]{1,120}[\])]", name):
+            if _ENGLISH_TAG.search(tag) or any(
+                publisher.casefold() in tag.casefold()
+                for publisher in publishers
+                if len(publisher) > 2
+            ):
+                return True
+    return False
+
+
 def automatic_english_decision(
     audit: dict[str, Any],
     *,
     declared_language: str,
     expected_language: str,
     names: list[str],
+    english_publishers: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Keep inconclusive OCR distinct from an allowed metadata fallback."""
+    """Keep inconclusive OCR distinct from an allowed metadata fallback.
+
+    Inconclusive OCR needs some evidence of English: a page that shows English
+    words, or a release that says so itself. Without any the file waits for a
+    person. An Arabic scan from an item without a language was imported as
+    English because nothing contradicted it.
+    """
     contradiction = re.compile(
         r"\b(?:French|Spanish|Italian|Japanese|Chinese|Korean|Russian|German|Portuguese|Polish|Arabic|Hebrew|Thai|Vietnamese|Indonesian)\b"
         r"|[\[(]\s*(?:raw|fr|fra|es|spa|it|ita|ja|jpn|jp|zh|chi|cn|ko|kor|ru|rus|de|ger|pt|por|pl|ar|he|th|vi|id)\s*[\])]",
@@ -325,8 +374,16 @@ def automatic_english_decision(
             "basis": "repeated_text",
             "reason": "Repeated credits cannot establish the language of the dialogue",
         }
+    english_evidence = (
+        "pages"
+        if audit.get("english_words") or audit.get("dialogue_pages")
+        else "release"
+        if declares_english(names, english_publishers)
+        else None
+    )
     if audit.get("poor_english_signal"):
         return {
+            "english_evidence": english_evidence,
             "verdict": "review",
             "basis": "ocr_noise",
             "reason": "OCR found mostly short fragments; confirm the page language manually",
@@ -339,14 +396,24 @@ def automatic_english_decision(
         }
     if audit.get("script_review_required"):
         return {
+            "english_evidence": english_evidence,
             "verdict": "review",
             "basis": "script_uncertain",
             "reason": "A script guess conflicts with inconclusive OCR; confirm the page language manually",
         }
+    if english_evidence is None:
+        return {
+            "verdict": "review",
+            "basis": "no_english_evidence",
+            "reason": "No sampled page reads as English and the release does not "
+            "state its language; confirm the page language manually",
+        }
     return {
+        "english_evidence": english_evidence,
         "verdict": "confirmed",
         "basis": "metadata_fallback",
-        "reason": "English release tag matches the series; OCR is inconclusive and names do not contradict it",
+        "reason": "The release is marked English or shows English words; OCR is "
+        "inconclusive and names do not contradict it",
     }
 
 
@@ -369,7 +436,8 @@ def corroborate_release_language(audits: list[dict[str, Any]]) -> list[dict[str,
     for audit, decision in zip(audits, decisions, strict=True):
         if (
             decision.get("verdict") == "review"
-            and decision.get("basis") in {"ocr_noise", "script_uncertain"}
+            and decision.get("basis")
+            in {"ocr_noise", "script_uncertain", "no_english_evidence"}
             and not audit.get("script_on_every_page")
             and not audit.get("foreign_letter_count")
             and not audit.get("foreign_script_detected")
@@ -418,7 +486,8 @@ def accept_declared_english_release(
     only after the release and series language matched and no file name
     declared another language, so it is accepted on that declaration when
     OCR read no non-Latin letter and no non-Latin script was guessed on two
-    sampled pages, or on every one. Foreign letters, corroborated script guesses
+    sampled pages, or on every one. The declaration has to be real: a tag, a
+    category or a publisher of the release, or English words on its pages. Foreign letters, corroborated script guesses
     and repeated credits still need a person.
     """
     result = []
@@ -427,6 +496,7 @@ def accept_declared_english_release(
         if (
             decision.get("verdict") == "review"
             and decision.get("basis") in {"ocr_noise", "script_uncertain"}
+            and decision.get("english_evidence")
             and not audit.get("foreign_script_detected")
             and not int(audit.get("foreign_letter_count") or 0)
             and not audit.get("script_on_every_page")
@@ -588,6 +658,7 @@ def _widen_inconclusive_sample(
         evidence["repeated_text_review_required"] = True
     evidence["sample_pages"] = [index + 1 for index in sorted([*indexes, *extra])]
     evidence["page_languages"] = _page_languages(unique)
+    evidence["english_words"] = _shows_english(unique)
     evidence["widened_sample"] = {
         "sampled_pages": len(extra),
         "confirmed_pages": confirmed,
@@ -716,6 +787,7 @@ def audit_english_pages(
             "sample_pages": [index + 1 for index in indexes],
             "dialogue_pages": _english_dialogue_pages(unique),
             "page_languages": _page_languages(unique),
+            "english_words": _shows_english(unique),
             "successful_samples": len(texts),
             "failed_samples": failures,
             "engine": "tesseract-eng",

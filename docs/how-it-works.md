@@ -200,7 +200,16 @@ the release is tagged English or the other books confirm English.
 | The OCR reads mostly short fragments rather than dialogue | Requires review unless strong English OCR evidence from the same release corroborates it |
 | An uncorroborated non-Latin script guess, with inconclusive OCR | Requires manual confirmation or strong English OCR corroboration from the same release; an English tag alone cannot approve it |
 | The OCR confirms English dialogue | Imported |
-| The OCR cannot read the pages, and the release is tagged English and nothing contradicts it | Imported on the strength of the English tag |
+| The OCR is inconclusive, and the release says it is English and nothing contradicts it | Imported on the strength of that statement |
+| The OCR is inconclusive, but some pages show English words | Imported |
+| No page shows English and the release does not state its language | Requires manual confirmation |
+
+A release states that it is English with a tag such as `[English]`, with an
+indexer category of English translations, with an archive.org item filed as
+English, or with the name of the publisher of the English edition in a tag.
+That Tankarr searched for English releases is no statement. Short English words
+such as "is" and "to" are no evidence either: the OCR reads them into pages in
+other alphabets as well.
 
 A pack can share an English verdict with an inconclusive file only when at
 least two files and 80% of the pack independently confirm English dialogue
@@ -523,8 +532,15 @@ yearly one, for annuals) would have reached that number, is a match to confirm.
 A finished comic of at most six issues may be slower: when a search for one of
 its issues finds no copy dated in time, a later one is grabbed.
 A range of issues or a collected edition is never taken for one issue.
-When the catalogue dates the issue itself, a release up to that year fits as
-well, so a series that came out slowly is not held back.
+When the catalogue dates the issue itself, that date decides instead: a
+release named after another year is a match to confirm, also when it is only one
+year later, because the next run can begin within months. An issue sold in the
+last quarter may carry the next year, as covers do. An issue without a date is
+placed between the dated issues before and after it.
+Without any date, a search result that shows a restart (number 2 of 2015 beside
+number 1 of 2016) makes the later releases a match to confirm.
+When Comic Vine lists two runs of one name and year, an issue that both have in
+the year of the release is a match to confirm.
 
 An automatic import refuses a comic file with fewer than four pages: it is a
 cover or a sample. Import it by hand if it is complete. Files already in the

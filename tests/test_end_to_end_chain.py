@@ -54,6 +54,16 @@ def no_nightly_run(monkeypatch):
     monkeypatch.setattr(MaintenanceWorker, "run", run)
 
 
+@pytest.fixture(autouse=True)
+def english_pages(monkeypatch):
+    """The drawn pages hold no text, and a host may have no Tesseract."""
+
+    def audit(pages, **_options):
+        return {"verdict": "confirmed", "successful_samples": len(pages)}
+
+    monkeypatch.setattr("tankarr.importer.audit_english_pages", audit)
+
+
 def page_image(number: int) -> bytes:
     image = Image.new("RGB", (800, 1200), "white")
     draw = ImageDraw.Draw(image)

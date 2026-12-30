@@ -2484,6 +2484,13 @@ class LibraryImporter:
                 )
             identities[identity] = str(item["path"])
 
+        metadata = self.database.get_series_metadata(str(job["manga_id"])) or {}
+        english_publishers = [
+            str(item.get("name") or "").strip()
+            for item in (metadata.get("data") or {}).get("publishers") or []
+            if isinstance(item, dict)
+            and str(item.get("type") or "").casefold() in {"english", "en"}
+        ]
         prepared: list[dict[str, Any]] = []
         audits: list[dict[str, Any]] = []
         with tempfile.TemporaryDirectory(
@@ -2525,6 +2532,7 @@ class LibraryImporter:
                             audit,
                             declared_language=language,
                             expected_language=str(manga["preferred_language"]),
+                            english_publishers=english_publishers,
                             names=[
                                 str(job.get("title") or ""),
                                 str(item["path"]),

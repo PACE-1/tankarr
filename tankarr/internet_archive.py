@@ -33,7 +33,7 @@ from tankarr.language_audit import automatic_english_decision
 from tankarr.languages import SUPPORTED_LANGUAGES
 from tankarr.providers.base import ProviderHTTP
 from tankarr.torrent_utils import (
-    TRAILING_YEAR_PATTERN,
+    bare_run_title,
     release_match_score,
     release_number_hints,
 )
@@ -111,7 +111,7 @@ def search_titles(title: str) -> list[str]:
     """
 
     named = " ".join(str(title or "").split())
-    original = TRAILING_YEAR_PATTERN.sub("", named) or named
+    original = bare_run_title(named)
     if not original:
         return []
     attempts = [original]
@@ -274,7 +274,14 @@ def normalize_item_files(
                 "language": source_language,
                 "category_id": "7000",
                 "category_ids": [7000],
-                "category": f"Internet Archive · {item_title}"[:500],
+                # Kept with the job: the import needs to know that the item
+                # itself says English, and not only the search for it.
+                "category": f"Internet Archive · {item_title}"[:480]
+                + (
+                    " [English]"
+                    if archive_source_language(item.get("language"), name) == "en"
+                    else ""
+                ),
                 "size": _format_size(size),
                 "size_bytes": size,
                 "seeders": 0,
