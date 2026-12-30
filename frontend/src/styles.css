@@ -650,9 +650,44 @@ h3 {
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
+  /* One row: back, title, page, bookmark and settings. */
   .reader-toolbar {
-    flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .reader-back {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .reader-title {
+    max-width: none;
+  }
+
+  .reader-counter {
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .reader-toolbar > .reader-tool {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  .reader-tools-panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px;
+    border-bottom: 1px solid #292929;
+    background: #151515;
+  }
+
+  .reader-tools-panel[hidden] {
+    display: none;
   }
 
   .reader-tool {
@@ -2009,10 +2044,16 @@ select.input option {
   justify-content: center;
   padding: 60px 16px;
   z-index: 200;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
+/* The dialog never outgrows the window: its body scrolls, so the title and the
+   buttons stay visible. */
 .modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: hidden;
   background: #2c2c2c;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2023,6 +2064,11 @@ select.input option {
 
 .modal-wide {
   max-width: 760px;
+}
+
+.modal-header,
+.modal-footer {
+  flex: 0 0 auto;
 }
 
 .modal-header {
@@ -2038,7 +2084,10 @@ select.input option {
 }
 
 .modal-body {
+  min-height: 0;
   padding: 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-footer {
@@ -2313,14 +2362,7 @@ select.input option {
   }
 
   .provider-scope-note,
-  .settings-save-bar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .provider-scope-note .btn,
-  .settings-save-bar .toolbar-group,
-  .settings-save-bar .btn {
+  .provider-scope-note .btn {
     width: 100%;
     justify-content: center;
   }
@@ -3726,14 +3768,7 @@ select.input option {
     padding: 6px;
   }
 
-  .modal {
-    max-height: calc(100dvh - 12px);
-    overflow: auto;
-  }
-
   .modal-footer {
-    position: sticky;
-    bottom: 0;
     flex-wrap: wrap;
   }
 
@@ -3972,7 +4007,8 @@ select.input option {
   min-width: 0;
 }
 
-.list-control-fields > .input {
+.list-control-fields > .input,
+.list-control-fields > .filter-fields > .input {
   flex: 0 1 180px;
   min-width: 140px;
   max-width: 220px;
@@ -4109,11 +4145,6 @@ select.input option {
   table-layout: auto;
 }
 
-.wanted-table th:first-child,
-.wanted-table .wanted-series {
-  width: 22%;
-}
-
 .wanted-table .col-wanted-item {
   width: 128px;
   white-space: nowrap;
@@ -4128,54 +4159,55 @@ select.input option {
 }
 
 .wanted-table .col-actions {
-  width: 82px;
+  width: 132px;
 }
 
 .wanted-table td {
   height: auto;
-  padding-top: 11px;
-  padding-bottom: 11px;
+  padding-top: 5px;
+  padding-bottom: 5px;
 }
 
-.wanted-series,
-.wanted-release-title,
+.wanted-group th {
+  padding: 8px 14px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-align: left;
+  text-transform: none;
+}
+
+.wanted-group th > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wanted-group .table-link {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.wanted-group .btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
 .queue-series-title,
 .queue-item-heading {
   font-weight: 500;
 }
 
-.wanted-series,
-.wanted-release {
+/* One line per item: a long title ends in an ellipsis. */
+.wanted-table .wanted-release {
   min-width: 0;
-}
-
-.wanted-release {
-  width: 38%;
-  overflow: visible;
-}
-
-.wanted-series .table-link {
-  overflow-wrap: anywhere;
-}
-
-.wanted-release-title,
-.wanted-release .small {
-  display: block;
-  overflow: visible;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-/* Why an item is still missing, under its status pill: the recovery ladder
-   answers it per channel, and the summary is the one line of that worth
-   reading at a glance. */
-.wanted-recovery-summary {
-  display: block;
-  margin-top: 4px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  max-width: 0;
+  width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ------------------------------ Activity ------------------------------ */
@@ -4416,19 +4448,28 @@ select.input option {
     background: transparent;
   }
 
-  .wanted-table tr {
-    grid-template-columns: minmax(0, 1fr) minmax(96px, auto) minmax(110px, auto) auto;
-    grid-template-areas:
-      "series item date status"
-      "release release release actions";
-    gap: 5px 12px;
-    padding: 11px 12px;
+  .wanted-table tbody {
+    gap: 4px;
+    margin-bottom: 14px;
   }
 
-  .wanted-table .wanted-series {
-    grid-area: series;
-    width: auto;
-    overflow-wrap: anywhere;
+  .wanted-table tr {
+    grid-template-columns: minmax(80px, auto) minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "item release date status actions";
+    align-items: center;
+    gap: 5px 12px;
+    padding: 5px 12px;
+  }
+
+  .wanted-table .wanted-group {
+    display: block;
+    padding: 0;
+    background: var(--bg-elevated);
+  }
+
+  .wanted-group th {
+    display: block;
+    border: 0;
   }
 
   .wanted-table .col-wanted-item {
@@ -4439,6 +4480,7 @@ select.input option {
   .wanted-table .wanted-release {
     grid-area: release;
     width: auto;
+    max-width: none;
   }
 
   .wanted-table .col-date {
@@ -4450,7 +4492,6 @@ select.input option {
   .wanted-table .col-status {
     grid-area: status;
     width: auto;
-    text-align: right;
   }
 
   .wanted-table .col-actions {
@@ -4594,7 +4635,10 @@ select.input option {
     width: 100%;
   }
 
-  .wanted-summary .btn,
+  .wanted-summary .btn {
+    margin-left: auto;
+  }
+
   .activity-summary .btn-danger {
     flex: 1 0 100%;
     justify-content: center;
@@ -4627,7 +4671,8 @@ select.input option {
     grid-column: 1 / -1;
   }
 
-  .list-control-fields > .input {
+  .list-control-fields > .input,
+  .list-control-fields > .filter-fields > .input {
     width: 100%;
     min-width: 0;
     max-width: none;
@@ -4705,17 +4750,28 @@ select.input option {
   }
 
   .wanted-table tr {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, auto);
     grid-template-areas:
-      "series status"
-      "item actions"
-      "release release"
-      "date date";
-    gap: 5px 12px;
+      "item status actions"
+      "release release release";
+    gap: 0 8px;
+    padding: 2px 4px 2px 10px;
   }
 
   .wanted-table .wanted-release {
-    padding-top: 3px;
+    padding-bottom: 6px;
+  }
+
+  /* The source alone is not worth a second line; the evidence dialog has it. */
+  .wanted-table .wanted-source-only,
+  .wanted-table .col-date {
+    display: none;
+  }
+
+  .wanted-table .chapter-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0;
   }
 
   .queue-row-actions .btn-small {
@@ -5179,18 +5235,16 @@ select.input option {
   .mobile-settings-section .input { width: 100%; }
   .settings-layout { display: flex; flex-direction: column; }
 
-  /* The dialog shell stays inside the visual viewport; only its body scrolls. */
-  .modal-backdrop { padding: 8px; height: 100dvh; overflow: hidden; align-items: center; }
-  .modal { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
-  .modal-header, .modal-footer { flex: 0 0 auto; }
+  .modal-backdrop { padding: 8px; height: 100dvh; align-items: center; }
   .modal-header { gap: 8px; }
   .modal-header h2 { min-width: 0; overflow-wrap: anywhere; }
-  .modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .modal-footer { position: static; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .modal-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .modal-backdrop:has(.navigation-dialog) { justify-content: flex-start; align-items: stretch; padding: 0; }
   .navigation-dialog { width: min(320px, calc(100vw - 40px)); max-height: 100%; border-radius: 0; }
   .navigation-dialog .modal-body { padding: 8px 0 max(16px, env(safe-area-inset-bottom)); }
   .navigation-dialog .nav-item { position: relative; min-height: 48px; font-size: 16px; }
+  .navigation-dialog .nav-item { justify-content: flex-start; padding: 12px 18px; }
+  .navigation-dialog .nav-item > span:first-child { margin-left: 30px; }
   .navigation-dialog .nav-badge { position: absolute; right: 18px; margin: 0; }
   .mobile-logout { margin: 20px 18px 0; }
 }
@@ -5494,6 +5548,36 @@ select.input option {
 }
 
 .user-actions,
+.requester-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.requester-group {
+  border-top: 1px solid var(--border);
+}
+
+.requester-group > summary {
+  min-height: 44px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+
+.requester-group > .requester-books {
+  padding-bottom: 14px;
+}
+
+.requester-books .book-read {
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.requester-books .book-current {
+  border-color: var(--accent);
+}
+
 .requester-books {
   display: flex;
   flex-wrap: wrap;
@@ -5720,4 +5804,35 @@ select.input option {
 .reading-list-form .input {
   flex: 1 1 180px;
   min-width: 0;
+}
+
+/* ------------------------- Filters behind one button ------------------------- */
+
+.filters-toggle { display: none; }
+.filter-fields { display: contents; }
+
+@media (max-width: 620px) {
+  .filtered-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .filtered-controls > .input,
+  .filtered-controls > .series-filter {
+    grid-column: 1;
+    width: 100%;
+    min-width: 0;
+  }
+  .filters-toggle { display: inline-flex; }
+  .filter-fields { display: none; }
+  .filter-fields.open {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .filter-fields > * {
+    width: 100%;
+    min-width: 0;
+  }
 }

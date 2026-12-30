@@ -126,3 +126,29 @@ it("reports the sources that failed during a search", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Automatic Search for Italian series" }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith("error", "Italian series: queued 0 chapters. 1 source failed: Example source: Timed out"));
 });
+
+it("shows one heading per series, whatever the order, and searches the whole series from it", async () => {
+  const chapter = (id: string, number: string, title: string, publish_at: string) =>
+    ({ id, volume: null, chapter: number, title, provider: "mangadex", source_name: null, publish_at });
+  vi.spyOn(api, "wantedSnapshot").mockReturnValue(undefined);
+  vi.spyOn(api, "monitorStatus").mockRejectedValue(new Error("Unavailable"));
+  vi.spyOn(api, "wanted").mockResolvedValue([
+    { ...english, chapters: [chapter("a1", "1", "Chapter 1", "2026-01-01T00:00:00Z"), chapter("a3", "3", "The storm", "2026-01-03T00:00:00Z")] },
+    { ...italian, no_sources: false, chapters: [chapter("b2", "2", "", "2026-01-02T00:00:00Z")] },
+  ]);
+  render(
+    <AppActionsContext.Provider value={{ notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}>
+      <WantedPage />
+    </AppActionsContext.Provider>,
+  );
+  fireEvent.change(await screen.findByRole("combobox", { name: "Sort wanted items" }), { target: { value: "published" } });
+  const lines = [...document.querySelectorAll(".wanted-table tbody tr")].map((row) => row.querySelector("a, td")?.textContent);
+  expect(lines).toEqual(["English series", "Chapter 3", "Chapter 1", "Italian series", "Chapter 2"]);
+  // The number is not repeated as a title; a real title stays.
+  expect(screen.getAllByText("Chapter 1")).toHaveLength(1);
+  expect(screen.getByText("The storm")).toBeTruthy();
+
+  const search = vi.spyOn(api, "searchMissing").mockResolvedValue({ manga_id: "english", queued: 2, seen: 2, new: 0, sources: [], errors: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Search all missing items of English series" }));
+  await waitFor(() => expect(search).toHaveBeenCalledWith("english"));
+});

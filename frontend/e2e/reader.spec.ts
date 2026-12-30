@@ -109,6 +109,7 @@ test.describe("mobile reader seek bar", () => {
       const slider = page.getByRole("slider", { name: "Current page" });
       await expect(slider).toHaveValue("1");
       await expect(slider).toHaveAttribute("aria-orientation", "horizontal");
+      expect((await page.locator(".reader-toolbar").boundingBox())!.height).toBeLessThanOrEqual(64);
       const box = (await slider.boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(350);
       expect(box.height).toBeGreaterThanOrEqual(44);

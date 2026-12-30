@@ -789,6 +789,7 @@ export function Modal({
   footer,
   wide,
   className = "",
+  keepsInput = true,
 }: {
   title: string;
   onClose: () => void;
@@ -796,6 +797,8 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
   className?: string;
+  /** False when nothing typed or chosen here is worth a question on closing. */
+  keepsInput?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -812,8 +815,14 @@ export function Modal({
       visible.removeEventListener("scroll", update);
     };
   }, []);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  // Escape and a click outside are easy to do by accident; Cancel and Close are not.
+  const changed = useRef(false);
+  const dismiss = () => {
+    if (keepsInput && changed.current && !window.confirm(t("Close and discard your changes?"))) return;
+    onClose();
+  };
+  const closeRef = useRef(dismiss);
+  closeRef.current = dismiss;
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -858,7 +867,7 @@ export function Modal({
     };
   }, []);
   return (
-    <div className="modal-backdrop" style={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" style={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined} onMouseDown={(event) => event.target === event.currentTarget && dismiss()}>
       <div ref={dialogRef} className={`modal ${wide ? "modal-wide" : ""} ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
@@ -866,7 +875,13 @@ export function Modal({
             <Icon name="close" />
           </button>
         </div>
-        <div className="modal-body">{children}</div>
+        <div
+          className="modal-body"
+          onChange={(event) => { if ((event.target as HTMLInputElement).type !== "search") changed.current = true; }}
+          onClick={(event) => { if ((event.target as Element).closest("[aria-pressed]")) changed.current = true; }}
+        >
+          {children}
+        </div>
         {footer ? <div className="modal-footer">{footer}</div> : null}
       </div>
     </div>

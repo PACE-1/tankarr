@@ -95,7 +95,7 @@ export default function AssembleBooksDialog({ mangaId, title, volume, onClose, o
     }
   };
 
-  return <Modal title={volume === null ? t("Assemble covered books · {title}", { title }) : t("Assemble book {volume} · {title}", { volume, title })} onClose={close} footer={<>
+  return <Modal keepsInput={false} title={volume === null ? t("Assemble covered books · {title}", { title }) : t("Assemble book {volume} · {title}", { volume, title })} onClose={close} footer={<>
     <button type="button" className="btn" disabled={busy === "assemble"} onClick={close}>{result ? t("Close") : t("Cancel")}</button>
     {preview ? <button type="button" className="btn btn-primary" disabled={Boolean(busy) || !confirmed} onClick={() => void assemble()}>{busy === "assemble" ? t("Assembling…") : t("Confirm assembly")}</button> : null}
     {!busy && !preview && (!result || result.remaining.length > 0) ? <button type="button" className="btn" onClick={() => void loadPreview()}>{result ? t("Preview remaining books") : t("Preview again")}</button> : null}
