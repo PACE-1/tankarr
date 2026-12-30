@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -337,6 +338,8 @@ class Decision:
     #: already settle it.
     review: str | None = None
     resolution: str | None = None
+    #: The issue a release numbered as a book ("Asterix v01") is to be filed as.
+    issue: str | None = None
 
 
 def _reject(reason: str) -> Decision:
@@ -422,7 +425,8 @@ def _decide_chapter(release: dict[str, Any], wanted: Wanted) -> Decision:
 _ISSUE_AFTER_TITLE = re.compile(
     r"[\s._:-]*(?:\((?P<run>(?:19|20)\d{2})\)[\s._-]*)?"
     r"(?:v(?:ol(?:ume)?)?[\s._]*(?P<mark>\d+)[\s._-]+)?"
-    r"(?P<sign>\#|issue[\s._]*\#?|no\b\.?)?[\s._]*"
+    # "No 5", "nr 5", "n.5" and "n°5", and the "prog 2100" of 2000 AD.
+    r"(?P<sign>\#|issue[\s._]*\#?|(?:no|nr|prog)(?![^\W\d_])\.?|n[.°])?[\s._]*"
     r"(?P<number>\d{1,4}(?:\.\d{1,2})?)(?![\d])"
     r"(?!\s*(?:[-–&+,]|to\b)\s*\#?\d)(?![\s._]*and[\s._]+\#?\d)"
     # "100-Page Giant 001" counts pages; the issue is the other number.
@@ -436,17 +440,22 @@ _YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 # From this size on a file without a number is a book. A numbered one is not:
 # an anniversary issue of a hundred and fifty pages takes 230 MiB.
 _BOOK_BYTES = 160 * 1024 * 1024
-# No single issue is larger or longer than this, and an omnibus is.
+# Few single issues are larger than this, and an omnibus is. A raw scan of a
+# thick old comic is as well, so the size alone only asks.
 _MAX_ISSUE_BYTES = 400 * 1024 * 1024
 _MAX_ISSUE_PAGES = 2 * BOOK_MIN_PAGES
-# Below the first size nothing holds the pages of an issue. Below the second a
-# release named after a variant is a post of that one cover, and any other is a
-# last resort: digital issues are several times as large.
+# Below the first size nothing holds the pages of an issue. Below the second it
+# is a cover, or an issue in a format that packs well (WebP, AVIF). Below the
+# third a release named after a variant is a post of that one cover, and any
+# other is a last resort: digital issues are several times as large.
+_LEAST_BYTES = 1024 * 1024
 _MIN_ISSUE_BYTES = 3 * 1024 * 1024
 _SMALL_ISSUE_BYTES = 10 * 1024 * 1024
 # "(Skottie Young Variant)", "(VC - Jim Lee)". A whole issue with its variant
 # covers can say so as well; the size tells them apart.
 _VARIANT_COVER = re.compile(r"\bvariants?\b|[\[(]\s*VC\b", re.IGNORECASE)
+# "(15 covers)" on a whole issue counts them; on a tiny file they are all it has.
+_COVERS = re.compile(r"\bcovers?\b", re.IGNORECASE)
 _PREVIEW = re.compile(r"\b(?:previews?|ashcan|sampler)\b", re.IGNORECASE)
 # The same issue in a version of its own: taken when nothing else is there.
 _OTHER_VERSION = re.compile(
@@ -622,27 +631,33 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
         known={number, *wanted.issue_dates},
     )
     if found is None:
-        return _reject("does not name one issue of this work")
+        return _decide_album(release, wanted, title, began, number)
     offered, run, dated = found
     if offered != number:
         return _reject(f"issue {offered}, not issue {number}")
-    if (
-        int(release.get("pages") or 0) >= _MAX_ISSUE_PAGES and not wanted.one_shot
-    ) or int(release.get("size_bytes") or 0) >= _MAX_ISSUE_BYTES:
+    if int(release.get("pages") or 0) >= _MAX_ISSUE_PAGES and not wanted.one_shot:
         return _reject("not an issue: book-sized")
     tags = without_title(name, title)
-    if not wanted.one_shot and _BOOK_MARK.search(tags):
+    if not wanted.one_shot and _COLLECTED_MARK.search(tags):
         return _reject("a collected edition, not a single issue")
     size = int(release.get("size_bytes") or 0)
     variant = bool(_VARIANT_COVER.search(tags))
     if _PREVIEW.search(tags):
         return _reject("a preview, not the whole issue")
-    if 0 < size < (_SMALL_ISSUE_BYTES if variant else _MIN_ISSUE_BYTES):
-        return _reject(
-            "only a variant cover, not the pages"
+    if (
+        0
+        < size
+        < (
+            _SMALL_ISSUE_BYTES
             if variant
-            else "too small to hold the pages of an issue"
+            else _MIN_ISSUE_BYTES
+            if _COVERS.search(tags)
+            else 0
         )
+    ):
+        return _reject("only a cover, not the pages")
+    if 0 < size < _LEAST_BYTES:
+        return _reject(_TOO_SMALL)
     first = _sold_from(number, began, wanted)
     review: str | None
     if began is None:
@@ -663,6 +678,15 @@ def _decide_issue(release: dict[str, Any], wanted: Wanted) -> Decision:
             review = _rival_question(title, name, number, dated or began, wanted)
         if review is None:
             review = _publisher_conflict_reason(name, list(wanted.publishers))
+    if 0 < size < _MIN_ISSUE_BYTES or size >= _MAX_ISSUE_BYTES:
+        # Unusual, but the title, the number and the year fit: ask. With
+        # another doubt on top it is the cover or the book that it looks like.
+        unusual = _TOO_SMALL if size < _MIN_ISSUE_BYTES else "book-sized for an issue"
+        if review or began is None:
+            return _reject(unusual)
+        review = unusual
+    if review is None and not wanted.one_shot and _HARDCOVER.search(tags):
+        review = "a hardcover with the number of this issue"
     if review:
         return _review(release, review)
     plain = not (
@@ -684,7 +708,92 @@ _BOOK_AFTER_TITLE = re.compile(
 _BOOK_MARK = re.compile(
     r"\b(?:tpb|hc|hard\s?cover|trade paperback|collected)\b", re.IGNORECASE
 )
+# European albums are published in hardcover, one story to a book, and the
+# catalogue lists them as issues. The other marks always mean a collection.
+_HARDCOVER = re.compile(r"\b(?:hc|hard\s?cover)\b", re.IGNORECASE)
+_COLLECTED_MARK = re.compile(r"\b(?:tpb|trade paperback|collected)\b", re.IGNORECASE)
+_TOO_SMALL = "too small to hold the pages of an issue"
 _BOOK_MARK_AFTER_TITLE = re.compile(rf"[\s._:-]*{_BOOK_MARK.pattern}", re.IGNORECASE)
+
+
+def _book_in_name(title: str, name: str) -> tuple[re.Match[str], int | None] | None:
+    """The book number after the title in a release name, and the year after it."""
+
+    for text, end in _after_title(title, name):
+        if (found := _BOOK_AFTER_TITLE.match(text, end)) is not None:
+            year = _YEAR.search(text, found.end())
+            return found, int(year.group()) if year else None
+    return None
+
+
+def _decide_album(
+    release: dict[str, Any],
+    wanted: Wanted,
+    title: str,
+    began: int | None,
+    number: Decimal,
+) -> Decision:
+    """Whether a release numbered as a book is this issue all the same.
+
+    "Asterix v01 - Asterix the Gaul" is what the catalogue lists as issue 1,
+    and "Batman v01 - I Am Gotham" collects the first six. The name cannot tell
+    them apart: the series has to look like a line of albums, and even then it
+    is a question.
+    """
+
+    unnamed = "does not name one issue of this work"
+    name = str(release.get("title") or "")
+    book = _book_in_name(title, name)
+    if book is None or not (
+        wanted.clues.books_only or _published_as_albums(wanted.issue_dates)
+    ):
+        return _reject(unnamed)
+    found, dated = book
+    if Decimal(found["number"]) != number:
+        return _reject(f"book {found['number']}, not issue {number}")
+    tags = without_title(name, title)
+    if _COLLECTED_MARK.search(tags) or _PREVIEW.search(tags):
+        return _reject(unnamed)
+    if 0 < int(release.get("size_bytes") or 0) < _MIN_ISSUE_BYTES:
+        return _reject(_TOO_SMALL)
+    run = int(found["run"]) if found["run"] else None
+    if began is not None and (
+        run not in {None, began, _first_year(began, wanted)}
+        or (dated or began) < began - 1
+    ):
+        return _reject(f"another run of the title, not the one of {began}")
+    decision = _review(
+        release, "numbered as a book: the album of this number, or a collection"
+    )
+    return replace(decision, issue=wanted.chapter)
+
+
+#: From this many days between two numbers on, a series is no periodical.
+_ALBUM_DAYS = 150
+
+
+def _published_as_albums(dates: Mapping[Decimal, str]) -> bool:
+    """Whether the catalogue dates the issues as far apart as albums are.
+
+    A new edition of a whole line can also be dated on one day.
+    """
+
+    known: dict[Decimal, date] = {}
+    exact = True
+    for number, text in dates.items():
+        found = re.match(r"((?:19|20)\d{2})(?:-(\d{2}))?(?:-(\d{2}))?", str(text or ""))
+        if found is None or number < 1:
+            continue
+        exact = exact and found[2] is not None
+        try:
+            known[number] = date(int(found[1]), int(found[2] or 7), int(found[3] or 1))
+        except ValueError:
+            continue
+    if len(known) < 3:
+        return False
+    first, last = min(known), max(known)
+    days = abs((known[last] - known[first]).days) / float(last - first)
+    return days >= _ALBUM_DAYS or (exact and days < 3)
 
 
 def _decide_collected(release: dict[str, Any], wanted: Wanted) -> Decision:
@@ -756,9 +865,11 @@ def _date_question(
         return None  # the year of the run itself is in the name
     first, last = _release_years(wanted.issue_dates.get(number))
     listed = last is not None
+    after: int | None = last
     if last is None:
         # An issue without a date of its own came out between its neighbours.
         first, last = _neighbour_years(number, wanted.issue_dates)
+        after = last
         listed = first is not None and last is not None
     if first is not None and dated < first:
         return "release is dated before this issue came out"
@@ -774,9 +885,45 @@ def _date_question(
             or dated > wanted.clues.first_dated.get(number, dated)
         ):
             return "a later run of the title had begun when this release came out"
-    if dated > max(last or began, began):
+    if dated > max(last or began, began) and not (
+        after is None and _in_slow_run(number, dated, began, wanted)
+    ):
         return "release is dated long after this issue was due"
     return None
+
+
+#: How many years of a run have to be seen before its pace is believed.
+_PACE_YEARS = 4
+
+
+def _in_slow_run(number: Decimal, dated: int, began: int, wanted: Wanted) -> bool:
+    """Whether the issues before this one show a run slow enough to reach it now.
+
+    Issue 12 of "Optic Nerve" came sixteen years after the first. The earlier
+    numbers say so, in the catalogue or in the names of the releases: they
+    start with the run, go up year by year without a hole, and are few to a
+    year. A relaunch does not look like that: its numbers begin again, or come
+    after a silence longer than any before.
+    """
+
+    years = {
+        key: year for key, year in wanted.clues.first_dated.items() if key < number
+    }
+    for key, listed in wanted.issue_dates.items():
+        if key < number and (year := _release_years(listed)[1]) is not None:
+            years[key] = year
+    seen = [(key, years[key]) for key in sorted(years) if key >= 1]
+    if len({year for _key, year in seen}) < _PACE_YEARS:
+        return False
+    if len(seen) * 3 < (int(number) - 1) * 2 or seen[0][1] > began + 1:
+        return False
+    steps = [later[1] - earlier[1] for earlier, later in zip(seen, seen[1:])]
+    last, year = seen[-1]
+    return (
+        min(steps) >= 0
+        and (year - began) * 3 >= last
+        and 0 <= dated - year <= max(steps) + 1
+    )
 
 
 def _sold_from(number: Decimal, began: int | None, wanted: Wanted) -> int:
@@ -867,8 +1014,8 @@ def _rival_question(
 ) -> str | None:
     if (_run_mark(title, name) or 1) > 1 and _rival_order(number, wanted) == "last":
         return None  # "v2" is the later run
-    for date in wanted.rival_dates.get(number, ()):
-        first, last = _release_years(date)
+    for rival in wanted.rival_dates.get(number, ()):
+        first, last = _release_years(rival)
         if first is None or last is None or first <= dated <= last:
             return "two runs of the title have this issue in that year"
     return None
@@ -931,6 +1078,8 @@ class RunClues:
     later_run: int | None = None
     #: The first year that a release gives each issue of the run.
     first_dated: Mapping[Decimal, int] = field(default_factory=dict, hash=False)
+    #: The search holds several numbered books of the title and no single issue.
+    books_only: bool = False
 
 
 def run_clues(
@@ -950,6 +1099,7 @@ def run_clues(
     and "Harbor 001 (2016)" shows that the title was restarted in 2016.
     """
 
+    titles = list(titles)
     seen: set[tuple[Decimal, int]] = set()
     in_time: set[Decimal] = set()
     for title, began in {_run_of(item, year) for item in titles}:
@@ -977,7 +1127,20 @@ def run_clues(
     slow: frozenset[Decimal] = frozenset()
     if issue_count is not None and 0 < issue_count <= MINI_SERIES_ISSUES:
         slow = frozenset(map(Decimal, range(issue_count + 1))) - in_time
-    return RunClues(slow, later_run, first_dated)
+    names = {_run_of(item, year)[0] for item in titles}
+    return RunClues(slow, later_run, first_dated, _only_books(results, names))
+
+
+def _only_books(results: list[dict[str, Any]], titles: Iterable[str]) -> bool:
+    books: set[str] = set()
+    for title in titles:
+        for release in results:
+            name = str(release.get("title") or "")
+            if (found := _book_in_name(title, name)) is not None:
+                books.add(found[0]["number"].lstrip("0"))
+            elif _issue_of_release(title, name) and not _BOOK_MARK.search(name):
+                return False
+    return len(books) > 1
 
 
 def _decide_volume(release: dict[str, Any], wanted: Wanted) -> Decision:
@@ -1097,6 +1260,8 @@ def best_release(
     for release, decision in zip(results, decisions, strict=True):
         if decision.review is not None:
             release["_review"] = decision.review
+            if decision.issue is not None:
+                release["_review_issue"] = decision.issue
             if decision.resolution is not None:
                 release["_review_resolution"] = decision.resolution
         if decision.accepted and (best is None or decision.score > best[0]):
@@ -1414,3 +1579,5 @@ def explain_results(
             "accepted": decision.accepted,
             "reasons": list(decision.reasons),
         }
+        if decision.issue is not None:
+            release["decision"]["issue"] = decision.issue

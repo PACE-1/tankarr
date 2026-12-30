@@ -69,7 +69,7 @@ from tankarr.torrent_sources import (
     TORRENT_IMPORT_PROVIDERS,
     torrent_source_label,
 )
-from tankarr.torrent_utils import CHAPTER_PATTERN, is_bare_year
+from tankarr.torrent_utils import CHAPTER_PATTERN, is_bare_year, release_number_hints
 
 ARCHIVE_SUFFIXES = {".cbz", ".zip", ".cbr", ".rar", ".pdf", ".epub"}
 logger = logging.getLogger(__name__)
@@ -1834,8 +1834,14 @@ class LibraryImporter:
             or job.get("volume_hint")
             or number != canonical_label(job.get("chapter_hint"))
             or normalize_series_unit(manga.get("series_unit_override")) != "chapters"
-            or FLEXIBLE_VOLUME_PATTERN.search(
-                _release_stem(Path(str(item["path"])).stem)
+            or (
+                FLEXIBLE_VOLUME_PATTERN.search(
+                    _release_stem(Path(str(item["path"])).stem)
+                )
+                # "Asterix v01", confirmed to be the album of issue 1. Without
+                # that, the job of such a release is for book 1.
+                and number
+                != canonical_label(release_number_hints(str(job.get("title")))[0])
             )
         ):
             return
