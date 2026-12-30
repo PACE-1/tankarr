@@ -2642,7 +2642,7 @@
   },
   "The library has another run with this name and year. Nothing is downloaded until you choose.": "La libreria ha un'altra serie con questo nome e anno. Nessun download finché non scegli.",
   "Show adult content": "Mostra contenuti per adulti",
-  "The issues of this run are not numbered from 1. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1. Nessun download finché non scegli.",
+  "The issues of this run are not numbered from 1, and Comic Vine did not list them. Nothing is downloaded until you choose.": "I numeri di questa serie non partono da 1 e Comic Vine non li elenca. Nessun download finché non scegli.",
   "Keep saved value": "Mantieni il valore salvato",
   "Remove saved value": "Rimuovi il valore salvato",
   "Remove the extension {name}? Its sources stop being searched.": "Rimuovere l'estensione {name}? Le sue fonti non verranno più cercate.",

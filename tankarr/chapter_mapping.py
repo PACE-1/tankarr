@@ -17,6 +17,7 @@ from tankarr.chapter_map import (
     coverage_by_chapter,
     effective_entries,
 )
+from tankarr.issue_numbers import expected_issues
 from tankarr.release_slots import VolumeGate
 from tankarr.series_summary import publication_summary
 from tankarr.series_unit import (
@@ -1361,6 +1362,23 @@ def build_chapter_index(
             expected_chapter_total = candidate
             expected_chapter_source = "catalogue total counts the prologue"
             reference_kind = "catalogue"
+    # The catalogue lists the issues of this run one by one: that, and not a
+    # count from 1 up, is what the run consists of.
+    run_issues = (
+        expected_issues(metadata, manual_expected_count)
+        if chapters_unit
+        and not volume_scoped
+        and (
+            publication["status"] == "ended"
+            if manual_expected_count is None
+            else manual_expected_unit == "chapter"
+        )
+        else None
+    )
+    if run_issues:
+        sequence_end = run_issues[-1]
+        sequence_basis = "catalogue_issue_list"
+        expected_chapter_total = len(run_issues)
     # Original-language catalogue counts do not create future translated
     # chapters. The running sequence comes from available source releases.
     if sequence_end is not None and sequence_end > MAX_CANONICAL_SEQUENCE:
@@ -1383,7 +1401,9 @@ def build_chapter_index(
         observed_max = max(observed_global, default=0)
 
     missing_numbers: set[int] = set()
-    if chapters_unit and not volume_scoped and observed_global:
+    if run_issues:
+        missing_numbers.update(set(run_issues) - observed_global)
+    elif chapters_unit and not volume_scoped and observed_global:
         first_observed = min(observed_global)
         if observed_max - first_observed < MAX_CANONICAL_SEQUENCE:
             missing_numbers.update(
@@ -1393,7 +1413,7 @@ def build_chapter_index(
             # An implausible source label must neither allocate millions of
             # placeholders nor certify continuity that we could not verify.
             reference_kind = "none"
-    if sequence_end is not None:
+    if sequence_end is not None and not run_issues:
         missing_numbers.update(set(range(1, sequence_end + 1)) - observed_global)
 
     if chapters_unit and not volume_scoped:
@@ -2013,6 +2033,7 @@ def build_chapter_index(
         and reference_kind == "catalogue"
         and not series_marked_up_to_date
         and manual_expected_count is None
+        and not run_issues
         and expected_total is not None
         and (extra_count := documented_extra_count(manga, metadata)) is not None
         and 0 < extra_count < expected_total

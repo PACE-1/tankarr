@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { request } from "../api";
+import { api, request } from "../api";
 import { ComicResults, type ComicRun } from "./ComicResults";
 
 const { navigate, notify } = vi.hoisted(() => ({ navigate: vi.fn(), notify: vi.fn() }));
@@ -103,4 +103,28 @@ it("tells the books that collect a run from the run itself", async () => {
   expect(await screen.findByText("Marvel · 20 issues")).toBeTruthy();
   expect(screen.getByText("Collected edition")).toBeTruthy();
   expect(screen.getByText("Marvel · 3 books")).toBeTruthy();
+});
+
+it.each([
+  { listed: ["0", "1", "2"], mode: "all" },
+  { listed: undefined, mode: null },
+])("follows a run with an issue #0 once its issues are known ($listed)", async ({ listed, mode }) => {
+  runs = [run("1", "Civil War II", { numbered_from_one: false })];
+  const answer = vi.mocked(request).getMockImplementation()!;
+  let changed: string | null = null;
+  vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/api/manga/added" && options?.method === "PATCH") changed = JSON.parse(String(options.body)).monitor_mode;
+    if (path === "/api/manga/added") return { id: "added", metadata: { issue_numbers: listed } };
+    return answer(path, options);
+  });
+  vi.spyOn(api, "updateManga").mockImplementation(async (_id, changes) => { changed = changes.monitor_mode ?? null; return {} as never; });
+  render(<ComicResults query="civil war" language="en" showAdult={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+  await waitFor(() => expect(posted).toBeTruthy());
+  expect(posted?.monitor_mode).toBe("none");
+  finishAdding();
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(changed).toBe(mode);
+  expect(paths.includes("/api/manga/added/search")).toBe(mode === "all");
+  expect(notify.mock.calls.some(([kind]) => kind === "error")).toBe(mode === null);
 });

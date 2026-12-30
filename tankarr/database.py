@@ -4399,7 +4399,9 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         """Keep when each issue of a comic run came out, owned or not.
 
         ``facts`` tell the run from others: the ``rival_dates`` of the runs
-        with its name and year, and whether it is ``collected`` books.
+        with its name and year, and whether it is ``collected`` books. The
+        ``numbers`` of its issues also go into the metadata of the series,
+        where everything that counts chapters reads them.
         """
 
         self.save_metadata_source_record(
@@ -4417,6 +4419,45 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
             },
             raw={},
         )
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT data_json FROM series_metadata WHERE manga_id=?", (manga_id,)
+            ).fetchone()
+            if row is None:
+                return
+            data = json.loads(row["data_json"])
+            if self._listed_issue_numbers(connection, manga_id, data) == data:
+                return
+            connection.execute(
+                "UPDATE series_metadata SET data_json=?, last_enriched_at=? "
+                "WHERE manga_id=?",
+                (
+                    json.dumps(
+                        self._listed_issue_numbers(connection, manga_id, data),
+                        ensure_ascii=False,
+                    ),
+                    utc_now(),
+                    manga_id,
+                ),
+            )
+
+    @staticmethod
+    def _listed_issue_numbers(
+        connection: sqlite3.Connection, manga_id: str, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The metadata of a series with the issue numbers of its own run."""
+
+        result = {key: value for key, value in data.items() if key != "issue_numbers"}
+        pinned = data.get("external_ids") or {}
+        for row in connection.execute(
+            "SELECT source, external_id, data_json FROM metadata_source_record "
+            "WHERE manga_id=? AND entity_type='issue_listing'",
+            (manga_id,),
+        ):
+            numbers = json.loads(row["data_json"]).get("numbers")
+            if numbers and str(pinned.get(row["source"])) == row["external_id"]:
+                result["issue_numbers"] = numbers
+        return result
 
     def issue_dates(self, manga_id: str) -> dict[Decimal, str]:
         """The catalogue's date of each issue of the run, by number."""
@@ -4495,6 +4536,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         now = utc_now()
         with self.connect() as connection:
             self._require_manga(connection, manga_id)
+            data = self._listed_issue_numbers(connection, manga_id, data)
             connection.execute(
                 """
                 INSERT INTO series_metadata (

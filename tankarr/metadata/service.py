@@ -2780,11 +2780,21 @@ class MetadataService:
             item["external_id"] == run_id
             and item["data"].get("issue_count") == count
             # A listing of before Tankarr looked at the runs beside this one.
-            and "collected" in item["data"]
+            # or at the numbers of its issues.
+            and {"collected", "numbers"} <= item["data"].keys()
             for item in self.database.list_metadata_source_records(
                 manga_id, entity_type="issue_listing"
             )
         )
+
+    def _issue_numbers(
+        self, listing: list[dict[str, Any]], canonical: dict[str, Any]
+    ) -> list[str]:
+        """The number of every issue; none when the listing is cut short."""
+
+        count = self._positive_integer(canonical.get("chapter_count")) or 0
+        numbers = [str(item.get("issue_number") or "") for item in listing]
+        return numbers if len(numbers) >= count else []
 
     @staticmethod
     def _issue_dates(listing: list[dict[str, Any]]) -> dict[str, str]:
@@ -3028,7 +3038,10 @@ class MetadataService:
                             canonical.get("chapter_count")
                         ),
                         dates=self._issue_dates(issue_listing),
-                        facts=run_facts,
+                        facts={
+                            **run_facts,
+                            "numbers": self._issue_numbers(issue_listing, canonical),
+                        },
                     )
 
         output: list[dict[str, Any]] = []

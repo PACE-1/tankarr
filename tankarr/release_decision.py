@@ -836,7 +836,7 @@ def run_clues(
             later_run = min(dated, later_run or dated)
     slow: frozenset[Decimal] = frozenset()
     if issue_count is not None and 0 < issue_count <= MINI_SERIES_ISSUES:
-        slow = frozenset(map(Decimal, range(1, issue_count + 1))) - in_time
+        slow = frozenset(map(Decimal, range(issue_count + 1))) - in_time
     return RunClues(slow, later_run, first_dated)
 
 

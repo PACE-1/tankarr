@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tankarr.catalogue_consensus import count_is_reliable
+from tankarr.issue_numbers import expected_issues
 from tankarr.quality_profile import QualityProfile
 from tankarr.source_health import NEUTRAL_COMPONENT
 from tankarr.torrent_sources import EXTERNAL_IMPORT_PROVIDERS
@@ -272,6 +273,9 @@ def completed_chapter_limit(
             # series. Corroborated, or from before corroboration existed, it
             # stands; contested or lone, the work has no frontier at all.
             total = (metadata or {}).get("chapter_count")
+        if issues := expected_issues(metadata, chapter_total):
+            # The last number of a run is not the number of its issues.
+            total = issues[-1]
         try:
             number = Decimal(str(total))
         except (ArithmeticError, ValueError, TypeError):

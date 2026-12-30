@@ -166,6 +166,8 @@ export type CanonicalMetadata = {
   year: number | null;
   status: string | null;
   work_type: string | null;
+  /** Of a comic run: which issues it has, as the catalogue lists them. */
+  issue_numbers?: string[];
   boundary_map?: BoundaryMapReport | null;
   content_kind?: "manga" | "webtoon" | "comic" | "book" | "unknown";
   classification?: {
