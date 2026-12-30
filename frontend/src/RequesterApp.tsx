@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { LibrarySearch } from "./App";
-import { AppActionsContext, AppContext, Icon, Logo, Modal, Spinner, Toast, useHashRoute } from "./components";
+import { AppActionsContext, AppContext, Icon, Logo, Modal, Spinner, Toast, ToastStack, useHashRoute } from "./components";
 import type { IconName, Route } from "./components";
 import { LoadError } from "./components/LoadError";
 import { RequestOptionsContext } from "./components/RequestDialog";
@@ -54,11 +54,14 @@ export default function RequesterApp({ authentication, onLogout }: {
   const route = useHashRoute();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }, []);
   const notify = useCallback((kind: Toast["kind"], text: string) => {
     const id = ++toastId.current;
     setToasts((current) => [...current, { id, kind, text }]);
-    window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 6000);
-  }, []);
+    window.setTimeout(() => dismissToast(id), 6000);
+  }, [dismissToast]);
   const state = useMemo(() => ({ health: null, refreshJobs: nothing, refreshHealth: nothing, notify }), [notify]);
   const [options, setOptions] = useState<RequestOptions | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
@@ -154,14 +157,7 @@ export default function RequesterApp({ authentication, onLogout }: {
           </main>
         </div>
 
-        <div className="toast-stack">
-          {toasts.map((toast) => (
-            <div key={toast.id} className={`toast toast-${toast.kind}`}>
-              <Icon name={toast.kind === "success" ? "check" : toast.kind === "error" ? "alert" : "activity"} />
-              <span>{toast.text}</span>
-            </div>
-          ))}
-        </div>
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </div>
     </AppContext.Provider>
   );

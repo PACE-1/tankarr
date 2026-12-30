@@ -27,30 +27,31 @@ async function open() {
     </AppContext.Provider>,
   );
   const field = await screen.findByLabelText<HTMLInputElement>("Password");
-  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Save Changes" });
-  return { save, field, button };
+  // The save bar is there only while something has changed.
+  const saveButton = () => screen.queryByRole<HTMLButtonElement>("button", { name: "Save Changes" });
+  return { save, field, saveButton };
 }
 
 it("shows a saved password as an empty field and saves only what was typed", async () => {
-  const { save, field, button } = await open();
+  const { save, field, saveButton } = await open();
   expect(field.value).toBe("");
   expect(field.placeholder).toBe("Saved");
   fireEvent.change(field, { target: { value: "fixture-password" } });
-  fireEvent.click(button);
+  fireEvent.click(saveButton()!);
   await waitFor(() => expect(save).toHaveBeenCalledWith({ auth_password: "fixture-password" }));
 });
 
 it("keeps the saved password when the typed text is erased, and removes it only on request", async () => {
-  const { save, field, button } = await open();
+  const { save, field, saveButton } = await open();
   fireEvent.change(field, { target: { value: "f" } });
-  expect(button.disabled).toBe(false);
+  expect(saveButton()?.disabled).toBe(false);
   fireEvent.change(field, { target: { value: "" } });
-  expect(button.disabled).toBe(true);
+  expect(saveButton()).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove saved value" }));
   expect(field.placeholder).toBe("Removed when you save");
   fireEvent.click(screen.getByRole("button", { name: "Keep saved value" }));
-  expect(button.disabled).toBe(true);
+  expect(saveButton()).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Remove saved value" }));
-  fireEvent.click(button);
+  fireEvent.click(saveButton()!);
   await waitFor(() => expect(save).toHaveBeenCalledWith({ auth_password: "" }));
 });
