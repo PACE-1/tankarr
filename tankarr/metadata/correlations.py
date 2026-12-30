@@ -20,6 +20,7 @@ EDITABLE_CORRELATION_SOURCES: tuple[CorrelationSource, ...] = (
     CorrelationSource("mangabaka", "MangaBaka"),
     CorrelationSource("mangaupdates", "MangaUpdates"),
     CorrelationSource("metron", "Metron"),
+    CorrelationSource("comicvine", "Comic Vine"),
 )
 
 CORRELATION_LABELS: dict[str, str] = {

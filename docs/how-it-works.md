@@ -42,12 +42,11 @@ folder of the data directory. Stale records are refreshed weekly by default;
 **System → Enrich Metadata** refreshes them immediately. Creator names link to
 author pages built from the same catalogue.
 
-MangaBaka does not carry most Western comics. For an administrator, **Add New**
-therefore also lists comic runs from the
-[Grand Comics Database](https://www.comics.org) (data CC BY-SA 4.0), in the
-enabled search languages. **Add** on a run creates it with its first year and
-number of issues and searches for the issues at once. The database allows an
-address 30 anonymous requests an hour, so each answer is kept for a day.
+MangaBaka does not carry most Western comics. With a
+[Comic Vine](https://comicvine.gamespot.com/api/) key set
+(`TANKARR_COMICVINE_API_KEY`), **Add New** also lists comic runs for an
+administrator, with cover and description. **Add** creates the run, pins its
+Comic Vine identity and searches for the issues at once.
 
 For a run it does not list, **Add New → Add a comic by hand**
 creates the series from its title, creators, first year and number of issues,

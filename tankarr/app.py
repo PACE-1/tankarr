@@ -92,6 +92,7 @@ from tankarr.database import (
     AdoptedFileProtected,
     Database,
     ReleaseSourceOwned,
+    local_series_identity,
 )
 from tankarr.discovery import register_discovery_routes
 from tankarr.failures import LibraryRootUnavailable, SourceUnreachable
@@ -129,7 +130,6 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
-from tankarr.metadata.gcd import GrandComicsDatabase
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -607,6 +607,20 @@ async def read_artwork_upload(request: Request) -> bytes:
     return bytes(content)
 
 
+ENGLISH_COMIC_PUBLISHERS = frozenset(
+    {
+        "Marvel",
+        "DC Comics",
+        "Image",
+        "Dark Horse Comics",
+        "IDW Publishing",
+        "Boom! Studios",
+        "Dynamite Entertainment",
+        "Vertigo",
+    }
+)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     settings.ensure_directories()
@@ -909,7 +923,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     prowlarr = ProwlarrClient(settings)
     internet_archive = InternetArchiveClient(settings)
-    grand_comics = GrandComicsDatabase()
     qbittorrent = QBitTorrentClient(settings)
     sabnzbd = SABnzbdClient(settings)
     suwayomi_runtime = SuwayomiRuntime(
@@ -2706,7 +2719,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             closed.add(id(registered))
             await finish(registered.aclose)
         await finish(qbittorrent.aclose)
-        await finish(grand_comics.aclose)
         await finish(sabnzbd.aclose)
         api_executor.shutdown(wait=True, cancel_futures=True)
         revision_executor.shutdown(wait=True, cancel_futures=True)
@@ -3234,26 +3246,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/search/comics")
     async def search_comics(q: str = Query(min_length=2, max_length=200)):
         # Comic runs MangaBaka does not carry. A chosen run is added as a
-        # manual work, so it needs no catalogue identity of its own.
+        # manual work and then pinned to its Comic Vine identity.
+        source = next(
+            (item for item in metadata.sources if item.name == "comicvine"), None
+        )
+        if source is None or not source.configured:
+            return {"results": []}
         try:
-            runs = await grand_comics.search(
-                q, frozenset(settings.search_language_codes)
-            )
-        except Exception as exc:  # noqa: BLE001 - surface upstream state
+            records = await source.search_series(q.strip(), limit=25)
+        except Exception as exc:  # noqa: BLE001 - the address holds the API key
             raise HTTPException(
-                status_code=502,
-                detail=f"Grand Comics Database search failed: {exc}",
+                status_code=502, detail="Comic Vine search failed"
             ) from exc
         owned = {
-            str(item["title"]).casefold(): str(item["id"])
-            for item in await run_api_blocking(database.list_manga)
+            str(item["id"]) for item in await run_api_blocking(database.list_manga)
         }
-        return {
-            "results": [
-                {**run, "library_manga_id": owned.get(run["title"].casefold())}
-                for run in runs
-            ]
-        }
+        results = []
+        for record in records:
+            if not record["chapter_count"]:
+                continue
+            title = record["title"]
+            if record["year"]:
+                title = f"{title} ({record['year']})"
+            manga_id = f"local-{local_series_identity(title, [])[:32]}"
+            results.append(
+                {
+                    "id": record["external_id"],
+                    "title": title,
+                    "year": record["year"],
+                    "publisher": record["publisher"],
+                    "issue_count": record["chapter_count"],
+                    "description": record["description"],
+                    "cover_url": (record["cover"] or {}).get("url"),
+                    "library_manga_id": manga_id if manga_id in owned else None,
+                }
+            )
+        # The run named exactly as asked leads, the longest first.
+        wanted = q.strip().casefold()
+        results.sort(
+            key=lambda run: (
+                run["title"].rsplit(" (", 1)[0].casefold() != wanted,
+                # Comic Vine names no language: the English-language
+                # publishers lead the translations.
+                run["publisher"] not in ENGLISH_COMIC_PUBLISHERS,
+                run["issue_count"] == 1,
+            )
+        )
+        return {"results": results}
 
     @app.get("/api/authors")
     async def list_authors():

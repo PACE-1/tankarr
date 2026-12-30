@@ -1,0 +1,180 @@
+"""Comic Vine: Western comic runs with covers and descriptions."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tankarr.comic_editions import normalize_issue_number
+from tankarr.config import Settings
+from tankarr.metadata.base import MetadataSource, clean_text
+from tankarr.providers.base import ProviderHTTP
+
+API_URL = "https://comicvine.gamespot.com/api"
+USER_AGENT = "Tankarr (https://github.com/Renzodef/tankarr)"
+PAGE_SIZE = 100
+MAX_ISSUE_PAGES = 30
+
+
+def _number(value: object) -> int | None:
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _cover(payload: dict[str, Any]) -> dict[str, str] | None:
+    image = payload.get("image") or {}
+    url = clean_text(image.get("original_url") or image.get("super_url"))
+    # Comic Vine shows a placeholder where it has no picture.
+    return {"url": url} if url and "blank.png" not in url else None
+
+
+def _text(payload: dict[str, Any]) -> str:
+    return clean_text(payload.get("deck")) or clean_text(payload.get("description"))
+
+
+def normalize_volume(payload: dict[str, Any]) -> dict[str, Any]:
+    """A Comic Vine "volume", which is what Tankarr calls a comic run."""
+
+    external_id = clean_text(payload.get("id"))
+    title = clean_text(payload.get("name"))
+    year = _number(payload.get("start_year"))
+    issues = _number(payload.get("count_of_issues"))
+    publisher = clean_text((payload.get("publisher") or {}).get("name")) or None
+    url = f"https://comicvine.gamespot.com/volume/4050-{external_id}/"
+    return {
+        "source": "comicvine",
+        "external_id": external_id,
+        "url": url,
+        "title": title,
+        "alternate_titles": [f"{title} ({year})"] if title and year else [],
+        "description": _text(payload),
+        "authors": [],
+        "creators": [],
+        "creator_links": [],
+        "genres": [],
+        "tags": ["Comic"],
+        "publisher": publisher,
+        "year": year,
+        "status": None,
+        "work_type": "Comic",
+        "content_kind": "comic",
+        "catalogue_scope": "work",
+        "original_language": "en",
+        "volume_count": None,
+        "chapter_count": issues,
+        "latest_release_chapter": issues,
+        "rating": None,
+        "published_start": str(year) if year else None,
+        "published_end": None,
+        "cover": _cover(payload),
+        "links": [{"label": "Comic Vine", "url": url}],
+        "external_ids": {"comicvine": external_id},
+    }
+
+
+def normalize_issue(payload: dict[str, Any]) -> dict[str, Any]:
+    number = normalize_issue_number(clean_text(payload.get("issue_number")))
+    name = clean_text(payload.get("name"))
+    url = clean_text(payload.get("site_detail_url"))
+    return {
+        "source": "comicvine",
+        "external_id": clean_text(payload.get("id")),
+        "entity_kind": "issue",
+        "issue_kind": "regular",
+        "issue_number": number,
+        "volume_number": number,
+        "issue_title": f"#{number}: {name}" if name else f"#{number}",
+        "description": _text(payload),
+        "authors": [],
+        "creators": [],
+        "publisher": None,
+        "release_date": clean_text(
+            payload.get("store_date") or payload.get("cover_date")
+        )
+        or None,
+        "cover": _cover(payload),
+        "links": [{"label": "Comic Vine", "url": url}] if url else [],
+        "reprints": [],
+        "work_type": "Comic",
+    }
+
+
+class ComicVineMetadataSource(MetadataSource):
+    name = "comicvine"
+    label = "Comic Vine"
+    supports_series = True
+    supports_volumes = True
+    # A run is chosen by a person in Add New, never guessed from a title.
+    automatic_matching = False
+
+    def __init__(self, settings: Settings):
+        self.api_key = (settings.comicvine_api_key or "").strip()
+        self.api = ProviderHTTP(
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            timeout_seconds=min(settings.request_timeout_seconds, 20.0),
+            # 200 requests an hour for each kind of resource.
+            requests_per_second=1.0,
+        )
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        return None if self.configured else "Set TANKARR_COMICVINE_API_KEY"
+
+    async def _get(self, path: str, **params: Any) -> dict[str, Any]:
+        if not self.configured:
+            raise RuntimeError("Comic Vine not configured")
+        response = await self.api.request(
+            "GET",
+            f"{API_URL}/{path}/",
+            params={"api_key": self.api_key, "format": "json", **params},
+        )
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("error") != "OK":
+            raise RuntimeError("Comic Vine refused the request")
+        return payload
+
+    async def search_series(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        if not self.configured or not clean_text(query):
+            return []
+        payload = await self._get(
+            "search", resources="volume", query=clean_text(query), limit=limit
+        )
+        return [
+            normalize_volume(item)
+            for item in payload.get("results") or []
+            if item.get("id") and item.get("name")
+        ]
+
+    async def get_series(self, external_id: str) -> dict[str, Any]:
+        if not clean_text(external_id).isdigit():
+            raise ValueError("Comic Vine volume identifiers are numeric")
+        payload = await self._get(f"volume/4050-{clean_text(external_id)}")
+        return normalize_volume(payload.get("results") or {})
+
+    async def list_volumes(self, series: dict[str, Any]) -> list[dict[str, Any]]:
+        volume_id = clean_text((series.get("external_ids") or {}).get("comicvine"))
+        if not self.configured or not volume_id.isdigit():
+            return []
+        issues: list[dict[str, Any]] = []
+        for page in range(MAX_ISSUE_PAGES):
+            payload = await self._get(
+                "issues",
+                filter=f"volume:{volume_id}",
+                offset=page * PAGE_SIZE,
+                limit=PAGE_SIZE,
+            )
+            results = payload.get("results") or []
+            issues.extend(normalize_issue(item) for item in results)
+            total = payload.get("number_of_total_results") or 0
+            if not results or len(issues) >= total:
+                break
+        return issues
+
+    async def aclose(self) -> None:
+        await self.api.aclose()

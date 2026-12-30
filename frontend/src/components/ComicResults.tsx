@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../api";
-import { Icon, navigate, Spinner, StatusPill, useAppActions } from "../components";
+import { Cover, Icon, navigate, Spinner, StatusPill, useAppActions } from "../components";
 import { t, tn } from "../i18n";
 import type { Manga } from "../types";
 
@@ -10,8 +10,8 @@ export type ComicRun = {
   year: number | null;
   publisher: string | null;
   issue_count: number;
-  format: string | null;
-  ended: boolean;
+  description: string;
+  cover_url: string | null;
   library_manga_id: string | null;
 };
 
@@ -51,10 +51,18 @@ export function ComicResults({ query, language }: { query: string; language: str
         language,
         expected_unit: "issues",
         expected_book_count: run.issue_count,
-        status: run.ended ? "ended" : "continuing",
+        description: run.description,
       };
       const added = await request<Manga>("/api/manga/manual", { method: "POST", body: JSON.stringify(work) });
       notify("success", t("{title} added.", { title: added.title }));
+      // Covers and issue details come with the Comic Vine identity.
+      await request(`/api/manga/${encodeURIComponent(added.id)}/metadata/correlations`, {
+        method: "PUT",
+        body: JSON.stringify({ correlations: { comicvine: run.id } }),
+      }).catch((caught) => {
+        notify("error", caught instanceof Error ? caught.message : String(caught));
+      });
+      // Every issue is Wanted now. Look for them at once, without holding the page.
       // Every issue is Wanted now. Look for them at once, without holding the page.
       void request(`/api/manga/${encodeURIComponent(added.id)}/search`, { method: "POST" }).catch((caught) => {
         notify("error", caught instanceof Error ? caught.message : String(caught));
@@ -81,14 +89,16 @@ export function ComicResults({ query, language }: { query: string; language: str
       <div className="result-list">
         {(all ? runs : runs.slice(0, SHOWN)).map((run) => (
           <div key={run.id} className={`result-card ${run.library_manga_id ? "result-card-existing" : ""}`}>
+            <Cover url={run.cover_url} title={run.title} className="result-cover" />
             <div className="result-body">
               <div className="result-title-row">
                 <h3>{run.title}</h3>
                 <StatusPill kind="muted">{t("Comic")}</StatusPill>
               </div>
               <div className="muted small">
-                {[run.publisher, tn(run.issue_count, "{count} issue", "{count} issues"), run.format].filter(Boolean).join(" · ")}
+                {[run.publisher, tn(run.issue_count, "{count} issue", "{count} issues")].filter(Boolean).join(" · ")}
               </div>
+              <p className="result-description">{run.description || t("No description available.")}</p>
             </div>
             <div className="result-actions">
               {run.library_manga_id ? (
@@ -107,7 +117,7 @@ export function ComicResults({ query, language }: { query: string; language: str
       {!all && runs.length > SHOWN ? (
         <button type="button" className="btn" onClick={() => setAll(true)}>{t("Show all")}</button>
       ) : null}
-      <p className="muted small">{t("Comic data: Grand Comics Database (CC BY-SA 4.0).")}</p>
+      <p className="muted small">{t("Comic data: Comic Vine.")}</p>
     </section>
   );
 }
