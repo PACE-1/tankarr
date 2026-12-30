@@ -15,6 +15,7 @@ from tankarr.release_upgrade import Held, decide_upgrade
 from tankarr.source_ranking import SourceRanking
 from tankarr.source_upgrade import preferred_source_upgrades
 from tests.test_end_to_end_chain import (
+    PAGES,
     TITLE,
     Chain,
     catalogue_work,
@@ -114,12 +115,14 @@ def other_book(folder: Path, name: str) -> None:
 
     folder.mkdir(parents=True)
     with zipfile.ZipFile(folder / f"{name}.cbz", "w") as archive:
-        for number in (1, 2, 3, 4):
+        for number in range(1, PAGES + 2):
             archive.writestr(f"{number:03d}.png", page_image(number))
 
 
 @pytest.mark.parametrize(
-    ("content", "pages"), [(other_book, 4), (not_a_book, 3)], ids=["good", "bad"]
+    ("content", "pages"),
+    [(other_book, PAGES + 1), (not_a_book, PAGES)],
+    ids=["good", "bad"],
 )
 def test_the_owned_book_goes_only_when_the_better_one_is_ready(
     tmp_path: Path, content: Callable[[Path, str], None], pages: int
@@ -149,12 +152,12 @@ def test_the_owned_book_goes_only_when_the_better_one_is_ready(
             json={"quality_profile_id": created.json()["id"]},
         )
         chain.network.release(BETTER, seeders=5, content=content)
-        chain.wait_for_status(BETTER, "imported" if pages == 4 else "failed")
+        chain.wait_for_status(BETTER, "imported" if pages > PAGES else "failed")
 
         path = f"/api/manga/{chain.manga_id}"
         # Not from the series page, whose cache may be a moment behind.
         owned = chain.database.get_chapter(before["id"])
-        assert owned["acquired"]["title"] == (BETTER if pages == 4 else PLAIN)
+        assert owned["acquired"]["title"] == (BETTER if pages > PAGES else PLAIN)
         assert Path(owned["library_path"]).exists()
         opened = chain.get(f"/api/reader/books/{owned['id']}")
         assert opened["page_count"] == pages
@@ -172,9 +175,9 @@ def test_the_owned_book_goes_only_when_the_better_one_is_ready(
         upgraded = [
             item["release_title"] for item in events if item["event"] == "upgraded"
         ]
-        assert upgraded == ([BETTER] if pages == 4 else [])
+        assert upgraded == ([BETTER] if pages > PAGES else [])
 
-        if pages == 4:
+        if pages > PAGES:
             # As good as the owned one now: never fetched.
             chain.network.release(RIVAL, seeders=50)
             asked = len(chain.network.queries)

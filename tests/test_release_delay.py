@@ -18,7 +18,7 @@ from tankarr.release_upgrade import (
     release_group,
     release_revision,
 )
-from tests.test_end_to_end_chain import TITLE, Chain, catalogue_work
+from tests.test_end_to_end_chain import PAGES, TITLE, Chain, catalogue_work
 from tests.test_quality_upgrades import other_book
 
 FIRST = f"{TITLE} v01 (2021) (Group)"
@@ -478,7 +478,7 @@ def test_a_repack_replaces_the_owned_book(tmp_path: Path):
         chain.network.release(repack, seeders=1, content=other_book)
         chain.wait_for_status(repack, "imported")
         opened = chain.get(f"/api/reader/books/{before['id']}")
-        assert opened["page_count"] == 4
+        assert opened["page_count"] == PAGES + 1
         assert chain.network.grabs == [FIRST, repack]
 
 
