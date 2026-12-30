@@ -5,15 +5,21 @@ from __future__ import annotations
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from tankarr import feed_sync
 from tankarr.archive import sha256
+from tankarr.database import Database
+from tankarr.monitor import ReleaseMonitor
 from tankarr.quality_profile import QualityProfile
 from tankarr.release_decision import SeriesWanted
 from tankarr.release_upgrade import Held, decide_upgrade, slot_owner
 from tankarr.source_ranking import SourceRanking
 from tankarr.source_upgrade import preferred_source_upgrades
+from tests.test_deletion import manga
 from tests.test_end_to_end_chain import (
     PAGES,
     TITLE,
@@ -266,3 +272,42 @@ def library_row(**values) -> dict:
 def test_which_owned_file_a_picked_release_replaces(row, slot, expected):
     owned, held_file = slot_owner([library_row(**row)], chapter=slot[0], volume=slot[1])
     assert (owned, held_file is not None) == expected
+
+
+async def test_the_feed_replaces_nothing_once_monitoring_is_off(tmp_path, monkeypatch):
+    """The list of series is read before the releases are judged (#341)."""
+
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.upsert_manga(manga(), "en", "all")
+    owned = SimpleNamespace(chapter_id="owned")
+
+    def judged(*_args, **_kwargs):
+        database.configure_monitor_mode("manga-1", "none")
+        return SimpleNamespace(score=1), owned
+
+    monkeypatch.setattr(feed_sync, "decide_upgrade", judged)
+    monkeypatch.setattr(feed_sync, "corroborated_titles", lambda *_a: frozenset())
+    series = SimpleNamespace(profile=None, clues=lambda _found: None)
+    monitor = ReleaseMonitor.__new__(ReleaseMonitor)
+    monitor.database, monitor.hunting = database, set()
+    monitor.settings = SimpleNamespace(release_revision_upgrades_enabled=True)
+    monitor.replaceable_series = lambda: {"manga-1": database.get_manga("manga-1")}
+    monitor.replaceable_files = lambda _manga: (series, [owned])
+    grab = AsyncMock()
+    feed = feed_sync.FeedSync.__new__(feed_sync.FeedSync)
+    feed.monitor, feed.database = monitor, database
+    feed.torrents = SimpleNamespace(prepare=lambda _id, found: found, grab=grab)
+    feed.index = lambda _entries: SimpleNamespace(lookup=lambda _t: ["manga-1"])
+    rules = SimpleNamespace(apply=dict, refusal=lambda _release: None)
+    monkeypatch.setattr(feed_sync.TitleRules, "from_settings", lambda *_args: rules)
+    release = {
+        "info_hash": "a" * 40,
+        "title": "Example v01",
+        "download": None,
+        "provider": "prowlarr",
+        "id": "1",
+    }
+
+    assert await feed._grab_upgrades([release], set(), 5) == []
+    grab.assert_not_awaited()

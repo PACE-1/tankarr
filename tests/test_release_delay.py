@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from httpx import Response
 
 from tankarr import feed_sync, pending_releases
 from tankarr.chapter_map import MapEntry
+from tankarr.database import Database
 from tankarr.feed_sync import FeedSync
 from tankarr.release_decision import SeriesWanted
 from tankarr.release_upgrade import (
@@ -18,6 +21,7 @@ from tankarr.release_upgrade import (
     release_group,
     release_revision,
 )
+from tests.test_deletion import manga
 from tests.test_end_to_end_chain import PAGES, TITLE, Chain, catalogue_work
 from tests.test_quality_upgrades import other_book
 
@@ -507,6 +511,99 @@ def test_a_late_issue_of_a_mini_series_is_found_waits_and_is_grabbed(tmp_path: P
         # Judged once more when its delay is over.
         an_hour_passes(chain, late)
         chain.wait("a grab", lambda: chain.network.grabs == [late])
+
+
+@pytest.mark.parametrize("change", ["none", "removed", "book"])
+def test_a_running_search_stops_when_monitoring_is_turned_off(
+    tmp_path: Path, change: str
+):
+    """Two dozen issues came in the minute after monitoring was set to None (#341)."""
+
+    chain = delayed(tmp_path)
+    chain.settings |= {
+        "torrent_delay_minutes": 0,
+        "feed_sync_enabled": False,
+        "wanted_search_enabled": True,
+    }
+    books = change == "book"
+    names = (
+        [FIRST]
+        if books
+        else [f"Harbor Lantern 00{n} (2020) (Digital)" for n in range(1, 5)]
+    )
+    for name in names:
+        chain.network.release(name, seeders=5)
+    answer, stopped = chain.network.prowlarr, []
+
+    def stops(request):
+        if request.url.path == "/api/v1/search" and not stopped:
+            # The operator acts while the indexer answers.
+            stopped.append(chain.database.list_manga()[0]["id"])
+            if change == "removed":
+                with chain.database.connect() as connection:
+                    connection.execute("DELETE FROM manga")
+            else:
+                chain.database.configure_monitor_mode(stopped[0], "none")
+        return answer(request)
+
+    chain.network.prowlarr = stops
+    with chain.running():
+        if books:
+            chain.add()
+        else:
+            added = chain.client.post(
+                "/api/manga/manual",
+                json={
+                    "title": "Harbor Lantern",
+                    "authors": ["Someone"],
+                    "original_language": "en",
+                    "year": 2020,
+                    "expected_book_count": 4,
+                    "expected_unit": "issues",
+                    "status": "ended",
+                    "work_type": "comic",
+                    "monitor_mode": "all",
+                },
+            )
+            assert added.status_code in {200, 201}, added.text
+        chain.wait("a search", lambda: stopped)
+        time.sleep(1.5)
+        assert chain.network.grabs == []
+        asked = len(chain.network.queries)
+        time.sleep(1)
+        assert len(chain.network.queries) == asked
+        if change == "none":
+            # The issues after the one being searched were not asked for.
+            numbers = {
+                int(found[0])
+                for query in chain.network.queries
+                if (found := re.findall(r"\d+$", query))
+            }
+            assert len(numbers) == 1
+            # A person can still ask for an issue that is not monitored.
+            found = chain.client.post(
+                f"/api/manga/{stopped[0]}/chapters/search/automatic",
+                json={"chapter": "2"},
+            )
+            assert found.json()["state"] == "queued", found.text
+            assert chain.network.grabs == [names[1]]
+
+
+def test_a_chapter_unmonitored_while_it_is_searched_is_not_grabbed(tmp_path: Path):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.upsert_manga(manga(), "en", "all")
+    rows = [{"chapter": "1"}]
+    service = SimpleNamespace(
+        list_wanted=lambda: [{"manga": {"id": "manga-1"}, "chapters": rows}]
+    )
+    pending = pending_releases.PendingReleases(
+        database, SimpleNamespace(service=service), SimpleNamespace()
+    )
+    assert pending._stopped("manga-1", [], "01") is None
+    rows.clear()
+    assert pending._stopped("manga-1", [], "1") == "no longer monitored"
+    assert pending._stopped("gone", [], "1") == "the series was removed"
 
 
 def test_a_book_searched_for_by_hand_does_not_wait_for_the_delay(tmp_path: Path):

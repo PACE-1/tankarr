@@ -438,6 +438,10 @@ the series' Edit dialog:
 | When completed | Nothing until the work is completed, then every available chapter |
 | None | Nothing automatically; you download by hand |
 
+A change counts at once, also for a search that is already running: it grabs
+nothing more for a series that is no longer monitored or was removed. What was
+handed to a download client before that goes on; discard it under **Activity → Queue**.
+
 **When completed** is for works you want to read only once they are finished.
 While the work is running or on hiatus the series stays out of Wanted and
 nothing is searched or downloaded; files you already have are left alone. When

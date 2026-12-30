@@ -259,6 +259,31 @@ def test_the_set_up_pins_the_run_and_waits_for_comic_vine(site, monkeypatch):
     assert mode() == "all"
 
 
+def test_none_chosen_during_the_set_up_is_kept(site, monkeypatch):
+    """The set-up turned the monitoring on over the person's choice (#341)."""
+
+    async def nothing(*_arguments, **_options):
+        return {}
+
+    monkeypatch.setattr(site.app.state.metadata, "update_manual_correlations", nothing)
+    monkeypatch.setattr(ReleaseSourceManager, "discover_and_refresh", nothing)
+    made = site.want(site.reader, 9)
+    manga_id = site.answer("approve", "cv:9", made["id"])["library_manga_id"]
+    row = {"manga_id": manga_id, "catalogue_id": "cv:9", "monitor_new": 1, "search": 1}
+    site.requests.adds.note_setup(manga_id, monitor_new=True, search=True)
+    answer = site.admin.patch(f"/api/manga/{manga_id}", json={"monitor_mode": "none"})
+    assert answer.status_code == 200, answer.text
+    monkeypatch.setattr(
+        site.database,
+        "get_series_metadata",
+        lambda _id: {"data": {"issue_numbers": ["500", "501", "502"]}},
+    )
+
+    asyncio.run(site.real_set_up(row))
+
+    assert site.database.get_manga(manga_id)["monitor_mode"] == "none"
+
+
 def test_an_outage_of_comic_vine_is_told_from_a_wrong_id(site):
     made = site.want(site.reader, 1)
     manga_id = site.answer("approve", "cv:1", made["id"])["library_manga_id"]

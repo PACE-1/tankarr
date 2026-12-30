@@ -211,6 +211,23 @@ class CatalogueAdds:
                 (manga_id, catalogue_id, int(monitor_new), int(search), utc_now()),
             )
 
+    def stop_monitoring(self, manga_id: str) -> None:
+        """A person turned monitoring off before the set-up was done."""
+
+        with self.database.connect() as connection:
+            connection.execute(
+                "UPDATE series_setup SET monitor_new=0 WHERE manga_id=?", (manga_id,)
+            )
+
+    def stopped(self, manga_id: str) -> bool:
+        """Whether that happened to the set-up now under way."""
+
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT monitor_new FROM series_setup WHERE manga_id=?", (manga_id,)
+            ).fetchone()
+        return row is not None and not row["monitor_new"]
+
     def start(self, manga_ids: list[str] | None = None) -> None:
         """Set up these series in the background, one after another; without
         ids, every series an earlier run of Tankarr left unfinished."""
