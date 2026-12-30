@@ -224,6 +224,7 @@ from tankarr.requests import Requests, RequestStore
 from tankarr.response_snapshots import ResponseSnapshots
 from tankarr.route_policies import ROUTE_POLICIES
 from tankarr.sabnzbd import SABnzbdClient, SABnzbdError
+from tankarr.search_quota import SearchQuota, searching_by_hand
 from tankarr.series_category import is_comic
 from tankarr.series_summary import decorate_series_summary
 from tankarr.series_units import load_series_units
@@ -933,6 +934,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         task.add_done_callback(discovery_tasks.discard)
 
     prowlarr = ProwlarrClient(settings)
+    prowlarr.quota = SearchQuota(database, settings)
     internet_archive = InternetArchiveClient(settings)
     qbittorrent = QBitTorrentClient(settings)
     sabnzbd = SABnzbdClient(settings)
@@ -4684,6 +4686,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 bare_run_title,
                 build_slot_search_queries,
                 cap_per_protocol,
+                is_complete,
             )
 
             series_metadata = database.get_series_metadata(manga_id) or {}
@@ -4717,14 +4720,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (prowlarr.enabled and prowlarr.configured) or torrents.direct_available
             ):
                 try:
-                    torrent_result = await torrents.search(
-                        manga_id, query, limit=SLOT_SEARCH_LIMIT
-                    )
-                    answers: dict[str, int | None] = {}
+                    with searching_by_hand():
+                        torrent_result = await torrents.search(
+                            manga_id, query, limit=SLOT_SEARCH_LIMIT
+                        )
+                    complete: list[str] = []
 
                     def note(asked: str, answer: dict) -> None:
-                        if comic and not answer.get("errors"):
-                            answers[asked] = answer.get("received")
+                        if comic and is_complete(answer):
+                            complete.append(asked)
 
                     note(query, torrent_result)
 
@@ -4760,11 +4764,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ):
                         used_fallbacks: list[str] = []
                         for fallback_query in fallback_queries:
-                            if already_answered(fallback_query, answers):
+                            if already_answered(fallback_query, complete):
                                 continue
-                            extra = await torrents.search(
-                                manga_id, fallback_query, limit=SLOT_SEARCH_LIMIT
-                            )
+                            with searching_by_hand():
+                                extra = await torrents.search(
+                                    manga_id, fallback_query, limit=SLOT_SEARCH_LIMIT
+                                )
                             note(fallback_query, extra)
                             used_fallbacks.append(fallback_query)
                             combined = {
@@ -5105,7 +5110,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(default=50, ge=1, le=75),
     ):
         try:
-            answer = await torrents.search(manga_id, q, limit=limit)
+            with searching_by_hand():
+                answer = await torrents.search(manga_id, q, limit=limit)
             await explain_search(manga_id, answer["results"])
             return answer
         except KeyError as exc:
@@ -5441,9 +5447,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload = dict(review["payload"] or {})
             payload.setdefault("id", review["candidate_id"])
             try:
-                grabbed = await torrents.grab_known_release(
-                    str(review["manga_id"]), payload
-                )
+                with searching_by_hand():
+                    grabbed = await torrents.grab_known_release(
+                        str(review["manga_id"]), payload
+                    )
             except ValueError as exc:
                 # The release is no longer offered: give the reason.
                 raise HTTPException(status_code=409, detail=str(exc)) from exc

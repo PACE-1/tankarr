@@ -268,6 +268,9 @@ class Settings(BaseSettings):
     prowlarr_preferred_terms: str = Field(default="", max_length=2000)
     prowlarr_required_terms: str = Field(default="", max_length=2000)
     prowlarr_blocked_terms: str = Field(default="", max_length=2000)
+    # Searches sent to the indexers in 24 hours before automatic ones wait;
+    # 0 is no limit. For indexers that allow only so many a day.
+    prowlarr_daily_searches: int = Field(default=0, ge=0, le=100_000)
     qbittorrent_url: str | None = None
     # The address a browser on the LAN can reach; qbittorrent_url is often a
     # Docker service name Tankarr resolves internally but a browser cannot.

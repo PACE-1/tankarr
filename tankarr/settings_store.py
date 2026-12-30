@@ -143,6 +143,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "prowlarr_url": SettingSpec("str", min_length=8, max_length=300),
     "prowlarr_api_key": SettingSpec("optional_str", secret=True, max_length=300),
     "prowlarr_indexer_ids": SettingSpec("str", max_length=2_000),
+    "prowlarr_daily_searches": SettingSpec("int", minimum=0, maximum=100_000),
     "internet_archive_enabled": SettingSpec("bool"),
     "prowlarr_categories": SettingSpec("str", min_length=1, max_length=2_000),
     "torrent_auto_import": SettingSpec("bool"),

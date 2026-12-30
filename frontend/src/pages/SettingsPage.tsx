@@ -697,6 +697,13 @@ const SECTIONS: SectionDef[] = [
         hint: msg("Only these Prowlarr categories will be eligible for Tankarr searches. At least one category must remain selected."),
         kind: "prowlarr_categories",
       },
+      {
+        key: "prowlarr_daily_searches",
+        advanced: true,
+        label: msg("Searches per day"),
+        hint: msg("Automatic searches wait once this many were sent in 24 hours; your own still go through. For indexers with a daily limit. 0 means no limit."),
+        kind: "number",
+      },
     ],
     prowlarrTest: {
       keys: [
