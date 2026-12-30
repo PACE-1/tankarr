@@ -61,8 +61,10 @@ the first issues of the list, raising it goes on after the last one.
 
 Comic Vine has no age ratings. Tankarr hides a run as adult when its name,
 description or publisher says so; a run whose record says nothing is shown. A
-user with a content limit finds, requests and sees no comics at all, because
-nobody rated them. When
+user with a content limit finds, requests and sees no runs of Comic Vine,
+because nobody rated them. A Western comic that the manga catalogue lists has a
+rating: one rated `safe` is visible to a user with the limit `safe`, like any
+manga. When
 the library already has another run of the same name and year, the new one gets a
 title of its own and starts with nothing monitored, because release names do not
 tell the two apart.

@@ -43,7 +43,8 @@ export function VolumesInput({ id, value, onChange, count }: {
 }
 
 export function RequestDialog({ work, options, onClose, onRequested }: {
-  work: DiscoverTitle;
+  /** ``collected``: the items of a comic run are books, not issues. */
+  work: DiscoverTitle & { collected?: boolean };
   options: RequestOptions;
   onClose: () => void;
   onRequested: (request: TitleRequest) => void;
@@ -87,7 +88,7 @@ export function RequestDialog({ work, options, onClose, onRequested }: {
         </>
       }
     >
-      {comic ? <p>{t("You ask for every issue of this run.")}</p> : <div className="form-row">
+      {comic ? <p>{work.collected ? t("You ask for every book of this edition.") : t("You ask for every issue of this run.")}</p> : <div className="form-row">
         <div className="option-cards" role="group" aria-label={t("What would you like?")}>
           {SCOPES.map((option) => (
             <button

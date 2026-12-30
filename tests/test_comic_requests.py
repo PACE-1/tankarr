@@ -495,6 +495,56 @@ def test_ids_cannot_be_tried_without_end(site, monkeypatch):
     site.want(site.reader, 1)
 
 
+def test_an_outage_uses_up_nobodys_allowance(site, monkeypatch):
+    comics = site.requests.comics
+    for allowance in (comics.searches, comics.lookups):
+        monkeypatch.setattr(allowance, "each", 1)
+        monkeypatch.setattr(allowance, "together", 1)
+    site.vine.down = True
+    for _ in range(3):
+        assert site.reader.get("/api/search/comics?q=secret").status_code == 502
+        site.want(site.reader, 1, status=502)
+    site.vine.down = False
+    site.want(site.reader, 1)
+    assert site.find(site.reader)
+    # The one that was answered counts.
+    assert site.reader.get("/api/search/comics?q=other").status_code == 429
+
+
+def test_a_limited_account_sees_a_comic_that_the_manga_catalogue_rated(site):
+    """What docs/how-it-works.md says of limits and comics (#344)."""
+
+    manga_id = "rated-comic"
+    site.database.upsert_manga(
+        {
+            "id": manga_id,
+            "provider": "catalogue",
+            "title": "Bone",
+            "description": "",
+            "cover_url": None,
+            "authors": [],
+            "original_language": "en",
+            "available_languages": ["en"],
+        },
+        "en",
+        "none",
+    )
+    site.database.update_manga(manga_id, {"category_override": "comic"})
+    site.database.save_metadata_source_record(
+        manga_id,
+        entity_type="work",
+        entity_key="",
+        source="mangabaka",
+        external_id="5",
+        match_confidence=1.0,
+        match_reason="",
+        data={"title": "Bone", "content_rating": "safe"},
+        raw={},
+    )
+    site.limit("safe")
+    assert site.reader.get(f"/api/manga/{manga_id}").status_code == 200
+
+
 def test_an_outage_is_told_without_details(site):
     site.vine.down = True
     answer = site.reader.get("/api/search/comics?q=secret")

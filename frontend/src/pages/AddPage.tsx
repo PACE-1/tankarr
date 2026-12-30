@@ -287,6 +287,8 @@ export function AddModal({
   const { notify } = useApp();
   // A requested comic is followed as a whole run or not at all.
   const comic = isComicTitle(work.id);
+  // The request of a collected edition counts books, not issues.
+  const comicUnit = work.volume_count ? "book" : "issue";
   const [language, setLanguage] = useState(initialLanguage);
   const [mode, setMode] = useState<MonitorMode>(approval?.monitor_mode ?? "all");
   const [volumes, setVolumes] = useState(formatVolumes(approval?.volumes ?? []));
@@ -433,8 +435,8 @@ export function AddModal({
               onClick={() => setMode(option.value)}
               title={t(option.description)}
             >
-              <strong>{comic ? tu("issue", option.title) : t(option.title)}</strong>
-              <span>{comic ? tu("issue", option.description) : t(option.description)}</span>
+              <strong>{comic ? tu(comicUnit, option.title) : t(option.title)}</strong>
+              <span>{comic ? tu(comicUnit, option.description) : t(option.description)}</span>
             </button>
           ))}
         </div>

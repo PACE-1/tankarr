@@ -43,6 +43,13 @@ function DeclineDialog({ group, onClose, onDone }: { group: RequestGroup; onClos
   );
 }
 
+/** How much of a comic is asked for. A collected edition counts its books as volumes. */
+function comicSize(group: RequestGroup) {
+  if (!isComicTitle(group.title_id)) return null;
+  if (group.chapter_count) return tn(group.chapter_count, "{count} issue", "{count} issues");
+  return group.volume_count ? tn(group.volume_count, "{count} book", "{count} books") : null;
+}
+
 /** The administrator's queue: one entry per title, however many asked. */
 export default function RequestsPage() {
   const { health, refreshHealth } = useApp();
@@ -99,7 +106,7 @@ export default function RequestsPage() {
                       {health?.discovery_enabled && !isComicTitle(group.title_id) ? <a href={titlePath(group.title_id)}>{group.title}</a> : group.title}
                     </strong>
                     <div className="muted small">
-                      {[group.work_type, group.year, group.authors.join(", "), group.publisher, isComicTitle(group.title_id) && group.chapter_count ? tn(group.chapter_count, "{count} issue", "{count} issues") : null].filter(Boolean).join(" · ")}
+                      {[group.work_type, group.year, group.authors.join(", "), group.publisher, comicSize(group)].filter(Boolean).join(" · ")}
                     </div>
                     {group.library_manga_id ? (
                       <a className="small" href={seriesPath(group.library_manga_id)}>{t("In the library; this asks for more of it.")}</a>

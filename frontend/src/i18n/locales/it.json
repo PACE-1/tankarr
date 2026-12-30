@@ -2746,6 +2746,7 @@
   "“{title}” from {source} is rejected by the automatic rules: {reason}. It can be a different work, and its files would be added to this series. Grab it anyway?": "“{title}” da {source} è rifiutata dalle regole automatiche: {reason}. Può essere un'opera diversa e i suoi file verrebbero aggiunti a questa serie. Scaricarla comunque?",
   "{chapter} from {source} is rejected by the automatic rules: {reason}.": "{chapter} da {source} è rifiutato dalle regole automatiche: {reason}.",
   "Grab it anyway?": "Scaricarlo comunque?",
+  "You ask for every book of this edition.": "Chiedi tutti i libri di questa edizione.",
   "Future issues": "Albi futuri",
   "Future issues may still be released.": "Potrebbero uscire altri albi in futuro."
 }

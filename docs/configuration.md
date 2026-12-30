@@ -493,7 +493,8 @@ page:
   can be wrong: check before you hand an account to a child. For a title that is
   not in the library yet only MangaBaka's rating is known; another catalogue's
   stricter one hides the series once it is there. Comic Vine rates nothing, so a
-  user with a limit finds, requests and sees no comics.
+  user with a limit finds, requests and sees none of its runs. Western comics
+  that the manga catalogue rates follow their rating like any other title.
 - Where a user may approve requests automatically, set a request limit as well.
   Of an AniList list at most 20 titles at a time are approved automatically; an
   administrator answers the others.
@@ -787,7 +788,7 @@ Internal settings and service addresses that rarely need changing.
 | `TANKARR_MANGAUPDATES_API_URL` | `https://api.mangaupdates.com/v1` | Base URL of the MangaUpdates API. Restart required. |
 | `TANKARR_ANILIST_API_URL` | `https://graphql.anilist.co` | AniList GraphQL endpoint. Restart required. |
 | `TANKARR_MYANIMELIST_API_URL` | `https://api.myanimelist.net/v2` | Currently unused: MyAnimeList data is read through the public Jikan API, whose address is fixed. |
-| `TANKARR_COMICVINE_API_KEY` | (empty) | [Comic Vine API key](https://comicvine.gamespot.com/api/). Lists comic runs in **Add New**, with covers and descriptions. Requesters without a content limit find and request them too. Comic Vine allows 200 requests an hour for each kind; each requester has 20 new searches an hour, and all of them together 40. Restart required. |
+| `TANKARR_COMICVINE_API_KEY` | (empty) | [Comic Vine API key](https://comicvine.gamespot.com/api/). Lists comic runs in **Add New**, with covers and descriptions. Requesters without a content limit find and request them too. Comic Vine allows 200 requests an hour for each kind; each requester has 20 new searches an hour, and all of them together 40; a search that Comic Vine does not answer is not counted. Restart required. |
 | `TANKARR_METRON_API_URL` | `https://metron.cloud/api` | Base URL of the optional Metron Western comic catalogue API. Restart required. |
 | `TANKARR_METRON_USERNAME` | *unset* | Optional Metron account username for Western and European comic metadata lookups. Inactive while unset. Restart required. |
 | `TANKARR_METRON_PASSWORD` | *unset* | Optional Metron account password paired with `TANKARR_METRON_USERNAME`. Inactive while unset. Restart required. |

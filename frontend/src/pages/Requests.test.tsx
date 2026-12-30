@@ -338,3 +338,23 @@ it("approves a comic as a whole run, and warns about a namesake", async () => {
   }));
   expect(preview).not.toHaveBeenCalled();
 });
+
+it("counts the books of a collected edition that was asked for", async () => {
+  const group = (id: string, extra: object) => ({
+    title_id: id, external_id: id, title: `Title ${id}`, cover_url: null, authors: [], work_type: "Comic", year: 2015, volume_count: null,
+    library_manga_id: null, monitor_mode: "all", volumes: [], requests: [{ ...asked({ id: Number(id.slice(3)), title_id: id }), username: "reader" }], ...extra,
+  }) as unknown as RequestGroup;
+  vi.spyOn(api, "requestQueue").mockResolvedValue({
+    open: [group("cv:8", { volume_count: 3 }), group("cv:9", { chapter_count: 9 }), group("mb:1", { volume_count: 7 })], answered: [],
+  });
+  mount(<RequestsPage />, null);
+  expect(await screen.findByText(/3 books/)).toBeTruthy();
+  expect(screen.getByText(/9 issues/)).toBeTruthy();
+  expect(screen.queryByText(/7 books/)).toBeNull();
+
+  vi.spyOn(api, "qualityProfiles").mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Approve Title cv:8" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("button", { name: /All books/ })).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /All issues/ })).toBeNull();
+});
