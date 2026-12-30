@@ -22,6 +22,7 @@ from tankarr.chapter_mapping import canonical_number
 from tankarr.database import Database, utc_now
 from tankarr.error_text import failure_text
 from tankarr.failures import LOCAL, SERVICE
+from tankarr.monitoring import BACKLOG_MONITOR_MODES
 from tankarr.redaction import redact_secrets
 from tankarr.release_decision import (
     SeriesWanted,
@@ -59,8 +60,9 @@ async def grab_or_wait(
     """Grab a release an automatic search chose, or ``None`` when it waits.
 
     Raises ``SlotFilled`` when something else brings the book in meanwhile, or
-    when the book was set to Ignored while the search ran. A person can search
-    for an ignored book too: that is ``by_hand``. ``only_wanted`` also refuses
+    when its monitoring was turned off, it was set to Ignored or the series was
+    removed while the search ran. A person can search for what is not monitored
+    too: that is ``by_hand``. ``only_wanted`` also refuses
     what Wanted has stopped asking for; a search does not set it, because it
     can ask for books that Wanted leaves out.
     """
@@ -145,6 +147,12 @@ class PendingReleases:
         books = sorted(volumes)
         async with self.series_lock(manga_id):
             # The caller judged it before other work, maybe minutes ago.
+            if not by_hand and (
+                stopped := await asyncio.to_thread(
+                    self._stopped, manga_id, books, chapter
+                )
+            ):
+                raise SlotFilled(stopped)
             if await asyncio.to_thread(self._filled, manga_id, books, chapter):
                 raise SlotFilled("already in the library or on its way")
             if not by_hand and self._ignored(manga_id).intersection(map(str, books)):
@@ -339,6 +347,33 @@ class PendingReleases:
             series,
             volumes=frozenset(book for book in books if str(book) not in ignored),
         )
+
+    def _stopped(
+        self, manga_id: str, books: list[int], chapter: str | None
+    ) -> str | None:
+        """Why nothing may be grabbed for these any more, or ``None``."""
+
+        try:
+            manga = self.database.get_manga(manga_id)
+        except KeyError:
+            return "the series was removed"
+        if chapter is not None:
+            wanted = self.monitor.service.list_wanted()
+            still = any(
+                chapter == row.get("chapter")
+                or canonical_number(chapter)
+                == (canonical_number(row.get("chapter")) or "")
+                for entry in wanted
+                if str(entry["manga"]["id"]) == manga_id
+                for row in entry["chapters"]
+            )
+        else:
+            # A book of a monitored series can hold what Wanted lists as
+            # chapters. Otherwise only the books followed one by one count.
+            still = manga["monitor_mode"] in BACKLOG_MONITOR_MODES or not (
+                self._wanted(manga_id, books).volumes.isdisjoint(books)
+            )
+        return None if still else "no longer monitored"
 
     def _ignored(self, manga_id: str) -> set[str]:
         return {

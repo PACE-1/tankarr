@@ -877,7 +877,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
         if comic and queue_backlog:
             manga = await run_api_blocking(database.get_manga, manga_id)
-            if manga["monitor_mode"] == "none":
+            if manga["monitor_mode"] == "none" and not await run_api_blocking(
+                adds.stopped, manga_id
+            ):
                 # Not numbered from 1: the list says which issues there are.
                 known = await run_api_blocking(database.get_series_metadata, manga_id)
                 if not ((known or {}).get("data") or {}).get("issue_numbers"):
@@ -4247,6 +4249,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 refresh_volume_releases(database, manga_id=manga_id)
                 await monitor.refresh_one(manga_id)
             if "monitor_mode" in updates:
+                if updates["monitor_mode"] not in BACKLOG_MONITOR_MODES:
+                    adds.stop_monitoring(manga_id)
                 configured = await monitor.configure_monitor_mode(
                     manga_id, updates["monitor_mode"]
                 )
@@ -4938,7 +4942,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             ):
                 outcome = await monitor._recover_one_chapter(
-                    manga, {"chapter": request.chapter, "volume": None}
+                    manga,
+                    {"chapter": request.chapter, "volume": None},
+                    by_hand=True,
                 )
                 if grabbed := int(outcome.get("grabbed") or 0):
                     response.update(

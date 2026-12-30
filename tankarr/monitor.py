@@ -1855,11 +1855,23 @@ class ReleaseMonitor:
             return (1 if asked else 0, recency)
 
         memo = current_memo()
+        mode = entry["manga"].get("monitor_mode", manga.get("monitor_mode"))
         for row in sorted(chapter_slots, key=sort_key)[
             : self.CHAPTER_RECOVERY_PER_SERIES
         ]:
             if memo is not None and memo.spent:
                 break  # the rest go first in the next pass
+            # A search takes seconds per chapter: a person may have stopped
+            # the monitoring or removed the series meanwhile.
+            try:
+                current = self.database.get_manga(manga_id).get("monitor_mode")
+            except KeyError:
+                break
+            if current != mode and current not in BACKLOG_MONITOR_MODES:
+                logger.info(
+                    "Stopped searching %s: no longer monitored", manga.get("title")
+                )
+                break
             # Asked per chapter: a feed or a person may have grabbed this one
             # since the Wanted list was read.
             if canonical_number(row.get("chapter")) in self.database.pending_chapters(
@@ -2082,9 +2094,12 @@ class ReleaseMonitor:
             )
 
     async def _recover_one_chapter(
-        self, manga: dict[str, Any], row: dict[str, Any]
+        self, manga: dict[str, Any], row: dict[str, Any], *, by_hand: bool = False
     ) -> dict[str, Any]:
-        """Ask the indexers for one chapter, then for the book that holds it."""
+        """Ask the indexers for one chapter, then for the book that holds it.
+
+        ``by_hand`` is a person asking for this chapter, monitored or not.
+        """
 
         from tankarr.internet_archive import PROVIDER_NAME as DIRECT_PROVIDER
         from tankarr.pending_releases import SlotFilled, grab_or_wait
@@ -2199,7 +2214,9 @@ class ReleaseMonitor:
         )
         if chosen is not None:
             try:
-                job = await grab_or_wait(torrents, manga_id, chosen, chapter=chapter)
+                job = await grab_or_wait(
+                    torrents, manga_id, chosen, chapter=chapter, by_hand=by_hand
+                )
                 if job is None:
                     self.database.record_wanted_attempt(
                         manga_id,
@@ -2270,7 +2287,9 @@ class ReleaseMonitor:
                 hunted.get("searched_volumes") or hunted.get("pending_volumes")
             ):
                 additional = await self._hunt_missing_volumes(
-                    {"manga": manga, "chapters": [row]}, chapter_fallback=True
+                    {"manga": manga, "chapters": [row]},
+                    chapter_fallback=True,
+                    by_hand=by_hand,
                 )
                 newly_grabbed = len(additional.get("grabbed") or [])
                 hunted = merge_book_hunts(hunted, additional)
@@ -2313,7 +2332,9 @@ class ReleaseMonitor:
             if unsearched_books:
                 if continuing:
                     additional = await self._hunt_missing_volumes(
-                        {"manga": manga, "chapters": [row]}, chapter_fallback=True
+                        {"manga": manga, "chapters": [row]},
+                        chapter_fallback=True,
+                        by_hand=by_hand,
                     )
                 else:
                     additional = await hunt_volumes(
@@ -2324,6 +2345,7 @@ class ReleaseMonitor:
                         single_volume=single,
                         volume_count=self._volume_count_for(str(manga["id"])),
                         creators=self._creators_for(str(manga["id"])),
+                        by_hand=by_hand,
                     )
                 merged = merge_book_hunts(hunted, additional)
                 newly_grabbed = len(merged["grabbed"]) - len(
@@ -2469,6 +2491,15 @@ class ReleaseMonitor:
                 or ((profile := self.database.profile_for(manga)) and profile.upgrades)
             )
         }
+
+    def still_replaceable(self, manga_id: str) -> bool:
+        """Whether files of the series may be replaced now, not when listed."""
+
+        try:
+            manga = self.database.get_manga(manga_id)
+        except KeyError:
+            return False
+        return bool(manga.get("monitored")) and not automatic_updates_paused(manga)
 
     def replaceable_files(
         self, manga: dict[str, Any]

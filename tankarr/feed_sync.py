@@ -461,6 +461,8 @@ class FeedSync:
             _decision, release, owned = max(choices, key=lambda item: item[0].score)
             if len(takers[str(release["info_hash"])]) > 1:
                 continue
+            if not self.monitor.still_replaceable(manga_id):
+                continue  # stopped while the earlier ones were grabbed
             try:
                 await self.torrents.grab(
                     manga_id,

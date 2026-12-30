@@ -5,6 +5,7 @@ import pytest
 
 from tankarr.database import Database, ReleaseBlocked, ReleaseSourceOwned
 from tankarr.source_ranking import SourceRanking
+from tests.test_deletion import chapter, manga
 
 
 def test_database_tracks_translation_language_and_jobs(tmp_path: Path):
@@ -2892,3 +2893,27 @@ def test_pruning_reads_a_series_once_however_many_downloads_failed(
     assert len(reads) == 1
     remaining = {int(j["id"]) for j in database.list_jobs(statuses=["failed"])}
     assert remaining == set(failed.values()) - {failed["r1"]}
+
+
+@pytest.mark.parametrize(
+    ("mode", "monitored"),
+    [("all", True), ("existing", True), ("future", True), ("none", False)],
+)
+def test_a_late_answer_of_a_source_does_not_monitor_again(tmp_path, mode, monitored):
+    """The source was asked while the series was still monitored (#341)."""
+
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.upsert_manga(manga(), "en", mode)
+    database.upsert_chapters("manga-1", [chapter("late", "1")], monitor_new=True)
+    (row,) = database.list_all_chapters("manga-1")
+    assert bool(row["monitored"]) is monitored
+
+
+def test_a_search_that_outlives_its_series_records_nothing(tmp_path):
+    database = Database(tmp_path / "tankarr.sqlite3")
+    database.initialize()
+    database.record_wanted_attempt(
+        "removed", "chapter:1", channel="indexer", outcome="error"
+    )
+    assert database.wanted_attempts("removed") == {}

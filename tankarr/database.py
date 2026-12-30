@@ -51,7 +51,9 @@ from tankarr.library_snapshot import (
     decode_chapter_summary,
 )
 from tankarr.monitoring import (
+    BACKLOG_MONITOR_MODES,
     FOLLOWED_MONITOR_MODES,
+    FUTURE_MONITOR_MODES,
     MONITOR_MODES,
     ON_COMPLETION_MONITOR_MODE,
 )
@@ -1418,10 +1420,23 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
         *,
         monitor_new: bool = True,
     ) -> dict[str, Any]:
+        """Store what a source lists; ``monitor_new`` asks to monitor new rows.
+
+        That was decided before the source answered. When the series was set to
+        None meanwhile, nothing new is monitored.
+        """
+
         now = utc_now()
         chapter_list = list(chapters)
         new_ids: list[str] = []
         with self.connect() as connection:
+            if monitor_new:
+                row = connection.execute(
+                    "SELECT monitor_mode FROM manga WHERE id=?", (manga_id,)
+                ).fetchone()
+                monitor_new = row is not None and (
+                    row["monitor_mode"] in BACKLOG_MONITOR_MODES | FUTURE_MONITOR_MODES
+                )
             requested_ids = {
                 str(chapter["id"])
                 for chapter in chapter_list
@@ -7194,7 +7209,9 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                     manga_id, slot_key, channel, outcome, detail,
                     attempts, first_attempted_at, attempted_at
                 )
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                SELECT ?, ?, ?, ?, ?, 1, ?, ?
+                -- A search can outlive the series it is for.
+                WHERE EXISTS (SELECT 1 FROM manga WHERE id=?)
                 ON CONFLICT(manga_id, slot_key, channel) DO UPDATE SET
                     outcome=CASE
                         WHEN excluded.outcome = 'error'
@@ -7219,6 +7236,7 @@ class Database(DatabaseSchema, DatabaseConnections, AuthorStore, ImportListStore
                     str(detail or "")[:500],
                     now,
                     now,
+                    manga_id,
                 ),
             )
 
