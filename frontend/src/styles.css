@@ -2009,10 +2009,16 @@ select.input option {
   justify-content: center;
   padding: 60px 16px;
   z-index: 200;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
+/* The dialog never outgrows the window: its body scrolls, so the title and the
+   buttons stay visible. */
 .modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: hidden;
   background: #2c2c2c;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2023,6 +2029,11 @@ select.input option {
 
 .modal-wide {
   max-width: 760px;
+}
+
+.modal-header,
+.modal-footer {
+  flex: 0 0 auto;
 }
 
 .modal-header {
@@ -2038,7 +2049,10 @@ select.input option {
 }
 
 .modal-body {
+  min-height: 0;
   padding: 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-footer {
@@ -2313,14 +2327,7 @@ select.input option {
   }
 
   .provider-scope-note,
-  .settings-save-bar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .provider-scope-note .btn,
-  .settings-save-bar .toolbar-group,
-  .settings-save-bar .btn {
+  .provider-scope-note .btn {
     width: 100%;
     justify-content: center;
   }
@@ -3726,14 +3733,7 @@ select.input option {
     padding: 6px;
   }
 
-  .modal {
-    max-height: calc(100dvh - 12px);
-    overflow: auto;
-  }
-
   .modal-footer {
-    position: sticky;
-    bottom: 0;
     flex-wrap: wrap;
   }
 
@@ -5136,14 +5136,10 @@ select.input option {
   .mobile-settings-section .input { width: 100%; }
   .settings-layout { display: flex; flex-direction: column; }
 
-  /* The dialog shell stays inside the visual viewport; only its body scrolls. */
-  .modal-backdrop { padding: 8px; height: 100dvh; overflow: hidden; align-items: center; }
-  .modal { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
-  .modal-header, .modal-footer { flex: 0 0 auto; }
+  .modal-backdrop { padding: 8px; height: 100dvh; align-items: center; }
   .modal-header { gap: 8px; }
   .modal-header h2 { min-width: 0; overflow-wrap: anywhere; }
-  .modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .modal-footer { position: static; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .modal-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .modal-backdrop:has(.navigation-dialog) { justify-content: flex-start; align-items: stretch; padding: 0; }
   .navigation-dialog { width: min(320px, calc(100vw - 40px)); max-height: 100%; border-radius: 0; }
   .navigation-dialog .modal-body { padding: 8px 0 max(16px, env(safe-area-inset-bottom)); }

@@ -135,3 +135,13 @@ it("keeps the upload until every failed group has been imported", async () => {
     vi.useRealTimers();
   }
 });
+
+it("offers the file and folder pickers once, before and after a scan", async () => {
+  vi.spyOn(api, "importScan").mockResolvedValue({ root: "drop", groups: [group("one", "1", null)], skipped: [], rar_supported: false });
+  render(<AppContext.Provider value={{ health: null, notify: vi.fn(), refreshJobs: vi.fn(), refreshHealth: vi.fn() }}><ImportPage /></AppContext.Provider>);
+  expect(await screen.findAllByRole("button", { name: "Choose files" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Choose folder" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Scan drop folder" }));
+  await screen.findByRole("combobox", { name: "Target series" });
+  expect(screen.getAllByRole("button", { name: "Choose files" })).toHaveLength(1);
+});
