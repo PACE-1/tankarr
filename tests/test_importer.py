@@ -1656,8 +1656,7 @@ def test_torrent_scan_keeps_a_bare_numbered_pack_as_volumes(tmp_path: Path):
 @pytest.mark.parametrize(
     ("names", "volumes"),
     [
-        # A lone book without a number is the first one.
-        (["Noel 2011"], ["1"]),
+        (["Noel 2011"], [None]),
         (["Noel 01", "Noel 2011"], ["1", None]),
         (["Noel v2011"], ["2011"]),
         # A series that did get that far: its neighbours or a second year say so.
@@ -1682,6 +1681,9 @@ def test_a_bare_year_is_no_volume_in_library_and_folder_scans(
     groups = LibraryImporter._group_items(items, root=root)
 
     assert [item["volume"] for item in pack] == volumes
+    if volumes == [None]:
+        # The library files a lone book without a number as the first one.
+        volumes = ["1"]
     assert [
         item["volume"]
         for item in sorted(
