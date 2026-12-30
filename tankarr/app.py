@@ -129,6 +129,7 @@ from tankarr.maintenance import MaintenanceWorker
 from tankarr.memory import release_native_heap
 from tankarr.metadata import build_metadata_sources
 from tankarr.metadata.book_boundaries import BookBoundaryFetcher
+from tankarr.metadata.gcd import GrandComicsDatabase
 from tankarr.metadata.service import MAX_ARTWORK_BYTES, MetadataService
 from tankarr.metadata_audit import library_metadata_findings
 from tankarr.metrics import CONTENT_TYPE as METRICS_CONTENT_TYPE
@@ -908,6 +909,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     prowlarr = ProwlarrClient(settings)
     internet_archive = InternetArchiveClient(settings)
+    grand_comics = GrandComicsDatabase()
     qbittorrent = QBitTorrentClient(settings)
     sabnzbd = SABnzbdClient(settings)
     suwayomi_runtime = SuwayomiRuntime(
@@ -2704,6 +2706,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             closed.add(id(registered))
             await finish(registered.aclose)
         await finish(qbittorrent.aclose)
+        await finish(grand_comics.aclose)
         await finish(sabnzbd.aclose)
         api_executor.shutdown(wait=True, cancel_futures=True)
         revision_executor.shutdown(wait=True, cancel_futures=True)
@@ -3226,6 +3229,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "errors": [],
             "releases": [],
             "release_matches": {},
+        }
+
+    @app.get("/api/search/comics")
+    async def search_comics(q: str = Query(min_length=2, max_length=200)):
+        # Comic runs MangaBaka does not carry. A chosen run is added as a
+        # manual work, so it needs no catalogue identity of its own.
+        try:
+            runs = await grand_comics.search(
+                q, frozenset(settings.search_language_codes)
+            )
+        except Exception as exc:  # noqa: BLE001 - surface upstream state
+            raise HTTPException(
+                status_code=502,
+                detail=f"Grand Comics Database search failed: {exc}",
+            ) from exc
+        owned = {
+            str(item["title"]).casefold(): str(item["id"])
+            for item in await run_api_blocking(database.list_manga)
+        }
+        return {
+            "results": [
+                {**run, "library_manga_id": owned.get(run["title"].casefold())}
+                for run in runs
+            ]
         }
 
     @app.get("/api/authors")

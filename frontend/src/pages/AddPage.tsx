@@ -17,6 +17,7 @@ import {
 import { TitleAction } from "../components/DiscoverTitles";
 import { LoadError } from "../components/LoadError";
 import { RequestDialog, VolumesInput, useRequestOptions } from "../components/RequestDialog";
+import { ComicResults } from "../components/ComicResults";
 import { ManualSeriesDialog } from "../components/ManualSeriesDialog";
 import { LibraryFolderChoice } from "../components/SeriesFolder";
 import { genreLabel, statusLabel } from "../discoverLabels";
@@ -115,6 +116,11 @@ export default function AddPage({ initialQuery }: { initialQuery: string }) {
           <Icon name="alert" /> {item.provider}: {item.error}
         </div>
       ))}
+
+      {/* The search that the address holds, so typing does not ask anew. */}
+      {!requester && initialQuery.trim().length >= 2 && !/mangabaka\.(org|dev)\//i.test(initialQuery) ? (
+        <ComicResults query={initialQuery.trim()} language={configuredDefault} />
+      ) : null}
 
       {failed !== null ? (
         <LoadError message={failed} retryLabel={t("Retry")} retry={() => void runSearch(initialQuery)} loading={searching} hasData={results !== null} />

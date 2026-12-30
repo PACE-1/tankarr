@@ -2592,5 +2592,11 @@
   "Library: No chapter index": "Libreria: senza indice dei capitoli",
   "No more suggestions for now.": "Per ora nessun altro suggerimento.",
   "source": "fonte",
-  "release": "uscita"
+  "release": "uscita",
+  "{count} issues": {
+    "one": "{count} albo",
+    "other": "{count} albi"
+  },
+  "Show all": "Mostra tutto",
+  "Comic data: Grand Comics Database (CC BY-SA 4.0).": "Dati sui fumetti: Grand Comics Database (CC BY-SA 4.0)."
 }
