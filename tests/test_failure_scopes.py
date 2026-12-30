@@ -95,7 +95,7 @@ async def test_a_local_fault_pauses_downloads_and_blames_nobody(
     def fail(*_args, **_kwargs):
         raise fault
 
-    monkeypatch.setattr("tankarr.service.install_atomically", fail)
+    monkeypatch.setattr("tankarr.service_downloads.install_atomically", fail)
     await service.process_download_job(job["id"])
 
     assert database.get_job(job["id"])["status"] == "queued"
@@ -130,7 +130,7 @@ async def test_the_worker_starts_nothing_while_a_local_fault_lasts(
 
     monkeypatch.setattr(service, "process_download_job", record)
     with monkeypatch.context() as patched:
-        patched.setattr("tankarr.service.install_atomically", disk_full)
+        patched.setattr("tankarr.service_downloads.install_atomically", disk_full)
         worker = DownloadWorker(database, service)
         monkeypatch.setattr(worker, "_pipeline_depth", lambda: 1)
         await worker.start()
@@ -191,7 +191,7 @@ async def test_a_fault_of_one_file_backs_off_and_then_asks_for_review(
     def denied(*_args, **_kwargs):
         raise PermissionError(errno.EACCES, "Permission denied")
 
-    monkeypatch.setattr("tankarr.service.install_atomically", denied)
+    monkeypatch.setattr("tankarr.service_downloads.install_atomically", denied)
     delays = []
     for _attempt in range(service.LOCAL_ATTEMPTS - 1):
         make_due(database, job["id"])
@@ -680,7 +680,7 @@ async def test_a_full_additional_folder_holds_up_only_its_own_series(
     service.roots.place("manga-1", root_id)
     free = {folder: 10, tmp_path / "library": 10**12}
     monkeypatch.setattr(
-        "tankarr.service.shutil.disk_usage",
+        "tankarr.service_downloads.shutil.disk_usage",
         lambda path: SimpleNamespace(free=free.get(Path(path), 10**12)),
     )
     attempts = []
@@ -690,7 +690,7 @@ async def test_a_full_additional_folder_holds_up_only_its_own_series(
         raise OSError(errno.ENOSPC, "No space left on device")
 
     with monkeypatch.context() as patched:
-        patched.setattr("tankarr.service.install_atomically", full)
+        patched.setattr("tankarr.service_downloads.install_atomically", full)
         await service.process_download_job(job["id"])
         waiting = database.get_job(job["id"])
         assert waiting["status"] == "queued" and waiting["next_retry_at"]
@@ -716,14 +716,14 @@ async def test_a_full_main_disk_still_pauses_everything_and_is_named(
     service.roots.place("manga-1", add_folder(service, folder, label="Comics"))
     free = {service.settings.data_dir: 5}
     monkeypatch.setattr(
-        "tankarr.service.shutil.disk_usage",
+        "tankarr.service_downloads.shutil.disk_usage",
         lambda path: SimpleNamespace(free=free.get(Path(path), 10)),
     )
 
     def full(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr("tankarr.service.install_atomically", full)
+    monkeypatch.setattr("tankarr.service_downloads.install_atomically", full)
     await service.process_download_job(job["id"])
     fault = service.local_fault()
     assert fault["paused"] and str(service.settings.data_dir) in fault["detail"]

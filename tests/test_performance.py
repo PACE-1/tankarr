@@ -290,7 +290,7 @@ async def test_atomic_nas_publication_does_not_block_the_event_loop(
         released_while_waiting.append(release.wait(timeout=0.5))
         return install_atomically(*args, **kwargs)
 
-    monkeypatch.setattr("tankarr.service.install_atomically", slow_install)
+    monkeypatch.setattr("tankarr.service_downloads.install_atomically", slow_install)
 
     async def advance_loop() -> None:
         await asyncio.sleep(0.05)
