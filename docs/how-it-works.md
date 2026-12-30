@@ -1096,6 +1096,26 @@ and applies these rules in every folder:
 - Files of a read-only library that an earlier version put in the recycle bin
   are not purged. Take them out by hand.
 
+With network storage, mount the share once on the host and bind both paths of the
+container from that one mount:
+
+```yaml
+volumes:
+  - /path/to/comics:/collections/comics:ro
+  - /path/to/comics:/media/comics
+```
+
+Two separate mounts of a share have nothing in common that Tankarr can rely on.
+It compares the server and the exported path, which covers two NFS mounts of one
+server and two mounts of one SMB share. It cannot compare NFS with SMB, two names
+or addresses of one server, or two SMB shares. A library folder and a read-only
+library on such mounts are treated as if they could hold the same files, even when
+they do not: no untracked file is listed or cleaned up in that library folder, and
+artwork that Tankarr has no record of writing beside a read-only library is neither
+replaced nor removed. Adopted books are recognised there by name, size and date.
+To lift this, use one mount as above. A library folder or a read-only library on a
+local disk is not affected.
+
 The read-only library cannot be forgotten while a library folder relies on it.
 A hard link to an adopted book counts as that book. Files in a library folder
 that lie in no read-only library are not covered: they are untracked files.
