@@ -2020,6 +2020,15 @@ function ChapterRows({
   void onToggleExpand;
   const shown = downloaded ?? best;
   const monitored = chapter.monitored;
+  const unitName = chapter.chapter
+    ? isComic
+      ? /^annual\s+/i.test(chapter.chapter)
+        ? t("Annual #{number}", { number: chapter.chapter.replace(/^annual\s+#?/i, "") })
+        : t("Issue #{number}", { number: chapter.chapter })
+      : t("Chapter {number}", { number: chapter.chapter })
+    : chapter.volume
+      ? t("Volume {number}", { number: chapter.volume })
+      : t("Book");
   const status = chapter.downloaded && chapter.duplicate_of_volume ? (
     <StatusPill kind="warn">
       <span title={t("This chapter file is also inside volume {volume}, which you own. Kept until you delete it.", { volume: chapter.duplicate_of_volume })}>
@@ -2084,6 +2093,8 @@ function ChapterRows({
           <button
             type="button"
             className={`monitor-toggle ${monitored ? "on" : ""}`}
+            aria-label={t("Monitor {unit}", { unit: unitName })}
+            aria-pressed={monitored}
             disabled={busy || !shown || chapter.ignored}
             title={
               chapter.ignored
@@ -2101,15 +2112,7 @@ function ChapterRows({
         </td>
         <td className="col-chapter">
           <span className="chapter-label">
-            {chapter.chapter
-              ? isComic
-                ? /^annual\s+/i.test(chapter.chapter)
-                  ? t("Annual #{number}", { number: chapter.chapter.replace(/^annual\s+#?/i, "") })
-                  : t("Issue #{number}", { number: chapter.chapter })
-                : t("Chapter {number}", { number: chapter.chapter })
-              : chapter.volume
-                ? t("Volume {number}", { number: chapter.volume })
-                : t("Book")}
+            {unitName}
           </span>
           {downloaded?.pages && downloaded.pages > 0 ? (
             <span className="muted small chapter-subtitle"> · {tn(downloaded.pages, "{count} page", "{count} pages")}</span>

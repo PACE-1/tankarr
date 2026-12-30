@@ -611,6 +611,23 @@ export function authorPath(authorId: string) {
 
 export type Toast = { id: number; kind: "success" | "error" | "info"; text: string };
 
+/** The messages in the corner: announced to screen readers, and closable. */
+export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
+  return (
+    <div className="toast-stack">
+      {toasts.map((toast) => (
+        <div key={toast.id} className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
+          <Icon name={toast.kind === "success" ? "check" : toast.kind === "error" ? "alert" : "activity"} />
+          <span>{toast.text}</span>
+          <button type="button" className="toast-close" onClick={() => onDismiss(toast.id)} aria-label={t("Close message")}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export type AppState = {
   health: Health | null;
   refreshJobs: () => Promise<void>;
@@ -836,7 +853,14 @@ export function Modal({
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     )].filter((element) => element.getClientRects().length > 0 && !element.closest("[inert]"));
     const focusFirst = () => (focusable()[0] ?? dialog).focus();
-    focusFirst();
+    // Start in the first field. Without one, on the dialog itself: its title is
+    // read out, and Enter neither closes nor confirms anything. A text field on
+    // a touch screen would open the keyboard over the dialog.
+    if (!dialog.contains(document.activeElement)) {
+      const field = focusable().find((element) => element.closest(".modal-body") && element.matches("input, select, textarea"));
+      const opensKeyboard = field?.matches('textarea, input:not([type="checkbox"]):not([type="radio"])') && window.matchMedia?.("(pointer: coarse)").matches;
+      (field && !opensKeyboard ? field : dialog).focus();
+    }
     const listener = (event: KeyboardEvent) => {
       if (openDialogs.at(-1) !== dialog) return;
       if (event.key === "Escape") {
