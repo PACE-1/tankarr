@@ -228,6 +228,7 @@ def jvm_arguments(
     home: Path,
     port: int,
     heap_mb: int,
+    metaspace_mb: int = 384,
     extension_stores: Sequence[str] = (),
     max_sources_in_parallel: int = 4,
     credentials: tuple[str, str] | None = None,
@@ -259,7 +260,7 @@ def jvm_arguments(
         "-XX:MinHeapFreeRatio=20",
         "-XX:MaxHeapFreeRatio=50",
         "-XX:-ShrinkHeapInSteps",
-        "-XX:MaxMetaspaceSize=160m",
+        f"-XX:MaxMetaspaceSize={max(128, int(metaspace_mb))}m",
         "-XX:MaxDirectMemorySize=64m",
         "-XX:+ExitOnOutOfMemoryError",
         "-XX:+UseSerialGC",
@@ -435,6 +436,7 @@ class SuwayomiRuntime:
         *,
         port: int = DEFAULT_PORT,
         heap_mb: int = 384,
+        metaspace_mb: int = 384,
         credentials: tuple[str, str] | None = None,
         extension_store: str | None = None,
         java_executable: str = "java",
@@ -452,6 +454,7 @@ class SuwayomiRuntime:
         self.state_path = self.server_dir / "current.json"
         self.port = port
         self.heap_mb = heap_mb
+        self.metaspace_mb = metaspace_mb
         # Sources whose last probe failed on a Cloudflare/DDoS-guard challenge.
         # Reported to the operator as a fact about the source; the managed
         # runtime has no bypass to offer and never installs one.
@@ -470,6 +473,7 @@ class SuwayomiRuntime:
         self.url = f"http://127.0.0.1:{port}"
         self._process: asyncio.subprocess.Process | None = None
         self._supervisor: asyncio.Task[None] | None = None
+        self._respawn_in_progress = False
         self._lock = asyncio.Lock()
         self._installing = False
         self._stopping = False
@@ -508,6 +512,7 @@ class SuwayomiRuntime:
         self,
         *,
         heap_mb: int | None = None,
+        metaspace_mb: int | None = None,
         credentials: tuple[str, str] | None | object = ...,
         extension_store: str | None | object = ...,
     ) -> bool:
@@ -524,6 +529,9 @@ class SuwayomiRuntime:
             changed = True
         if heap_mb is not None and heap_mb != self.heap_mb:
             self.heap_mb = heap_mb
+            changed = True
+        if metaspace_mb is not None and metaspace_mb != self.metaspace_mb:
+            self.metaspace_mb = metaspace_mb
             changed = True
         return changed
 
@@ -599,6 +607,7 @@ class SuwayomiRuntime:
             "last_exit_code": self._last_exit_code,
             "last_error": self._last_error,
             "heap_mb": self.heap_mb,
+            "metaspace_mb": self.metaspace_mb,
             "exposed": self.credentials is not None,
             "extension_store": self.extension_store,
             "latest_version": self._latest_version,
@@ -948,6 +957,7 @@ class SuwayomiRuntime:
             home=self.home,
             port=self.port,
             heap_mb=self.heap_mb,
+            metaspace_mb=self.metaspace_mb,
             credentials=self.credentials,
             extension_stores=self._extension_stores(),
         )
@@ -1119,8 +1129,28 @@ class SuwayomiRuntime:
             if self._stopping:
                 return False
             try:
-                await self._spawn()
-                return True
+                self._respawn_in_progress = True
+                try:
+                    await self._spawn()
+                    # Shutdown may begin while the replacement is spawning.
+                    if self._stopping:
+                        process = self._process
+                        if process is not None and process.returncode is None:
+                            with contextlib.suppress(ProcessLookupError):
+                                process.terminate()
+                            try:
+                                await asyncio.wait_for(
+                                    process.wait(), STOP_TIMEOUT_SECONDS
+                                )
+                            except TimeoutError:
+                                with contextlib.suppress(ProcessLookupError):
+                                    process.kill()
+                                await process.wait()
+                            self._stopped_at = time.monotonic()
+                        return False
+                    return True
+                finally:
+                    self._respawn_in_progress = False
             except Exception as exc:  # noqa: BLE001 - keep supervising
                 self._consecutive_crashes += 1
                 self._last_error = f"Restart failed: {type(exc).__name__}: {exc}"
@@ -1131,6 +1161,21 @@ class SuwayomiRuntime:
             if operator:
                 self._operator_stopped = True
             self._stopping = True
+            supervisor = self._supervisor
+            if supervisor is not None and not supervisor.done():
+                if self._respawn_in_progress:
+                    # Let an in-flight spawn observe shutdown and clean up.
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await supervisor
+                else:
+                    # The supervisor is waiting on the old process or retry
+                    # delay; cancel it rather than waiting through backoff.
+                    supervisor.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await supervisor
+
+            # Read the process after supervision finishes: it may have replaced
+            # the process reference while shutdown was waiting.
             process = self._process
             was_running = process is not None and process.returncode is None
             if was_running:
@@ -1142,10 +1187,6 @@ class SuwayomiRuntime:
                     with contextlib.suppress(ProcessLookupError):
                         process.kill()
                     await process.wait()
-            supervisor = self._supervisor
-            if supervisor is not None and not supervisor.done():
-                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                    await asyncio.wait_for(supervisor, 5.0)
             self._supervisor = None
             self._process = None
             self._ready = False

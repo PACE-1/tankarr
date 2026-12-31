@@ -511,6 +511,14 @@ const SECTIONS: SectionDef[] = [
         visibleWhen: { key: "suwayomi_mode", equals: "managed" },
       },
       {
+        key: "suwayomi_managed_metaspace_mb",
+        advanced: true,
+        label: msg("Java Metaspace (MiB)"),
+        hint: msg("Memory for Java class metadata (128–1024). The default is 384 MiB; increase it if the managed server reports a Metaspace OutOfMemoryError."),
+        kind: "number",
+        visibleWhen: { key: "suwayomi_mode", equals: "managed" },
+      },
+      {
         key: "suwayomi_extension_store",
         label: msg("Extension repository"),
         hint: msg("Index URL of a Mihon/Tachiyomi-compatible extension repository, usually ending in index.min.json. Tankarr ships no repository and recommends none: enter the one you trust. Applied when the managed server restarts."),
@@ -571,6 +579,7 @@ const SECTIONS: SectionDef[] = [
         "suwayomi_source_ids",
         "suwayomi_mode",
         "suwayomi_managed_heap_mb",
+        "suwayomi_managed_metaspace_mb",
       ],
     },
   },

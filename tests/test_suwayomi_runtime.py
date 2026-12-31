@@ -71,13 +71,18 @@ def test_parse_checksums_and_asset_selection():
 
 def test_jvm_arguments_are_loopback_only_headless_and_bounded():
     argv = jvm_arguments(
-        jar=Path("/x/server.jar"), home=Path("/x/home"), port=4567, heap_mb=384
+        jar=Path("/x/server.jar"),
+        home=Path("/x/home"),
+        port=4567,
+        heap_mb=384,
+        metaspace_mb=384,
     )
     joined = " ".join(argv)
     assert argv[0] == "java" and argv[-2:] == ["-jar", "/x/server.jar"]
     assert "-Xmx384m" in argv and "-XX:+ExitOnOutOfMemoryError" in argv
     assert "-XX:MaxHeapFreeRatio=50" in argv
     assert "-XX:-ShrinkHeapInSteps" in argv
+    assert "-XX:MaxMetaspaceSize=384m" in argv
     assert "server.ip=127.0.0.1" in joined and "server.authMode=none" in joined
     assert (
         "server.webUIEnabled=false" in joined and "server.kcefEnabled=false" in joined
@@ -93,6 +98,7 @@ def test_jvm_arguments_are_loopback_only_headless_and_bounded():
             home=Path("/x/home"),
             port=4567,
             heap_mb=384,
+            metaspace_mb=384,
             credentials=("fixture-user", "s3cret"),
         )
     )
@@ -165,6 +171,24 @@ def python_command(code: str):
     return build
 
 
+class FakeProcess:
+    def __init__(self, pid: int):
+        self.pid = pid
+        self.returncode = None
+        self.exited = asyncio.Event()
+
+    async def wait(self):
+        await self.exited.wait()
+        return self.returncode
+
+    def terminate(self):
+        self.returncode = 0
+        self.exited.set()
+
+    def kill(self):
+        self.terminate()
+
+
 @pytest.mark.asyncio
 async def test_start_wait_ready_and_stop_supervise_the_process(tmp_path: Path):
     root = tmp_path / "suwayomi"
@@ -186,6 +210,71 @@ async def test_start_wait_ready_and_stop_supervise_the_process(tmp_path: Path):
     stopped = await runtime.stop()
     assert stopped["running"] is False and stopped["ready"] is False
     await runtime.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stop_during_supervisor_respawn_does_not_leave_process_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = tmp_path / "suwayomi"
+    fake_installed(root)
+
+    first = FakeProcess(1)
+    second = FakeProcess(2)
+    spawn_started = asyncio.Event()
+    allow_spawn = asyncio.Event()
+    spawn_count = 0
+
+    runtime = SuwayomiRuntime(
+        root,
+        java_executable=sys.executable,
+        command_builder=python_command("pass"),
+        ready_probe=lambda: True,
+        sleep=lambda _: asyncio.sleep(0),
+    )
+
+    async def controlled_spawn():
+        nonlocal spawn_count
+        spawn_count += 1
+        if spawn_count == 1:
+            runtime._process = first
+        else:
+            spawn_started.set()
+            await allow_spawn.wait()
+            runtime._process = second
+
+    monkeypatch.setattr(runtime, "_spawn", controlled_spawn)
+
+    try:
+        await runtime.start()
+        first.returncode = 3
+        first.exited.set()
+
+        await asyncio.wait_for(spawn_started.wait(), timeout=2)
+
+        stopping = asyncio.create_task(runtime.stop())
+        while not runtime._stopping:
+            await asyncio.sleep(0)
+
+        # Shutdown must not abandon a spawn just because it takes longer
+        # than the old five-second supervisor timeout.
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(stopping), timeout=5.2)
+        assert not stopping.done()
+
+        allow_spawn.set()
+        await asyncio.wait_for(stopping, timeout=7)
+
+        assert second.returncode is not None
+        assert runtime._stopped_at is not None
+        assert runtime.running is False
+    finally:
+        allow_spawn.set()
+        if second.returncode is None:
+            second.terminate()
+        supervisor = runtime._supervisor
+        if supervisor is not None and not supervisor.done():
+            await asyncio.wait_for(supervisor, timeout=2)
 
 
 @pytest.mark.asyncio
@@ -351,6 +440,10 @@ def test_the_extension_repository_is_the_operators_choice(tmp_path: Path):
     )
     assert runtime.configure(extension_store="") is True
     assert "server.extensionStores = []" in runtime.write_server_conf().read_text()
+    assert runtime.status()["metaspace_mb"] == 384
+    assert runtime.configure(metaspace_mb=512) is True
+    assert runtime.configure(metaspace_mb=512) is False
+    assert runtime.status()["metaspace_mb"] == 512
 
 
 @pytest.mark.asyncio

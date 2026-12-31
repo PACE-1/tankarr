@@ -121,6 +121,7 @@ EDITABLE_SETTINGS: dict[str, SettingSpec] = {
     "suwayomi_enabled": SettingSpec("bool"),
     "suwayomi_mode": SettingSpec("str", min_length=7, max_length=8),
     "suwayomi_managed_heap_mb": SettingSpec("int", minimum=128, maximum=1024),
+    "suwayomi_managed_metaspace_mb": SettingSpec("int", minimum=128, maximum=1024),
     "suwayomi_public_url": SettingSpec("optional_str", max_length=300),
     "suwayomi_url": SettingSpec("str", min_length=8, max_length=300),
     "suwayomi_username": SettingSpec("optional_str", max_length=200),

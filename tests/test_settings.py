@@ -511,6 +511,7 @@ def test_suwayomi_connection_test_accepts_the_settings_form_in_both_modes(
                 "suwayomi_source_ids": "",
                 "suwayomi_mode": mode,
                 "suwayomi_managed_heap_mb": "512",
+                "suwayomi_managed_metaspace_mb": "384",
                 "suwayomi_extension_store": "",
             },
         )

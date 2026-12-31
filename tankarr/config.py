@@ -179,6 +179,7 @@ class Settings(BaseSettings):
     # "external": connect to a Suwayomi server you run yourself.
     suwayomi_mode: str = "managed"
     suwayomi_managed_heap_mb: int = Field(default=256, ge=128, le=1024)
+    suwayomi_managed_metaspace_mb: int = Field(default=384, ge=128, le=1024)
     # Managed mode installs the Suwayomi-Server release pinned in the source
     # (tankarr/suwayomi_runtime.py, PINNED_RELEASE). The daily maintenance
     # reports newer upstream releases; it installs them only when this is on.
