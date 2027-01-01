@@ -6941,6 +6941,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not candidate.komga_link_enabled:
             return {"ok": False, "error": "Komga shortcut is disabled"}
+        # An unused main library needs no Komga library: test a folder's one.
+        if await asyncio.to_thread(service.roots.main_unused):
+            mapped = [r for r in service.roots.additional() if r.reader_library]
+            if mapped:
+                candidate = mapped[0].scoped_settings(candidate)
         probe_client = KomgaClient(candidate)
         try:
             return await probe_client.probe_catalogue()
