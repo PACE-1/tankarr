@@ -941,6 +941,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     suwayomi_runtime = SuwayomiRuntime(
         settings.suwayomi_runtime_dir,
         heap_mb=settings.suwayomi_managed_heap_mb,
+        metaspace_mb=settings.suwayomi_managed_metaspace_mb,
         credentials=settings.suwayomi_managed_credentials,
         extension_store=settings.suwayomi_extension_store or None,
         java_executable=default_java_executable(),
@@ -6291,6 +6292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         runtime_fields = {
             "suwayomi_managed_heap_mb",
+            "suwayomi_managed_metaspace_mb",
             "suwayomi_auto_install_official",
             "suwayomi_extension_store",
             "auth_username",
@@ -6299,6 +6301,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if runtime_fields.intersection(applied) or "suwayomi_mode" in applied:
             changed = suwayomi_runtime.configure(
                 heap_mb=settings.suwayomi_managed_heap_mb,
+                metaspace_mb=settings.suwayomi_managed_metaspace_mb,
                 credentials=settings.suwayomi_managed_credentials,
                 extension_store=settings.suwayomi_extension_store or None,
             )
@@ -6819,6 +6822,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "suwayomi_source_ids",
                 "suwayomi_mode",
                 "suwayomi_managed_heap_mb",
+                "suwayomi_managed_metaspace_mb",
                 "suwayomi_public_url",
                 # Not used by the probe, but Settings pages opened before an
                 # upgrade still send it with the rest of the Suwayomi form.
