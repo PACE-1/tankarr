@@ -776,12 +776,6 @@ installation without additional folders works as if this did not exist.
   list or by a file import. Everything else goes to the main library. The Add
   dialog can choose another folder. Changing the kind of a series later does
   not move it.
-- **Without a main library.** When the folders take all five kinds and no
-  series is left in the main library, the main library is unused: the reader is
-  not asked about it, so it needs no library there. Series of unknown kind then
-  go to the manga folder. Tankarr still keeps the directory itself, which may
-  stay empty anywhere it can write, for example the default inside the
-  container. To move it, copy its `.tankarr-library-id` file to the new place.
 - **What can be a folder.** An existing, writable folder that is not inside the
   main library, the data folder, a download folder or another library folder,
   and does not contain one. In Docker, mount it into the container first. Its

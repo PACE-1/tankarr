@@ -5,9 +5,6 @@ add more, for example one for comics on another disk. ``manga.library_root_id``
 names the folder of a series; NULL is the main library, so an installation
 without additional folders behaves as if this module did not exist.
 
-The main library is *unused* once the additional folders take every kind of
-series and no series is left in it. No reader library is needed for it then.
-
 Safety rules:
 
 * A folder carries the same identity marker as the main library. Without the
@@ -251,28 +248,10 @@ class LibraryRoots:
     def route(self, category: str) -> str | None:
         """The folder new series of one category go to; ``None`` is the main one."""
 
-        found = next(
+        return next(
             (root.id for root in self.additional() if category in root.categories),
             None,
         )
-        # A series of unknown kind must not bring an unused main library back.
-        if found is None and category == "unknown" and self.main_unused():
-            return self.route("manga")
-        return found
-
-    def main_unused(self) -> bool:
-        """Whether every kind of series has a folder and none is in the main one."""
-
-        covered = {item for root in self.additional() for item in root.categories}
-        if not covered.issuperset(ROUTED_CATEGORIES):
-            return False
-        with self.database.connect() as connection:
-            return (
-                connection.execute(
-                    "SELECT 1 FROM manga WHERE library_root_id IS NULL LIMIT 1"
-                ).fetchone()
-                is None
-            )
 
     def listing(self) -> list[dict[str, Any]]:
         with self.database.connect() as connection:

@@ -5,7 +5,6 @@ to it. With additional library folders the callers name files with
 ``library_roots.reader_key``; this class sorts those names by folder and asks
 one client per folder. A folder without a reader mapping, or whose disk is not
 mounted, is left out: the reader must never be told that its books are gone.
-An unused main library is left out too, so it needs no library in the reader.
 
 The service only builds this when additional folders exist.
 """
@@ -89,16 +88,9 @@ class RootedReader:
         main = grouped.pop(None, [])
         return main, [(root, grouped.get(root.id, [])) for root in self._mapped()]
 
-    def _skips_main(self, main: list[str]) -> bool:
-        """Whether the reader's main library has nothing to be asked about."""
-
-        return not main and bool(self._mapped()) and self._roots.main_unused()
-
     async def _audit(self, name: str, keys: Iterable[str]) -> dict[str, Any]:
         main, others = self._targets(keys)
-        reports = []
-        if not self._skips_main(main):
-            reports.append(await getattr(self._reader, name)(main))
+        reports = [await getattr(self._reader, name)(main)]
         for root, paths in others:
             reports.append(await getattr(self._client(root), name)(paths))
         return merge_reports(reports)
@@ -117,9 +109,7 @@ class RootedReader:
         return await self._audit("ensure_present", relative_paths)
 
     async def _fan_prepare_for_moves(self) -> dict[str, Any]:
-        reports = []
-        if not self._skips_main([]):
-            reports.append(await self._reader.prepare_for_moves())
+        reports = [await self._reader.prepare_for_moves()]
         for root in self._mapped():
             reports.append(await self._client(root).prepare_for_moves())
         return merge_reports(reports)
@@ -141,10 +131,7 @@ class RootedReader:
 
     async def _fan_catalogue_for_paths(self, relative_paths: Iterable[str]) -> dict:
         main, others = self._targets(relative_paths)
-        if self._skips_main(main):
-            catalogue: dict[str, Any] = {"configured": True}
-        else:
-            catalogue = await self._reader.catalogue_for_paths(main)
+        catalogue = await self._reader.catalogue_for_paths(main)
         if not catalogue.get("configured"):
             return catalogue
         books = dict(catalogue.get("books") or {})
@@ -167,11 +154,7 @@ class RootedReader:
         path_exists: Callable[[str], bool],
     ) -> dict[str, Any]:
         main, others = self._targets(expected_relative_paths)
-        reports = []
-        if not self._skips_main(main):
-            reports.append(
-                await self._reader.purge_stale_trash(main, path_exists=path_exists)
-            )
+        reports = [await self._reader.purge_stale_trash(main, path_exists=path_exists)]
         for root, paths in others:
             reports.append(
                 await self._client(root).purge_stale_trash(
@@ -192,8 +175,6 @@ class RootedReader:
         main, others = self._targets(relative_paths)
         used = [(root, paths) for root, paths in others if paths]
         reports = []
-        if not used and self._skips_main(main):
-            used = others
         if main or not used:
             reports.append(
                 await self._reader.reconcile_deleted(main, safety_check=safety_check)
