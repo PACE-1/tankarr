@@ -229,6 +229,7 @@ def jvm_arguments(
     home: Path,
     port: int,
     heap_mb: int,
+    metaspace_mb: int = 384,
     extension_stores: Sequence[str] = (),
     max_sources_in_parallel: int = 4,
     credentials: tuple[str, str] | None = None,
@@ -260,7 +261,7 @@ def jvm_arguments(
         "-XX:MinHeapFreeRatio=20",
         "-XX:MaxHeapFreeRatio=50",
         "-XX:-ShrinkHeapInSteps",
-        "-XX:MaxMetaspaceSize=160m",
+        f"-XX:MaxMetaspaceSize={max(128, int(metaspace_mb))}m",
         "-XX:MaxDirectMemorySize=64m",
         "-XX:+ExitOnOutOfMemoryError",
         "-XX:+UseSerialGC",
@@ -438,6 +439,7 @@ class SuwayomiRuntime:
         *,
         port: int = DEFAULT_PORT,
         heap_mb: int = 384,
+        metaspace_mb: int = 384,
         credentials: tuple[str, str] | None = None,
         extension_store: str | None = None,
         java_executable: str = "java",
@@ -455,6 +457,7 @@ class SuwayomiRuntime:
         self.state_path = self.server_dir / "current.json"
         self.port = port
         self.heap_mb = heap_mb
+        self.metaspace_mb = metaspace_mb
         # Sources whose last probe failed on a Cloudflare/DDoS-guard challenge.
         # Reported to the operator as a fact about the source; the managed
         # runtime has no bypass to offer and never installs one.
@@ -516,6 +519,7 @@ class SuwayomiRuntime:
         self,
         *,
         heap_mb: int | None = None,
+        metaspace_mb: int | None = None,
         credentials: tuple[str, str] | None | object = ...,
         extension_store: str | None | object = ...,
     ) -> bool:
@@ -532,6 +536,9 @@ class SuwayomiRuntime:
             changed = True
         if heap_mb is not None and heap_mb != self.heap_mb:
             self.heap_mb = heap_mb
+            changed = True
+        if metaspace_mb is not None and metaspace_mb != self.metaspace_mb:
+            self.metaspace_mb = metaspace_mb
             changed = True
         return changed
 
@@ -617,6 +624,7 @@ class SuwayomiRuntime:
             "last_exit_code": self._last_exit_code,
             "last_error": self._last_error,
             "heap_mb": self.heap_mb,
+            "metaspace_mb": self.metaspace_mb,
             "exposed": self.credentials is not None,
             "extension_store": self.extension_store,
             "latest_version": self._latest_version,
@@ -1012,6 +1020,7 @@ class SuwayomiRuntime:
             home=self.home,
             port=self.port,
             heap_mb=self.heap_mb,
+            metaspace_mb=self.metaspace_mb,
             credentials=self.credentials,
             extension_stores=self._extension_stores(),
         )
@@ -1205,8 +1214,20 @@ class SuwayomiRuntime:
         return await self._stop_process()
 
     async def _stop_process(self) -> dict[str, Any]:
+        # Set before waiting for the lock, so a restart in flight sees it.
+        self._stopping = True
         async with self._lock:
             self._stopping = True
+            supervisor = self._supervisor
+            if supervisor is not None and not supervisor.done():
+                # A restart spawns under this lock, so none is in flight here:
+                # the supervisor is waiting and is safe to cancel.
+                supervisor.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await supervisor
+
+            # Read the process after supervision finishes: it may have replaced
+            # the process reference while shutdown was waiting.
             process = self._process
             was_running = process is not None and process.returncode is None
             if was_running:
@@ -1218,12 +1239,6 @@ class SuwayomiRuntime:
                     with contextlib.suppress(ProcessLookupError):
                         process.kill()
                     await process.wait()
-            supervisor = self._supervisor
-            if supervisor is not None and not supervisor.done():
-                if not was_running:
-                    supervisor.cancel()  # it is waiting out a crash
-                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                    await asyncio.wait_for(supervisor, 5.0)
             self._supervisor = None
             self._process = None
             self._ready = False
